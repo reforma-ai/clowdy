@@ -4,7 +4,7 @@ import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority, TaskStatu
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
 /** Hosted Clowdy Cloud origin used when no custom backend URL is given. */
-export const DEFAULT_CLOUD_BACKEND_URL = 'https://clowdy.max.reforma.dev';
+export const DEFAULT_CLOUD_BACKEND_URL = 'https://cloud.clowdy.app';
 export type BackendId = string;
 export type BackendUserId = string;
 export type BackendTeamId = string;
@@ -59,10 +59,12 @@ export type BackendAuditActor = { kind: 'admin' } | { kind: 'user'; userId: Back
 export type BackendAuditAction =
     | 'invitation.issued'
     | 'invitation.accepted'
+    | 'invitation.declined'
     | 'invitation.revoked'
     | 'invitation.expired'
     | 'space.created'
     | 'space.updated'
+    | 'space.moved'
     | 'organization.created'
     | 'membership.set'
     | 'membership.removed'
@@ -106,6 +108,8 @@ export interface BackendSpace {
     id: BackendSpaceId;
     teamId: BackendTeamId;
     name: string;
+    personal?: boolean;
+    iconUpdatedAt?: number | null;
 }
 export type BackendPrincipal =
     | { backendId: BackendId; kind: 'client'; userId: BackendUserId }
@@ -424,6 +428,7 @@ export interface BackendTaskDetail {
     dependents: string[];
 }
 export interface BackendSpaceImport {
+    mode?: 'initial' | 'merge';
     prefix: string;
     nextNumber: number;
     statuses: { id: string; name: string; category: TaskStatusCategory; position: number }[];
@@ -462,6 +467,8 @@ export interface BackendSpaceImport {
 export interface BackendSpaceImportResult {
     imported: number;
     skipped: boolean;
+    merged?: boolean;
+    importedTaskIds?: string[];
 }
 /**
  * Task fields. `status` is a status id, name or category. Tasks are named by id or key (`CLW-3`). `labels` are names and are
@@ -484,7 +491,10 @@ export interface BackendTaskInput {
  * `{ error: 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'conflict', message? }`.
  */
 export interface BackendTaskRoutes {
-    'GET /v1/spaces': { response: BackendSpace[] };
+    'GET /v1/spaces': { query?: { archived?: string }; response: BackendSpace[] };
+    'GET /v1/spaces/:id/icon': { response: Uint8Array };
+    'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
+    'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
     'GET /v1/spaces/:space/assignees': { response: TaskAssignee[] };
     'GET /v1/spaces/:space/ai-members': { response: AiMember[] };
     'POST /v1/spaces/:space/ai-members': { body: AiMember; response: AiMember };
@@ -525,6 +535,15 @@ export interface BackendTaskRoutes {
     'POST /v1/spaces/:space/tasks/:task/archive': {
         body: { cancel?: boolean };
         response: { task: BackendTask; archived: string[]; canceled: string[] };
+    };
+    /**
+     * Members and granted workers. Archives the listed tasks and any unarchived tasks inside them atomically as one batch with a shared
+     * `archivedAt`. `conflict` while any is claimed, except by the calling worker's own chat (released with the archive); `invalid` while
+     * any is open unless `cancel` moves the open ones to Canceled. Already-archived tasks are skipped.
+     */
+    'POST /v1/spaces/:space/tasks/archive': {
+        body: { taskIds: string[]; cancel?: boolean };
+        response: { archived: string[]; canceled: string[]; archivedAt: number };
     };
     /** Members and granted workers. Restores the task's archive batch; `invalid` while its parent is archived. */
     'POST /v1/spaces/:space/tasks/:task/unarchive': { response: { task: BackendTask; restored: string[] } };
@@ -570,6 +589,87 @@ export interface BackendTaskRoutes {
     };
 }
 
+/** What a memory note is about: the user, guidance they gave, a project fact, or a pointer to something outside. */
+export const MEMORY_NOTE_TYPES = ['user', 'feedback', 'project', 'reference'] as const;
+export type MemoryNoteType = (typeof MEMORY_NOTE_TYPES)[number];
+/** Personal notes belong to one user on their personal home backend; Space notes belong to a Space and its members. */
+export type MemoryScope = 'personal' | 'space';
+
+export const MEMORY_LIMITS = {
+    /** Kebab-case: lowercase letters, digits and single hyphens. Unique within the scope. */
+    name: 64,
+    description: 200,
+    body: 20_000,
+    /** Notes per scope (one user's personal notes, or one Space's). */
+    notes: 200,
+} as const;
+export const MEMORY_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** Names no note may take: they are route segments under `/v1/memory` (`GET /v1/memory/summary`). */
+export const MEMORY_RESERVED_NAMES: readonly string[] = ['summary', 'import'];
+
+/** Agent memory on one daemon. `personalBackendId` is the backend holding the user's personal notes: the active remote when signed in, else the local one. It is for the machine owner's chats; while it is null, or not a backend this daemon is paired with, they read the notes on their Space's backend (how a remote machine, which no app tells the home, reaches them). A member's chat reads its owner's notes on the owner's own backend. */
+export interface MemorySettings {
+    enabled: boolean;
+    personalBackendId: string | null;
+}
+
+/** A note without its body: what the index in an agent's prompt and the list in Settings show. */
+export interface MemoryNoteSummary {
+    id: string;
+    name: string;
+    description: string;
+    type: MemoryNoteType;
+    /** Increases on every change; `expectedRevision` on update compares against it. */
+    revision: number;
+    /** Who last wrote the note. */
+    author: BackendActor;
+    createdAt: number;
+    updatedAt: number;
+}
+export interface MemoryNote extends MemoryNoteSummary {
+    /** Markdown. */
+    body: string;
+}
+export interface MemoryNoteInput {
+    name: string;
+    description: string;
+    type: MemoryNoteType;
+    body: string;
+}
+
+/**
+ * Agent memory. Space notes: anyone with access to the Space reads, members who can write the Space and granted workers write (an
+ * archived Space refuses writes). Personal notes: a client is its own user; a worker acts for the chat owner it names in
+ * `x-clowdy-chat-owner` when the backend accepts it, else for the machine's owner. Lists are sorted by type, then name. A taken name
+ * or a stale `expectedRevision` is `conflict`; a scope at `MEMORY_LIMITS.notes` refuses a new note with `invalid`.
+ */
+export interface BackendMemoryRoutes {
+    'GET /v1/spaces/:space/memory': { response: { notes: MemoryNoteSummary[] } };
+    'GET /v1/spaces/:space/memory/:note': { response: MemoryNote };
+    'POST /v1/spaces/:space/memory': { body: MemoryNoteInput; response: MemoryNote };
+    'PATCH /v1/spaces/:space/memory/:note': {
+        body: Partial<MemoryNoteInput> & { expectedRevision?: number };
+        response: MemoryNote;
+    };
+    'DELETE /v1/spaces/:space/memory/:note': { response: { noteId: string } };
+    /** Copies notes in (Space sync); names already present are skipped, as are notes past the limit. */
+    'POST /v1/spaces/:space/memory/import': {
+        body: { notes: MemoryNoteInput[] };
+        response: { imported: number; skipped: string[] };
+    };
+    'GET /v1/memory': { response: { notes: MemoryNoteSummary[] } };
+    'GET /v1/memory/:note': { response: MemoryNote };
+    'POST /v1/memory': { body: MemoryNoteInput; response: MemoryNote };
+    'PATCH /v1/memory/:note': { body: Partial<MemoryNoteInput> & { expectedRevision?: number }; response: MemoryNote };
+    'DELETE /v1/memory/:note': { response: { noteId: string } };
+    /** Moves personal notes in (first sign-in); names already present are skipped. */
+    'POST /v1/memory/import': { body: { notes: MemoryNoteInput[] }; response: { imported: number; skipped: string[] } };
+    /** Client only: the caller's personal note count and the note count of every Space they can see on this backend. */
+    'GET /v1/memory/summary': {
+        response: { personal: number; spaces: Array<{ spaceId: BackendSpaceId; count: number }> };
+    };
+}
+
 /** All routes require Bearer auth and x-clowdy-backend-protocol: 1. */
 export interface BackendRoutes {
     'POST /v1/users/:id/setup': { response: { token: string } };
@@ -607,9 +707,43 @@ export interface BackendRoutes {
         query: { teamId?: BackendTeamId; after?: number; limit?: number };
         response: { events: BackendAuditEvent[]; nextAfter: number | null };
     };
-    /** An administrator of the Organization. */
-    'POST /v1/spaces': { body: { teamId: BackendTeamId; name: string }; response: BackendSpace };
+    /** An administrator of the Organization, or canonical Personal Space for the user's Personal organization. */
+    'POST /v1/spaces': {
+        body: { teamId: BackendTeamId; name: string; personal?: boolean };
+        response: BackendSpace;
+    };
     'GET /v1/spaces/:id': { response: BackendSpace };
+    'PATCH /v1/spaces/:id': {
+        body: { name?: string; archived?: boolean; teamId?: BackendTeamId };
+        response: BackendSpace;
+    };
+    'GET /v1/directory': { response: BackendBrowserDirectory };
+    'GET /v1/organizations': { response: BackendBrowserOrganization[] };
+    'POST /v1/organizations': { body: { name: string }; response: BackendBrowserOrganization };
+    'GET /v1/profile': { response: BackendBrowserProfile };
+    'POST /v1/profile': {
+        body: { name?: string; avatar?: BackendProfileAvatarUpdate };
+        response: BackendBrowserProfile;
+    };
+    'GET /v1/credentials': { response: { id: string; expiresAt: number | null }[] };
+    'POST /v1/credentials/revoke': { body: { id: string }; response: { ok: true } };
+    'GET /v1/invitations': { query: { teamId: BackendTeamId }; response: BackendInvitation[] };
+    'POST /v1/invitations': {
+        body: BackendInvitationInput;
+        response: BackendInvitation & { token: string };
+    };
+    'POST /v1/invitations/revoke': { body: { teamId: BackendTeamId; id: string }; response: { ok: true } };
+    'GET /v1/invitations/mine': { response: BackendInvitation[] };
+    'POST /v1/invitations/:id/accept': { response: { ok: true } };
+    'POST /v1/invitations/:id/decline': { response: { ok: true } };
+    'GET /v1/members': {
+        query: { teamId: BackendTeamId };
+        response: { users: BackendUser[]; memberships: BackendMembership[] };
+    };
+    'POST /v1/members': {
+        body: { teamId: BackendTeamId; userId: BackendUserId; membership: BackendMembershipInput | null };
+        response: { ok: true };
+    };
     /** Client: a pairing code for a machine of the caller. Admin: for the user named in `ownerUserId`. */
     'POST /v1/pairings': { body: { ownerUserId?: BackendUserId }; response: BackendPairing };
     /**
@@ -729,6 +863,7 @@ export type BackendDesktopPoll =
 export interface BackendBrowserOrganization extends BackendTeam {
     /** Stable browser route identifier: exactly six lowercase alphanumeric characters, unique on this backend */
     shortId: string;
+    personal?: boolean;
 }
 
 /** Only the signed-in account and its currently permitted Organizations and Spaces. */
@@ -737,6 +872,7 @@ export interface BackendBrowserDirectory {
     account: BackendUser & { email?: string | null };
     organizations: BackendBrowserOrganization[];
     spaces: BackendSpace[];
+    pendingInvitations?: BackendInvitation[];
 }
 /**
  * What the browser boundary offers at the origin that asked (`GET /auth/capabilities`, no session). Email flows are
@@ -865,9 +1001,9 @@ export interface BackendAuthRoutes {
     'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
     'GET /auth/ai-members': { query: { spaceId: string }; response: AiMember[] };
     'POST /auth/ai-members': { body: { spaceId: string; profile: AiMember }; response: AiMember };
-    'POST /auth/spaces': { body: { teamId: string; name: string }; response: BackendSpace };
+    'POST /auth/spaces': { body: { teamId: string; name: string; personal?: boolean }; response: BackendSpace };
     'POST /auth/spaces/update': {
-        body: { teamId: string; spaceId: string; name?: string; archived?: boolean };
+        body: { teamId: string; spaceId: string; name?: string; archived?: boolean; targetTeamId?: string };
         response: BackendSpace;
     };
     'GET /auth/space-settings': { query: { spaceId: string }; response: BackendResolvedSettings };
@@ -891,7 +1027,8 @@ export interface BackendAuthRoutes {
     'POST /auth/invitations': { body: BackendInvitationInput; response: BackendInvitation & { token: string } };
     'GET /auth/invitations': { query: { teamId: string }; response: BackendInvitation[] };
     'POST /auth/invitations/revoke': { body: { teamId: string; id: string }; response: { ok: true } };
-    'POST /auth/invitations/accept': { body: { token: string }; response: { ok: true } };
+    'POST /auth/invitations/accept': { body: { token: string } | { id: string }; response: { ok: true } };
+    'POST /auth/invitations/decline': { body: { id: string }; response: { ok: true } };
     'POST /auth/invitations/register': {
         body: { token: string; name: string; login: string; password: string };
         response: { ok: true };
@@ -953,14 +1090,18 @@ export interface BackendInvitationInput {
     role: BackendRole;
     spaceAccess: BackendSpaceAccess;
     spaceIds?: string[];
+    /** Optional email address to notify the recipient inside Clowdy */
+    email?: string;
     /** Milliseconds, one minute to seven days; defaults to one day */
     expiresIn?: number;
 }
-export interface BackendInvitation extends Omit<BackendInvitationInput, 'expiresIn'> {
+export interface BackendInvitation extends Omit<BackendInvitationInput, 'expiresIn' | 'email'> {
     id: string;
     expiresAt: number;
     state: 'pending' | 'accepted' | 'revoked' | 'expired';
     acceptedUserId: string | null;
+    inviteeEmail?: string | null;
+    organization?: { id: string; name: string };
 }
 
 export type BackendProfileAvatar =

@@ -19,7 +19,7 @@ const CAN_REUSE_PENDING_SESSION = `EXISTS (
     SELECT 1 FROM runs r
     WHERE r.id = s.run_id AND r.pending_edit_item_id = s.id AND r.status = 'cancelled'
         AND r.active_since IS NULL AND r.next_prompt IS NOT NULL AND r.session_id IS NOT NULL
-        AND r.session_id NOT LIKE 'clowdy-promoted:%'
+        AND r.session_id NOT LIKE 'clowdy-promoted:%' AND r.session_id NOT LIKE 'clowdy-moved:%'
         AND (r.lost_background IS NULL OR r.lost_background = '[]')
 ) AND NOT EXISTS (
     SELECT 1 FROM stream_items later WHERE later.run_id = s.run_id AND later.seq > s.seq
@@ -46,7 +46,10 @@ const FLAGGED = `
             SELECT p.provider_ref IS NOT NULL FROM stream_items p
             WHERE p.run_id = s.run_id AND p.seq < s.seq AND json_extract(p.body, '$.kind') NOT IN ('note', 'reasoning')
             ORDER BY p.seq DESC LIMIT 1
-        ), 1) OR (${CAN_REUSE_PENDING_SESSION}) ELSE 0 END AS opens
+        ), NOT EXISTS (
+            SELECT 1 FROM stream_items h
+            WHERE h.run_id = s.run_id AND h.seq > s.seq AND json_extract(h.body, '$.kind') = 'session-handoff'
+        )) OR (${CAN_REUSE_PENDING_SESSION}) ELSE 0 END AS opens
     FROM stream_items s`;
 
 /**
@@ -170,6 +173,16 @@ export function firstUserItem(db: Database, runId: string): StreamItem | undefin
     return row ? toItem(row, false) : undefined;
 }
 
+/** The latest fresh-session boundary in the visible chat, or zero before any handoff. */
+export function lastSessionHandoffSeq(db: Database, runId: string): number {
+    const row = db
+        .query<{ seq: number }, [string]>(
+            "SELECT seq FROM stream_items WHERE run_id = ? AND json_extract(body, '$.kind') = 'session-handoff' ORDER BY seq DESC LIMIT 1"
+        )
+        .get(runId);
+    return row?.seq ?? 0;
+}
+
 export function findQuestion(db: Database, runId: string, questionId: string): StreamItem | undefined {
     const row = db
         .query("SELECT * FROM stream_items WHERE run_id = ? AND json_extract(body, '$.questionId') = ?")
@@ -228,6 +241,17 @@ export function listRunningTools(db: Database, runId: string): StreamItem[] {
             )
             .all(runId) as ItemRow[]
     ).map(row => toItem(row, false));
+}
+
+/** Whether a completed call of this tool began after the given time. */
+export function hasCompletedToolAfter(db: Database, runId: string, name: string, after: number): boolean {
+    return (
+        db
+            .query(
+                "SELECT 1 FROM stream_items WHERE run_id = ? AND at > ? AND json_extract(body, '$.kind') = 'tool' AND json_extract(body, '$.name') = ? AND json_extract(body, '$.state') = 'done' LIMIT 1"
+            )
+            .get(runId, after, name) !== null
+    );
 }
 
 /** The thoughts of a run's stream that are still open (`done: false`), which only a crash leaves behind. */
@@ -335,6 +359,17 @@ export function itemRef(db: Database, runId: string, seq: number): string | unde
 
 export function setItemRef(db: Database, runId: string, seq: number, ref: string): void {
     db.query('UPDATE stream_items SET provider_ref = ? WHERE run_id = ? AND seq = ?').run(ref, runId, seq);
+}
+
+/** A new provider session cannot use this session's checkpoints. Returns the items whose action flags need refreshing. */
+export function forgetItemRefs(db: Database, runId: string, flagged: boolean): string[] {
+    const affected = flagged
+        ? db
+              .query<{ id: string }, [string]>(`SELECT id FROM (${FLAGGED} WHERE s.run_id = ?) WHERE point OR opens`)
+              .all(runId)
+        : [];
+    db.query('UPDATE stream_items SET provider_ref = NULL WHERE run_id = ? AND provider_ref IS NOT NULL').run(runId);
+    return affected.map(row => row.id);
 }
 
 /** The number of the last item of a run's stream that is neither a note nor the agent's reasoning, which is where its story stands; 0 when there is none. */

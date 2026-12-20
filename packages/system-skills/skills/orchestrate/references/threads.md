@@ -38,13 +38,13 @@ Name the report form for the role. Building: `Done:`, `Partly done:`, `Failed:` 
 
 A thread cannot ask the user: settle its likely forks before writing the brief and list them under Decisions already made. What it still cannot decide, it reports to you, as blocked or under Left.
 
-Name the role for the work; leave agent and model unset unless the user asked for one or there is a strong reason. Clowdy applies the configured role or Default; none configured: the thread inherits yours. A thread that owns a task gets it via `--tasks`; a reviewer can read a task for context without owning it.
+Name the role for the work. Leave agent and model unset unless the user asked for one or there is a strong reason. Clowdy applies the configured role or Default. A thread that owns a task in a local space gets it via `--tasks`. In a backend-linked space, put the key in the brief and have the working thread run `clowdy task link <key>` before it starts. The assignment in the brief names the thread responsible for the stage. A reviewer may read the stage task for context.
 
 Use `clowdy thread spawn --fork-from latest` when the thread needs the history through your last forkable answer. To start from an earlier answer, pass the item ID of an answer marked `canFork` by `clowdy chat read <your-chat-id>`. Give the thread its own brief and include relevant facts from after the fork point. A fork keeps your agent, model, effort and working folder, and the role still supplies instructions and restrictions. Start fresh if the thread needs a different agent or working folder.
 
 ## 3. Start, then end your turn
 
-1. Start the selected ready, compatible threads in one step. Put the brief in a heredoc, so quotes and `$` stay as written:
+1. Start the selected ready, compatible threads in one step. Put the brief in a heredoc, so quotes and `$` stay as written. This example uses a local task. For a backend-linked task, put the key and linking instructions in the brief.
 
    ```bash
    clowdy thread spawn --title "CSV export endpoint" --tasks CLW-21 --prompt-file - <<'EOF'
@@ -103,11 +103,11 @@ Read-only work uses the main checkout. Merge a verified worktree piece yourself:
 
 ## Example
 
-User, with no `ask_user`: "Customers want to export the invoices list as CSV." Two tasks: CLW-21 (endpoint, owns `apps/api/src/invoices/export*`) and CLW-22 (button, owns `apps/web/src/invoices/`), the contract `GET /invoices/export.csv?status=` written in both.
+User, with no `ask_user`: "Customers want to export the invoices list as CSV." The plan and coordinating chat link feature CLW-20 and its stage tasks CLW-21 (endpoint, owns `apps/api/src/invoices/export*`) and CLW-22 (button, owns `apps/web/src/invoices/`). Each task references the plan, and the contract `GET /invoices/export.csv?status=` is in both stage tasks.
 
-1. Two `clowdy thread spawn` calls in one step, each with brief, `--tasks` and contract. One line to the user, end the turn.
+1. Two `clowdy thread spawn` calls in one step, each with its brief, task link, and contract. One line to the user, end the turn.
 2. Woken: CLW-22's thread finished, checks green. Set it to Review. End the turn.
 3. Woken: CLW-21's thread failed on a missing fixture. `clowdy thread log` shows the path; `clowdy thread tell` it the fixture's location. End the turn.
 4. Woken: CLW-21 done. Build and tests on the whole: green. Start a checking thread with the claim and criteria. End the turn.
-5. Woken: check failed, a name with a comma breaks the columns, with a repro. `clowdy thread tell` CLW-21's thread the repro; new check after its next report.
-6. Passed: set both Done, record, report to the user.
+5. Woken: check failed, a name with a comma breaks the columns. Send the reproduction to the same CLW-21 thread with `clowdy thread tell` and repeat the check after its next report.
+6. Passed: set both stages and then the feature Done, update the plan, and report to the user.

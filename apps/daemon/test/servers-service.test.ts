@@ -5,9 +5,9 @@ import { dirname, join } from 'node:path';
 import { resolvePlace } from '../src/domain/places';
 import { requireProject } from '../src/domain/projects';
 import { TerminalService } from '../src/terminals/service';
-import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
 
-import type { Project, ServerInfo, ServerList, TerminalInfo } from '@clowdy/protocol';
+import type { Project, ServerInfo, ServerInputSubmission, ServerList, TerminalInfo } from '@clowdy/protocol';
 import type { ServerTuning } from '../src/servers/service';
 import type { TerminalServiceOptions } from '../src/terminals/service';
 import type { Shell } from '../src/terminals/shell';
@@ -128,7 +128,7 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
         (await (await h.fetch(`/v1/servers?${place(workspaceId)}`)).json()) as ServerList;
     const row = async (name: string, workspaceId?: string) =>
         (await list(workspaceId)).servers.find(candidate => candidate.name === name);
-    const post = (action: 'start' | 'stop', name: string, workspaceId?: string) =>
+    const post = (action: 'start' | 'stop', name: string, workspaceId?: string, input?: ServerInputSubmission) =>
         h.fetch(`/v1/servers/${action}`, {
             method: 'POST',
             body: JSON.stringify({
@@ -136,9 +136,60 @@ describe.skipIf(!posix)('the preview servers of a place', () => {
                 folderId: folderId(),
                 name,
                 ...(workspaceId && { workspaceId }),
+                ...(input && { input }),
             }),
         });
     const terminals = async () => (await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[];
+
+    test('starts a configured command with the submitted arguments and the checkout branch in its environment', async () => {
+        git(root, 'init', '-q', '-b', 'topic/default');
+        git(root, 'commit', '--allow-empty', '-qm', 'Initial commit');
+        git(root, 'tag', 'topic/default');
+        write(root, {
+            [CLOWDY]: launch({
+                name: 'job',
+                runtimeExecutable: process.execPath,
+                runtimeArgs: ['capture.ts', '${input:target}', '${input:mode}'],
+                inputs: [
+                    { id: 'target', label: 'Target', default: '${env:CLOWDY_BRANCH}' },
+                    { id: 'mode', label: 'Mode', default: 'preview' },
+                ],
+            }),
+            'capture.ts': `await Bun.write('received.json', JSON.stringify({ args: process.argv.slice(2), branch: process.env.CLOWDY_BRANCH }));`,
+        });
+
+        const prompt = (await row('job'))?.inputPrompt;
+        expect(prompt?.fields).toEqual([
+            { id: 'target', label: 'Target', default: 'topic/default' },
+            { id: 'mode', label: 'Mode', default: 'preview' },
+        ]);
+        const started = await post('start', 'job', undefined, {
+            revision: prompt!.revision,
+            values: { target: "feature/user's branch", mode: 'deployment & preview' },
+        });
+        expect(started.status).toBe(200);
+        const received = join(root, 'received.json');
+        expect(
+            await until(async () => existsSync(received) && Bun.file(received).json(), 'the command arguments')
+        ).toEqual({
+            args: ["feature/user's branch", 'deployment & preview'],
+            branch: 'topic/default',
+        });
+    });
+
+    test('requires values for the current launch configuration before starting a command with inputs', async () => {
+        const entry = { name: 'job', runtimeExecutable: 'printf', runtimeArgs: ['%s', '${input:value}'] };
+        const define = (label: string) =>
+            write(root, { [CLOWDY]: launch({ ...entry, inputs: [{ id: 'value', label }] }) });
+        define('Original label');
+        const revision = (await row('job'))!.inputPrompt!.revision;
+        expect((await post('start', 'job')).status).toBe(400);
+
+        define('Updated label');
+        expect((await post('start', 'job', undefined, { revision, values: { value: 'hello' } })).status).toBe(409);
+        expect(await terminals()).toEqual([]);
+    });
+
     const untilStatus = (name: string, status: ServerInfo['status'], workspaceId?: string) =>
         until(async () => {
             const found = await row(name, workspaceId);

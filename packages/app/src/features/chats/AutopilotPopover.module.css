@@ -1,0 +1,84 @@
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    width: 17rem;
+    outline: none;
+}
+
+.header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+}
+
+.headerText {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    flex: 1;
+    min-width: 0;
+}
+
+.title {
+    margin: 0;
+}
+
+.configureBtn {
+    flex-shrink: 0;
+    margin-block-start: calc(-1 * var(--spacing-sm));
+    margin-inline-end: calc(-1 * var(--spacing-sm));
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-color--hover: var(--color-text);
+}
+
+.sliderSection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+.stops {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    margin-block-end: calc(-1 * var(--spacing-sm));
+}
+
+.stopLabel {
+    padding: 0 var(--spacing-4);
+    border: 0;
+    background: transparent;
+    color: var(--color-secondary-muted-text);
+    font: inherit;
+    font-size: var(--text-xs);
+    line-height: var(--spacing-18);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color var(--transition-duration-fast) var(--ease);
+}
+
+.stopLabel[data-stop='off'] {
+    justify-self: start;
+    padding-inline-start: 0;
+}
+
+.stopLabel[data-stop='safe'] {
+    justify-self: center;
+}
+
+.stopLabel[data-stop='full'] {
+    justify-self: end;
+    padding-inline-end: 0;
+}
+
+.stopLabel:hover,
+.stopLabel[data-selected] {
+    color: var(--color-text);
+}
+
+.summary {
+    margin: 0;
+    line-height: var(--line-height-snug, 1.35);
+}

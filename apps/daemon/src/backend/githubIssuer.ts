@@ -3,6 +3,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { GITHUB_API_ORIGIN } from '../github/api';
 import { BackendError } from './store';
 
+import type { BackendTransaction } from './database';
 import type { TeamGitHubIssuer } from './github';
 import type { BackendStore } from './store';
 
@@ -21,14 +22,13 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
         this.#key = createPrivateKey(pem);
         if (this.#key.asymmetricKeyType !== 'rsa') throw new Error('GitHub App requires an RSA key');
     }
-    private bound(input: Issuance) {
+    private async bound(tx: BackendTransaction, input: Issuance) {
         if (
             input.backendId !== this.store.backendId ||
-            !this.store.db
-                .query(
-                    'SELECT 1 FROM github_installations JOIN spaces ON spaces.teamId=github_installations.teamId WHERE installationId=? AND github_installations.teamId=? AND spaces.id=?'
-                )
-                .get(input.installationId, input.teamId, input.spaceId)
+            !(await tx.one(
+                'SELECT 1 FROM github_installations JOIN spaces ON spaces."teamId"=github_installations."teamId" WHERE "installationId"=$1 AND github_installations."teamId"=$2 AND spaces.id=$3',
+                [input.installationId, input.teamId, input.spaceId]
+            ))
         )
             throw new BackendError('forbidden');
     }
@@ -60,7 +60,7 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
     async withToken<T>(input: Issuance, use: (token: string) => Promise<T>): Promise<T> {
         let token: string | undefined;
         try {
-            this.bound(input);
+            await this.store.db.read(tx => this.bound(tx, input));
             const permissions = input.permissions;
             if (
                 Object.keys(permissions).some(key => !['contents', 'pull_requests'].includes(key)) ||
@@ -78,6 +78,7 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
                 installation.suspended_at
             )
                 throw new BackendError('forbidden');
+            await this.store.db.read(tx => this.bound(tx, input));
             const issued = await this.call(
                 'POST',
                 `/app/installations/${input.installationId}/access_tokens`,
@@ -112,7 +113,7 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
                 repository.full_name?.toLowerCase() !== input.repository.toLowerCase()
             )
                 throw new BackendError('forbidden');
-            this.bound(input);
+            await this.store.db.read(tx => this.bound(tx, input));
             if (expiry <= this.now()) throw new BackendError('forbidden');
             return await use(token);
         } catch {

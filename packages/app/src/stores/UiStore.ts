@@ -1,0 +1,1552 @@
+import { makeAutoObservable, type ObservableMap, observable, observableRef, reaction } from 'mobx';
+
+import { LOCAL_DAEMON_ID } from '../bridge/daemons';
+import { isDraftSending } from '../features/chats/draftSending';
+import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
+import { NewChatDrafts } from './NewChatDrafts';
+import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
+import { TaskComposerDraft } from './TaskComposerDraft';
+import { type RevealTasks, revealTask } from './taskReveal';
+
+import type { ComposerDoc } from '@clowdy/components/RichInput';
+import type {
+    ChatId,
+    ChatWorkspace,
+    ChatWorkspaceChoice,
+    FolderId,
+    ProjectId,
+    Run,
+    RunId,
+    Task,
+    TaskId,
+} from '@clowdy/protocol';
+import type { Place } from '../features/sidePanel/currentPlace';
+
+/** The pages of the desktop Settings window, in the order they appear in its sidebar. */
+export const SETTINGS_PAGES = [
+    'appearance',
+    'chat',
+    'dictation',
+    'notifications',
+    'system-access',
+    'files',
+    'browser',
+    'computer-use',
+    'source-control',
+    'shortcuts',
+    'projects',
+    'worktrees',
+    'machines',
+    'providers',
+    'delegation',
+    'skills',
+    'memory',
+    'mcp',
+    'about',
+] as const;
+
+export const WEB_ADMIN_SETTINGS_PAGES = ['account', 'organization'] as const;
+
+export type SettingsPage = (typeof SETTINGS_PAGES)[number] | (typeof WEB_ADMIN_SETTINGS_PAGES)[number];
+export type TasksView = 'board' | 'list';
+
+/** The tabs of the side panel's header, in the order they appear there. */
+export const SIDE_PANEL_TABS = [
+    'info',
+    'files',
+    'changes',
+    'docs',
+    'terminal',
+    'tasks',
+    'browser',
+    'sideChats',
+] as const;
+
+export type SidePanelTab = (typeof SIDE_PANEL_TABS)[number];
+
+/** The sizes of the side panel the corner button offers: not shown, beside the chat, and in the chat's place. */
+export type SidePanelSize = 'hide' | 'half' | 'wide';
+
+/** Why the panel cannot be beside the chat: the tab is always in the chat's place (Tasks), or the window is too narrow for the tab beside it (Files, Docs, Changes). */
+export type NoHalfReason = 'tab' | 'window';
+
+/** The tabs whose view is always the size of the chat's place, whatever the project chose for the others (`ProjectUi.sidePanelIsFull`). */
+const FULL_TABS: readonly SidePanelTab[] = [];
+
+/** The tabs that are a list beside a view (Files and Docs: the tree and the editor; Changes: the sidebar and the diffs): they need more room beside the chat than the others, and where the window has none they are in the chat's place (`ProjectUi.sidePanelTabIsFull`). */
+const TREE_TABS: readonly SidePanelTab[] = ['files', 'docs', 'changes', 'tasks'];
+
+/** Where a project's window is: the chat or run open in it. Tasks navigation is recorded separately; display options are not places. */
+export interface ProjectView {
+    chatId: ChatId | null;
+    runId: RunId | null;
+    /** Agents: the new-chat row is selected, and no chat exists yet. */
+    draft: boolean;
+    draftId?: string | null;
+    /** Agents: the daemon owning the new chat draft (`null` for the project's primary daemon). Meaningful only with `draft`. */
+    draftDaemonId?: string | null;
+    /** Agents: the folder the new chat is for, `null` for the main folder. Meaningful only with `draft`. */
+    draftFolderId: FolderId | null;
+    /** Agents: where the new chat works in its folder, `null` for the folder's own checkout. Meaningful only with `draft`. */
+    draftWorkspace: ChatWorkspaceChoice | null;
+    /** Agents: the agent the new chat starts on when the page was opened for one (a hand-off to another agent), `null` for the one the project and the last pick say. Meaningful only with `draft`. */
+    draftEngine: string | null;
+}
+
+export interface SidePanelState {
+    open: boolean;
+    tab: SidePanelTab;
+    expandedTabs: Partial<Record<SidePanelTab, boolean>>;
+}
+
+interface StoredSidePanelState {
+    open?: boolean;
+    tab?: SidePanelTab;
+    expandedTabs?: Partial<Record<SidePanelTab, boolean>>;
+}
+
+export interface PanelScopeResolvers {
+    mode?: () => SidePanelMemoryMode;
+    placeKey?: (projectId: ProjectId, ui: ProjectUi) => string | null;
+    chatKey?: (projectId: ProjectId, ui: ProjectUi) => string | null;
+}
+
+interface StoredProjectUi {
+    chatId: ChatId | null;
+    taskId: TaskId | null;
+    runId: RunId | null;
+    expandedChats: ChatId[];
+    chatOrder: ChatId[];
+    groupByFolder: boolean;
+    collapsedFolders: FolderId[];
+    groupByWorktree: boolean;
+    worktreeOrder: string[];
+    worktreeCreations?: Record<string, { time: number; chatId: ChatId }>;
+    worktreeMoves?: string[];
+    collapsedWorktrees: string[];
+    agentsFoldedByChat: Record<ChatId, boolean>;
+    sidePanelOpen: boolean;
+    sidePanelTab: SidePanelTab;
+    sidePanelExpandedTabs?: Partial<Record<SidePanelTab, boolean>>;
+    sidePanelByPlace?: Record<string, StoredSidePanelState>;
+    sidePanelByChat?: Record<string, StoredSidePanelState>;
+    tasksView: TasksView;
+    tasksScope: TaskId | null;
+    tasksSubtasks: boolean;
+    taskPageView: TasksView;
+    tasksCollapsed: TaskId[];
+}
+
+interface StoredChatCompletions {
+    since: number;
+    seen: Record<RunId, number>;
+    generations?: Record<string, string>;
+    arrivals?: Record<string, string>;
+    known?: Record<string, string>;
+}
+
+/** The most folded tasks a project keeps: the newest folds stay, so a project that folded tasks for months does not carry them all. */
+export const COLLAPSED_TASKS_LIMIT = 200;
+
+/** The most tasks a project holds an unsent comment for: past it, the draft written longest ago goes. */
+export const COMMENT_DRAFTS_LIMIT = 20;
+
+/** The most folder/worktree and chat side-panel entries a project keeps in storage. */
+export const SIDE_PANEL_PLACES_LIMIT = 100;
+export const SIDE_PANEL_CHATS_LIMIT = 200;
+
+const GLOBAL_PANEL_KEY = 'clowdy:side-panel:global';
+
+const uiKey = (projectId: ProjectId) => `clowdy:ui:${projectId}`;
+const completionsKey = (projectId: ProjectId) => `${uiKey(projectId)}:chat-completions`;
+
+const idOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+function normalizeExpandedTabs(raw: unknown): Partial<Record<SidePanelTab, boolean>> {
+    const result: Partial<Record<SidePanelTab, boolean>> = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [tab, expanded] of Object.entries(raw)) {
+            const knownTab = SIDE_PANEL_TABS.find(candidate => candidate === tab);
+            if (knownTab && typeof expanded === 'boolean') result[knownTab] = expanded;
+        }
+    }
+    return result;
+}
+
+function normalizeSidePanelState(
+    raw: unknown,
+    fallbackOpen = false,
+    fallbackTab: SidePanelTab = 'files'
+): SidePanelState {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { open: fallbackOpen, tab: fallbackTab, expandedTabs: {} };
+    }
+    const candidate = raw as StoredSidePanelState;
+    return {
+        open: typeof candidate.open === 'boolean' ? candidate.open : fallbackOpen,
+        tab: SIDE_PANEL_TABS.find(tab => tab === candidate.tab) ?? fallbackTab,
+        expandedTabs: normalizeExpandedTabs(candidate.expandedTabs),
+    };
+}
+
+function readSidePanelMap(raw: unknown, limit: number): ObservableMap<string, SidePanelState> {
+    const map = observable.map<string, SidePanelState>();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return map;
+    for (const [key, value] of Object.entries(raw).slice(-limit)) {
+        map.set(key, observable(normalizeSidePanelState(value)));
+    }
+    return map;
+}
+
+function serializeSidePanelMap(map: ReadonlyMap<string, SidePanelState>): Record<string, StoredSidePanelState> {
+    return Object.fromEntries(
+        [...map.entries()].map(([key, value]) => [
+            key,
+            { open: value.open, tab: value.tab, expandedTabs: { ...value.expandedTabs } },
+        ])
+    );
+}
+
+/** What a page URL may preselect in fixtures mode, for screenshots and demos: `?panel=open&panelTab=tasks&task=t-24&view=list`. */
+export type InitialProjectUi = Partial<
+    Pick<
+        StoredProjectUi,
+        | 'chatId'
+        | 'taskId'
+        | 'runId'
+        | 'expandedChats'
+        | 'groupByFolder'
+        | 'groupByWorktree'
+        | 'collapsedFolders'
+        | 'sidePanelOpen'
+        | 'sidePanelTab'
+        | 'tasksView'
+    > & { agentsFolded: boolean }
+>;
+
+export function initialUiFromSearch(search: string): InitialProjectUi {
+    const params = new URLSearchParams(search);
+    const view = params.get('view');
+    const initial: InitialProjectUi = {};
+
+    if (params.has('chat')) initial.chatId = params.get('chat');
+
+    if (params.has('task')) initial.taskId = params.get('task');
+
+    if (params.has('run')) initial.runId = params.get('run');
+
+    if (params.get('expand')) initial.expandedChats = params.get('expand')!.split(',').filter(Boolean);
+
+    if (params.has('group')) initial.groupByFolder = params.get('group') !== '0';
+
+    if (params.has('groupWorktrees')) initial.groupByWorktree = params.get('groupWorktrees') !== '0';
+
+    if (params.get('collapsed')) initial.collapsedFolders = params.get('collapsed')!.split(',').filter(Boolean);
+
+    if (params.has('agents')) initial.agentsFolded = params.get('agents') === 'folded';
+
+    if (params.has('panel')) initial.sidePanelOpen = params.get('panel') === 'open';
+
+    const panelTab = SIDE_PANEL_TABS.find(candidate => candidate === params.get('panelTab'));
+
+    if (panelTab) initial.sidePanelTab = panelTab;
+
+    if (view === 'board' || view === 'list') initial.tasksView = view;
+
+    return initial;
+}
+
+/** What a project's window shows, remembered per project. The `open*` actions are how one place links to another. */
+export class ProjectUi {
+    readonly newChatDrafts: NewChatDrafts;
+    /** The draft of the New task window, kept with the window state. */
+    readonly taskDraft: TaskComposerDraft;
+    draftId: string | null = null;
+    navigationVersion = 0;
+    sidePanelPlace: Place | null = null;
+    sidePanelPlaceVersion = 0;
+    chatId: ChatId | null = null;
+    taskId: TaskId | null = null;
+    runId: RunId | null = null;
+    /** Agents: the new-chat row is selected, and the chat it starts does not exist until its first message is sent. Not kept between sessions. */
+    draft = false;
+    /** Agents: the daemon owning the new-chat page (`null` for default). Not kept between sessions. */
+    draftDaemonId: string | null = null;
+    /** Agents: the folder the new-chat page is for, `null` for the main folder. Not kept between sessions. */
+    draftFolderId: FolderId | null = null;
+    /** The page the Browser tab shows now, not its new tab page or a blank one, for a message to carry; none while the tab is not mounted. Not kept between sessions. */
+    browserPage: { url: string; title: string } | null = null;
+    /**
+     * Agents: where the new-chat page's chat works in that folder: `null` is Project checkout, the folder itself; `{ mode: 'new' }` a worktree the chat's first turn makes (from `base`,
+     * the folder's default branch when it has none), `{ mode: 'existing' }` one of the folder's worktrees. It is a choice about one folder, so it goes back to Project checkout when the
+     * folder changes. Not kept between sessions.
+     */
+    draftWorkspace: ChatWorkspaceChoice | null = null;
+    /**
+     * Agents: the daemon's row of the worktree `draftWorkspace` names, when it names an existing one (`workspace.open`): what makes the worktree the place of the new-chat page, so
+     * its files, shells and `@` list are the worktree's before the chat exists, and the chat's first message finds the same row. Set by the page once the daemon has answered, and
+     * gone whenever the choice, the folder or the page changes. Not kept between sessions.
+     */
+    draftWorkspaceRow: ChatWorkspace | null = null;
+    /**
+     * Agents: the agent the new-chat page's chat starts on, when the page was opened for one (a hand-off to another agent): the message box starts its picker there, on that
+     * agent's default model, as long as the agent can be used and until the person picks something else. `null` leaves the choice to the app-wide settings and the last pick.
+     * Not kept between sessions.
+     */
+    draftEngine: string | null = null;
+    /** Agents: the chats whose threads the person opened in the list. A chat that is not here is folded, which is how every chat starts. */
+    expandedChats: readonly ChatId[] = [];
+    /** Agents: the most recent manual order of the project's root chats. New chats go above these. */
+    chatOrder: readonly ChatId[] = [];
+    /**
+     * Agents: the list has a group for each folder of the project, each with a new-chat button that starts a chat in that folder. On until the person turns
+     * it off (a project that kept no choice groups); off, the list is flat and a new chat starts in the main folder.
+     */
+    groupByFolder = true;
+    /** Agents: the folders whose group is folded in the list. A folder that is not here is open, which is how every group starts. */
+    collapsedFolders: readonly FolderId[] = [];
+    groupByWorktree = true;
+    worktreeOrder: readonly string[] = [];
+    worktreeCreations: Readonly<Record<string, { time: number; chatId: ChatId }>> = {};
+    worktreeMoves: readonly string[] = [];
+    collapsedWorktrees: readonly string[] = [];
+
+    /** The side panel is open for the current scope (`global`, `space`, `place`, or `chat`). */
+    get sidePanelOpen(): boolean {
+        return this.#activePanel().open;
+    }
+
+    set sidePanelOpen(open: boolean) {
+        this.#updateActivePanel(panel => {
+            panel.open = open;
+        });
+    }
+
+    /**
+     * The tab the side panel shows, kept for the active scope (`global`, `space`, `place`, or `chat`).
+     * The Browser tab is not there while the built-in browser is turned off, so reading it falls back to Info while preserving the stored choice.
+     */
+    get sidePanelTab(): SidePanelTab {
+        const chosen = this.#activePanel().tab;
+        return chosen === 'browser' && !this.#browserEnabled() ? 'info' : chosen;
+    }
+
+    set sidePanelTab(tab: SidePanelTab) {
+        this.#updateActivePanel(panel => {
+            panel.tab = tab;
+        });
+    }
+
+    /**
+     * Each tab can take the place of the chat, leaving only the list of chats beside it. Kept with the active scope's side panel state.
+     */
+    get sidePanelExpandedTabs(): Partial<Record<SidePanelTab, boolean>> {
+        return this.#activePanel().expandedTabs;
+    }
+
+    set sidePanelExpandedTabs(tabs: Partial<Record<SidePanelTab, boolean>>) {
+        this.#updateActivePanel(panel => {
+            panel.expandedTabs = { ...tabs };
+        });
+    }
+
+    get sidePanelExpanded(): boolean {
+        return this.sidePanelExpandedTabs[this.sidePanelTab] ?? this.sidePanelTab === 'tasks';
+    }
+
+    set sidePanelExpanded(expanded: boolean) {
+        const tab = this.sidePanelTab;
+        this.#updateActivePanel(panel => {
+            panel.expandedTabs = { ...panel.expandedTabs, [tab]: expanded };
+        });
+    }
+    tasksView: TasksView = 'board';
+    /**
+     * Tasks: the task whose insides the screen shows, `null` for the project's roots. It names a task the project may no longer hold, which is why the screen
+     * reads it through `resolveTasksScope` and not as it is.
+     */
+    tasksScope: TaskId | null = null;
+    /** Tasks: the board shows every task of the scope at any depth, flattened onto it, and not only the tasks directly inside it. */
+    tasksSubtasks = false;
+    /** Tasks: the view a task's own scope is drawn in, whatever the project's `tasksView` is. */
+    taskPageView: TasksView = 'board';
+    /** Tasks: the tasks whose insides are folded in the tree list, the newest folds last. A task that is not here is open, which is how every task starts. */
+    tasksCollapsed: readonly TaskId[] = [];
+    /**
+     * Tasks: the screen shows the project's archive in place of the scope (the scope and the view stay as they were, and come back when it is left). Not kept between
+     * sessions, and not a place in the history: it is an option of the screen, as the view is.
+     */
+    tasksArchive = false;
+    /** Agents: files that a hand-off from another chat left for the new-chat page, which takes them once it is open. Not kept between sessions. */
+    private pendingByDraft = new Map<string, readonly File[]>();
+
+    get pendingFiles(): readonly File[] {
+        return this.draftId ? this.pendingFilesFor(this.draftId) : [];
+    }
+
+    pendingFilesFor(id: string): readonly File[] {
+        return this.pendingByDraft.get(id) ?? [];
+    }
+
+    /** The tasks the project holds, for `openTask` to reveal a task in. Read when a task is opened, not kept. */
+    readonly #tasks: (() => RevealTasks | undefined) | undefined;
+    /** The window is wide enough for a panel with a tree beside the chat (`UiStore.windowFitsHalf`), read when the panel's size is asked for. */
+    readonly #windowFitsHalf: () => boolean;
+    /** The built-in browser is on (Settings > Browser). While it is off the Browser tab does not exist. */
+    readonly #browserEnabled: () => boolean;
+    readonly #globalPanel: SidePanelState;
+    readonly #spacePanel: SidePanelState;
+    readonly #placePanels: ObservableMap<string, SidePanelState>;
+    readonly #chatPanels: ObservableMap<string, SidePanelState>;
+    readonly #panelMemoryMode: () => SidePanelMemoryMode;
+    readonly #placeKey: () => string | null;
+    readonly #chatKey: () => string | null;
+    readonly #initialPanelOpen: boolean | undefined;
+    readonly #initialPanelTab: SidePanelTab | undefined;
+    /** Tasks: the comment each task's composer holds and has not sent, the one written last at the end. Not kept between sessions, and no place of the history. */
+    readonly #commentDrafts = new Map<TaskId, string>();
+    /** Chats: the running-agents strip starts folded and remembers only that chat's choice. */
+    readonly #agentsFoldedByChat = observable.map<ChatId, boolean>();
+    readonly #agentsFoldedByDefault: boolean;
+    readonly #chatCompletionsSince: number;
+    readonly #seenChatCompletions = observable.map<RunId, number>();
+    readonly #seenGenerations = observable.map<string, string>();
+    readonly #arrivedGenerations = observable.map<string, string>();
+    readonly #knownGenerations = observable.map<string, string>();
+
+    constructor(
+        readonly projectId: ProjectId,
+        storage?: KeyValueStorage,
+        initial: InitialProjectUi = {},
+        tasks?: () => RevealTasks | undefined,
+        windowFitsHalf: () => boolean = () => true,
+        browserEnabled: () => boolean = () => true,
+        globalPanel: SidePanelState = observable({ open: false, tab: 'files', expandedTabs: {} }),
+        panelScope: PanelScopeResolvers = {}
+    ) {
+        this.newChatDrafts = new NewChatDrafts(projectId, storage);
+        this.taskDraft = new TaskComposerDraft(projectId, storage);
+        const key = uiKey(projectId);
+        const completionKey = completionsKey(projectId);
+        const completions = readStored(storage, completionKey) as Partial<StoredChatCompletions> | undefined;
+        const since = completions?.since;
+        const tracksCompletions = typeof since === 'number' && Number.isFinite(since);
+
+        const {
+            agentsFolded,
+            sidePanelOpen: initialSidePanelOpen,
+            sidePanelTab: initialSidePanelTab,
+            ...initialView
+        } = initial;
+        this.#agentsFoldedByDefault = agentsFolded !== false;
+        this.#tasks = tasks;
+        this.#windowFitsHalf = windowFitsHalf;
+        this.#browserEnabled = browserEnabled;
+        this.#globalPanel = globalPanel;
+        this.#panelMemoryMode = panelScope.mode ?? (() => panelMemory.mode);
+        this.#placeKey = panelScope.placeKey ? () => panelScope.placeKey!(projectId, this) : () => null;
+        this.#chatKey = panelScope.chatKey
+            ? () => panelScope.chatKey!(projectId, this)
+            : () =>
+                  this.draft
+                      ? this.draftId
+                          ? `draft:${this.draftId}`
+                          : 'draft'
+                      : this.chatId
+                        ? `chat:${this.chatId}`
+                        : null;
+        this.#initialPanelOpen = initialSidePanelOpen;
+        this.#initialPanelTab = initialSidePanelTab;
+        this.#spacePanel = observable({
+            open: initialSidePanelOpen ?? false,
+            tab: initialSidePanelTab ?? 'files',
+            expandedTabs: {},
+        });
+        // On upgrade there is no read history. Start with the old completions already seen.
+        this.#chatCompletionsSince = tracksCompletions ? since : Date.now();
+        if (tracksCompletions && completions?.seen && typeof completions.seen === 'object') {
+            this.#seenChatCompletions.merge(
+                Object.entries(completions.seen).filter(([, finishedAt]) => Number.isFinite(finishedAt))
+            );
+        }
+        if (completions?.generations && typeof completions.generations === 'object') {
+            this.#seenGenerations.merge(
+                Object.entries(completions.generations).filter(([, id]) => typeof id === 'string')
+            );
+        }
+        if (completions?.arrivals && typeof completions.arrivals === 'object') {
+            this.#arrivedGenerations.merge(
+                Object.entries(completions.arrivals).filter(([, id]) => typeof id === 'string')
+            );
+        }
+        if (completions?.known && typeof completions.known === 'object') {
+            this.#knownGenerations.merge(Object.entries(completions.known).filter(([, id]) => typeof id === 'string'));
+        }
+        const stored = readStored(storage, key) as Partial<Record<keyof StoredProjectUi, unknown>> | undefined;
+
+        if (stored && typeof stored === 'object') {
+            this.chatId = idOrNull(stored.chatId);
+            this.taskId = idOrNull(stored.taskId);
+            this.runId = idOrNull(stored.runId);
+            this.expandedChats = Array.isArray(stored.expandedChats)
+                ? stored.expandedChats.filter(id => typeof id === 'string')
+                : [];
+            this.chatOrder = Array.isArray(stored.chatOrder)
+                ? [...new Set(stored.chatOrder.filter(id => typeof id === 'string'))]
+                : [];
+            if (
+                typeof stored.groupByFolder === 'boolean' &&
+                typeof stored.groupByWorktree === 'boolean' &&
+                (stored.groupByFolder || !stored.groupByWorktree)
+            ) {
+                this.groupByFolder = stored.groupByFolder;
+                this.groupByWorktree = stored.groupByWorktree;
+            }
+            this.collapsedFolders = Array.isArray(stored.collapsedFolders)
+                ? stored.collapsedFolders.filter(id => typeof id === 'string')
+                : [];
+            const strings = (value: unknown): string[] =>
+                Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string'))] : [];
+            this.worktreeOrder = strings(stored.worktreeOrder);
+            this.worktreeMoves = strings(stored.worktreeMoves);
+            if (
+                stored.worktreeCreations &&
+                typeof stored.worktreeCreations === 'object' &&
+                !Array.isArray(stored.worktreeCreations)
+            )
+                this.worktreeCreations = Object.fromEntries(
+                    Object.entries(stored.worktreeCreations).filter(
+                        ([, value]) =>
+                            value &&
+                            typeof value === 'object' &&
+                            typeof value.time === 'number' &&
+                            Number.isFinite(value.time) &&
+                            typeof value.chatId === 'string'
+                    )
+                );
+            this.collapsedWorktrees = strings(stored.collapsedWorktrees);
+            if (
+                agentsFolded === undefined &&
+                stored.agentsFoldedByChat &&
+                typeof stored.agentsFoldedByChat === 'object' &&
+                !Array.isArray(stored.agentsFoldedByChat)
+            ) {
+                for (const [chatId, folded] of Object.entries(stored.agentsFoldedByChat)) {
+                    if (typeof folded === 'boolean') this.#agentsFoldedByChat.set(chatId, folded);
+                }
+            }
+            this.#spacePanel.open = initialSidePanelOpen ?? stored.sidePanelOpen === true;
+            this.#spacePanel.tab =
+                initialSidePanelTab ?? SIDE_PANEL_TABS.find(tab => tab === stored.sidePanelTab) ?? this.#spacePanel.tab;
+            this.#spacePanel.expandedTabs = normalizeExpandedTabs(stored.sidePanelExpandedTabs);
+            this.#placePanels = readSidePanelMap(stored.sidePanelByPlace, SIDE_PANEL_PLACES_LIMIT);
+            this.#chatPanels = readSidePanelMap(stored.sidePanelByChat, SIDE_PANEL_CHATS_LIMIT);
+            this.tasksView = stored.tasksView === 'list' ? 'list' : 'board';
+            this.tasksScope = idOrNull(stored.tasksScope);
+            this.tasksSubtasks = stored.tasksSubtasks === true;
+            this.taskPageView = stored.taskPageView === 'list' ? 'list' : 'board';
+            this.tasksCollapsed = Array.isArray(stored.tasksCollapsed)
+                ? [...new Set(stored.tasksCollapsed.filter(id => typeof id === 'string'))].slice(-COLLAPSED_TASKS_LIMIT)
+                : [];
+        } else {
+            this.#placePanels = observable.map<string, SidePanelState>();
+            this.#chatPanels = observable.map<string, SidePanelState>();
+        }
+
+        Object.assign(this, initialView);
+        if (initialView.groupByFolder === false && initialView.groupByWorktree === undefined)
+            this.groupByWorktree = false;
+        if (this.groupByWorktree) this.groupByFolder = true;
+        makeAutoObservable(this, {
+            projectId: false,
+            taskDraft: false,
+            draftWorkspace: observableRef,
+            draftWorkspaceRow: observableRef,
+            sidePanelPlace: observableRef,
+            expandedChats: observableRef,
+            chatOrder: observableRef,
+            collapsedFolders: observableRef,
+            worktreeOrder: observableRef,
+            worktreeCreations: observableRef,
+            worktreeMoves: observableRef,
+            collapsedWorktrees: observableRef,
+            tasksCollapsed: observableRef,
+        });
+        reaction(
+            (): StoredProjectUi => ({
+                chatId: this.chatId,
+                taskId: this.taskId,
+                runId: this.runId,
+                expandedChats: [...this.expandedChats],
+                chatOrder: [...this.chatOrder],
+                groupByFolder: this.groupByFolder,
+                collapsedFolders: [...this.collapsedFolders],
+                groupByWorktree: this.groupByWorktree,
+                worktreeOrder: [...this.worktreeOrder],
+                worktreeCreations: { ...this.worktreeCreations },
+                worktreeMoves: [...this.worktreeMoves],
+                collapsedWorktrees: [...this.collapsedWorktrees],
+                agentsFoldedByChat: Object.fromEntries(this.#agentsFoldedByChat),
+                sidePanelOpen: this.#spacePanel.open,
+                sidePanelTab: this.#spacePanel.tab,
+                sidePanelExpandedTabs: { ...this.#spacePanel.expandedTabs },
+                sidePanelByPlace: serializeSidePanelMap(this.#placePanels),
+                sidePanelByChat: serializeSidePanelMap(this.#chatPanels),
+                tasksView: this.tasksView,
+                tasksScope: this.tasksScope,
+                tasksSubtasks: this.tasksSubtasks,
+                taskPageView: this.taskPageView,
+                tasksCollapsed: [...this.tasksCollapsed],
+            }),
+            value => writeStored(storage, key, value)
+        );
+        reaction(
+            (): StoredChatCompletions => ({
+                since: this.#chatCompletionsSince,
+                seen: Object.fromEntries(this.#seenChatCompletions),
+                generations: Object.fromEntries(this.#seenGenerations),
+                arrivals: Object.fromEntries(this.#arrivedGenerations),
+                known: Object.fromEntries(this.#knownGenerations),
+            }),
+            value => writeStored(storage, completionKey, value),
+            { fireImmediately: !tracksCompletions }
+        );
+    }
+
+    hasUnreadChatCompletion(
+        chat: { id: string; completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number } },
+        run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
+        supported: boolean
+    ): boolean {
+        if (!supported) return this.hasUnreadCompletion(run);
+        const completion = chat.completion;
+        if (!completion) return false;
+        const seen = this.#seenGenerations.get(chat.id);
+        if (seen === completion.id) return false;
+        if (this.#arrivedGenerations.get(chat.id) === completion.id) return true;
+        if (seen !== undefined) return true;
+        const finishedAt = completion.legacyFinishedAt ?? completion.at;
+        return finishedAt > Math.max(this.#chatCompletionsSince, this.#seenChatCompletions.get(completion.runId) ?? 0);
+    }
+
+    /** Compare a snapshot against the last generation observed on this device, even across restarts. */
+    observeChatCompletion(chat: { id: string; completion?: { id: string; legacyFinishedAt?: number } }): void {
+        const id = chat.completion?.id ?? '';
+        const previous = this.#knownGenerations.get(chat.id);
+        if (previous !== undefined && id && previous !== id && chat.completion?.legacyFinishedAt === undefined) {
+            this.noteChatCompletion(chat.id, id);
+        }
+        this.#knownGenerations.set(chat.id, id);
+    }
+
+    /** Keep the snapshot baseline current when a new turn clears an earlier generation. */
+    clearKnownChatCompletion(chatId: string): void {
+        this.#knownGenerations.set(chatId, '');
+    }
+
+    /** A generation received on the feed is new regardless of the daemon's clock. */
+    noteChatCompletion(chatId: string, generationId: string): void {
+        this.#knownGenerations.set(chatId, generationId);
+        if (this.#seenGenerations.get(chatId) !== generationId) this.#arrivedGenerations.set(chatId, generationId);
+    }
+
+    markChatCompletionSeen(
+        chat: { id: string; completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number } },
+        run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
+        supported: boolean
+    ): void {
+        if (!supported) {
+            if (run) this.markCompletionSeen(run);
+            return;
+        }
+        if (chat.completion) {
+            this.#seenGenerations.set(chat.id, chat.completion.id);
+            this.#arrivedGenerations.delete(chat.id);
+        }
+    }
+
+    hasUnreadCompletion(run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined): boolean {
+        return (
+            run?.status === 'succeeded' &&
+            run.finishedAt !== undefined &&
+            run.finishedAt > (this.#seenChatCompletions.get(run.id) ?? this.#chatCompletionsSince)
+        );
+    }
+
+    markCompletionSeen(run: Pick<Run, 'id' | 'status' | 'finishedAt'>): void {
+        if (run.finishedAt !== undefined && this.hasUnreadCompletion(run)) {
+            this.#seenChatCompletions.set(run.id, run.finishedAt);
+        }
+    }
+
+    /** The place the window shows, as a value that can be kept and shown again with `show`. */
+    get view(): ProjectView {
+        return {
+            chatId: this.chatId,
+            runId: this.runId,
+            draft: this.draft,
+            draftId: this.draftId,
+            ...(this.draftDaemonId !== null && { draftDaemonId: this.draftDaemonId }),
+            draftFolderId: this.draftFolderId,
+            draftWorkspace: this.draftWorkspace,
+            draftEngine: this.draftEngine,
+        };
+    }
+
+    /** Shows a place kept from `view`, as one change. */
+    show({
+        chatId,
+        runId,
+        draft,
+        draftId,
+        draftDaemonId,
+        draftFolderId,
+        draftWorkspace,
+        draftEngine,
+    }: ProjectView): void {
+        this.navigationVersion++;
+        this.sidePanelPlace = null;
+        const changed = chatId !== this.chatId || runId !== this.runId || draft !== this.draft;
+
+        this.chatId = chatId;
+        this.runId = runId;
+        this.draft = draft;
+        const saved = draftId ? this.newChatDrafts.get(draftId) : undefined;
+        this.draftId = saved?.id ?? null;
+        this.draft = draft && !!saved;
+        this.draftDaemonId = saved ? (saved.daemonId ?? null) : (draftDaemonId ?? null);
+        this.draftFolderId = saved ? saved.folderId : draftFolderId;
+        this.draftWorkspace = saved ? saved.workspace : draftWorkspace;
+        this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
+        // The row was the answer for the choice that was on show; the page asks again for the one it is given.
+        this.draftWorkspaceRow = null;
+        if (changed) this.showChat();
+    }
+
+    /** Shows the chat; `null` leaves none selected. */
+    openChat(chatId: ChatId | null): void {
+        this.navigationVersion++;
+        this.sidePanelPlace = null;
+        this.chatId = chatId;
+        this.runId = null;
+        this.draft = false;
+        this.draftId = null;
+        this.draftDaemonId = null;
+        this.draftFolderId = null;
+        this.draftWorkspace = null;
+        this.draftWorkspaceRow = null;
+        this.draftEngine = null;
+        this.showChat();
+    }
+
+    /**
+     * Shows the new-chat row: a chat that is only made when its first message is sent. `attach` are files for
+     * its message box (a hand-off brings the old conversation this way): the page picks them up with `takePendingFiles`. `folderId` is the folder
+     * of the project the chat is made for, `null` for the main folder, and `workspace` where it works in that folder (a hand-off from a chat in a worktree keeps working in it),
+     * `null` for the folder's own checkout. `engine` is the agent the chat starts on (a hand-off to another agent names one), `null` for the one the project and the last pick say.
+     */
+    openDraft(
+        attach: readonly File[] = [],
+        folderId: FolderId | null = null,
+        workspace: ChatWorkspaceChoice | null = null,
+        engine: string | null = null,
+        daemonId: string | null = null
+    ): void {
+        this.#showDraft(
+            this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined).id,
+            folderId,
+            workspace,
+            engine,
+            attach,
+            daemonId
+        );
+    }
+
+    /**
+     * Shows the new-chat row of a task's Start: a draft for a chat that is made for the task and starts on nothing until the person sends its first message. The draft that is
+     * open for the task already is shown as it was left; otherwise a new one starts with `doc` and `workspace` (where the chat works: a new worktree, say).
+     */
+    openTaskDraft(
+        taskId: string,
+        doc: ComposerDoc,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId?: string | null
+    ): void {
+        this.openDraftId(this.newChatDrafts.forTask(taskId, doc, workspace, daemonId).id);
+    }
+
+    openNewDraftWithDoc(
+        doc: ComposerDoc,
+        folderId: FolderId | null = null,
+        workspace: ChatWorkspaceChoice | null = null,
+        daemonId: string | null = null
+    ): void {
+        const draft = this.newChatDrafts.createWithDoc(folderId, workspace, doc, daemonId ?? undefined);
+        this.openDraftId(draft.id);
+    }
+
+    openDraftId(id: string): void {
+        const item = this.newChatDrafts.get(id);
+        if (!item) return;
+        this.#showDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
+    }
+
+    #showDraft(
+        id: string,
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        engine: string | null,
+        attach: readonly File[],
+        daemonId: string | null = null
+    ): void {
+        this.navigationVersion++;
+        this.sidePanelPlace = null;
+        this.runId = null;
+        this.draft = true;
+        this.draftId = id;
+        this.draftDaemonId = daemonId;
+        if (engine) this.newChatDrafts.updateEngine(id, engine);
+        this.draftFolderId = folderId;
+        this.draftWorkspace = workspace;
+        this.draftWorkspaceRow = null;
+        this.draftEngine = engine ?? this.newChatDrafts.get(id)?.engine ?? null;
+
+        if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
+        this.showChat();
+    }
+
+    /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
+    setDraftDaemon(daemonId: string | null): void {
+        if (this.draftPlaceLocked()) return;
+        if (!this.draft) {
+            if (this.chatId !== null || this.runId !== null) return;
+            this.draftDaemonId = daemonId;
+            return;
+        }
+        if (daemonId !== this.draftDaemonId) {
+            this.sidePanelPlaceVersion++;
+            this.sidePanelPlace = null;
+            this.draftFolderId = null;
+            this.draftWorkspace = null;
+            this.draftWorkspaceRow = null;
+        }
+        this.draftDaemonId = daemonId;
+        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, null, daemonId);
+    }
+
+    /**
+     * Changes the folder the new-chat page is for, `null` for the main folder. Only with that page open: the folder is no part of any other place. Another folder is another
+     * repository, so what was chosen for the first (its base branch, its worktree) goes back to Project checkout.
+     */
+    setDraftFolder(folderId: FolderId | null): void {
+        if (!this.draft || this.draftPlaceLocked()) return;
+
+        if (folderId !== this.draftFolderId) {
+            this.sidePanelPlaceVersion++;
+            this.sidePanelPlace = null;
+            this.draftWorkspace = null;
+            this.draftWorkspaceRow = null;
+        }
+
+        this.draftFolderId = folderId;
+        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, folderId, this.draftWorkspace);
+    }
+
+    /** Changes where the new chat works in its folder, `null` for the folder's own checkout. Only with the new-chat page open. */
+    setDraftWorkspace(choice: ChatWorkspaceChoice | null): void {
+        if (!this.draft || this.draftPlaceLocked()) return;
+        if (JSON.stringify(choice) !== JSON.stringify(this.draftWorkspace)) {
+            this.sidePanelPlaceVersion++;
+            this.sidePanelPlace = null;
+        }
+
+        // The row answers for one worktree: it stays only while the choice is that same worktree again.
+        const same =
+            choice?.mode === 'existing' &&
+            this.draftWorkspace?.mode === 'existing' &&
+            choice.path === this.draftWorkspace.path;
+
+        if (!same) this.draftWorkspaceRow = null;
+
+        this.draftWorkspace = choice;
+        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, this.draftFolderId, choice);
+    }
+
+    private draftPlaceLocked(): boolean {
+        if (!this.draftId) return false;
+        const draft = this.newChatDrafts.get(this.draftId);
+        return Boolean(
+            draft?.operation ||
+                draft?.createdChat ||
+                draft?.firstMessage ||
+                isDraftSending(`@new-chat:${this.projectId}:${this.draftId}`)
+        );
+    }
+
+    /** Keeps the daemon's row of the worktree the new-chat page chose (`draftWorkspaceRow`), or drops it with `null`. Only with the new-chat page open. */
+    setDraftWorkspaceRow(row: ChatWorkspace | null): void {
+        if (!this.draft) return;
+
+        this.draftWorkspaceRow = row;
+    }
+
+    /** The files `openDraft` was given, handed over once: the next call finds none. */
+    takePendingFiles(): readonly File[] {
+        const files = this.pendingFiles;
+
+        if (this.draftId) this.pendingByDraft.delete(this.draftId);
+
+        return files;
+    }
+
+    /**
+     * Opens a task over the current scope. External links leave the archive; clicks within Tasks keep it.
+     * A newly created task may reveal its creation scope before its event arrives.
+     */
+    openTask(
+        taskId: TaskId | null,
+        { reveal = true, madeIn }: { reveal?: boolean; madeIn?: TaskId | null } = {}
+    ): void {
+        this.taskId = taskId;
+
+        if (taskId !== null) this.openSidePanelTab('tasks');
+
+        // An archived task is shown from the archive, so opening one keeps the archive view.
+        const held = taskId === null ? undefined : this.#tasks?.()?.get(taskId);
+        if (held && reveal && held.archivedAt === undefined) this.tasksArchive = false;
+        if (taskId !== null && madeIn !== undefined) this.#reveal(taskId, madeIn);
+    }
+
+    /** Puts the screen where the task shows: its scope, and its folds. Nothing changes without the project's tasks, or for a task they do not hold. */
+    #reveal(taskId: TaskId, madeIn: TaskId | null | undefined): void {
+        const tasks = this.#tasks?.();
+
+        if (!tasks) return;
+
+        const scope = this.resolveTasksScope(tasks);
+        const view = scope === null ? this.tasksView : this.taskPageView;
+        const reveal = revealTask(tasks, scope, taskId, { oneLevel: view === 'board' && !this.tasksSubtasks, madeIn });
+
+        if (!reveal) return;
+
+        // A task of the board, opened from elsewhere, is not in the archive: the screen goes where it shows.
+        this.tasksArchive = false;
+        this.tasksScope = reveal.scope;
+        this.expandTasks(reveal.unfold);
+    }
+
+    /** Shows the run, below its chat; a root run is its chat. */
+    openRun(runId: RunId | null): void {
+        this.navigationVersion++;
+        this.sidePanelPlace = null;
+        this.runId = runId;
+        this.draft = false;
+        this.draftId = null;
+        this.draftDaemonId = null;
+        this.draftFolderId = null;
+        this.draftWorkspace = null;
+        this.draftWorkspaceRow = null;
+        this.draftEngine = null;
+        this.showChat();
+    }
+
+    /** Opens or folds the threads of a chat in the list. */
+    toggleChatExpanded(chatId: ChatId): void {
+        this.expandedChats = this.expandedChats.includes(chatId)
+            ? this.expandedChats.filter(id => id !== chatId)
+            : [...this.expandedChats, chatId];
+    }
+
+    /** Opens the threads of these chats, for a chat below them that was opened from elsewhere. Nothing changes when all are open already. */
+    expandChats(chatIds: readonly ChatId[]): void {
+        const closed = chatIds.filter(id => !this.expandedChats.includes(id));
+
+        if (closed.length > 0) this.expandedChats = [...this.expandedChats, ...closed];
+    }
+
+    setGroupByFolder(group: boolean): void {
+        this.groupByFolder = group;
+    }
+
+    setGroupByWorktree(group: boolean): void {
+        this.groupByWorktree = group;
+    }
+
+    setChatListLayout(layout: 'simple' | 'folder' | 'worktree'): void {
+        this.groupByFolder = layout !== 'simple';
+        this.groupByWorktree = layout === 'worktree';
+    }
+
+    setWorktreeOrder(order: readonly string[]): void {
+        this.worktreeOrder = order;
+    }
+
+    markWorktreesMoved(keys: readonly string[]): void {
+        this.worktreeMoves = [...new Set([...this.worktreeMoves, ...keys])];
+    }
+
+    placeNewWorktree(folderId: FolderId, keys: readonly string[], createdAt: number, chatId: ChatId): void {
+        const unique = [...new Set(keys)];
+        const order = [...this.worktreeOrder];
+        const existing = order.findIndex(key => unique.includes(key));
+        const preserve = unique.some(key => this.worktreeMoves.includes(key) || this.worktreeCreations[key]);
+        if (existing >= 0 && preserve) {
+            order.splice(existing + 1, 0, ...unique.filter(key => !order.includes(key)));
+        } else {
+            for (const key of unique) {
+                const index = order.indexOf(key);
+                if (index >= 0) order.splice(index, 1);
+            }
+            const prefix = `@worktree:${encodeURIComponent(folderId)}:`;
+            let insertAt = 0;
+            order.forEach((key, index) => {
+                const prior = this.worktreeCreations[key];
+                if (
+                    key.startsWith(prefix) &&
+                    prior &&
+                    (prior.time > createdAt || (prior.time === createdAt && prior.chatId > chatId))
+                )
+                    insertAt = index + 1;
+            });
+            order.splice(insertAt, 0, ...unique);
+        }
+        this.worktreeCreations = {
+            ...this.worktreeCreations,
+            ...Object.fromEntries(unique.map(key => [key, { time: createdAt, chatId }])),
+        };
+        this.worktreeMoves = this.worktreeMoves.filter(key => !unique.includes(key));
+        this.worktreeOrder = order;
+    }
+
+    toggleWorktreeCollapsed(key: string): void {
+        this.collapsedWorktrees = this.collapsedWorktrees.includes(key)
+            ? this.collapsedWorktrees.filter(id => id !== key)
+            : [...this.collapsedWorktrees, key];
+    }
+
+    expandWorktree(key: string): void {
+        if (this.collapsedWorktrees.includes(key))
+            this.collapsedWorktrees = this.collapsedWorktrees.filter(id => id !== key);
+    }
+
+    setChatOrder(order: readonly ChatId[], visibleChatId?: ChatId): void {
+        this.chatOrder = order;
+        // The first listed chat can be on screen without a remembered selection.
+        if (!this.draft && visibleChatId !== undefined) this.chatId = visibleChatId;
+    }
+
+    /** Folds the group of a folder in the list, or opens it again. */
+    toggleFolderCollapsed(folderId: FolderId): void {
+        this.collapsedFolders = this.collapsedFolders.includes(folderId)
+            ? this.collapsedFolders.filter(id => id !== folderId)
+            : [...this.collapsedFolders, folderId];
+    }
+
+    /** Opens the group of a folder, for a chat in it that was opened from elsewhere. Nothing changes when it is open already. */
+    expandFolder(folderId: FolderId): void {
+        if (this.collapsedFolders.includes(folderId))
+            this.collapsedFolders = this.collapsedFolders.filter(id => id !== folderId);
+    }
+
+    /** Whether a chat's running-agents strip is folded. Other chats do not share its choice. */
+    agentsFolded(chatId: ChatId): boolean {
+        return this.#agentsFoldedByChat.get(chatId) ?? this.#agentsFoldedByDefault;
+    }
+
+    /** Folds the rows of this chat's running-agents strip under its line, or shows them again. */
+    toggleAgentsFolded(chatId: ChatId): void {
+        const folded = !this.agentsFolded(chatId);
+
+        if (folded === this.#agentsFoldedByDefault) this.#agentsFoldedByChat.delete(chatId);
+        else this.#agentsFoldedByChat.set(chatId, folded);
+    }
+
+    /** Moves a draft's remembered per-chat side panel state onto the real chat once its first message starts it. */
+    promoteDraftSidePanel(draftId: string, chatId: ChatId): void {
+        const fromKey = `draft:${draftId}`;
+        const toKey = `chat:${chatId}`;
+        const saved = this.#chatPanels.get(fromKey);
+        if (!saved) return;
+        this.#chatPanels.delete(fromKey);
+        if (!this.#chatPanels.has(toKey)) {
+            this.#setBoundedPanel(
+                this.#chatPanels,
+                toKey,
+                { open: saved.open, tab: saved.tab, expandedTabs: { ...saved.expandedTabs } },
+                SIDE_PANEL_CHATS_LIMIT
+            );
+        }
+    }
+
+    #defaultPanelState(): SidePanelState {
+        return {
+            open: this.#initialPanelOpen ?? false,
+            tab: this.#initialPanelTab ?? 'files',
+            expandedTabs: {},
+        };
+    }
+
+    #activePanel(): SidePanelState {
+        switch (this.#panelMemoryMode()) {
+            case 'global':
+                return this.#globalPanel;
+            case 'space':
+                return this.#spacePanel;
+            case 'place': {
+                const key = this.#placeKey();
+                return key ? (this.#placePanels.get(key) ?? this.#defaultPanelState()) : this.#spacePanel;
+            }
+            case 'chat': {
+                const key = this.#chatKey();
+                return key ? (this.#chatPanels.get(key) ?? this.#defaultPanelState()) : this.#spacePanel;
+            }
+        }
+    }
+
+    #updateActivePanel(update: (panel: SidePanelState) => void): void {
+        switch (this.#panelMemoryMode()) {
+            case 'global':
+                update(this.#globalPanel);
+                return;
+            case 'space':
+                update(this.#spacePanel);
+                return;
+            case 'place': {
+                const key = this.#placeKey();
+                if (!key) update(this.#spacePanel);
+                else this.#mutateBoundedPanel(this.#placePanels, key, SIDE_PANEL_PLACES_LIMIT, update);
+                return;
+            }
+            case 'chat': {
+                const key = this.#chatKey();
+                if (!key) update(this.#spacePanel);
+                else this.#mutateBoundedPanel(this.#chatPanels, key, SIDE_PANEL_CHATS_LIMIT, update);
+                return;
+            }
+        }
+    }
+
+    #setBoundedPanel(
+        map: ObservableMap<string, SidePanelState>,
+        key: string,
+        state: SidePanelState,
+        limit: number
+    ): void {
+        map.delete(key);
+        map.set(key, observable(state));
+        this.#trimPanelMap(map, limit);
+    }
+
+    #mutateBoundedPanel(
+        map: ObservableMap<string, SidePanelState>,
+        key: string,
+        limit: number,
+        update: (panel: SidePanelState) => void
+    ): void {
+        let entry = map.get(key);
+        if (!entry) {
+            entry = observable(this.#defaultPanelState());
+            map.set(key, entry);
+        } else {
+            let lastKey: string | undefined;
+            for (const candidate of map.keys()) lastKey = candidate;
+            if (lastKey !== key) {
+                map.delete(key);
+                map.set(key, entry);
+            }
+        }
+        update(entry);
+        this.#trimPanelMap(map, limit);
+    }
+
+    #trimPanelMap(map: ObservableMap<string, SidePanelState>, limit: number): void {
+        while (map.size > limit) {
+            const oldest = map.keys().next().value;
+            if (oldest === undefined) break;
+            map.delete(oldest);
+        }
+    }
+
+    /** Opens the side panel at the right of the window, or shuts it. */
+    toggleSidePanel(): void {
+        this.sidePanelOpen = !this.sidePanelOpen;
+    }
+
+    /** Makes the open side panel take the place of the chat, or gives the place back. */
+    toggleSidePanelExpanded(): void {
+        if (this.sidePanelTab !== 'info') this.sidePanelExpanded = !this.sidePanelExpanded;
+    }
+
+    /**
+     * Sets the panel to one of the three sizes the corner button's menu offers: hidden, beside the chat (`half`), or in the chat's place (`wide`). Hiding keeps the choice of
+     * the expanded size, so the panel comes back in it by the keys. Each tab keeps its own size choice.
+     */
+    setSidePanelSize(size: SidePanelSize): void {
+        this.sidePanelOpen = size !== 'hide';
+
+        if (size !== 'hide' && this.sidePanelTab !== 'info' && !this.sidePanelTabIsFull)
+            this.sidePanelExpanded = size === 'wide';
+    }
+
+    /**
+     * A content-heavy tab covers the chat where the window is too narrow for half width.
+     * In a wider window the project's own choice is back.
+     */
+    get sidePanelTabIsFull(): boolean {
+        return this.sidePanelNoHalf !== null;
+    }
+
+    /** Why the tab the panel shows cannot be beside the chat, or `null` when it can: the window is too narrow for its content beside the chat. */
+    get sidePanelNoHalf(): NoHalfReason | null {
+        if (FULL_TABS.includes(this.sidePanelTab)) return 'tab';
+
+        return TREE_TABS.includes(this.sidePanelTab) && !this.#windowFitsHalf() ? 'window' : null;
+    }
+
+    /** The tab the panel shows is a list beside a view (Files, Docs, Changes), which needs more room than the other tabs do while it is beside the chat. */
+    get sidePanelTabHasTree(): boolean {
+        return TREE_TABS.includes(this.sidePanelTab);
+    }
+
+    /** The panel is, or comes back, in the place of the chat: the project has it expanded, or the tab is a full one. */
+    get sidePanelIsFull(): boolean {
+        return this.sidePanelTab !== 'info' && (this.sidePanelExpanded || this.sidePanelTabIsFull);
+    }
+
+    /** The panel is drawn in the place of the chat: it is open, and full. */
+    get sidePanelCoversChat(): boolean {
+        return this.sidePanelOpen && this.sidePanelIsFull;
+    }
+
+    /**
+     * The chat is wanted on screen: a panel that covers it is shut, and the choice of the expanded size stays as the person made it, so the panel comes back in it. A panel
+     * beside the chat, or a shut one, is left as it is. Every way of choosing a chat does this; so does a press on the row of the chat that is open already, which the list
+     * does not report as a selection.
+     */
+    showChat(): void {
+        if (this.sidePanelCoversChat) this.sidePanelOpen = false;
+    }
+
+    /** Shuts the side panel; nothing when it is shut. */
+    closeSidePanel(): void {
+        this.beginSidePanelNavigation();
+        this.sidePanelOpen = false;
+    }
+
+    beginSidePanelNavigation(): number {
+        return ++this.sidePanelPlaceVersion;
+    }
+
+    /** Selects a place for Files, Docs and Terminal without changing the open chat. */
+    setBrowserPage(page: { url: string; title: string } | null): void {
+        this.browserPage = page;
+    }
+
+    setSidePanelPlace(place: Place | null): void {
+        this.sidePanelPlace = place;
+    }
+
+    /** The tab can be shown: every one can, but the Browser tab while the built-in browser is turned off, which has nothing behind it. */
+    #hasTab(tab: SidePanelTab): boolean {
+        return tab !== 'browser' || this.#browserEnabled();
+    }
+
+    /** Shows a tab of the side panel. A tab that was remembered and is not there any more (Browser, while the built-in browser is off) gives Info. */
+    showSidePanelTab(tab: SidePanelTab): void {
+        this.beginSidePanelNavigation();
+        this.sidePanelTab = this.#hasTab(tab) ? tab : 'info';
+    }
+
+    /** Opens the side panel on a tab, whether it is shut or shows another tab: what a click on the tab's item in the rail does, and the key of the tab. It never shuts the panel. */
+    openSidePanelTab(tab: SidePanelTab): void {
+        if (!this.#hasTab(tab)) return;
+
+        this.beginSidePanelNavigation();
+        this.sidePanelOpen = true;
+        this.sidePanelTab = tab;
+    }
+
+    /** Opens the side panel on a tab, or shuts the panel when it already shows that tab: one key to get a tool and to get rid of it (the terminal's). */
+    toggleSidePanelTab(tab: SidePanelTab): void {
+        if (!this.#hasTab(tab)) return;
+
+        this.beginSidePanelNavigation();
+        if (this.sidePanelOpen && this.sidePanelTab === tab) {
+            this.sidePanelOpen = false;
+        } else {
+            this.sidePanelOpen = true;
+            this.sidePanelTab = tab;
+        }
+    }
+
+    setTasksView(view: TasksView): void {
+        this.tasksView = view;
+    }
+
+    /**
+     * Shows the insides of a task on the Tasks screen, or the project's roots with `null`. The panel stays open; the task detail and archive close in the same navigation step.
+     */
+    setTasksScope(scope: TaskId | null): void {
+        this.tasksScope = scope;
+        this.taskId = null;
+        this.tasksArchive = false;
+    }
+
+    /**
+     * The scope the screen shows, given the tasks the project holds: the remembered one while that task is on the board, the roots when it is gone, deleted
+     * or archived. Nothing is written, so the remembered scope comes back with a task that is restored, and no history entry is made by the screen finding it gone.
+     */
+    resolveTasksScope(tasks: ReadonlyMap<TaskId, Pick<Task, 'archivedAt'>>): TaskId | null {
+        const task = this.tasksScope === null ? undefined : tasks.get(this.tasksScope);
+
+        return task && task.archivedAt === undefined ? this.tasksScope : null;
+    }
+
+    /** Shows the project's archive in place of the scope, or the scope again. */
+    setTasksArchive(show: boolean): void {
+        this.tasksArchive = show;
+        this.taskId = null;
+    }
+
+    /** Shows the sub-tasks of the scope flattened onto the board, or only the tasks directly inside it. */
+    setTasksSubtasks(show: boolean): void {
+        this.tasksSubtasks = show;
+    }
+
+    /** Sets the view a task's own scope is drawn in. */
+    setTaskPageView(view: TasksView): void {
+        this.taskPageView = view;
+    }
+
+    /** Folds the insides of a task in the tree list, or opens them again. */
+    toggleTaskCollapsed(taskId: TaskId): void {
+        this.tasksCollapsed = this.tasksCollapsed.includes(taskId)
+            ? this.tasksCollapsed.filter(id => id !== taskId)
+            : [...this.tasksCollapsed, taskId].slice(-COLLAPSED_TASKS_LIMIT);
+    }
+
+    /** The comment the person started on the task and has not sent, `''` when there is none. */
+    commentDraft(taskId: TaskId): string {
+        return this.#commentDrafts.get(taskId) ?? '';
+    }
+
+    /**
+     * Keeps the unsent text of a task's composer, so it is in the composer again when the task's panel opens again. Text with nothing in it (a comment that was sent, or a
+     * draft the person emptied) forgets the draft, and past `COMMENT_DRAFTS_LIMIT` the draft written longest ago goes.
+     */
+    setCommentDraft(taskId: TaskId, text: string): void {
+        this.#commentDrafts.delete(taskId);
+
+        if (text.trim() === '') return;
+
+        this.#commentDrafts.set(taskId, text);
+
+        for (const oldest of this.#commentDrafts.keys()) {
+            if (this.#commentDrafts.size <= COMMENT_DRAFTS_LIMIT) break;
+
+            this.#commentDrafts.delete(oldest);
+        }
+    }
+
+    /** Opens the insides of these tasks, for a task below them that was opened from elsewhere. Nothing changes when all are open already. */
+    expandTasks(taskIds: readonly TaskId[]): void {
+        const opened = new Set(taskIds);
+
+        if (this.tasksCollapsed.some(id => opened.has(id)))
+            this.tasksCollapsed = this.tasksCollapsed.filter(id => !opened.has(id));
+    }
+
+    /** Folds the insides of these tasks in the tree list. Nothing changes when all are folded already. */
+    collapseTasks(taskIds: readonly TaskId[]): void {
+        const folded = new Set(this.tasksCollapsed);
+        const added = taskIds.filter(id => !folded.has(id));
+
+        if (added.length > 0) this.tasksCollapsed = [...this.tasksCollapsed, ...added].slice(-COLLAPSED_TASKS_LIMIT);
+    }
+
+    /** Lets go of the folds of tasks the project no longer holds (deleted ones, archived ones), so what is kept stays as small as the folds that matter. */
+    forgetCollapsedTasks(tasks: ReadonlyMap<TaskId, unknown>): void {
+        if (this.tasksCollapsed.some(id => !tasks.has(id)))
+            this.tasksCollapsed = this.tasksCollapsed.filter(id => tasks.has(id));
+    }
+}
+
+/** Window state: one `ProjectUi` per project, and the global Settings window that opens over the window. */
+export class UiStore {
+    settingsOpen = false;
+    settingsPage: SettingsPage = 'appearance';
+    /** Daemon targeted by machine-scoped Settings pages (`local` or `enrolled:<connectionId>:<machineId>`). */
+    settingsDaemonId: string = LOCAL_DAEMON_ID;
+    /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
+    settingsProjectId: ProjectId | null = null;
+    settingsProjectLabel: string | null = null;
+    /** Active Organization id or shortId selected inside Settings > Organization. */
+    settingsOrganizationId: string | null = null;
+    /** Cloud Space ID requested from a deep link to Settings > Spaces. */
+    settingsOrganizationSpaceId: string | null = null;
+    /** Sub-pane open inside Settings > Account (e.g. `'sessions'`). */
+    settingsAccountSection: 'sessions' | null = null;
+    settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
+    readonly #projects = new Map<ProjectId, ProjectUi>();
+    readonly #globalPanel: SidePanelState;
+    /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
+    windowFitsHalf = true;
+
+    /** `tasksOf` gives the tasks a project holds, which `ProjectUi.openTask` needs to reveal a task: the root store hands them over, a test of the window state alone has none. */
+    constructor(
+        private readonly storage?: KeyValueStorage,
+        private readonly initial?: InitialProjectUi,
+        private readonly tasksOf?: (projectId: ProjectId) => RevealTasks | undefined,
+        /** Whether the built-in browser is on: the root store hands over its setting, a test of the window state alone has the browser on. */
+        private readonly browserEnabled: () => boolean = () => true,
+        private readonly panelScope: PanelScopeResolvers = {}
+    ) {
+        this.#globalPanel = observable(
+            normalizeSidePanelState(
+                readStored(storage, GLOBAL_PANEL_KEY),
+                initial?.sidePanelOpen ?? false,
+                initial?.sidePanelTab ?? 'files'
+            )
+        );
+        if (initial?.sidePanelOpen !== undefined) this.#globalPanel.open = initial.sidePanelOpen;
+        if (initial?.sidePanelTab !== undefined) this.#globalPanel.tab = initial.sidePanelTab;
+        makeAutoObservable<UiStore, 'storage' | 'initial' | 'tasksOf' | 'browserEnabled' | 'panelScope'>(this, {
+            storage: false,
+            initial: false,
+            tasksOf: false,
+            browserEnabled: false,
+            panelScope: false,
+        });
+        reaction(
+            (): StoredSidePanelState => ({
+                open: this.#globalPanel.open,
+                tab: this.#globalPanel.tab,
+                expandedTabs: { ...this.#globalPanel.expandedTabs },
+            }),
+            value => writeStored(storage, GLOBAL_PANEL_KEY, value)
+        );
+    }
+
+    forProject(projectId: ProjectId): ProjectUi {
+        let ui = this.#projects.get(projectId);
+
+        if (!ui) {
+            ui = new ProjectUi(
+                projectId,
+                this.storage,
+                this.initial,
+                () => this.tasksOf?.(projectId),
+                () => this.windowFitsHalf,
+                this.browserEnabled,
+                this.#globalPanel,
+                this.panelScope
+            );
+            this.#projects.set(projectId, ui);
+        }
+
+        return ui;
+    }
+
+    /** Shows a place of the project, as back and forward do. Settings is a window over a place, not one: going to a place shuts it. */
+    restore(ui: ProjectUi, view: ProjectView): void {
+        ui.show(view);
+        this.settingsOpen = false;
+    }
+
+    /** Tells whether the window is wide enough for the side panel with a tree beside the chat; the panels of Files, Docs and Changes are in the chat's place while it is not. */
+    setWindowFitsHalf(fits: boolean): void {
+        this.windowFitsHalf = fits;
+    }
+
+    /** Shuts the Settings window, which shows the page that is under it again. */
+    closeSettings(): void {
+        this.settingsOpen = false;
+    }
+
+    /** Opens Settings, on `page` when given and else on the page last shown. */
+    openSettings(page?: SettingsPage): void {
+        this.settingsOpen = true;
+
+        if (page) this.settingsPage = page;
+    }
+
+    /** Opens Settings > Organization (or Spaces when a Space deep link is targeted) for a specific Organization. */
+    openOrganizationSettings(
+        organizationId: string | null = null,
+        page: 'organization' | 'projects' = 'organization',
+        spaceId: string | null = null
+    ): void {
+        this.settingsOpen = true;
+        this.settingsPage = page;
+        if (organizationId !== null) this.settingsOrganizationId = organizationId;
+        this.settingsOrganizationSpaceId = spaceId;
+        if (spaceId === null) {
+            this.settingsProjectId = null;
+            this.settingsProjectLabel = null;
+        }
+    }
+
+    setSettingsOrganization(organizationId: string | null, preserveSpace = false): void {
+        if (this.settingsOrganizationId === organizationId) return;
+        this.settingsOrganizationId = organizationId;
+        if (!preserveSpace) this.settingsOrganizationSpaceId = null;
+    }
+
+    setSettingsOrganizationSpace(spaceId: string | null): void {
+        this.settingsOrganizationSpaceId = spaceId;
+    }
+
+    setSettingsAccountSection(section: 'sessions' | null): void {
+        this.settingsAccountSection = section;
+    }
+
+    /** Opens Settings > Projects, on the page of `projectId` or, without one, on the list. */
+    openProjectSettings(projectId: ProjectId | null = null, label: string | null = null): void {
+        this.settingsOpen = true;
+        this.settingsPage = 'projects';
+        this.settingsProjectId = projectId;
+        this.settingsProjectLabel = label;
+    }
+
+    openWorktreeSettings(projectId: ProjectId, folderId?: FolderId): void {
+        this.setSettingsWorktreeTarget(projectId, folderId);
+        this.openSettings('worktrees');
+    }
+
+    setSettingsWorktreeTarget(projectId: ProjectId, folderId?: FolderId): void {
+        this.settingsWorktreeTarget = { projectId, folderId };
+    }
+
+    /** Selects the daemon managed in Settings > Providers, Source Control, Skills, and MCPs. */
+    setSettingsDaemonId(daemonId: string): void {
+        this.settingsDaemonId = daemonId;
+    }
+
+    /** Shows the page of a project over Settings > Projects, or the list again with `null`: the Settings window's stack of nested pages, which the window asks to change. */
+    setSettingsProject(projectId: ProjectId | null, label: string | null = null): void {
+        this.settingsProjectId = projectId;
+        this.settingsProjectLabel = projectId ? label : null;
+    }
+
+    /** Another page of Settings always starts from its top: Projects shows its list again. */
+    showSettingsPage(page: SettingsPage): void {
+        this.settingsPage = page;
+        this.settingsProjectId = null;
+        this.settingsProjectLabel = null;
+    }
+
+    /** The project was removed: its window state goes with it, kept or not. */
+    forgetProject(projectId: ProjectId): void {
+        this.#projects.delete(projectId);
+
+        if (this.settingsProjectId === projectId) {
+            this.settingsProjectId = null;
+            this.settingsProjectLabel = null;
+        }
+        if (this.settingsWorktreeTarget?.projectId === projectId) this.settingsWorktreeTarget = undefined;
+
+        removeStored(this.storage, uiKey(projectId));
+        removeStored(this.storage, completionsKey(projectId));
+        TaskComposerDraft.forget(projectId, this.storage);
+    }
+}

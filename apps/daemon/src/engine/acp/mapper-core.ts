@@ -682,45 +682,22 @@ export interface Tokens {
     cachedReadTokens?: number | null;
     cachedWriteTokens?: number | null;
     /** Aggregated cache data in v2; null means no measured requests in the aggregate. */
-    cache?: CacheUsage | null;
+    cache?: Partial<CacheUsage> | null;
 }
 
-export function cacheOf(tokens: Tokens | null | undefined): CacheUsage | undefined {
+export function cacheOf(tokens: Tokens | null | undefined): Partial<CacheUsage> | undefined {
     if (tokens?.cache !== undefined) return tokens.cache ?? undefined;
-    if (tokens?.cachedReadTokens == null || tokens.inputTokens == null) return undefined;
-    const inputTokens = tokens.inputTokens + tokens.cachedReadTokens + (tokens.cachedWriteTokens ?? 0);
+    const readTokens = tokens?.cachedReadTokens ?? undefined;
+    const writeTokens = tokens?.cachedWriteTokens ?? undefined;
+    if (readTokens === undefined && writeTokens === undefined) return undefined;
+    const inputTokens =
+        tokens?.inputTokens == null ? undefined : tokens.inputTokens + (readTokens ?? 0) + (writeTokens ?? 0);
     if (inputTokens === 0) return undefined;
     return {
-        inputTokens,
-        readTokens: tokens.cachedReadTokens,
-        writeTokens: tokens.cachedWriteTokens ?? 0,
+        ...(inputTokens !== undefined && { inputTokens }),
+        ...(readTokens !== undefined && { readTokens }),
+        ...(writeTokens !== undefined && { writeTokens }),
     };
-}
-
-/** What a prompt used: its tokens, and the rise of the session's cumulative cost over `costBefore` (unknown for a session this daemon never measured). */
-export function usageEvent(
-    tokens: Tokens | null | undefined,
-    cost: number | undefined,
-    costBefore: number | undefined
-): EngineEvent[] {
-    const costUsd = cost !== undefined && costBefore !== undefined ? Math.max(0, cost - costBefore) : undefined;
-
-    if (!tokens && costUsd === undefined) {
-        return [];
-    }
-
-    const cache = cacheOf(tokens);
-    return [
-        {
-            type: 'usage',
-            ...(cache && { cache }),
-            // The prompt as the model read it, cached parts included.
-            inputTokens:
-                (tokens?.inputTokens ?? 0) + (tokens?.cachedReadTokens ?? 0) + (tokens?.cachedWriteTokens ?? 0),
-            outputTokens: tokens?.outputTokens ?? 0,
-            ...(costUsd !== undefined && { costUsd }),
-        },
-    ];
 }
 
 /** A `usage_update`: the window's fill, the session's cost so far, and whatever rides in its `_meta`. */
@@ -735,25 +712,130 @@ export interface UsageFacts {
 export class Gauges {
     /** The session's cumulative cost in USD, as of the latest `usage_update`. */
     cost?: number;
+    private sawCost = false;
+    private sawTurnCost = false;
+    private completedUsageModel?: string | null;
+    private usageModel?: string | null;
+    private configuredUsageModel?: string | null;
     private limit?: string;
     private fill?: string;
     private model?: string;
 
     constructor(
         private log?: (line: string) => void,
-        private compactWindow?: (model?: string) => number | undefined
+        private compactWindow?: (model?: string) => number | undefined,
+        private configuredModel?: string
     ) {}
+
+    /** A config update replaces the entire list, including a previous model select that the agent no longer advertises. */
+    setConfigOptions(options: unknown): void {
+        if (!Array.isArray(options)) return;
+        const models = options.filter(
+            (option: unknown): option is Json =>
+                isRecord(option) && option.type === 'select' && option.category === 'model'
+        );
+        const [model] = models;
+        this.configuredModel = undefined;
+        if (models.length !== 1 || !model || typeof model.currentValue !== 'string' || !Array.isArray(model.options)) {
+            return;
+        }
+
+        const current = model.currentValue;
+        const choices = model.options.flatMap((choice: unknown) =>
+            isRecord(choice) && Array.isArray(choice.options) ? choice.options : [choice]
+        );
+        if (choices.some((choice: unknown) => isRecord(choice) && choice.value === current)) {
+            this.configuredModel = current;
+        }
+    }
+
+    /** Keep the selection at each observed reading so usage within a turn can omit an ambiguous model. */
+    private noteUsageSelection(): void {
+        const current = this.configuredModel ?? null;
+        if (this.configuredUsageModel === undefined) this.configuredUsageModel = current;
+        else if (this.configuredUsageModel !== current) this.configuredUsageModel = null;
+    }
 
     update(update: UsageFacts): EngineEvent[] {
         if (update.cost && update.cost.currency === 'USD' && Number.isFinite(update.cost.amount)) {
+            this.sawTurnCost ||= this.cost !== update.cost.amount;
             this.cost = update.cost.amount;
+            this.sawCost = true;
         }
 
+        this.noteUsageSelection();
         const model = update._meta?.['_claude/model'];
-        if (typeof model === 'string') this.model = model;
-        else if (model === null || update._meta === null) this.model = undefined;
+        if (typeof model === 'string' && model) {
+            this.model = model;
+            if (this.usageModel !== null) {
+                this.usageModel = this.usageModel === undefined || this.usageModel === model ? model : null;
+            }
+        } else if (model === null || update._meta === null) {
+            this.model = undefined;
+        }
 
         return [...this.context(update), ...this.rateLimit(update)];
+    }
+
+    /** A v2 report can combine several turns. Resolve each model while its provider evidence is still scoped to that turn. */
+    noteTurnUsage(tokens: Tokens | null | undefined): void {
+        const { inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens } = tokens ?? {};
+        const measuredTokens = [inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens].some(
+            count => (count ?? 0) > 0
+        );
+        if (measuredTokens) this.noteUsageSelection();
+        if (measuredTokens || this.sawTurnCost) this.includeTurnModel();
+        this.clearTurnModel();
+    }
+
+    private includeTurnModel(): void {
+        const configured = this.configuredUsageModel === undefined ? this.configuredModel : this.configuredUsageModel;
+        const selection = configured?.toLowerCase();
+        const fallback = selection === 'auto' || selection === 'default' ? null : (configured ?? null);
+        const model = this.usageModel === undefined ? fallback : this.usageModel;
+        if (this.completedUsageModel === undefined) this.completedUsageModel = model;
+        else if (this.completedUsageModel !== model) this.completedUsageModel = null;
+    }
+
+    private clearTurnModel(): void {
+        this.sawTurnCost = false;
+        this.usageModel = undefined;
+        this.configuredUsageModel = undefined;
+    }
+
+    /** Tokens and cost since the last usage report. A session first seen on resume has no known cost baseline. */
+    usage(tokens: Tokens | null | undefined, costBefore: number | undefined): EngineEvent[] {
+        const costUsd =
+            this.sawCost && this.cost !== undefined && costBefore !== undefined && this.cost >= costBefore
+                ? this.cost - costBefore
+                : undefined;
+        if (this.completedUsageModel === undefined || this.sawTurnCost) {
+            this.includeTurnModel();
+        }
+        const model = this.completedUsageModel;
+        this.sawCost = false;
+        this.completedUsageModel = undefined;
+        this.clearTurnModel();
+        const inputTokens =
+            tokens?.inputTokens == null
+                ? undefined
+                : tokens.inputTokens + (tokens.cachedReadTokens ?? 0) + (tokens.cachedWriteTokens ?? 0);
+        const outputTokens = tokens?.outputTokens ?? undefined;
+        const cache = cacheOf(tokens);
+        if (inputTokens === undefined && outputTokens === undefined && !cache && costUsd === undefined) {
+            return [];
+        }
+
+        return [
+            {
+                type: 'usage',
+                ...(inputTokens !== undefined && { inputTokens }),
+                ...(outputTokens !== undefined && { outputTokens }),
+                ...(cache && { cache }),
+                ...(costUsd !== undefined && { costUsd }),
+                ...(model && { model }),
+            },
+        ];
     }
 
     /** The window's fill, when the agent reports one that makes sense. The agents repeat it with every update. */

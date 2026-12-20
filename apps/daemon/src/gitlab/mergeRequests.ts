@@ -143,11 +143,18 @@ export function nodeOf(
 export class GitLabMergeRequests {
     constructor(
         private readonly glab: Glab,
-        private readonly hosts: Pick<GitLabHosts, 'holds'> & Partial<Pick<GitLabHosts, 'refresh'>>
+        private readonly hosts: Pick<GitLabHosts, 'holds'> & Partial<Pick<GitLabHosts, 'refresh' | 'isRegistered'>>
     ) {}
 
-    async refresh(): Promise<void> {
-        await this.hosts.refresh?.();
+    /** Whether the repository's host is GitLab.com or explicitly added in Settings, without `glab` discovery. */
+    isRegistered(repo: GitHubRepo): boolean {
+        return this.hosts.isRegistered?.(repo) ?? false;
+    }
+
+    /** Checks a repository's host independently unless it is GitHub.com or already registered with Clowdy. */
+    async refreshFor(repo?: GitHubRepo): Promise<void> {
+        if (repo && (repo.host === 'github.com' || this.isRegistered(repo))) return;
+        await this.hosts.refresh?.(repo ? hostnameOf(repo).toLowerCase() : undefined);
     }
 
     /** Whether `origin`'s repository is on a GitLab host: then it is read here and never through `gh`. */

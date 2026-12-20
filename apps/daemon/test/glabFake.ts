@@ -19,8 +19,11 @@ const args = process.argv.slice(2);
 appendFileSync(join(state, 'calls.log'), args.join(' ') + '\\n');
 if (args[0] === '--version') { console.log('glab 1.117.0 (test)'); process.exit(0); }
 if (args[0] === 'auth') {
-    const file = join(state, 'auth.json');
+    const hostname = args.includes('--hostname') ? args[args.indexOf('--hostname') + 1] : undefined;
+    const specific = join(state, 'auth-' + hostname + '.json');
+    const file = hostname && existsSync(specific) ? specific : join(state, 'auth.json');
     const auth = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { code: 1, output: '' };
+    if (auth.delayMs) await Bun.sleep(auth.delayMs);
     process.stderr.write(auth.output); process.exit(auth.code);
 }
 if (args[0] === 'config') {
@@ -59,7 +62,7 @@ export class GlabStandIn {
     readonly hosts: GitLabHosts;
     readonly glab: Glab;
 
-    constructor({ installed = true }: { installed?: boolean } = {}) {
+    constructor({ installed = true, authStatusTimeoutMs }: { installed?: boolean; authStatusTimeoutMs?: number } = {}) {
         mkdirSync(this.bin);
         mkdirSync(this.state);
         if (installed) {
@@ -67,7 +70,7 @@ export class GlabStandIn {
             chmodSync(join(this.bin, 'glab'), 0o755);
         }
         this.db.run('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-        this.glab = new Glab({ env: this.env, fallbackPaths: [] });
+        this.glab = new Glab({ env: this.env, fallbackPaths: [], authStatusTimeoutMs });
         this.hosts = new GitLabHosts(this.db, this.glab);
     }
 

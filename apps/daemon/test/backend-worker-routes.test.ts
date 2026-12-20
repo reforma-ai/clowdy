@@ -20,16 +20,16 @@ afterAll(cleanTempDirs);
 
 async function setup() {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-bw-backend-'));
-    const store = new BackendStore(dir);
-    const { client } = store.bootstrap()!;
+    const store = await BackendStore.openSqlite(dir);
+    const { client } = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store);
     const url = `http://127.0.0.1:${server.port}`;
     const harness = await startHarness();
     cleanup.push(
-        () => harness.stop(),
-        () => server.stop(true),
+        () => rmSync(dir, { recursive: true, force: true }),
         () => store.close(),
-        () => rmSync(dir, { recursive: true, force: true })
+        () => server.stop(true),
+        () => harness.stop()
     );
     const code = async () =>
         (

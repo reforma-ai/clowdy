@@ -17,7 +17,9 @@ const PLAIN = /^[A-Za-z0-9_@+=:,./\\-]+$/;
 /** zsh expands a word that starts with `=` (`=ls` becomes the path of `ls`), so such a word is quoted. */
 const posixWord = (word: string) =>
     PLAIN.test(word) && !word.includes('\\') && !word.startsWith('=') ? word : `'${word.replaceAll("'", "'\\''")}'`;
-const powershellWord = (word: string) => (PLAIN.test(word) ? word : `'${word.replaceAll("'", "''")}'`);
+// PowerShell treats an unquoted leading @ as splatting, even when the rest is a plain name.
+const powershellWord = (word: string) =>
+    PLAIN.test(word) && !word.startsWith('@') ? word : `'${word.replaceAll("'", "''")}'`;
 
 /** `cmd.exe` expands `%name%` inside double quotes and has no way to write a double quote inside them: a word with either cannot be typed safely. */
 function cmdWord(word: string): string {

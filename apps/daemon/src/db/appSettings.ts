@@ -1,22 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import {
     type ArchiveRetention,
+    type AutopilotLevel,
+    type AutopilotLevelProfiles,
     archiveRetentionSchema,
+    autopilotLevelProfilesSchema,
     branchPrefixOf,
     branchPrefixProblem,
+    clampAutopilotPolicyForLevel,
     DEFAULT_ARCHIVE_RETENTION,
+    defaultAutopilotPolicy,
     delegationProfiles,
     delegationSettingsSchema,
     mergeContext,
     mergeContextPolicy,
     mergeToolDeny,
     parseArchiveRetention,
+    preferencesFromAutopilotPolicy,
+    resolveAutopilotTriage,
 } from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
-import type { ContextPolicyRecord, ContextRecord, ToolDenyRecord } from '@clowdy/protocol';
+import type { ContextPolicyRecord, ContextRecord, MemorySettings, ToolDenyRecord } from '@clowdy/protocol';
 
 const ATTRIBUTION_CONFLICT = 'PR attribution preferences conflict; resolve this in Source Control settings';
 
@@ -164,6 +171,91 @@ export function writeBranchPrefix(db: Database, text: string): string {
     return prefix;
 }
 
+/**
+ * Agent memory on this daemon (`app_settings` key `memory`, JSON): on until the app turns it off, and no personal home until the app names
+ * the backend membership that holds the user's personal notes. A damaged value reads as the default, so memory never fails a turn.
+ */
+export function readMemorySettings(db: Database): MemorySettings {
+    const value = db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'memory'").get()?.value;
+    let parsed: unknown;
+    try {
+        parsed = value === undefined ? undefined : JSON.parse(value);
+    } catch {
+        parsed = undefined;
+    }
+    const record = parsed && typeof parsed === 'object' ? (parsed as Partial<MemorySettings>) : {};
+    return {
+        enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
+        personalBackendId:
+            typeof record.personalBackendId === 'string' && record.personalBackendId ? record.personalBackendId : null,
+    };
+}
+
+/** Stores the given fields and keeps the others; answers the whole setting. */
+export function writeMemorySettings(db: Database, update: Partial<MemorySettings>): MemorySettings {
+    const current = readMemorySettings(db);
+    const next: MemorySettings = {
+        enabled: update.enabled ?? current.enabled,
+        personalBackendId:
+            update.personalBackendId === undefined ? current.personalBackendId : update.personalBackendId,
+    };
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('memory', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(JSON.stringify(next));
+    return next;
+}
+
+const AUTOPILOT_LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
+
+function normalizeAutopilotProfiles(input: Partial<AutopilotLevelProfiles>): Partial<AutopilotLevelProfiles> {
+    const normalized: Partial<AutopilotLevelProfiles> = {};
+    for (const level of AUTOPILOT_LEVELS) {
+        const profile = input[level];
+        if (!profile) continue;
+        const clamped = clampAutopilotPolicyForLevel({
+            ...defaultAutopilotPolicy(level),
+            level,
+            ...(profile.permissions !== undefined && { permissions: profile.permissions }),
+            grill: profile.grill,
+            ...(profile.grillTimeoutMinutes !== undefined && { grillTimeoutMinutes: profile.grillTimeoutMinutes }),
+            tests: profile.tests ?? true,
+            review: { ...profile.review },
+            delivery: {
+                mode: profile.delivery.mode,
+                triage: resolveAutopilotTriage(profile.delivery.triage),
+            },
+        });
+        normalized[level] = preferencesFromAutopilotPolicy(clamped);
+    }
+    return normalized;
+}
+
+/** Per-level Autopilot profiles (`off`, `safe`, `full`) shared across clients and daemon-started chats. */
+export function readAutopilotProfiles(db: Database): Partial<AutopilotLevelProfiles> {
+    const raw = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'autopilotProfiles'")
+        .get()?.value;
+    if (!raw) return {};
+    try {
+        const parsed = autopilotLevelProfilesSchema.safeParse(JSON.parse(raw));
+        return parsed.success ? normalizeAutopilotProfiles(parsed.data) : {};
+    } catch {
+        return {};
+    }
+}
+
+export function writeAutopilotProfiles(
+    db: Database,
+    profiles: Partial<AutopilotLevelProfiles>
+): Partial<AutopilotLevelProfiles> {
+    const parsed = autopilotLevelProfilesSchema.parse(profiles);
+    const normalized = normalizeAutopilotProfiles(parsed);
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('autopilotProfiles', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(JSON.stringify(normalized));
+    return normalized;
+}
+
 /** Global role choices; missing settings retain the historical launch behavior. */
 export function readDelegation(db: Database) {
     const raw = db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'delegation'").get()?.value;
@@ -239,8 +331,7 @@ export function writeThreadLimit(db: Database, key: ThreadLimitKey, value: numbe
 }
 
 /**
- * When archived chats are deleted for good. The key is absent until the person chooses: that is `DEFAULT_ARCHIVE_RETENTION` (30 days), so an install that never
- * opened the setting deletes. `never` is a value of its own, stored as text (`never`, `7`), which is how it differs from nothing stored.
+ * Without a saved choice, archived chats are deleted after `DEFAULT_ARCHIVE_RETENTION` days. `never` is a separate choice stored as text.
  */
 export function readArchiveRetention(db: Database): ArchiveRetention {
     const raw = db

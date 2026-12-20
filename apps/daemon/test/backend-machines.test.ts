@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,13 +21,11 @@ afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
 });
 afterAll(cleanTempDirs);
-
 function directory(prefix: string): string {
     const path = mkdtempSync(join(tmpdir(), prefix));
     cleanup.push(() => rmSync(path, { recursive: true, force: true }));
     return path;
 }
-
 async function until<T>(read: () => T | Promise<T>, done: (value: T) => boolean, ms = 8000): Promise<T> {
     const deadline = Date.now() + ms;
     for (;;) {
@@ -36,8 +35,15 @@ async function until<T>(read: () => T | Promise<T>, done: (value: T) => boolean,
         await Bun.sleep(25);
     }
 }
-
-type Call = (token: string, method: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>;
+type Call = (
+    token: string,
+    method: string,
+    path: string,
+    body?: unknown
+) => Promise<{
+    status: number;
+    body: any;
+}>;
 function caller(url: string, ca?: string): Call {
     return async (token, method, path, body) => {
         const response = await fetch(`${url}/v1/${path}`, {
@@ -53,22 +59,28 @@ function caller(url: string, ca?: string): Call {
         return { status: response.status, body: await response.json().catch(() => null) };
     };
 }
-
 /** One in-process backend: Alice and Bob in one team, Eve in another, and a Space of the team. */
-function backend(options: { tls?: { cert: string; key: string } } = {}) {
+async function backend(
+    options: {
+        tls?: {
+            cert: string;
+            key: string;
+        };
+    } = {}
+) {
     const dir = directory('clowdy-machines-backend-');
-    const store = new BackendStore(dir);
-    cleanup.push(() => store.close());
-    const { admin, client: alice, user: aliceUser } = store.bootstrap()!;
-    const bob = store.createUser(admin.principal, 'Bob');
-    const eve = store.createUser(admin.principal, 'Eve');
-    const team = store.createTeam(admin.principal, 'Engineering');
-    store.setMembership(admin.principal, team.id, aliceUser.id, 'admin');
-    store.setMembership(admin.principal, team.id, bob.user.id, 'member');
-    const evesTeam = store.createTeam(admin.principal, 'Elsewhere');
-    store.setMembership(admin.principal, evesTeam.id, eve.user.id, 'admin');
-    const space = store.createSpace(alice.principal, team.id, 'Clowdy');
-    const evesSpace = store.createSpace(eve.credential.principal, evesTeam.id, 'Eve');
+    const store = await BackendStore.openSqlite(dir);
+    cleanup.push(async () => await store.close());
+    const { admin, client: alice, user: aliceUser } = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const bob = await store.db.write(tx => store.createUser(tx, admin.principal, 'Bob'));
+    const eve = await store.db.write(tx => store.createUser(tx, admin.principal, 'Eve'));
+    const team = await store.db.write(tx => store.createTeam(tx, admin.principal, 'Engineering'));
+    await store.db.write(tx => store.setMembership(tx, admin.principal, team.id, aliceUser.id, 'admin'));
+    await store.db.write(tx => store.setMembership(tx, admin.principal, team.id, bob.user.id, 'member'));
+    const evesTeam = await store.db.write(tx => store.createTeam(tx, admin.principal, 'Elsewhere'));
+    await store.db.write(tx => store.setMembership(tx, admin.principal, evesTeam.id, eve.user.id, 'admin'));
+    const space = await store.db.write(tx => store.createSpace(tx, alice.principal, team.id, 'Clowdy'));
+    const evesSpace = await store.db.write(tx => store.createSpace(tx, eve.credential.principal, evesTeam.id, 'Eve'));
     let server = startBackend(store, { ...(options.tls && { tls: options.tls }) });
     const port = server.port;
     const url = `${options.tls ? 'https' : 'http'}://127.0.0.1:${port}`;
@@ -96,16 +108,15 @@ function backend(options: { tls?: { cert: string; key: string } } = {}) {
     cleanup.push(() => server.stop(true));
     return handle;
 }
-
 /** A worker with its own data folder; `ops` replaces the default operations. */
 function worker(ops?: WorkerOps, dataDir = directory('clowdy-machines-worker-')) {
     const store = new WorkerStore(dataDir);
     const instance = new BackendWorker(store, { ops, rescanMs: 50, backoffMs: 50, maxBackoffMs: 200 });
     let stopped = false;
-    cleanup.push(() => {
+    cleanup.push(async () => {
         if (!stopped) instance.stop();
         try {
-            store.close();
+            await store.close();
         } catch {}
     });
     return {
@@ -122,21 +133,26 @@ function worker(ops?: WorkerOps, dataDir = directory('clowdy-machines-worker-'))
         },
     };
 }
-
-async function pair(b: ReturnType<typeof backend>, w: ReturnType<typeof worker>, owner = b.alice, ca?: string) {
+async function pair(
+    b: Awaited<ReturnType<typeof backend>>,
+    w: ReturnType<typeof worker>,
+    owner = b.alice,
+    ca?: string
+) {
     const { body } = await b.call(owner.token, 'POST', 'pairings', {});
     return pairWithBackend(w.store, { url: b.url, code: body.code, name: 'Build box', ca });
 }
-
-const machineOf = async (b: ReturnType<typeof backend>, token: string, id: string) =>
-    b.call(token, 'GET', `machines/${id}`) as Promise<{ status: number; body: BackendMachineView }>;
-const settled = (b: ReturnType<typeof backend>, token: string, machineId: string, requestId: string) =>
+const machineOf = async (b: Awaited<ReturnType<typeof backend>>, token: string, id: string) =>
+    b.call(token, 'GET', `machines/${id}`) as Promise<{
+        status: number;
+        body: BackendMachineView;
+    }>;
+const settled = (b: Awaited<ReturnType<typeof backend>>, token: string, machineId: string, requestId: string) =>
     until(
         async () =>
             (await b.call(token, 'GET', `machines/${machineId}/requests/${requestId}`)).body as BackendMachineRequest,
         request => ['completed', 'failed', 'expired'].includes(request.state)
     );
-
 /** An operation that waits until the test lets it finish, counting how many times it ran. */
 function gate() {
     let runs = 0;
@@ -158,9 +174,8 @@ function gate() {
     };
     return { ops, release, started: startedPromise, runs: () => runs };
 }
-
 test('pairing gives a persistent machine identity that only its owner sees until it is shared', async () => {
-    const b = backend();
+    const b = await backend();
     const w = worker();
     const paired = await pair(b, w);
     expect(paired.backendId).toBe(b.store.backendId);
@@ -179,7 +194,6 @@ test('pairing gives a persistent machine identity that only its owner sees until
         spaceIds: [],
     });
     expect(['linux', 'darwin', 'windows']).toContain(view.platform);
-
     // Personal: a teammate and an outsider can neither list, read nor use it, and get the same answer as for no machine.
     for (const other of [b.bob, b.eve]) {
         expect((await b.call(other.token, 'GET', 'machines')).body).toEqual([]);
@@ -198,16 +212,14 @@ test('pairing gives a persistent machine identity that only its owner sees until
     const workerToken = w.store.membership(b.store.backendId)!.token;
     expect((await b.call(workerToken, 'GET', 'machines')).status).toBe(403);
     expect((await b.call(workerToken, 'POST', 'pairings', {})).status).toBe(403);
-
     // A code works once, and only until it expires.
     const { body: code } = await b.call(b.alice.token, 'POST', 'pairings', {});
     const other = worker();
     await pairWithBackend(other.store, { url: b.url, code: code.code });
     await expect(pairWithBackend(worker().store, { url: b.url, code: code.code })).rejects.toThrow('not valid');
     const { body: stale } = await b.call(b.alice.token, 'POST', 'pairings', {});
-    b.store.db.run('UPDATE pairings SET expiresAt=0');
+    rawBackend(b.store).run('UPDATE pairings SET expiresAt=0');
     await expect(pairWithBackend(worker().store, { url: b.url, code: stale.code })).rejects.toThrow('not valid');
-
     // Re-pairing by the owner keeps the machine and rotates its credential.
     const again = await pair(b, w);
     expect(again.machine.id).toBe(machineId);
@@ -219,9 +231,8 @@ test('pairing gives a persistent machine identity that only its owner sees until
     // Another user cannot take over a paired machine.
     await expect(pair(b, w, b.eve)).rejects.toThrow('another user');
 });
-
 test('team sharing, restriction and Space grants decide who may send which request', async () => {
-    const b = backend();
+    const b = await backend();
     const w = worker();
     const { machine } = await pair(b, w);
     w.start();
@@ -235,7 +246,6 @@ test('team sharing, restriction and Space grants decide who may send which reque
         403
     );
     expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: b.team.id })).status).toBe(200);
-
     const bobsView = await machineOf(b, b.bob.token, machine.id);
     expect(bobsView.status).toBe(200);
     // Owner-only details are left out for others.
@@ -243,7 +253,6 @@ test('team sharing, restriction and Space grants decide who may send which reque
     expect(bobsView.body.spaceIds).toBeUndefined();
     expect((await b.call(b.bob.token, 'PATCH', `machines/${machine.id}`, { name: 'Mine' })).status).toBe(403);
     expect((await machineOf(b, b.eve.token, machine.id)).status).toBe(404);
-
     const ping = await b.call(b.bob.token, 'POST', `machines/${machine.id}/requests`, {
         requestId: 'bob-1',
         op: 'machine.ping',
@@ -258,7 +267,6 @@ test('team sharing, restriction and Space grants decide who may send which reque
         (await b.call(b.bob.token, 'POST', `machines/${machine.id}/requests`, { requestId: 'x', op: 'shell.exec' }))
             .status
     ).toBe(400);
-
     // A request in a Space needs the machine's grant for it; a Space outside the owner's teams is not disclosed.
     const inSpace = { requestId: 'space-1', op: 'machine.ping', spaceId: b.space.id, chatId: 'cht_1' };
     expect((await b.call(b.bob.token, 'POST', `machines/${machine.id}/requests`, inSpace)).status).toBe(403);
@@ -280,7 +288,6 @@ test('team sharing, restriction and Space grants decide who may send which reque
         spaceId: b.space.id,
         chatId: 'cht_1',
     });
-
     // Restricted to Alice: Bob loses the machine.
     expect(
         (await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { allowedUserIds: [b.eve.id] })).status
@@ -289,13 +296,11 @@ test('team sharing, restriction and Space grants decide who may send which reque
         (await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { allowedUserIds: [b.alice.id] })).body
     ).toMatchObject({ restricted: true, allowedUserIds: [b.alice.id] });
     expect((await machineOf(b, b.bob.token, machine.id)).status).toBe(404);
-
     // Leaving the team ends the share for good.
     expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { allowedUserIds: null })).status).toBe(200);
     expect((await machineOf(b, b.bob.token, machine.id)).status).toBe(200);
-    b.store.setMembership(b.admin.principal, b.team.id, b.bob.id, null);
+    await b.store.db.write(tx => b.store.setMembership(tx, b.admin.principal, b.team.id, b.bob.id, null));
     expect((await machineOf(b, b.bob.token, machine.id)).status).toBe(404);
-
     // Unpairing stops the credential and the connection.
     const token = w.store.membership(b.store.backendId)!.token;
     expect((await b.call(b.alice.token, 'DELETE', `machines/${machine.id}`)).status).toBe(200);
@@ -306,10 +311,9 @@ test('team sharing, restriction and Space grants decide who may send which reque
         connected => !connected
     );
 });
-
 test('one machine serves two backends with separate identities, and two workers stay apart', async () => {
-    const one = backend();
-    const two = backend();
+    const one = await backend();
+    const two = await backend();
     const laptop = worker();
     const server = worker();
     const onOne = await pair(one, laptop);
@@ -360,9 +364,8 @@ test('one machine serves two backends with separate identities, and two workers 
     );
     expect((await machineOf(two, two.alice.token, onTwo.machine.id)).body.online).toBe(true);
 });
-
 test('requests are idempotent, survive lost acknowledgments, backend restarts and never run twice', async () => {
-    const b = backend();
+    const b = await backend();
     const g = gate();
     const w = worker(g.ops);
     const { machine } = await pair(b, w);
@@ -386,17 +389,15 @@ test('requests are idempotent, survive lost acknowledgments, backend restarts an
         async () => (await b.call(b.alice.token, 'GET', `${path}/r1`)).body.state,
         state => state === 'accepted'
     );
-
     // The acknowledgment is lost and the connection drops: the backend delivers again, the worker answers from its receipt.
-    b.store.db.run("UPDATE machine_requests SET state='delivered' WHERE id='r1'");
+    rawBackend(b.store).run("UPDATE machine_requests SET state='delivered' WHERE id='r1'");
     b.server.workers.sockets.get(machine.id)?.close();
     await until(
         async () => (await b.call(b.alice.token, 'GET', `${path}/r1`)).body.state,
         state => state === 'accepted'
     );
-
     // The backend goes away while the request runs; the result waits in the worker's outbox until it is back.
-    b.stop();
+    await b.stop();
     g.release();
     await until(
         // The wire ID is the backend's sequence number: this is the first request it stored.
@@ -411,9 +412,8 @@ test('requests are idempotent, survive lost acknowledgments, backend restarts an
     expect(g.runs()).toBe(1);
     expect(w.store.outbox(b.store.backendId)).toEqual([]);
 });
-
 test('re-pairing while a request runs preserves its result', async () => {
-    const b = backend();
+    const b = await backend();
     const g = gate();
     const w = worker(g.ops);
     const { machine } = await pair(b, w);
@@ -427,9 +427,8 @@ test('re-pairing while a request runs preserves its result', async () => {
     expect((await settled(b, b.alice.token, machine.id, 'rotate')).state).toBe('completed');
     expect(g.runs()).toBe(1);
 });
-
 test('a delivered request remains eligible after its deadline', async () => {
-    const b = backend();
+    const b = await backend();
     const w = worker();
     const { machine } = await pair(b, w);
     w.start();
@@ -441,13 +440,12 @@ test('a delivered request remains eligible after its deadline', async () => {
     );
     const path = `machines/${machine.id}/requests`;
     await b.call(b.alice.token, 'POST', path, { requestId: 'delivered', op: 'machine.ping' });
-    b.store.db.run("UPDATE machine_requests SET state='delivered', expiresAt=0 WHERE id='delivered'");
+    rawBackend(b.store).run("UPDATE machine_requests SET state='delivered', expiresAt=0 WHERE id='delivered'");
     w.start();
     expect((await settled(b, b.alice.token, machine.id, 'delivered')).state).toBe('completed');
 });
-
 test('a worker restart fails the request it was running, and stale or revoked requests never run', async () => {
-    const b = backend();
+    const b = await backend();
     const g = gate();
     const dataDir = directory('clowdy-machines-restart-');
     const w = worker(g.ops, dataDir);
@@ -471,7 +469,6 @@ test('a worker restart fails the request it was running, and stale or revoked re
         error: 'The worker restarted before the request finished',
     });
     expect(g.runs()).toBe(1);
-
     // Offline: a request that outlives its time expires, and one whose sender lost the machine fails; neither runs.
     restarted.stop();
     await until(
@@ -487,15 +484,17 @@ test('a worker restart fails the request it was running, and stale or revoked re
     const again = worker(g.ops, dataDir);
     again.start();
     await until(
-        () => (b.store.db.query("SELECT state FROM machine_requests WHERE id='bobs'").get() as { state: string }).state,
-        state => state === 'failed'
+        () =>
+            b.store.db.read(tx =>
+                tx.one<{ state: string }>('SELECT state FROM machine_requests WHERE id=$1', ['bobs'])
+            ),
+        row => row?.state === 'failed'
     );
     expect((await b.call(b.bob.token, 'GET', `${path}/bobs`)).status).toBe(404);
     expect(g.runs()).toBe(1);
 });
-
 test('the execution daemon connects to the backends its machine is paired with', async () => {
-    const b = backend();
+    const b = await backend();
     const harness = await startHarness();
     cleanup.push(() => harness.stop());
     const store = workerStoreFor(harness.config.dataDir);
@@ -504,20 +503,18 @@ test('the execution daemon connects to the backends its machine is paired with',
     await until(
         async () => (await machineOf(b, b.alice.token, machine.id)).body,
         view => view.online,
-        10_000
+        10000
     );
     await b.call(b.alice.token, 'POST', `machines/${machine.id}/requests`, { requestId: 'd', op: 'machine.ping' });
     expect(await settled(b, b.alice.token, machine.id, 'd')).toMatchObject({ state: 'completed' });
 });
-
 test('beyond loopback the backend requires TLS, and a worker pins a self-signed certificate', async () => {
     expect(validBackendUrl('http://127.0.0.1:4000')).toBe(true);
     expect(validBackendUrl('http://100.64.0.2:4000')).toBe(false);
     expect(validBackendUrl('https://mini.tailnet.ts.net:4000')).toBe(true);
-    const store = new BackendStore(directory('clowdy-machines-tls-store-'));
-    cleanup.push(() => store.close());
+    const store = await BackendStore.openSqlite(directory('clowdy-machines-tls-store-'));
+    cleanup.push(async () => await store.close());
     expect(() => startBackend(store, { hostname: '100.64.0.2' })).toThrow('TLS');
-
     const dir = directory('clowdy-machines-tls-');
     const openssl = Bun.spawnSync([
         'openssl',
@@ -541,7 +538,7 @@ test('beyond loopback the backend requires TLS, and a worker pins a self-signed 
     ]);
     if (openssl.exitCode !== 0) throw new Error(`openssl failed: ${openssl.stderr}`);
     const tls = { cert: readFileSync(join(dir, 'cert.pem'), 'utf8'), key: readFileSync(join(dir, 'key.pem'), 'utf8') };
-    const b = backend({ tls });
+    const b = await backend({ tls });
     const w = worker();
     // Without the pinned certificate the worker does not trust the backend.
     const { body } = await b.call(b.alice.token, 'POST', 'pairings', {});
@@ -555,7 +552,6 @@ test('beyond loopback the backend requires TLS, and a worker pins a self-signed 
     await b.call(b.alice.token, 'POST', `machines/${machine.id}/requests`, { requestId: 't', op: 'machine.ping' });
     expect(await settled(b, b.alice.token, machine.id, 't')).toMatchObject({ state: 'completed' });
 });
-
 test('real processes: two backends, two workers, restarts of each, and access isolation', async () => {
     const main = resolve(import.meta.dir, '../src/backend/main.ts');
     const admin = resolve(import.meta.dir, '../src/backend/admin.ts');
@@ -607,7 +603,6 @@ test('real processes: two backends, two workers, restarts of each, and access is
     const aliceOne = JSON.parse(readFileSync(join(dirOne, 'local-credentials.json'), 'utf8')).client;
     const aliceTwo = JSON.parse(readFileSync(join(dirTwo, 'local-credentials.json'), 'utf8')).client;
     const bob = await run(admin, { CLOWDY_BACKEND_DATA_DIR: dirOne }, 'user-create', 'Bob');
-
     const laptopDir = directory('clowdy-proc-worker-1-');
     const serverDir = directory('clowdy-proc-worker-2-');
     const pairing = async (call: (typeof one)['call'], token: string) =>
@@ -657,7 +652,6 @@ test('real processes: two backends, two workers, restarts of each, and access is
     });
     expect(await duplicate.exited).not.toBe(0);
     await launch(workerMain, workerEnv(serverDir));
-
     const ping = async (call: (typeof one)['call'], token: string, machineId: string, requestId: string) => {
         await until(
             async () => (await call(token, 'GET', `machines/${machineId}`)).body?.online,
@@ -683,7 +677,6 @@ test('real processes: two backends, two workers, restarts of each, and access is
         laptopOne.machine.id,
     ]);
     expect((await two.call(aliceOne.token, 'GET', 'machines')).status).toBe(401);
-
     // Backend one restarts on its port: both workers come back, acknowledged results stay.
     one.child.kill();
     await one.child.exited;
@@ -695,7 +688,6 @@ test('real processes: two backends, two workers, restarts of each, and access is
     expect(await ping(one.call, bob.credential.token, serverOne.machine.id, 'b2')).toMatchObject({
         state: 'completed',
     });
-
     // The laptop worker restarts: same machine on both backends; a request sent while it was down is delivered once.
     laptop.child.kill();
     await laptop.child.exited;
@@ -722,11 +714,16 @@ test('real processes: two backends, two workers, restarts of each, and access is
     expect(await ping(two.call, aliceTwo.token, laptopTwo.machine.id, 'a4')).toMatchObject({ state: 'completed' });
     const receipts = new WorkerStore(laptopDir);
     try {
-        expect((receipts.db.query('SELECT COUNT(*) AS n FROM receipts').get() as { n: number }).n).toBe(5);
+        expect(
+            (
+                receipts.db.query('SELECT COUNT(*) AS n FROM receipts').get() as {
+                    n: number;
+                }
+            ).n
+        ).toBe(5);
     } finally {
         receipts.close();
     }
-
     const humanDir = directory('clowdy-proc-human-');
     expect(await runText(workerCli, { CLOWDY_DATA_DIR: humanDir }, 'memberships')).toBe('Not paired with any backend');
     expect(
@@ -740,10 +737,9 @@ test('real processes: two backends, two workers, restarts of each, and access is
         )
     ).toBe(`Paired HumanBox with ${one.info.url}`);
     expect(await runText(workerCli, { CLOWDY_DATA_DIR: humanDir }, 'memberships')).toContain(one.info.url);
-}, 60_000);
-
+}, 60000);
 test('pairing after removal keeps identity within an account and separates different accounts', async () => {
-    const b = backend();
+    const b = await backend();
     const w = worker();
     const first = await pair(b, w);
     expect((await b.call(b.alice.token, 'DELETE', `machines/${first.machine.id}`)).status).toBe(200);
@@ -754,19 +750,18 @@ test('pairing after removal keeps identity within an account and separates diffe
     expect(next.machine.id).not.toBe(first.machine.id);
     expect((await machineOf(b, b.bob.token, first.machine.id)).status).toBe(404);
     expect((await machineOf(b, b.alice.token, next.machine.id)).status).toBe(404);
-    expect(b.store.db.query('SELECT ownerUserId FROM machines WHERE id=?').get(first.machine.id)).toEqual({
+    expect(rawBackend(b.store).query('SELECT ownerUserId FROM machines WHERE id=?').get(first.machine.id)).toEqual({
         ownerUserId: first.machine.ownerUserId,
     });
 });
-
-test('opportunistic cleanup removes expired pairings and old settled requests while preserving active records', () => {
-    const b = backend();
+test('opportunistic cleanup removes expired pairings and old settled requests while preserving active records', async () => {
+    const b = await backend();
     const { store } = b;
-    const principal = store.authenticate(b.alice.token)!;
+    const principal = (await store.db.read(tx => store.authenticate(tx, b.alice.token)))!;
     const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
-    store.db.run('INSERT INTO pairings VALUES (?,?,?)', ['expired', b.alice.id, old]);
-    store.db.run('INSERT INTO pairings VALUES (?,?,?)', ['active', b.alice.id, Date.now() + 60_000]);
-    store.db.run(
+    rawBackend(store).run('INSERT INTO pairings VALUES (?,?,?)', ['expired', b.alice.id, old]);
+    rawBackend(store).run('INSERT INTO pairings VALUES (?,?,?)', ['active', b.alice.id, Date.now() + 60000]);
+    rawBackend(store).run(
         `INSERT INTO machines (id,machineKey,name,ownerUserId,platform,arch,createdAt) VALUES ('retention','key','Test',?,'linux','arm64',?)`,
         [b.alice.id, old]
     );
@@ -778,25 +773,24 @@ test('opportunistic cleanup removes expired pairings and old settled requests wh
         ['delivered', 'delivered', old],
         ['recent', 'failed', Date.now()],
     ] as const) {
-        store.db.run(
+        rawBackend(store).run(
             `INSERT INTO machine_requests (id,machineId,requesterUserId,op,payload,state,createdAt,updatedAt,expiresAt) VALUES (?,'retention',?,'machine.ping','null',?,?,?,?)`,
-            [id, b.alice.id, state, old, updated, Date.now() + 60_000]
+            [id, b.alice.id, state, old, updated, Date.now() + 60000]
         );
     }
-    new BackendMachines(store).createPairing(principal);
-    expect(store.db.query("SELECT hash FROM pairings WHERE hash IN ('expired','active')").all()).toEqual([
+    await store.db.write(tx => new BackendMachines(store).createPairing(tx, principal));
+    expect(rawBackend(store).query("SELECT hash FROM pairings WHERE hash IN ('expired','active')").all()).toEqual([
         { hash: 'active' },
     ]);
-    expect(store.db.query('SELECT id FROM machine_requests ORDER BY id').all()).toEqual([
+    expect(rawBackend(store).query('SELECT id FROM machine_requests ORDER BY id').all()).toEqual([
         { id: 'accepted' },
         { id: 'delivered' },
         { id: 'pending' },
         { id: 'recent' },
     ]);
 });
-
 test('exposes spaceIds filtered by user access when workspace access is granted to a member', async () => {
-    const b = backend();
+    const b = await backend();
     const w = worker();
     const { machine } = await pair(b, w);
     w.start();
@@ -805,14 +799,20 @@ test('exposes spaceIds filtered by user access when workspace access is granted 
         view => view.online
     );
     expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: b.team.id })).status).toBe(200);
-    const alicePrincipal = b.store.authenticate(b.alice.token)!;
-    b.store.setMembership(b.admin.principal, b.team.id, b.alice.id, { role: 'admin', spaceAccess: 'all' });
-    const secondSpace = b.store.createSpace(alicePrincipal, b.team.id, 'Restricted space');
-    b.store.setMembership(b.admin.principal, b.team.id, b.bob.id, {
-        role: 'member',
-        spaceAccess: 'selected',
-        spaceIds: [b.space.id],
-    });
+    const alicePrincipal = (await b.store.db.read(tx => b.store.authenticate(tx, b.alice.token)))!;
+    await b.store.db.write(tx =>
+        b.store.setMembership(tx, b.admin.principal, b.team.id, b.alice.id, { role: 'admin', spaceAccess: 'all' })
+    );
+    const secondSpace = await b.store.db.write(tx =>
+        b.store.createSpace(tx, alicePrincipal, b.team.id, 'Restricted space')
+    );
+    await b.store.db.write(tx =>
+        b.store.setMembership(tx, b.admin.principal, b.team.id, b.bob.id, {
+            role: 'member',
+            spaceAccess: 'selected',
+            spaceIds: [b.space.id],
+        })
+    );
     expect(
         (await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, { spaceId: b.space.id, granted: true }))
             .status
@@ -825,13 +825,20 @@ test('exposes spaceIds filtered by user access when workspace access is granted 
             })
         ).status
     ).toBe(200);
-
     // Without workspace grant, Bob still sees no spaceIds.
     expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toBeUndefined();
-
     // Once workspace access is granted, Bob sees only granted spaces he can use.
-    new BackendMachines(b.store).grantWorkspace(alicePrincipal, machine.id, b.bob.id, {
-        confirmation: 'machine-workspace-os-account-v1',
-    });
+    await b.store.db.write(tx =>
+        new BackendMachines(b.store).grantWorkspace(tx, alicePrincipal, machine.id, b.bob.id, {
+            confirmation: 'machine-workspace-os-account-v1',
+        })
+    );
     expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toEqual([b.space.id]);
 });
+
+/** Separate connection for legacy fixture writes and retention/history internals. */
+function rawBackend(store: BackendStore): Database {
+    const db = new Database(join(store.directory, 'backend.sqlite'));
+    cleanup.push(() => db.close());
+    return db;
+}

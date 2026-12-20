@@ -2,7 +2,13 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { BackendId, BackendMachineId, BackendRequestEnvelope, BackendWorkerMessage } from '@clowdy/protocol';
+import type {
+    BackendId,
+    BackendMachineId,
+    BackendRequestEnvelope,
+    BackendWorkerMessage,
+    ChatTaskLink,
+} from '@clowdy/protocol';
 import type { FolderLink } from '../../workspace-provisioning';
 
 /** One backend this machine is paired with. `token` is its worker credential there. */
@@ -169,13 +175,26 @@ export class WorkerStore {
     }
 
     /** An ordinary local chat recorded its work on a backend task: only its run status follows it there. */
-    recordLocalTask(backendId: string, spaceId: string, localChatId: string, taskId: string): void {
-        this.db.run('INSERT OR IGNORE INTO local_task_chats VALUES (?,?,?,?)', [
-            backendId,
-            spaceId,
-            localChatId,
-            taskId,
-        ]);
+    recordLocalTask(backendId: string, spaceId: string, localChatId: string, taskId: string): boolean {
+        return (
+            this.db.run('INSERT OR IGNORE INTO local_task_chats VALUES (?,?,?,?)', [
+                backendId,
+                spaceId,
+                localChatId,
+                taskId,
+            ]).changes > 0
+        );
+    }
+
+    /** Links recorded for the Space currently backing this project. The snapshot filters them to its visible chats. */
+    projectTaskLinks(projectId: string, actorBackendId?: string): ChatTaskLink[] {
+        return this.db
+            .query(`SELECT recorded.localChatId AS chatId, recorded.taskId
+                    FROM project_links AS project JOIN local_task_chats AS recorded
+                        ON recorded.backendId = project.backendId AND recorded.spaceId = project.spaceId
+                    WHERE project.projectId = ?1 AND (?2 IS NULL OR project.backendId = ?2)
+                    ORDER BY recorded.rowid`)
+            .all(projectId, actorBackendId ?? null) as ChatTaskLink[];
     }
 
     /** The backend tasks a local chat recorded its work on. */

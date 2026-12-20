@@ -13,7 +13,7 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { join, sep } from 'node:path';
-import { STOPPED_TOOL } from '@clowdy/protocol';
+import { ROUTES, STOPPED_TOOL } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
@@ -881,6 +881,13 @@ describe('workspace.open', () => {
             ).workspace
         ).toEqual(workspace);
         expect(listWorkspacesOfProject(h.store.db, project.id)).toHaveLength(1);
+        expect(
+            h.store.db
+                .query(
+                    "SELECT folder_id, workspace_ready FROM activity_events WHERE kind = 'workspace.ready' AND workspace_id = ?"
+                )
+                .all(workspace!.id)
+        ).toEqual([{ folder_id: folder.id, workspace_ready: 1 }]);
 
         // The file system reads the worktree through the row before any chat works there.
         const listed = (await (
@@ -951,9 +958,11 @@ describe('workspace.open', () => {
         const { h, project, repo, root } = await setup();
         const stray = join(root, 'stray');
         const gone = addTree(repo, root, 'gone-tree');
+        const initializing = addTree(repo, root, 'initializing-tree');
 
         mkdirSync(stray);
         rmSync(gone, { recursive: true });
+        git(repo, 'worktree', 'lock', '--reason', 'initializing', initializing);
 
         expect(open(h, project.id, stray)).toMatchObject({
             ok: false,
@@ -971,12 +980,18 @@ describe('workspace.open', () => {
             ok: false,
             error: { code: 'invalid', message: `The worktree ${gone} is gone from the disk` },
         });
+        expect(open(h, project.id, initializing)).toMatchObject({ ok: false, error: { code: 'conflict' } });
         expect(open(h, project.id, stray, { folderId: 'fld_unknown' })).toMatchObject({
             ok: false,
             error: { code: 'invalid' },
         });
         expect(open(h, 'prj_unknown', stray)).toMatchObject({ ok: false, error: { code: 'not_found' } });
         expect(h.store.db.query('SELECT COUNT(*) AS n FROM workspaces').get()).toEqual({ n: 0 });
+        expect(
+            h.store.db.query("SELECT COUNT(*) AS n FROM activity_events WHERE kind = 'workspace.ready'").get()
+        ).toEqual({
+            n: 0,
+        });
     });
 
     test('refuses a folder of another project and a folder that is no repository', async () => {
@@ -2330,6 +2345,202 @@ const holding = (gate: ReturnType<typeof latch>): Script =>
         yield* finishing(turn);
     };
 
+describe('moving a chat', () => {
+    test('creates a new worktree from the chat checkout and continues the same conversation there', async () => {
+        const { h, engine, repo, root, make, send } = await setup({ origin: true });
+        const source = join(root, 'source');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature', source);
+        git(source, 'commit', '--allow-empty', '-m', 'Feature commit');
+        const chat = await make({ mode: 'existing', path: source });
+        await send(chat, 'Inspect the feature');
+        writeFileSync(join(source, 'notes.txt'), 'Local notes');
+
+        const moved = await h.okAsync('chat.moveToNewWorktree', {
+            chatId: chat.id,
+            branchName: 'follow-up',
+            branchPrefix: 'dev',
+            expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+        });
+
+        await send(chat, 'Continue');
+        expect({
+            id: moved.chat.id,
+            workspace: moved.chat.workspace,
+            head: git(moved.path, 'rev-parse', 'HEAD'),
+            sourceBranch: git(source, 'branch', '--show-current'),
+            sourceNotes: readFileSync(join(source, 'notes.txt'), 'utf8'),
+            movedNotes: existsSync(join(moved.path, 'notes.txt')),
+            nextTurn: engine.turns[1],
+        }).toMatchObject({
+            id: chat.id,
+            workspace: { path: moved.path, branch: 'dev/follow-up', ready: true },
+            head: git(source, 'rev-parse', 'HEAD'),
+            sourceBranch: 'feature',
+            sourceNotes: 'Local notes',
+            movedNotes: false,
+            nextTurn: { cwd: realpathSync(moved.path), reconstruct: true },
+        });
+    });
+
+    test('starts from the checkout containing a promoted thread’s own working directory', async () => {
+        const gate = latch();
+        const { h, repo, root, make, runOf, chatOf } = await setup({ script: holding(gate) });
+        const other = join(root, 'other');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature', other);
+        git(other, 'commit', '--allow-empty', '-m', 'Feature commit');
+        const cwd = join(other, 'subdir');
+        mkdirSync(cwd);
+        const chat = await make();
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold the line' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'the parent turn to start');
+        try {
+            const spawn = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'autopilot').find(
+                tool => tool.name === 'thread_spawn'
+            )!;
+            const { threadId } = (await spawn.execute(
+                { prompt: 'Look around', cwd },
+                new AbortController().signal
+            )) as {
+                threadId: string;
+            };
+            await waitFor(() => runOf(threadId).status === 'succeeded', 'the thread to finish');
+            h.ok('chat.promote', { chatId: threadId });
+
+            const moved = await h.okAsync('chat.moveToNewWorktree', {
+                chatId: threadId,
+                branchName: 'from-subdirectory',
+                expected: { folderId: chatOf(threadId).folderId },
+            });
+            expect(git(moved.path, 'rev-parse', 'HEAD')).toBe(git(other, 'rev-parse', 'HEAD'));
+        } finally {
+            gate.release();
+        }
+    });
+
+    test('closes the idle session and carries the conversation to an existing worktree', async () => {
+        const script: Script = async function* (turn) {
+            yield* finishing(turn);
+            await turn.received();
+        };
+        const { h, engine, repo, root, make, send, chatOf, items, store } = await setup({ script, canFork: true });
+        engine.sendAnswer = () => true;
+        const source = join(root, 'source');
+        const target = join(root, 'target');
+        git(repo, 'worktree', 'add', '-q', '-b', 'source', source);
+        git(repo, 'worktree', 'add', '-q', '-b', 'target', target);
+        const chat = await make({ mode: 'existing', path: source });
+        const destination = await make({ mode: 'existing', path: target });
+        const first = await send(chat, 'Investigate the checkout');
+        const originalItems = items(chat);
+        const originalAnswer = listItems(store.db, first.id, 0, true).find(item => item.canFork);
+        expect(originalAnswer?.body.kind).toBe('assistant');
+        writeFileSync(join(source, 'notes.txt'), 'Keep this in the original checkout');
+        const input = {
+            chatId: chat.id,
+            folderId: destination.folderId!,
+            worktreePath: target,
+            expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+        };
+
+        const moved = await h.okAsync('chat.move', input);
+
+        expect(moved.chat).toMatchObject({
+            id: chat.id,
+            orchestratorRunId: first.id,
+            workspace: destination.workspace!,
+        });
+        expect(items(chat)).toEqual(originalItems);
+        expect(
+            listItems(store.db, first.id, 0, true).find(item => item.id === originalAnswer?.id)?.canFork
+        ).toBeUndefined();
+        expect(engine.closed).toBe(1);
+        expect(readFileSync(join(source, 'notes.txt'), 'utf8')).toBe('Keep this in the original checkout');
+        expect(existsSync(join(target, 'notes.txt'))).toBe(false);
+        expect(await h.sendAsync('chat.move', input)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+
+        const second = await send(chat, 'Continue from the findings');
+        expect(chatOf(chat.id).workspace).toEqual(destination.workspace);
+        expect(engine.turns[1]).toMatchObject({ cwd: realpathSync(target), reconstruct: true });
+        expect(engine.turns[1]!.resumeSessionId).toBeUndefined();
+        expect(engine.turns[1]!.history!()).toContain('Investigate the checkout');
+        expect(engine.turns[1]!.history!()).toContain('Done');
+        expect(second.sessionId).toBe('s2');
+        const forkable = listItems(store.db, first.id, 0, true).filter(item => item.canFork);
+        expect(forkable).toHaveLength(1);
+        expect(forkable[0]!.id).not.toBe(originalAnswer?.id);
+    });
+
+    test('refuses to move the chat while it has a running turn', async () => {
+        const gate = latch();
+        const { h, repo, root, folder, make, runOf, chatOf, engine } = await setup({ script: holding(gate) });
+        const target = join(root, 'target');
+        git(repo, 'worktree', 'add', '-q', '-b', 'target', target);
+        const chat = await make();
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold the line' });
+        await waitFor(() => engine.turns.length === 1, 'the agent to start');
+        try {
+            expect(
+                await h.sendAsync('chat.move', {
+                    chatId: chat.id,
+                    folderId: folder.id,
+                    worktreePath: target,
+                    expected: { folderId: chat.folderId },
+                })
+            ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+            expect(chatOf(chat.id).workspace).toBeUndefined();
+            expect(runOf(chat.id).status).toBe('running');
+        } finally {
+            gate.release();
+        }
+    });
+
+    test('keeps the first prompt and its attachment if the chat was stopped before starting', async () => {
+        const gate = latch();
+        const { h, root, project, folder, make, engine, runOf, send } = await setup({ script: holding(gate) });
+        const targetPath = join(root, 'notes');
+        mkdirSync(targetPath);
+        const { project: updated } = h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ id: folder.id }, { path: targetPath }],
+            settings: { maxParallelRuns: 1 },
+        }) as { project: Project };
+        const blocker = await make();
+        const chat = await make();
+        const file = await h.fetch(`${ROUTES.projectAttachments(project.id)}?name=brief.txt`, {
+            method: 'POST',
+            body: 'Checkout brief',
+        });
+        expect(file.status).toBe(200);
+        const { id: attachmentId } = (await file.json()) as { id: string };
+
+        h.ok('chat.send', { chatId: blocker.id, text: 'Hold the line' });
+        await waitFor(() => engine.turns.length === 1, 'the only slot to be held');
+        try {
+            const { runId } = h.ok('chat.send', {
+                chatId: chat.id,
+                text: 'Read this brief',
+                attachmentIds: [attachmentId],
+            });
+            expect(runOf(chat.id).status).toBe('queued');
+            h.ok('run.cancel', { runId });
+
+            await h.okAsync('chat.move', {
+                chatId: chat.id,
+                folderId: updated.folders[1]!.id,
+                expected: { folderId: chat.folderId },
+            });
+            expect(runOf(chat.id).sessionId).toBeUndefined();
+        } finally {
+            gate.release();
+        }
+
+        await send(chat, 'Continue');
+        expect(engine.turns[1]?.cwd).toBe(realpathSync(targetPath));
+        expect(engine.turns[1]?.prompt).toContain('Read this brief');
+        expect(engine.turns[1]?.files?.map(file => file.id)).toEqual([attachmentId]);
+    });
+});
+
 describe('what a turn works in', () => {
     test("is the worktree: the agent is not handed the main checkout of it, gets the project's other folders, and is told where it is", async () => {
         const { h, engine, project, repo, root, make, send } = await setup();
@@ -2457,7 +2668,7 @@ describe('what a turn works in', () => {
         expect(stepOf(fork)).toHaveLength(before);
     });
 
-    test('goes back to the folder when the folder of a worktree leaves the project, the worktree staying on the disk', async () => {
+    test('archives a chat when its worktree folder leaves the project and restores it into the main folder', async () => {
         const { h, engine, project, repo, root, store, make, send, chatOf } = await setup();
         const api = makeRepo(root, 'shop-api');
         const folders = (
@@ -2474,8 +2685,14 @@ describe('what a turn works in', () => {
 
         const cursor = h.store.headCursor();
 
-        h.ok('project.update', { projectId: project.id, folders: [{ id: folders[0].id }] });
+        const { archiveToken } = await (await h.fetch(ROUTES.folderRemovalPreview(project.id, folders[1].id))).json();
+        h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ id: folders[0].id }],
+            folderArchiveToken: archiveToken,
+        });
 
+        expect(chatOf(chat.id).archivedAt).toBeTypeOf('number');
         expect(chatOf(chat.id)).not.toHaveProperty('workspace');
         expect(chatOf(chat.id)).not.toHaveProperty('folderId');
         expect(chatOf(inMain.id).workspace?.id).toBe(inMain.workspace!.id);
@@ -2483,10 +2700,11 @@ describe('what a turn works in', () => {
             h
                 .events(cursor)
                 .flatMap(event => (event.data.type === 'chat.upserted' ? [event.data.chat] : []))
-                .map(each => [each.id, each.workspace?.id])
-        ).toEqual([[chat.id, undefined]]);
+                .at(-1)
+        ).toMatchObject({ id: chat.id, archivedAt: expect.any(Number) });
         expect(existsSync(chat.workspace!.path)).toBe(true);
         expect(getWorkspace(store.db, chat.workspace!.id)).toBeDefined();
+        h.ok('chat.setArchived', { chatId: chat.id, archived: false });
         await send(chat, 'Again');
         expect(engine.turns.at(-1)?.cwd).toBe(repo);
     });

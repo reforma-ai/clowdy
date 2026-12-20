@@ -12,7 +12,7 @@ import { gitAnswer, gitLine, gitRead, gitRecords } from '../domain/git';
 import { invalid, notFound, unavailable } from '../errors';
 import { isBelow } from '../fs/paths';
 import { workingTreeRoot } from './state';
-import { commitAt, headCommit, kindOf, mergeBaseOf } from './status';
+import { commitAt, headCommit, kindOf, mergeBaseOf, readCommitDetails } from './status';
 
 import type { Stats } from 'node:fs';
 import type { GitBaseState, GitChangedFile, GitChangeKind, GitChanges, GitFileSides, GitScope } from '@clowdy/protocol';
@@ -614,9 +614,12 @@ export async function placeChanges(place: Place, scope: GitScope, options: BaseO
     if (!(await workingTreeRoot(cwd))) return { isRepository: false };
 
     const plan = await planOf(place, scope, options);
-    const [tracked, fresh] = await Promise.all([
+    const [tracked, fresh, commit] = await Promise.all([
         trackedChanges(cwd, plan),
         plan.untracked ? newFiles(cwd) : { paths: [], truncated: false },
+        scope.startsWith(GIT_COMMIT_SCOPE_PREFIX) && plan.to
+            ? readCommitDetails(cwd, plan.to)
+            : Promise.resolve(undefined),
     ]);
     // A path a staged deletion took out of the index and the person put back on the disk is listed by both: it is the deletion.
     const known = new Set(tracked.map(entry => entry.path));
@@ -656,6 +659,7 @@ export async function placeChanges(place: Place, scope: GitScope, options: BaseO
         scope,
         ...(plan.from && !plan.trees && { from: plan.from }),
         ...(plan.baseState && { baseState: plan.baseState }),
+        ...(commit && { commit }),
         files,
         fileCount: entries.length,
         additions,

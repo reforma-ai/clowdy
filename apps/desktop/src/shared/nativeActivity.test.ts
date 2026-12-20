@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseNativeActivitySnapshot, parseNativeActivityTarget } from './nativeActivity';
+import {
+    parseNativeActivityNotification,
+    parseNativeActivityPopoverSize,
+    parseNativeActivitySnapshot,
+    parseNativeActivityTarget,
+} from './nativeActivity';
 
 const snapshot = {
     version: 1,
@@ -28,8 +33,19 @@ const snapshot = {
     ],
 };
 describe('native activity boundary', () => {
-    it('accepts grouped counts without forwarding unknown fields', () => {
+    it('accepts grouped counts, icons, and agent metadata without forwarding unknown fields', () => {
         expect(parseNativeActivitySnapshot({ ...snapshot, token: 'secret' })).toEqual(snapshot);
+        const enriched = {
+            ...snapshot,
+            groups: [
+                {
+                    ...snapshot.groups[0],
+                    icon: { hue: 210, personal: false },
+                    entries: [{ ...snapshot.groups[0].entries[0], kind: 'subagent' as const, engine: 'claude' }],
+                },
+            ],
+        };
+        expect(parseNativeActivitySnapshot(enriched)).toEqual(enriched);
     });
     it('rejects a target belonging to another space', () => {
         expect(
@@ -54,5 +70,43 @@ describe('native activity boundary', () => {
             newDraftId: 'draft',
         });
         expect(parseNativeActivityTarget({ projectId: 'space', chatId: '' })).toBeUndefined();
+    });
+    it('validates popover sizes and rejects out-of-range dimensions', () => {
+        expect(parseNativeActivityPopoverSize(null)).toBeNull();
+        expect(parseNativeActivityPopoverSize({ width: 348.4, height: 220.6 })).toEqual({ width: 348, height: 221 });
+        expect(parseNativeActivityPopoverSize({ width: 100, height: 200 })).toBeUndefined();
+        expect(parseNativeActivityPopoverSize({ width: 300, height: Number.POSITIVE_INFINITY })).toBeUndefined();
+    });
+    it('validates island notifications and rejects malformed payloads', () => {
+        expect(
+            parseNativeActivityNotification({
+                kind: 'completion',
+                title: 'Chat',
+                body: 'Chat finished',
+                projectName: 'Space',
+                projectId: 'p1',
+                chatId: 'c1',
+                extra: 'ignored',
+            })
+        ).toEqual({
+            kind: 'completion',
+            title: 'Chat',
+            body: 'Chat finished',
+            projectName: 'Space',
+            projectId: 'p1',
+            chatId: 'c1',
+        });
+        expect(
+            parseNativeActivityNotification({
+                kind: 'unknown',
+                title: 'Chat',
+                body: 'Done',
+                projectId: 'p1',
+                chatId: 'c1',
+            })
+        ).toBeUndefined();
+        expect(
+            parseNativeActivityNotification({ title: 'Chat', body: 'Done', projectId: '', chatId: 'c1' })
+        ).toBeUndefined();
     });
 });

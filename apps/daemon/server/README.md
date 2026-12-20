@@ -34,11 +34,21 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-The two data folders never overlap: the backend refuses to start on the daemon's folder, inside it, around it, or on the home folder. A backend folder holds `backend.sqlite`, `endpoint.json` (its URL) and `local-credentials.json` (the default user's and the administrator's credentials, 0600): treat it as secret. Backend schemas 9 through 22 upgrade to schema 23 with private recoverable backups; other older or newer schemas are refused (see Upgrade below), and nothing moves between a daemon's database and a backend's.
+Give the backend its own data folder outside the daemon's folder and outside any parent of it. The backend folder holds the endpoint, private local credentials, and task attachment payloads. SQLite is the default backend database and lives there as `backend.sqlite`. The SQLite backend upgrades supported schema versions through version 29 with private recoverable backups.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
 
 For a public deployment, serve HTTPS either directly from the backend (with a trusted certificate for the public name and a private key readable only by the service account) or behind a loopback reverse proxy (`CLOWDY_BACKEND_TRUST_PROXY=1` with `CLOWDY_BACKEND_HOST=127.0.0.1` and `CLOWDY_BACKEND_ALLOWED_HOSTS` naming the public host). In trusted-proxy mode, the backend honors `X-Forwarded-Proto` and `X-Forwarded-For` from loopback proxies and refuses administrative bearer requests carrying forwarded headers. Configure the public address before pairing workers. Keep the administrator credential on the server. Shared workers belong in dedicated team environments without personal credentials or production access. Protect the default and release branches on GitHub.
+
+### Hosted PostgreSQL
+
+Set `CLOWDY_BACKEND_POSTGRES_URL` in the backend's private `backend.env` to use a dedicated PostgreSQL database. The backend initializes an empty database or verifies an existing Clowdy PostgreSQL schema before it publishes an endpoint. Keep a single backend process for each database so machine connections and in-flight requests stay with their server.
+
+When moving an existing backend, pause writes and use the [snapshot importer](../src/backend/postgres/README.md). Preserve `local-credentials.json` and `task-attachments` with the backend data directory. Verify the restored identity, credentials, and attachments before reopening traffic.
+
+Take a PostgreSQL-native backup before upgrades. Rehearse restoring it to a separate database together with the attachment files. Use the database recovery procedure to switch releases or restore a PostgreSQL backup. After the switch begins accepting writes, account for those writes before returning traffic to an older database.
+
+### Backend administration
 
 Sign-in and enrollment requests are rate limited by peer address and account. Users on a shared network may encounter a temporary limit; retry after 60 seconds. Admin and worker credentials do not yet support automatic expiry or rotation. Credential reset revokes user sessions without changing the password.
 
@@ -49,8 +59,7 @@ clowdy-server backend admin users                     # also user-create, user-d
 clowdy-server backend admin org-create <name> <admin-user-id>   # an Organization with its first administrator
 clowdy-server backend admin member-set <org-id> <user-id> member <space-id>,<space-id>   # Selected Spaces; `all` for every Space
 clowdy-server backend admin pairing-create <user-id>  # a one-time code, 10 minutes
-clowdy-server remote [--url <backend-url>] [--name 'build host'] [--ca cert.pem]
-clowdy-server machine pair <backend-url> <code> 'build host' [--ca cert.pem]
+clowdy-server pair [--code <code>] [--url <backend-url>] [--name 'build host'] [--ca cert.pem]
 clowdy-server machine memberships
 ```
 
@@ -73,8 +82,8 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server roles`, `roles set <list> [--force]` | The roles of this host; start the roles added and stop those left out. |
 | `clowdy-server backend status\|start\|stop\|restart\|run\|logs\|backup [<file>]` | The same for the backend service. `backend backup` copies `backend.sqlite` into `<backend data>/backups/`. |
 | `clowdy-server backend admin <command>` | The backend's administrative CLI. |
-| `clowdy-server remote [--url <url>] [--name <name>] [--ca <pem>]` | Authorize this host in a browser, pair it with the backend, and print an `XXXX-XXXX` pairing code. |
-| `clowdy-server machine remote\|pair\|memberships\|leave\|link\|unlink` | This daemon's pairings with backends, and project links to Spaces. |
+| `clowdy-server pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>]` | Pair with a code, or authorize this host in a browser and print an `XXXX-XXXX` pairing code (`remote` is an alias). |
+| `clowdy-server machine pair\|remote\|memberships\|leave\|link\|unlink` | This daemon's pairings with backends, and project links to Spaces. |
 | `clowdy-server --version`, `help` | The version of this package; the command list. |
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
@@ -377,8 +386,8 @@ There is no server package for macOS or Windows. On those systems the desktop ap
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
 CLOWDY_BACKEND_DATA_DIR=<folder> bun apps/daemon/src/backend/main.ts  # the backend role
-bun apps/daemon/src/backend/worker/cli.ts remote [--url <url>] [--name '<name>']  # authorize, enable remote access, print pairing code
-bun apps/daemon/src/backend/worker/cli.ts pair <url> <code> '<name>'  # pair the daemon with a backend
+bun apps/daemon/src/backend/worker/cli.ts pair [--url=<url>] [--name='<name>']            # authorize, enable remote access, print pairing code
+bun apps/daemon/src/backend/worker/cli.ts pair [--url=<url>] --code=<code> --name='<name>'  # pair the daemon with a backend
 ```
 
 The daemon's data folder is `~/Library/Application Support/Clowdy/daemon` on macOS and `%LOCALAPPDATA%\Clowdy\daemon` on Windows (`CLOWDY_DATA_DIR` moves it). Give the backend a folder of its own beside it, `…/Clowdy/backend`, which is where the desktop app keeps its local backend, and a fixed `CLOWDY_BACKEND_PORT`. Do not start a second daemon or backend on the folders of a desktop app that runs on the same account: each role takes a lock on its folder, and the second one refuses to start. Back up with SQLite's `VACUUM INTO` (`sqlite3 clowdy.db "VACUUM INTO 'copy.db'"`, likewise for `backend.sqlite`) while the role runs. None of this has been run on macOS or Windows as a headless host.

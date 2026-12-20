@@ -62,14 +62,17 @@ const hasQuestionAnswer = ({ answer, answers }: { answer?: string; answers?: unk
 const missingQuestionAnswer = { message: 'Either answer or answers is required' };
 
 const chatMode = z.enum(['autopilot', 'default']);
-export const autopilotLevelSchema = z.enum(['off', 'safe', 'full', 'custom']);
-export const autopilotDeliveryModeSchema = z.enum(['keep', 'merge-checkout', 'pr']);
+export const autopilotLevelSchema = z.enum(['off', 'safe', 'full']);
+export const autopilotDeliveryModeSchema = z.enum(['none', 'keep', 'merge-checkout', 'pr']);
 export const autopilotTriageCommentsSchema = z.enum(['bots', 'all']);
 export const autopilotPolicySchema = z
     .object({
         level: autopilotLevelSchema,
-        lastActiveLevel: z.enum(['safe', 'full', 'custom']).optional(),
+        lastActiveLevel: z.enum(['safe', 'full']).optional(),
+        permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean().optional(),
+        grillTimeoutMinutes: z.number().int().min(0).max(1440).optional(),
+        tests: z.boolean().optional(),
         review: z
             .object({
                 code: z.boolean(),
@@ -94,6 +97,24 @@ export const autopilotPolicySchema = z
             })
             .strict(),
     })
+    .strict();
+export const autopilotPreferencesSchema = z
+    .object({
+        permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
+        grill: z.boolean(),
+        grillTimeoutMinutes: z.number().int().min(0).max(1440).optional(),
+        tests: z.boolean().optional(),
+        review: autopilotPolicySchema.shape.review,
+        delivery: autopilotPolicySchema.shape.delivery,
+    })
+    .strict();
+export const autopilotLevelProfilesSchema = z
+    .object({
+        off: autopilotPreferencesSchema,
+        safe: autopilotPreferencesSchema,
+        full: autopilotPreferencesSchema,
+    })
+    .partial()
     .strict();
 const engine = z.string().min(1).max(64);
 const model = z.string().min(1).max(200);
@@ -197,6 +218,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
         tools: ['board_post', 'board_list', 'lock_acquire', 'lock_release'],
     },
     { id: 'browser', label: 'Browser and computer', tools: ['browser', 'computer_js', 'computer_cleanup'] },
+    // `git_post_commit` stays out: the git hook calls it after a commit and the auto-sync setting switches it, not a role.
     { id: 'git', label: 'Worktree and Git', tools: ['worktree_name', 'git_pr_attribution'] },
 ] as const;
 export type DelegationToolCategory = (typeof DELEGATION_TOOL_CATEGORIES)[number]['id'];
@@ -591,6 +613,11 @@ export const mcpServerInputSchema = z
         }
     });
 
+const expectedProjectFolders = z
+    .array(z.object({ id: z.string().min(1), path: z.string().min(1) }))
+    .max(MAX_PROJECT_FOLDERS)
+    .optional();
+
 export const commandSchema = z.discriminatedUnion('type', [
     /* Projects */
     /**
@@ -622,6 +649,10 @@ export const commandSchema = z.discriminatedUnion('type', [
         projectId: z.string(),
         aiMember: aiMemberSchema.optional(),
         name: z.string().min(1).optional(),
+        /** The ordered folders the editor started from. Refuse a replacement if another edit changed them. */
+        expectedFolders: expectedProjectFolders,
+        /** Identifies the folder and affected chats shown in the folder removal confirmation. */
+        folderArchiveToken: z.string().min(1).max(256).optional(),
         folders: z
             .array(
                 z.union([
@@ -681,7 +712,12 @@ export const commandSchema = z.discriminatedUnion('type', [
         }),
     }),
     /** Removes the project with its chats, tasks, runs, streams and attachments; its folder and the files in it stay. Refused for the personal space and while any run of the project is unfinished. */
-    z.object({ ...base, type: z.literal('project.delete'), projectId: z.string() }),
+    z.object({
+        ...base,
+        type: z.literal('project.delete'),
+        projectId: z.string(),
+        expectedFolders: expectedProjectFolders,
+    }),
     /** Puts the projects in this order, after the personal space. A project that is not listed keeps its place below the listed ones; an unknown id is refused. */
     z.object({ ...base, type: z.literal('project.reorder'), projectIds: z.array(z.string()).max(1000) }),
 
@@ -804,6 +840,24 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     /** Move a stopped thread and its descendants to the root list. Repeating the command changes nothing. */
     z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
+    /** Change where the next turn of a stopped root chat works. The source binding pins the drag to the chat the person saw. */
+    z.object({
+        ...base,
+        type: z.literal('chat.move'),
+        chatId: z.string().min(1),
+        folderId: z.string().min(1),
+        worktreePath: z.string().min(1).optional(),
+        expected: z.object({ folderId: z.string().optional(), workspaceId: z.string().optional() }).strict(),
+    }),
+    /** Create a worktree from the chat's current checkout, then move the stopped chat there. */
+    z.object({
+        ...base,
+        type: z.literal('chat.moveToNewWorktree'),
+        chatId: z.string().min(1),
+        branchName: z.string(),
+        branchPrefix: z.string().optional(),
+        expected: z.object({ folderId: z.string().optional(), workspaceId: z.string().optional() }).strict(),
+    }),
     z.object({ ...base, type: z.literal('chat.rename'), chatId: z.string(), title: z.string().min(1) }),
     z.object({ ...base, type: z.literal('chat.setMode'), chatId: z.string(), mode: chatMode }),
     z.object({ ...base, type: z.literal('chat.setAutopilot'), chatId: z.string(), policy: autopilotPolicySchema }),
@@ -838,25 +892,40 @@ export const commandSchema = z.discriminatedUnion('type', [
      * `text` may be empty when `attachmentIds` (files uploaded to the chat's project, not sent yet) name at least one file. A chat at rest (no orchestrator yet,
      * a finished one, or one waiting for background work) gets the message at once, whatever `mode` says. A busy orchestrator gets it later: `mode` puts it in the
      * chat's queue as a steer of the running turn or as a next turn (`queue` when left out), and it shows in the stream once the agent has it.
+     * `handoff` starts a fresh provider session in a finished chat and requires a destination.
      */
-    z.object({
-        ...base,
-        type: z.literal('chat.send'),
-        chatId: z.string(),
-        text: z.string(),
-        attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
-        annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
-        annotationRevision: z.number().int().nonnegative().optional(),
-        mode: queuedMode.optional(),
-        editorContext: editorContext.optional(),
-        browserContext: browserContext.optional(),
-        reply: replyReference.optional(),
-        handoffs: z
-            .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
-            .max(20)
-            .optional(),
-        handoffDoc: z.unknown().optional(),
-    }),
+    z
+        .object({
+            ...base,
+            type: z.literal('chat.send'),
+            chatId: z.string(),
+            text: z.string(),
+            attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+            annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
+            annotationRevision: z.number().int().nonnegative().optional(),
+            mode: queuedMode.or(z.literal('handoff')).optional(),
+            sessionHandoff: z
+                .object({
+                    engine,
+                    model: model.optional(),
+                    effort: effort.optional(),
+                    fast: z.boolean().optional(),
+                })
+                .optional(),
+            idleContextThreshold: z.number().int().positive().optional(),
+            editorContext: editorContext.optional(),
+            browserContext: browserContext.optional(),
+            reply: replyReference.optional(),
+            handoffs: z
+                .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))
+                .max(20)
+                .optional(),
+            handoffDoc: z.unknown().optional(),
+        })
+        .refine(command => (command.mode === 'handoff') === (command.sessionHandoff !== undefined), {
+            message: 'Provider handoff requires a handoff send mode and a destination',
+            path: ['sessionHandoff'],
+        }),
     /**
      * Takes a message out of the chat's queue. Its files are deleted with it, or, with `keepFiles`, go back to being uploaded and not sent, so a message box
      * can take them again (the person edits the message).
@@ -1062,6 +1131,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     /* Runs */
     z.object({ ...base, type: z.literal('run.cancel'), runId: z.string() }),
     z.object({ ...base, type: z.literal('run.cancelQuestion'), runId: z.string(), questionId: z.string() }),
+    z.object({ ...base, type: z.literal('run.cancelQuestionTimeout'), runId: z.string(), questionId: z.string() }),
     /**
      * Puts a native sub-agent away from the Agents list (`Run.archivedAt`), or brings it back, as `chat.setArchived` does for a chat: nothing is deleted, only its
      * `archivedAt` is set or cleared. Refused (`invalid`) for a run that is not a native sub-agent, and (`conflict`) while the sub-agent or any sub-agent it started is
@@ -1201,7 +1271,15 @@ export const commandSchema = z.discriminatedUnion('type', [
         value: z.number().int().positive().safe(),
     }),
     z.object({ ...base, type: z.literal('settings.setBranchPrefix'), prefix: z.string().max(500) }),
+    /** Agent memory on this daemon: the one switch, and the backend that holds the user's personal notes. Omitted fields stay. */
+    z.object({
+        ...base,
+        type: z.literal('settings.setMemory'),
+        enabled: z.boolean().optional(),
+        personalBackendId: z.string().min(1).max(200).nullable().optional(),
+    }),
     z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
+    z.object({ ...base, type: z.literal('settings.setAutopilotProfiles'), profiles: autopilotLevelProfilesSchema }),
 
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */

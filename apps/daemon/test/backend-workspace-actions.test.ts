@@ -63,13 +63,15 @@ test('local project, chat and task actions retain native results and request ide
 
 test('machine tunnel supports linked project updates for owner and refuses privileged commands for granted members', async () => {
     const f = await fixture();
-    const bob = f.store.createUser(f.admin.principal, 'Bob');
-    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, 'member');
-    f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
-    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
-    f.machines.grantWorkspace(f.client.principal, f.machine.id, bob.user.id, {
-        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-    });
+    const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
+    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
+    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
+    await f.store.db.write(tx =>
+        f.machines.grantWorkspace(tx, f.client.principal, f.machine.id, bob.user.id, {
+            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+        })
+    );
     const { project } = f.h.ok('project.add', { name: 'Linked fixture' });
     const worker = workerStoreFor(f.h.config.dataDir);
     worker.link(project.id, f.backendId, f.space.id);
@@ -173,13 +175,15 @@ test('an ordinary scripted turn, queue, edit, fork and run action work through a
 
 test('actions on another member’s chat or thread are refused across the actor boundary', async () => {
     const f = await fixture();
-    const bob = f.store.createUser(f.admin.principal, 'Bob');
-    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, 'member');
-    f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
-    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
-    f.machines.grantWorkspace(f.client.principal, f.machine.id, bob.user.id, {
-        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-    });
+    const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
+    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
+    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
+    await f.store.db.write(tx =>
+        f.machines.grantWorkspace(tx, f.client.principal, f.machine.id, bob.user.id, {
+            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+        })
+    );
     const project = f.h.openRepo();
     workerStoreFor(f.h.config.dataDir).link(project.id, f.backendId, f.space.id);
     const parent = f.h.ok('chat.create', { projectId: project.id }) as { chat: { id: string } };
@@ -225,13 +229,15 @@ test('a workspace of another project keeps its native not found result', async (
 
 test('owner can browse host directories over the tunnel while granted members are refused', async () => {
     const f = await fixture();
-    const bob = f.store.createUser(f.admin.principal, 'Bob');
-    f.store.setMembership(f.admin.principal, f.team.id, bob.user.id, 'member');
-    f.machines.update(f.client.principal, f.machine.id, { teamId: f.team.id }, false);
-    f.machines.setSpaceGrant(f.client.principal, f.machine.id, f.space.id, true);
-    f.machines.grantWorkspace(f.client.principal, f.machine.id, bob.user.id, {
-        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-    });
+    const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
+    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
+    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
+    await f.store.db.write(tx =>
+        f.machines.grantWorkspace(tx, f.client.principal, f.machine.id, bob.user.id, {
+            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+        })
+    );
     const rootDir = mkdtempSync(join(tmpdir(), 'clowdy-browse-'));
     try {
         mkdirSync(join(rootDir, 'packages'));

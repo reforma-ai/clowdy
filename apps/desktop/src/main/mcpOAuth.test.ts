@@ -26,11 +26,17 @@ describe('createMcpOAuthBroker', () => {
             // Mismatched state is rejected with 400 and does not resolve the flow.
             const bad = await fetch(`${redirectUri}?state=wrong&code=bad`);
             expect(bad.status).toBe(400);
+            expect(await bad.text()).toContain('<h1 class="auth-heading">Sign-in could not be completed</h1>');
 
             // Matching state resolves with the authorization code and returns 200 HTML cleanly.
             const good = await fetch(`${redirectUri}?state=expected-state&code=good-code`);
             expect(good.status).toBe(200);
-            expect(await good.text()).toContain('Authorization complete');
+            expect(good.headers.get('cache-control')).toBe('no-store');
+            expect(good.headers.get('referrer-policy')).toBe('no-referrer');
+            const html = await good.text();
+            expect(html).toContain('<h1 class="auth-heading">Authorization complete</h1>');
+            expect(html).toContain('class="auth-presentation" aria-hidden="true"');
+            expect(html).not.toContain('good-code');
             expect(await completion).toEqual({
                 state: 'expected-state',
                 code: 'good-code',

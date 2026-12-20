@@ -1,0 +1,108 @@
+@reference '@clowdy/styles/rulesets';
+
+/* One surface, the same card Settings uses. Rows bring no border of their own. */
+.card {
+    /* A folder row is two lines (name, path) plus its padding. The empty note uses the same height. */
+    --folder-row-min: calc(var(--leading-md) + var(--spacing-xxs) + var(--leading-sm) + var(--spacing-lg) * 2);
+    /* Add folders… is one line: the name's line plus the padding of a folder row. */
+    --folder-add-height: calc(var(--leading-md) + var(--spacing-lg) * 2);
+
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: clip;
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-surface-float);
+}
+
+.card > * {
+    flex: none;
+}
+
+/* The list's own gap would split the card into stacked plates. Hairlines join the rows instead. */
+.list {
+    --clowdy-sortable-list-gap: 0;
+
+    display: flex;
+    flex-direction: column;
+}
+
+.card > * + *,
+.list > * + * {
+    border-top: 1px solid var(--color-secondary-muted-border);
+}
+
+/* The list has no grip: a row is what the person takes to drag it. */
+.draggable [data-folder-path] {
+    cursor: grab;
+}
+
+/* The same height as a folder row, the words centred in it. */
+.empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: var(--folder-row-min);
+    padding: var(--spacing-lg) var(--spacing-xl);
+    text-align: center;
+    text-wrap: balance;
+}
+
+/* The last row of the card: one line, in the size of a folder's name, not the two lines of a folder row, its icon and words centred. It does not grow when the dialog is tall. */
+.add {
+    @ruleset typography-text-md;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-md);
+    box-sizing: border-box;
+    width: 100%;
+    height: var(--folder-add-height);
+    margin: 0;
+    padding: 0 var(--spacing-xl);
+    border: 0;
+    background: none;
+    color: var(--color-text);
+    font-weight: 500;
+    text-align: center;
+    cursor: pointer;
+}
+
+.add:hover {
+    background: var(--color-secondary-muted);
+}
+
+.add:focus-visible {
+    outline: 2px solid var(--color-focus-ring, currentcolor);
+    outline-offset: -2px;
+}
+
+.path {
+    display: flex;
+    gap: var(--spacing-md);
+    padding: var(--spacing-md);
+}
+
+/* In the desktop app the two actions share the last row, half each, with a hairline between them. */
+.adders {
+    display: flex;
+}
+
+.adders > .add {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.adders > .add + .add {
+    border-inline-start: 1px solid var(--color-secondary-muted-border);
+}
+
+/* In a plain browser Clone repository… is a row under the path field. */
+.path + .add {
+    border-top: 1px solid var(--color-secondary-muted-border);
+}

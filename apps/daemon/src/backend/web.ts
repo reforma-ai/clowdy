@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
 
@@ -6,24 +5,34 @@ import { extname, join, relative, sep } from 'node:path';
  * The backend's web pages (`apps/web`): static files the server package ships in `web/`, read into memory once at start.
  *
  * They hold no data and need no credential, so the browser loads them without the API's protocol header and with an `Origin`
- * on module scripts. Only these exact paths are answered that way, to GET and HEAD; every other request meets the API's own
- * guards unchanged (`server.ts`). A backend without the folder (the desktop app's local one) serves no page.
+ * on module scripts. Exact build files and clean SPA routes are answered to GET and HEAD; reserved API/asset prefixes and
+ * missing files with extensions meet the API's own guards unchanged (`server.ts`). A backend without the folder (the desktop
+ * app's local one) serves no page.
  */
 
 const TYPES: Record<string, string> = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
     '.woff2': 'font/woff2',
+    '.woff': 'font/woff',
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
+    '.webp': 'image/webp',
     '.ico': 'image/x-icon',
+    '.wasm': 'application/wasm',
 };
 
 /** Names a page may load: hashed build output, no dot files, no traversal. */
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const MAX_FILES = 200;
-const MAX_BYTES = 16 * 1024 * 1024;
+/** SPA navigation segments never include dots, keeping dotfiles, traversal, and missing asset extensions out of fallback. */
+const SPA_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const RESERVED_PREFIXES = new Set(['auth', 'v1', 'assets']);
+const MAX_FILES = 4000;
+const MAX_BYTES = 128 * 1024 * 1024;
+const MAX_SPA_SEGMENTS = 16;
+const MAX_SPA_PATH_LENGTH = 2048;
 
 interface WebFile {
     body: Uint8Array<ArrayBuffer>;
@@ -36,28 +45,28 @@ export interface BackendWeb {
     respond(method: string, pathname: string): Response | undefined;
 }
 
-/** `sha256-...` sources for each inline `<style>` of the page (the build pins the CSS layer order with one). */
-function inlineStyleHashes(html: string): string[] {
-    return [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(
-        ([, css]) => `'sha256-${createHash('sha256').update(css).digest('base64')}'`
-    );
-}
+const CONTENT_POLICY = [
+    "default-src 'none'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
+    "img-src 'self' data: blob: https://gravatar.com",
+    "connect-src 'self' ws: wss:",
+    'frame-src blob:',
+    "worker-src 'self' blob:",
+    "media-src 'self' blob:",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+].join('; ');
 
-// React Aria usePress injects this fixed touch-action rule; permit its exact bytes, never arbitrary inline styles.
-const PRESS_STYLE_HASH = "'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='";
-
-function contentPolicy(styleHashes: string[]): string {
-    return [
-        "default-src 'none'",
-        "script-src 'self'",
-        `style-src 'self' ${[...styleHashes, PRESS_STYLE_HASH].join(' ')}`.trim(),
-        "font-src 'self'",
-        "img-src 'self' data: https://gravatar.com",
-        "connect-src 'self'",
-        "base-uri 'none'",
-        "form-action 'none'",
-        "frame-ancestors 'none'",
-    ].join('; ');
+function isSpaRoute(pathname: string): boolean {
+    if (pathname === '/') return true;
+    if (!pathname.startsWith('/') || pathname.endsWith('/') || pathname.length > MAX_SPA_PATH_LENGTH) return false;
+    const segments = pathname.slice(1).split('/');
+    if (segments.length === 0 || segments.length > MAX_SPA_SEGMENTS || RESERVED_PREFIXES.has(segments[0]!))
+        return false;
+    return segments.every(segment => SPA_SEGMENT.test(segment));
 }
 
 function collect(root: string, folder: string, files: Map<string, WebFile>, total: { bytes: number }): void {
@@ -85,31 +94,19 @@ export function loadBackendWeb(folder: string): BackendWeb | undefined {
     collect(folder, folder, files, { bytes: 0 });
     const index = files.get('/index.html');
     if (!index) return undefined;
-    for (const path of [
-        '/',
-        '/login',
-        '/signup',
-        '/forgot-password',
-        '/reset-password',
-        '/desktop-authorize',
-        '/organizations',
-        '/account',
-    ])
-        files.set(path, index);
-    const policy = contentPolicy(inlineStyleHashes(new TextDecoder().decode(index.body)));
+    files.set('/', index);
 
     return {
         respond(method, pathname) {
             if (method !== 'GET' && method !== 'HEAD') return undefined;
-            const compactPage = /^\/o\/[a-z0-9]{6}\/(?:people|policy|spaces(?:\/[A-Za-z0-9_-]+)?)$/.test(pathname);
-            const file = files.get(pathname) ?? (compactPage ? index : undefined);
+            const file = files.get(pathname) ?? (isSpaRoute(pathname) ? index : undefined);
             if (!file) return undefined;
             return new Response(method === 'HEAD' ? null : file.body, {
                 headers: {
                     'content-type': file.type,
                     'content-length': String(file.body.byteLength),
                     'cache-control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-                    'content-security-policy': policy,
+                    'content-security-policy': CONTENT_POLICY,
                     'x-content-type-options': 'nosniff',
                     'referrer-policy': 'no-referrer',
                     'cross-origin-opener-policy': 'same-origin',

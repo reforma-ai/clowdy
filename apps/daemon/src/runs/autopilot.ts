@@ -85,7 +85,7 @@ export function decideContinue(input: ContinueInput): ContinueDecision {
 
 /** What the orchestrator is told. */
 export function continueText(keys: readonly string[]): string {
-    return `Your tasks ${keys.join(', ')} are still open. Continue, or mark a task Blocked with a comment if it waits on user.`;
+    return `Your tasks ${keys.join(', ')} are still open. Read them and follow any plan references before resuming. Continue ready work and keep assigned stages with their threads. Mark a task Blocked with a comment if it waits on the user.`;
 }
 
 /**

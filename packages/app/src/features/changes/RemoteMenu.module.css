@@ -1,0 +1,80 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The sync actions and their errors. */
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-8);
+    width: 100%;
+    min-width: 0;
+}
+
+/* What git and the daemon say is the person's to copy. */
+.root {
+    user-select: text;
+}
+
+.content {
+    flex: 1;
+    justify-content: flex-start;
+    min-width: 0;
+    gap: var(--spacing-6);
+}
+
+.spinner {
+    flex-shrink: 0;
+}
+
+/* Both copies occupy the same space while the text changes. Keep room for two lines during progress. */
+.words {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+}
+
+.copy {
+    display: flex;
+    grid-area: 1 / 1;
+    flex-direction: column;
+    justify-content: center;
+    min-height: calc(2 * var(--leading-xs));
+    min-width: 0;
+}
+
+.copy[data-entering] {
+    animation: sync-copy-in var(--transition-duration-fast) ease-out both;
+}
+
+.copy[data-outgoing] {
+    pointer-events: none;
+    user-select: none;
+    animation: sync-copy-out var(--transition-duration-fast) ease-out both;
+}
+
+@keyframes sync-copy-in {
+    from,
+    40% {
+        opacity: 0;
+        transform: translateY(-3px);
+    }
+}
+
+@keyframes sync-copy-out {
+    45%,
+    to {
+        opacity: 0;
+        transform: translateY(3px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .copy[data-entering],
+    .copy[data-outgoing] {
+        animation-duration: 0s;
+    }
+}
+
+.line {
+    min-width: 0;
+    font-weight: 400;
+}

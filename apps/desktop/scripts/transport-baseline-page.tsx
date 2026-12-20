@@ -4,12 +4,13 @@
  * classifies each foreground request with the Resource Timing entries Chromium records for it. It is a `.tsx` file so the
  * scripts' Bun-typed project leaves it out: it is checked against the renderer's DOM types instead (see the runner).
  */
-import { HttpTransport } from '../src/renderer/daemon/httpTransport';
-import { StreamStore } from '../src/renderer/stores/StreamStore';
+import { HttpTransport } from '@clowdy/app/daemon/httpTransport';
+import { StreamStore } from '@clowdy/app/stores/StreamStore';
+
 import { createRandom } from './transport-baseline-lib';
 
-import type { SocketLike } from '../src/renderer/daemon/interactiveSocket';
-import type { Transport } from '../src/renderer/daemon/transport';
+import type { SocketLike } from '@clowdy/app/daemon/interactiveSocket';
+import type { Transport } from '@clowdy/app/daemon/transport';
 import type { RendererCell, RendererCellResult, RequestTiming } from './transport-baseline-lib';
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));

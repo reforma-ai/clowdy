@@ -142,6 +142,25 @@ test('verified close waits for a process whose spawn is still in flight', async 
     expect(alive(pid)).toBe(false);
 });
 
+test.each([true, false])('uses non-login Codex commands only with the Clowdy CLI attached (%s)', async connected => {
+    const shim = { dir: '/tmp/clowdy-shim', command: '/tmp/clowdy-shim/clowdy' };
+    const runtime = use({ agentEnv: { CODEX_CONFIG: '{"model":"test","allow_login_shell":true}' }, shim });
+    const resolve = runtime.registry.resolve.bind(runtime.registry);
+    runtime.registry.resolve = async id => {
+        const found = await resolve(id);
+        return found.ok ? { ok: true, agent: { ...found.agent, id: 'codex' } } : found;
+    };
+    const cliTool = { ...tool('git_post_commit', async () => 'ok'), cli: {} };
+    const { session } = runtime.start('env CODEX_CONFIG', { tools: connected ? [cliTool] : [] });
+    const events = await collect(session);
+    await session.close();
+
+    expect(JSON.parse(textOf(events).replace(/^CODEX_CONFIG=/, ''))).toEqual({
+        model: 'test',
+        allow_login_shell: !connected,
+    });
+});
+
 eachProtocol('a turn on an ACP agent', protocol => {
     test.each([true, false])('forwards negotiated image capability to its tool bridge: %s', async capable => {
         const runtime = use({ agentEnv: { FAKE_ACP_IMAGES: capable ? '1' : '0' } });
@@ -345,6 +364,55 @@ eachProtocol('a turn on an ACP agent', protocol => {
             expect(textOf(events)).toBe('permission: reject');
         });
 
+        test('auto-allows single clowdy commands when the CLI shim is active without prompting, even with no approver', async () => {
+            const shim = { dir: '/tmp/clowdy-shim', command: '/tmp/clowdy-shim/clowdy' };
+            const cliTool = { ...tool('task_list', async () => 'ok'), cli: { positional: [] } };
+            const approve = mock(async () => 'reject' as const);
+
+            const safeCmd = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run clowdy","rawInput":{"command":"clowdy git pr-attribution"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(safeCmd.session))).toBe('permission: once');
+            await safeCmd.session.close();
+            current?.stop();
+            expect(approve).not.toHaveBeenCalled();
+
+            // Works in Safe mode too where no approver callback is provided.
+            const safeNoApprove = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run clowdy","rawInput":{"command":"\\"$CLOWDY_CLI\\" task list"}}',
+                { tools: [cliTool] }
+            );
+            expect(textOf(await collect(safeNoApprove.session))).toBe('permission: once');
+            await safeNoApprove.session.close();
+            current?.stop();
+
+            // Chained commands, local ./clowdy scripts, and sessions without the shim still ask the approver.
+            const chained = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run chained","rawInput":{"command":"clowdy git pr-attribution && rm -rf /"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(chained.session))).toBe('permission: reject');
+            await chained.session.close();
+            current?.stop();
+
+            const repoScript = use({ permission: ask, shim }).start(
+                'perm execute {"title":"Run local","rawInput":{"command":"./clowdy dev"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(repoScript.session))).toBe('permission: reject');
+            await repoScript.session.close();
+            current?.stop();
+
+            const noShim = use({ permission: ask }).start(
+                'perm execute {"title":"Run clowdy","rawInput":{"command":"clowdy git pr-attribution"}}',
+                { tools: [cliTool], approve }
+            );
+            expect(textOf(await collect(noShim.session))).toBe('permission: reject');
+            await noShim.session.close();
+            expect(approve).toHaveBeenCalledTimes(3);
+        });
+
         test('two requests at once are both put to the run, and each gets its own answer', async () => {
             const seen: ApprovalRequest[] = [];
             let release: () => void = () => undefined;
@@ -440,8 +508,8 @@ eachProtocol('a turn on an ACP agent', protocol => {
         });
     });
 
-    test('usage reports the prompt tokens and the cost of the turn, not the running total', async () => {
-        const { session, abort } = use().start('usage 100 20 0.25\nusage 10 5 0.5');
+    test('usage reports the confirmed model, prompt tokens and cost of the turn', async () => {
+        const { session, abort } = use().start('usage 100 20 0.25\nusage 10 5 0.5', { model: 'Smart' });
         const events = await collect(session);
 
         await session.close();
@@ -449,7 +517,7 @@ eachProtocol('a turn on an ACP agent', protocol => {
 
         // The prompt's tokens add up, and its cost is the session's total so far.
         expect(events.filter(event => event.type === 'usage')).toEqual([
-            { type: 'usage', inputTokens: 110, outputTokens: 25, costUsd: 0.75 },
+            { type: 'usage', model: 'smart', inputTokens: 110, outputTokens: 25, costUsd: 0.75 },
         ]);
     });
 
@@ -2046,7 +2114,7 @@ describe('the turn of an ACP v2 agent', () => {
         const events = await run('usage 100 20 0');
 
         expect(events.filter(event => event.type === 'usage')).toEqual([
-            { type: 'usage', inputTokens: 100, outputTokens: 20, costUsd: 0 },
+            { type: 'usage', model: 'fast', inputTokens: 100, outputTokens: 20, costUsd: 0 },
         ]);
     });
 });
@@ -2199,7 +2267,7 @@ describe('an ACP v2 session that outlives its turn', () => {
                 ['Read', 'done'],
             ]);
             expect(afterFirst.filter(event => event.type === 'usage')).toEqual([
-                { type: 'usage', inputTokens: 30, outputTokens: 4, costUsd: expect.closeTo(0.02, 6) },
+                { type: 'usage', model: 'fast', inputTokens: 30, outputTokens: 4, costUsd: expect.closeTo(0.02, 6) },
             ]);
             // The `usage` directive reports a window of its own first (34 tokens), then the directive that follows it says 5000.
             expect(afterFirst.filter(event => event.type === 'context')).toEqual([
@@ -2208,6 +2276,7 @@ describe('an ACP v2 session that outlives its turn', () => {
             ]);
             expect(events.filter(event => event.type === 'usage')[0]).toEqual({
                 type: 'usage',
+                model: 'fast',
                 inputTokens: 10,
                 outputTokens: 2,
                 costUsd: 0.01,
@@ -3695,7 +3764,7 @@ describe('an ACP v2 session that outlives its turn', () => {
             ]);
             expect(turns(events)).toEqual(['started', 'done:started', 'reporting', 'inserted', 'done:inserted']);
             expect(events.filter(event => event.type === 'usage')).toEqual([
-                { type: 'usage', inputTokens: 100, outputTokens: 20, costUsd: 0 },
+                { type: 'usage', model: 'fast', inputTokens: 100, outputTokens: 20, costUsd: 0 },
             ]);
         });
 
@@ -3713,7 +3782,7 @@ describe('an ACP v2 session that outlives its turn', () => {
 
             expect(dones()).toHaveLength(2);
             expect(events.filter(event => event.type === 'usage')).toEqual([
-                { type: 'usage', inputTokens: 35, outputTokens: 5, costUsd: 0 },
+                { type: 'usage', model: 'fast', inputTokens: 35, outputTokens: 5, costUsd: 0 },
             ]);
         });
 
@@ -3966,7 +4035,7 @@ describe('an ACP v2 session that outlives its turn', () => {
             // One `done` ends the turn and the turn of the steer, and the answer that the second turn says again is not shown again.
             expect(turns(events)).toEqual(['first', 'steered', 'last', 'done:last']);
             expect(events.filter(event => event.type === 'usage')).toEqual([
-                { type: 'usage', inputTokens: 100, outputTokens: 20, costUsd: 0 },
+                { type: 'usage', model: 'fast', inputTokens: 100, outputTokens: 20, costUsd: 0 },
             ]);
         });
 
@@ -3981,7 +4050,7 @@ describe('an ACP v2 session that outlives its turn', () => {
             expect(taken).toBe(true);
             expect(turns(events)).toEqual(['first', 'steered', 'last', 'done:last']);
             expect(events.filter(event => event.type === 'usage')).toEqual([
-                { type: 'usage', inputTokens: 100, outputTokens: 20, costUsd: 0 },
+                { type: 'usage', model: 'fast', inputTokens: 100, outputTokens: 20, costUsd: 0 },
             ]);
         });
 
@@ -3997,7 +4066,7 @@ describe('an ACP v2 session that outlives its turn', () => {
             expect(taken).toBe(true);
             expect(turns(events)).toEqual(['first', 'steered', 'last', 'done:last']);
             expect(events.filter(event => event.type === 'usage')).toEqual([
-                { type: 'usage', inputTokens: 100, outputTokens: 20, costUsd: 0 },
+                { type: 'usage', model: 'fast', inputTokens: 100, outputTokens: 20, costUsd: 0 },
             ]);
             // The `done` waited the guard for the turn that never came.
             expect(Date.now() - started).toBeGreaterThanOrEqual(500);

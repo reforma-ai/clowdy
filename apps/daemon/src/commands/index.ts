@@ -8,7 +8,14 @@ import {
     isWorkspaceVisible,
     LOCAL_OWNER_ACTOR,
 } from '../actor';
-import { writeBranchPrefix, writeDelegation, writeThreadLimit, writeWorktreeStart } from '../db/appSettings';
+import {
+    writeAutopilotProfiles,
+    writeBranchPrefix,
+    writeDelegation,
+    writeMemorySettings,
+    writeThreadLimit,
+    writeWorktreeStart,
+} from '../db/appSettings';
 import { listProjects } from '../db/projects';
 import { getRun } from '../db/runs';
 import { getLabel } from '../db/taskLabels';
@@ -19,6 +26,7 @@ import { requireChat } from '../domain/chats';
 import { CommandError, errorMessage, notFound } from '../errors';
 import { agentsHandlers } from './agents';
 import { chatAsyncHandlers, chatHandlers } from './chat';
+import { prepareChatMove, prepareChatMoveToNewWorktree } from './chatMove';
 import { mcpHandlers } from './mcp';
 import { projectHandlers } from './project';
 import { runHandlers } from './run';
@@ -37,12 +45,25 @@ const handlers: Handlers = {
     'settings.setThreadLimit': ({ store }, { key, value }) => ({ value: writeThreadLimit(store.db, key, value) }),
     'settings.setDelegation': ({ store }, { settings }) => ({ settings: writeDelegation(store.db, settings) }),
     'settings.setBranchPrefix': ({ store }, { prefix }) => ({ prefix: writeBranchPrefix(store.db, prefix) }),
+    'settings.setMemory': ({ store }, { enabled, personalBackendId }) => ({
+        settings: writeMemorySettings(store.db, {
+            ...(enabled !== undefined && { enabled }),
+            ...(personalBackendId !== undefined && { personalBackendId }),
+        }),
+    }),
     'settings.setWorktreeStart': ({ store }, { value }) => {
         const saved = writeWorktreeStart(store.db, value);
         for (const project of listProjects(store.db)) {
             store.emit(project.id, { type: 'settings.worktreeStart.changed', value: saved });
         }
         return { value: saved };
+    },
+    'settings.setAutopilotProfiles': ({ store }, { profiles }) => {
+        const saved = writeAutopilotProfiles(store.db, profiles);
+        for (const project of listProjects(store.db)) {
+            store.emit(project.id, { type: 'settings.autopilotProfiles.changed', profiles: saved });
+        }
+        return { profiles: saved };
     },
     ...projectHandlers,
     ...chatHandlers,
@@ -53,7 +74,12 @@ const handlers: Handlers = {
     ...agentsHandlers,
     ...workspaceHandlers,
 };
-const asyncHandlers: AsyncHandlers = { ...chatAsyncHandlers, ...workspaceAsyncHandlers };
+const asyncHandlers: AsyncHandlers = {
+    ...chatAsyncHandlers,
+    ...workspaceAsyncHandlers,
+    'chat.move': prepareChatMove,
+    'chat.moveToNewWorktree': prepareChatMoveToNewWorktree,
+};
 
 /**
  * When a command that has both kinds of handler takes the async one: a delete that removes the chat's worktree waits for git, a plain delete does not; so does a chat made with a

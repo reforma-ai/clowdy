@@ -1,0 +1,13 @@
+.root {
+    display: flex;
+    flex: 1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-md);
+    padding: var(--spacing-xl);
+}
+
+.fullScreen {
+    min-height: 100dvh;
+}

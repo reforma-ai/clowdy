@@ -110,9 +110,9 @@ test.each([
 test('both listeners share enrollment, online state and revocation without widening member access', async () => {
     const dir = directory();
     const tls = certificate(dir);
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
     cleanup.push(() => store.close());
-    const { client } = store.bootstrap()!;
+    const { client } = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store, { network: { hostname: '0.0.0.0', port: 0, tls, allowedHosts: ['127.0.0.1'] } });
     cleanup.push(() => server.stop(true));
     const local = `http://127.0.0.1:${server.port}`;
@@ -226,7 +226,7 @@ test('mismatched keys and expired certificates cannot enable network access', ()
 
 test('a failed TLS listener bind closes the primary listener', async () => {
     const dir = directory();
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
     cleanup.push(() => store.close());
     const tls = certificate(dir);
     const occupied = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });

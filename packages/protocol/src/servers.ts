@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import type { FolderId, ProjectId, WorkspaceId } from './domain';
 import type { TerminalId } from './terminals';
 
@@ -25,7 +27,7 @@ import type { TerminalId } from './terminals';
  *                                            them); an entry with no `port` is never looked at. A file that cannot be read or parsed is in `problems`, the other
  *                                            file is still listed. `not_found` for a project, folder or workspace that is not there, `unavailable` for a worktree that is not
  *                                            made yet or is gone from the disk.
- * POST /v1/servers/start                  -> ServerInfo. Body `ServerStartRequest`. Starts the entry named `name` at once, with no question asked. A server that is
+ * POST /v1/servers/start                  -> ServerInfo. Body `ServerStartRequest`. Starts the entry named `name` once any declared inputs have been supplied for its current revision. A server that is
  *                                            already `starting` or `running` is answered as it is, nothing is started twice. `not_found` for a name that no file lists,
  *                                            `invalid` (the entry's `problem`) for an entry that cannot run, and for a link (`A link cannot be started`), `conflict` (`details.reason: 'external'`, `details.port`) when
  *                                            the port already answers and the program is not this server's: the port is never changed. `conflict` (`details.reason: 'limit'`)
@@ -68,8 +70,35 @@ export type ServerStatus =
  */
 export type ServerKind = 'server' | 'link';
 
+export const MAX_SERVER_INPUT_LENGTH = 4096;
+export const MAX_SERVER_INPUTS = 12;
+export const SERVER_INPUT_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+export interface ServerInputField {
+    id: string;
+    label: string;
+    default?: string;
+}
+
+export interface ServerInputPrompt {
+    fields: ServerInputField[];
+    /** Identifies the configuration the form was opened for. */
+    revision: string;
+}
+
+export const serverInputSubmissionSchema = z.strictObject({
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
+    values: z
+        .record(z.string().regex(SERVER_INPUT_ID), z.string().max(MAX_SERVER_INPUT_LENGTH))
+        .refine(values => Object.keys(values).length <= MAX_SERVER_INPUTS),
+});
+
+export type ServerInputSubmission = z.infer<typeof serverInputSubmissionSchema>;
+
 /** One server of a place. The same row serves every surface that shows servers; nothing in it assumes how the server was named beyond `file`. */
 export interface ServerInfo {
+    /** Fields shown before Play starts this entry, when the entry declares inputs. */
+    inputPrompt?: ServerInputPrompt;
     /** A server the daemon runs, or a link it only lists. */
     kind: ServerKind;
     /** The entry's `name`. Unique among the rows that can run; an `invalid` row may repeat the name of an earlier row of its own file. */
@@ -124,10 +153,11 @@ export interface ServerStartRequest {
     /** The worktree to run in, in place of the folder's own checkout. */
     workspaceId?: WorkspaceId;
     name: string;
+    input?: ServerInputSubmission;
 }
 
 /** The body of `POST /v1/servers/stop`: the same as a start. */
-export type ServerStopRequest = ServerStartRequest;
+export type ServerStopRequest = Omit<ServerStartRequest, 'input'>;
 
 /** The files a place lists its servers in, the first one the stronger. */
 export const SERVER_FILES = ['.clowdy/launch.json', '.claude/launch.json'] as const;

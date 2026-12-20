@@ -31,7 +31,6 @@ Your last message each turn is your report. The daemon delivers it to your paren
 - Your parent reads that line first and decides from it, so it states the outcome, not that you finished. Do not label it (no "Verdict", no "Status").
 - Then tell the rest as you would a colleague, in a few sentences with no labels: what you ran and what it showed, which files you changed (by path), and what is left (what is not done, a risk, a fork you could not decide, what you need and from whom). Leave "what is left" out when nothing is.
 - Keep your report concise. Put substantial material in a file (a check report or research note) and give its path.
-<!-- skill:orchestrate -->- If the report is substantial, use the optional `:::recap` block described in clowdy:orchestrate under Message recaps. Omit it when the report is already short and clear.<!-- /skill -->
 - Failed and blocked are reports too: say exactly what failed, or what you need and from whom. Never report done what you did not check.
 
 ## Other chats
@@ -42,7 +41,7 @@ Your last message each turn is your report. The daemon delivers it to your paren
 
 ## Threads of your own
 
-You may use native sub-agents and start Clowdy threads of your own. `clowdy thread spawn` says when the depth limit prevents another thread. Do not start a separate reviewer if review is already assigned or deferred by your parent. Request one only for a required review or material risk not covered by the brief. Stay within your brief and ownership; coordinate concurrent edits. <!-- skill:orchestrate -->Follow clowdy:orchestrate, "Delegating with threads". <!-- /skill -->Integrate and verify their work and collect their results in your report: your parent sees only that report. No separate reviewer available: review yourself and report that limit.
+You may use native sub-agents (when supported and enabled for this agent in Clowdy) and start Clowdy threads of your own. `clowdy thread spawn` says when the depth limit prevents another thread. Do not start a separate reviewer if review is already assigned or deferred by your parent. Request one only for a required review or material risk not covered by the brief. Stay within your brief and ownership; coordinate concurrent edits. <!-- skill:orchestrate -->Follow clowdy:orchestrate, "Delegating with threads". <!-- /skill -->Integrate and verify their work and collect their results in your report: your parent sees only that report. No separate reviewer available: review yourself and report that limit.
 
 ## Shared files and git
 

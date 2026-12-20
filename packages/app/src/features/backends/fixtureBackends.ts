@@ -1,0 +1,718 @@
+import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
+
+import type {
+    AiMember,
+    BackendActor,
+    BackendMachineView,
+    BackendResolvedSettings,
+    BackendSettingsDocument,
+    BackendSettingsScope,
+    BackendSpace,
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskComment,
+    BackendTaskInput,
+    BackendTeam,
+    MemoryNote,
+    MemoryNoteInput,
+} from '@clowdy/protocol';
+import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../bridge/backends';
+
+/** A development page (`?fixtures`) has backends in memory: this computer's, and a team's with machines in each state. */
+
+const NOW = Date.now();
+const TEAM: BackendTeam = { id: 'team_design', name: 'Design team' };
+const SPACES: BackendSpace[] = [{ id: 'space_site', teamId: TEAM.id, name: 'Website' }];
+const MACHINES: BackendMachineView[] = [
+    {
+        id: 'machine_mac',
+        name: 'Studio Mac',
+        ownerUserId: 'user_max',
+        platform: 'darwin',
+        arch: 'arm64',
+        teamId: null,
+        restricted: false,
+        capabilities: null,
+        online: true,
+        lastSeenAt: NOW,
+    },
+    {
+        id: 'machine_linux',
+        name: 'Build box',
+        ownerUserId: 'user_max',
+        platform: 'linux',
+        arch: 'x64',
+        teamId: TEAM.id,
+        restricted: false,
+        capabilities: null,
+        online: false,
+        lastSeenAt: NOW - 3 * 60 * 60_000,
+    },
+];
+
+const CONNECTIONS: BackendConnection[] = [
+    {
+        id: 'local',
+        kind: 'local',
+        builtin: true,
+        name: 'This computer',
+        url: 'http://127.0.0.1:4777',
+        backendId: 'backend_local',
+        user: { id: 'user_max', name: 'Max' },
+        ca: null,
+        status: 'connected',
+    },
+    {
+        id: 'cloud',
+        kind: 'remote',
+        builtin: true,
+        name: 'Clowdy Cloud',
+        url: 'https://cloud.clowdy.app',
+        backendId: null,
+        user: null,
+        ca: null,
+        status: 'signedOut',
+    },
+    {
+        id: 'team',
+        kind: 'remote',
+        name: 'Design team',
+        url: 'https://backend.example:8443',
+        backendId: 'backend_team',
+        user: { id: 'user_max', name: 'Max' },
+        ca: null,
+        status: 'connected',
+    },
+    {
+        id: 'old',
+        kind: 'remote',
+        name: 'Old server',
+        url: 'https://old.example:8443',
+        backendId: null,
+        user: null,
+        ca: null,
+        status: 'unreachable',
+        detail: 'The connection timed out',
+    },
+];
+
+const ME_ACTOR = { kind: 'user', userId: 'user_max' } as const;
+const STATUSES = [
+    { id: 'st_todo', name: 'Todo', category: 'todo' },
+    { id: 'st_doing', name: 'In progress', category: 'active' },
+    { id: 'st_done', name: 'Done', category: 'done' },
+] as const;
+
+function fixtureTask(number: number, title: string, statusId: string, patch: Partial<BackendTask> = {}): BackendTask {
+    return {
+        id: `task_${number}`,
+        backendId: 'backend_team',
+        spaceId: 'space_site',
+        number,
+        key: `WEB-${number}`,
+        title,
+        description: '',
+        statusId,
+        parentId: null,
+        dependsOn: [],
+        labelIds: [],
+        references: [],
+        assigneeUserId: null,
+        createdBy: ME_ACTOR,
+        createdAt: NOW,
+        updatedAt: NOW,
+        closedAt: null,
+        archivedAt: null,
+        revision: 1,
+        claim: null,
+        locations: [],
+        ...patch,
+    };
+}
+
+/** The tasks of the fixture Space `space_site`, with the routes of the backend that read and write them. Answers `undefined` for a path it has no route for. */
+function fixtureBoard() {
+    let revision = 1;
+    const aiMembers: AiMember[] = [];
+    const labels = [{ id: 'label_design', name: 'Design', color: '#5e6ad2' }];
+    const tasks: BackendTask[] = [
+        fixtureTask(1, 'Redesign the landing page', 'st_doing', {
+            labelIds: ['label_design'],
+            assigneeUserId: 'user_max',
+        }),
+        fixtureTask(2, 'Write the release notes', 'st_todo'),
+        fixtureTask(3, 'Fix the footer links', 'st_todo', {
+            claim: {
+                id: 'claim_1',
+                taskId: 'task_3',
+                state: 'accepted',
+                actor: ME_ACTOR,
+                createdAt: NOW,
+                updatedAt: NOW,
+                machineId: 'machine_mac',
+                chatId: 'chat_1',
+            } as unknown as BackendTask['claim'],
+        }),
+    ];
+    const comments: BackendTaskComment[] = [
+        {
+            id: 'comment_0',
+            taskId: 'task_1',
+            author: { kind: 'user', userId: 'user_ana' },
+            body: 'Ready for a first look',
+            createdAt: NOW,
+        },
+    ];
+    const base = '/v1/spaces/space_site';
+    const find = (id: string) => tasks.find(task => task.id === id || task.key === id);
+    const apply = (task: BackendTask, body: BackendTaskInput & { expectedRevision?: number }) => {
+        if (body.title !== undefined) task.title = body.title;
+
+        if (body.description !== undefined) task.description = body.description;
+
+        if (body.status !== undefined)
+            task.statusId = STATUSES.find(status => status.id === body.status)?.id ?? task.statusId;
+
+        if (body.parent !== undefined) task.parentId = body.parent;
+
+        if (body.dependsOn !== undefined) task.dependsOn = body.dependsOn;
+
+        if (body.assigneeUserId !== undefined) task.assigneeUserId = body.assigneeUserId;
+
+        if (body.labels !== undefined) {
+            task.labelIds = body.labels.map(name => {
+                const known = labels.find(label => label.name.toLowerCase() === name.toLowerCase());
+
+                if (known) return known.id;
+
+                labels.push({ id: `label_${labels.length + 1}`, name, color: '#26b5ce' });
+
+                return labels.at(-1)!.id;
+            });
+        }
+
+        task.revision++;
+        task.updatedAt = Date.now();
+        revision++;
+    };
+
+    return (method: string, path: string, body: unknown): unknown => {
+        const taskPath = new RegExp(`^${base}/tasks/([^/]+)(/comments)?$`).exec(path);
+
+        if (method === 'GET' && path === `${base}/revision`) return { revision };
+
+        if (method === 'GET' && path === `${base}/tasks`)
+            return {
+                space: SPACES[0],
+                prefix: 'WEB',
+                revision,
+                statuses: [...STATUSES],
+                labels,
+                tasks: tasks.filter(task => task.archivedAt === null),
+            } satisfies BackendTaskBoard;
+
+        if (method === 'GET' && path === `${base}/folders`)
+            return [{ id: 'folder_site', spaceId: 'space_site', name: 'website', git: null }];
+
+        if (method === 'GET' && path === `${base}/ai-members`) return aiMembers;
+        if (method === 'POST' && path === `${base}/ai-members`) {
+            const member = body as AiMember;
+            const index = aiMembers.findIndex(item => item.id === member.id);
+            if (index === -1) aiMembers.push(member);
+            else aiMembers[index] = member;
+            revision++;
+            return member;
+        }
+        if (method === 'GET' && path === `${base}/assignees`)
+            return [
+                { id: 'user_max', name: 'Max' },
+                { id: 'user_ana', name: 'Ana' },
+                ...aiMembers.map(({ id, name, archived }) => ({ id, name, kind: 'ai', ...(archived && { archived }) })),
+            ];
+
+        if (method === 'POST' && path === `${base}/tasks`) {
+            const input = body as BackendTaskInput & { title: string };
+            const task = fixtureTask(tasks.length + 1, input.title, 'st_todo');
+
+            tasks.push(task);
+            apply(task, { ...input, title: input.title });
+            task.revision = 1;
+
+            return task;
+        }
+
+        if (method === 'POST' && path === `${base}/labels`) {
+            const input = body as { name: string; color?: string };
+
+            if (labels.some(label => label.name.toLowerCase() === input.name.toLowerCase())) return 'conflict';
+
+            labels.push({ id: `label_${labels.length + 1}`, name: input.name, color: input.color ?? '#26b5ce' });
+            revision++;
+
+            return labels.at(-1);
+        }
+
+        const labelPath = new RegExp(`^${base}/labels/([^/]+)$`).exec(path);
+
+        if (labelPath) {
+            const label = labels.find(candidate => candidate.id === labelPath[1]);
+
+            if (!label) return undefined;
+
+            if (method === 'PATCH') Object.assign(label, body);
+
+            if (method === 'DELETE') {
+                labels.splice(labels.indexOf(label), 1);
+                tasks.forEach(task => (task.labelIds = task.labelIds.filter(id => id !== label.id)));
+            }
+
+            revision++;
+
+            return method === 'DELETE' ? { labelId: label.id } : label;
+        }
+
+        if (method === 'GET' && path.startsWith(`${base}/archive`))
+            return {
+                tasks: tasks.filter(task => task.archivedAt !== null).sort((a, b) => b.archivedAt! - a.archivedAt!),
+                nextCursor: null,
+            };
+
+        const commentPath = new RegExp(`^${base}/tasks/([^/]+)/comments/([^/]+)$`).exec(path);
+
+        if (commentPath) {
+            const comment = comments.find(c => c.id === commentPath[2] && c.taskId === find(commentPath[1])?.id);
+
+            if (!comment) return undefined;
+
+            if (method === 'PATCH') {
+                comment.body = (body as { body: string }).body;
+                comment.editedAt = Date.now();
+            } else comments.splice(comments.indexOf(comment), 1);
+
+            revision++;
+
+            return method === 'PATCH' ? comment : { commentId: comment.id };
+        }
+
+        const actionPath = new RegExp(`^${base}/tasks/([^/]+)/(archive|unarchive)$`).exec(path);
+
+        if (method === 'POST' && actionPath) {
+            const task = find(actionPath[1]);
+
+            if (!task) return undefined;
+
+            if (actionPath[2] === 'archive') {
+                if (task.claim) return 'conflict';
+
+                task.archivedAt = Date.now();
+            } else task.archivedAt = null;
+
+            task.revision++;
+            revision++;
+
+            return actionPath[2] === 'archive'
+                ? { task, archived: [task.id], canceled: [] }
+                : { task, restored: [task.id] };
+        }
+
+        if (taskPath) {
+            const task = find(taskPath[1]);
+
+            if (!task) return undefined;
+
+            if (method === 'GET' && !taskPath[2])
+                return { task, comments: comments.filter(c => c.taskId === task.id), children: [], dependents: [] };
+
+            if (method === 'DELETE' && !taskPath[2]) {
+                if (task.claim) return 'conflict';
+
+                tasks.splice(tasks.indexOf(task), 1);
+                revision++;
+
+                return { taskId: task.id };
+            }
+
+            if (method === 'PATCH' && !taskPath[2]) {
+                const input = body as BackendTaskInput & { expectedRevision?: number };
+
+                if (input.expectedRevision !== undefined && input.expectedRevision !== task.revision) return 'conflict';
+
+                apply(task, input);
+
+                return task;
+            }
+
+            if (method === 'POST' && taskPath[2]) {
+                const comment = {
+                    id: `comment_${comments.length + 1}`,
+                    taskId: task.id,
+                    author: ME_ACTOR,
+                    body: (body as { body: string }).body,
+                    createdAt: Date.now(),
+                };
+
+                comments.push(comment);
+                revision++;
+
+                return comment;
+            }
+        }
+
+        return undefined;
+    };
+}
+
+const MEMORY_SEEDS: Record<string, Record<string, Array<MemoryNoteInput & { author?: BackendActor }>>> = {
+    local: {
+        personal: [
+            {
+                name: 'prefers-short-replies',
+                description: 'Wants short answers without filler',
+                type: 'feedback',
+                body: 'Keep replies short and lead with the result.',
+            },
+            {
+                name: 'role',
+                description: 'Frontend engineer who owns the design system',
+                type: 'user',
+                body: 'Works mostly on the design system and the desktop app.',
+            },
+        ],
+    },
+    team: {
+        'space:space_site': [
+            {
+                name: 'deploy-target',
+                description: 'The site deploys from main to the static host',
+                type: 'project',
+                body: 'Every merge to `main` publishes the site.',
+                author: { kind: 'agent', machineId: 'machine_mac', ownerUserId: 'user_max', chatId: 'chat_1' },
+            },
+        ],
+    },
+};
+
+/**
+ * The agent memory of one fixture backend: personal notes of its user and notes per Space, with the routes of the backend. Answers
+ * `undefined` for a path that is not a memory route.
+ */
+function fixtureMemory(connectionId: string) {
+    const scopes = new Map<string, MemoryNote[]>();
+    let ids = 0;
+    const create = (input: MemoryNoteInput, author: BackendActor = ME_ACTOR): MemoryNote => {
+        const now = Date.now();
+
+        return { ...input, id: `mem_${connectionId}_${++ids}`, revision: 1, author, createdAt: now, updatedAt: now };
+    };
+
+    for (const [scope, notes] of Object.entries(MEMORY_SEEDS[connectionId] ?? {}))
+        scopes.set(
+            scope,
+            notes.map(({ author, ...input }) => create(input, author))
+        );
+
+    const valid = (input: Partial<MemoryNoteInput>) =>
+        (input.name === undefined ||
+            (input.name.length <= MEMORY_LIMITS.name &&
+                MEMORY_NAME_PATTERN.test(input.name) &&
+                !MEMORY_RESERVED_NAMES.includes(input.name))) &&
+        (input.description === undefined ||
+            (input.description.trim() !== '' &&
+                !input.description.includes('\n') &&
+                input.description.length <= MEMORY_LIMITS.description)) &&
+        (input.type === undefined || MEMORY_NOTE_TYPES.includes(input.type)) &&
+        (input.body === undefined || input.body.length <= MEMORY_LIMITS.body);
+    const notesOf = (scope: string) => {
+        let notes = scopes.get(scope);
+
+        if (!notes) {
+            notes = [];
+            scopes.set(scope, notes);
+        }
+
+        return notes;
+    };
+    const sorted = (notes: MemoryNote[]) =>
+        [...notes]
+            .sort(
+                (a, b) =>
+                    MEMORY_NOTE_TYPES.indexOf(a.type) - MEMORY_NOTE_TYPES.indexOf(b.type) ||
+                    a.name.localeCompare(b.name)
+            )
+            .map(({ body: _body, ...summary }) => summary);
+
+    return (method: string, path: string, body: unknown): unknown => {
+        if (method === 'GET' && path === '/v1/memory/summary')
+            return {
+                personal: notesOf('personal').length,
+                spaces: SPACES.map(space => ({ spaceId: space.id, count: notesOf(`space:${space.id}`).length })),
+            };
+
+        const match = /^\/v1\/(?:spaces\/([^/]+)\/)?memory(?:\/([^/]+))?$/.exec(path);
+
+        if (!match) return undefined;
+
+        const notes = notesOf(match[1] ? `space:${decodeURIComponent(match[1])}` : 'personal');
+        const id = match[2] && decodeURIComponent(match[2]);
+
+        if (!id && method === 'GET') return { notes: sorted(notes) };
+
+        if (!id && method === 'POST') {
+            const input = body as MemoryNoteInput;
+
+            if (!valid(input) || notes.length >= MEMORY_LIMITS.notes) return 'invalid';
+
+            if (notes.some(note => note.name === input.name)) return 'conflict';
+
+            const note = create(input);
+            notes.push(note);
+
+            return note;
+        }
+
+        if (id === 'import' && method === 'POST') {
+            const skipped: string[] = [];
+            let imported = 0;
+            const inputs = (body as { notes: MemoryNoteInput[] }).notes;
+
+            // Over the limit or with one invalid note, the whole import is refused.
+            if (inputs.length > MEMORY_LIMITS.notes || !inputs.every(valid)) return 'invalid';
+
+            for (const input of inputs) {
+                if (notes.some(note => note.name === input.name) || notes.length >= MEMORY_LIMITS.notes)
+                    skipped.push(input.name);
+                else {
+                    notes.push(create(input));
+                    imported++;
+                }
+            }
+
+            return { imported, skipped };
+        }
+
+        const note = notes.find(candidate => candidate.id === id || candidate.name === id);
+
+        if (!note) return undefined;
+
+        if (method === 'GET') return note;
+
+        if (method === 'DELETE') {
+            notes.splice(notes.indexOf(note), 1);
+
+            return { noteId: note.id };
+        }
+
+        if (method === 'PATCH') {
+            const { expectedRevision, ...input } = body as Partial<MemoryNoteInput> & { expectedRevision?: number };
+
+            if (!valid(input)) return 'invalid';
+
+            // A patch must change something.
+            if (!(Object.keys(input) as Array<keyof MemoryNoteInput>).some(key => input[key] !== note[key]))
+                return 'invalid';
+
+            if (expectedRevision !== undefined && expectedRevision !== note.revision) return 'conflict';
+
+            if (input.name !== undefined && notes.some(other => other !== note && other.name === input.name))
+                return 'conflict';
+
+            Object.assign(note, input, { revision: note.revision + 1, updatedAt: Date.now(), author: ME_ACTOR });
+
+            return note;
+        }
+
+        return undefined;
+    };
+}
+
+export function fixtureBackends(): BackendsBridge {
+    const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
+    const boards = new Map<string, ReturnType<typeof fixtureBoard>>();
+    const documents = new Map<string, BackendSettingsDocument>();
+    const doc = (id: string, scope: BackendSettingsScope): BackendSettingsDocument =>
+        documents.get(`${id}:${scope}`) ?? { values: {}, revision: 0 };
+    let connections = CONNECTIONS;
+    const listeners = new Set<(connections: BackendConnection[]) => void>();
+    const emit = () => listeners.forEach(listener => listener(connections));
+    const request = async <T>({ connectionId, method, path, body }: BackendRequest): Promise<BackendResponse<T>> => {
+        const answer = (body: unknown) => ({ ok: true as const, status: 200, body: body as T });
+
+        const scope =
+            path === '/v1/settings/user'
+                ? 'user'
+                : path === '/v1/teams/team_design/settings'
+                  ? 'team'
+                  : path === '/v1/spaces/space_site/settings'
+                    ? 'space'
+                    : undefined;
+        const canEditPolicy = connectionId === 'local';
+        if (method === 'GET' && path === '/v1/spaces/space_site') return answer(SPACES[0]);
+        if (method === 'GET' && path === '/v1/spaces/space_site/settings/resolved') {
+            const resolved: BackendResolvedSettings = {
+                values: { branchPrefix: 'clowdy', pullRequestAttribution: true, archiveRetention: 30, delegation: {} },
+                sources: {},
+                user: doc(connectionId, 'user'),
+                space: doc(connectionId, 'space'),
+                team: doc(connectionId, 'team'),
+                canEditPolicy,
+            };
+            for (const scope of ['user', 'space', 'team'] as const) {
+                Object.assign(resolved.values, resolved[scope].values);
+                for (const key of Object.keys(resolved[scope].values))
+                    resolved.sources[key as keyof typeof resolved.sources] = scope;
+            }
+            return answer(resolved);
+        }
+        if (scope && method === 'PUT') {
+            if (scope !== 'user' && !canEditPolicy) return { ok: false, status: 403, error: 'forbidden' };
+            const next = body as BackendSettingsDocument;
+            if (next.revision !== doc(connectionId, scope).revision)
+                return { ok: false, status: 409, error: 'conflict' };
+            const saved = { values: next.values, revision: next.revision + 1 };
+            documents.set(`${connectionId}:${scope}`, saved);
+            return answer(saved);
+        }
+        if (scope && method === 'GET') return answer(doc(connectionId, scope));
+        if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
+        if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);
+        if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);
+        if (method === 'POST' && path === '/v1/pairings')
+            return answer({ code: 'K7QX-92MD', expiresAt: NOW + 10 * 60_000 });
+        const controllerPairingMatch = /^\/v1\/machines\/([^/]+)\/controller-pairings$/.exec(path);
+        if (method === 'POST' && controllerPairingMatch) {
+            const target = MACHINES.find(m => m.id === decodeURIComponent(controllerPairingMatch[1]!));
+            if (target) target.controllerRequired = true;
+            return answer({ code: 'GAW6-U78F', expiresAt: NOW + 10 * 60_000 });
+        }
+        if (method === 'POST' && path === '/v1/controller-pairings/redeem') {
+            const target = MACHINES.find(m => m.id !== 'machine_macbook') ?? MACHINES[0];
+            if (target) {
+                target.workspace = { access: 'owner', grants: [] };
+                return answer({ machine: target });
+            }
+        }
+        const revokeControllerMatch = /^\/v1\/machines\/([^/]+)\/controllers\/([^/]+)$/.exec(path);
+        if (method === 'DELETE' && revokeControllerMatch) {
+            const target = MACHINES.find(m => m.id === decodeURIComponent(revokeControllerMatch[1]!));
+            if (target?.controllers) {
+                const controllerId = decodeURIComponent(revokeControllerMatch[2]!);
+                target.controllers = target.controllers.filter(c => c.id !== controllerId);
+            }
+            return answer({ ok: true });
+        }
+        const patchMachineMatch = /^\/v1\/machines\/([^/]+)$/.exec(path);
+        if (method === 'PATCH' && patchMachineMatch && body && typeof body === 'object') {
+            const target = MACHINES.find(m => m.id === decodeURIComponent(patchMachineMatch[1]!));
+            if (target && 'controllerRequired' in body) {
+                target.controllerRequired = Boolean((body as { controllerRequired?: unknown }).controllerRequired);
+                if (!target.controllerRequired) target.controllers = [];
+            }
+            if (target) return answer(target);
+        }
+
+        let memory = memories.get(connectionId);
+        if (!memory) {
+            memory = fixtureMemory(connectionId);
+            memories.set(connectionId, memory);
+        }
+        const remembered = memory(method, path, body);
+
+        if (remembered === 'conflict') return { ok: false, status: 409, error: 'conflict' };
+
+        if (remembered === 'invalid') return { ok: false, status: 400, error: 'invalid' };
+
+        if (remembered !== undefined) return answer(structuredClone(remembered));
+
+        let board = boards.get(connectionId);
+        if (!board) {
+            board = fixtureBoard();
+            boards.set(connectionId, board);
+        }
+        const answered = board(method, path, body);
+
+        if (answered === 'conflict') return { ok: false, status: 409, error: 'conflict' };
+
+        if (answered !== undefined) return answer(answered);
+
+        return { ok: false, status: 404, error: 'not_found' };
+    };
+
+    return {
+        list: async () => connections,
+        openAdministration: async () => {
+            throw new Error('Web administration is unavailable in fixtures');
+        },
+        addRemote: async input => {
+            const added: BackendConnection = {
+                id: `backend_${connections.length}`,
+                kind: 'remote',
+                name: input.name,
+                url: input.url,
+                backendId: null,
+                user: null,
+                ca: input.ca ?? null,
+                status: 'starting',
+            };
+
+            connections = [...connections, added];
+            emit();
+
+            return added;
+        },
+        rename: async (id, name) => {
+            connections = connections.map(connection => (connection.id === id ? { ...connection, name } : connection));
+            emit();
+
+            return connections.find(connection => connection.id === id)!;
+        },
+        remove: async id => {
+            connections = connections.filter(connection => connection.id !== id);
+            emit();
+        },
+        retry: async id => connections.find(connection => connection.id === id)!,
+        leave: async id => connections.find(connection => connection.id === id)!,
+        request,
+        signIn: async input => {
+            if ('connectionId' in input) {
+                connections = connections.map(connection =>
+                    connection.id === input.connectionId ? { ...connection, status: 'connected' } : connection
+                );
+                emit();
+
+                return connections.find(connection => connection.id === input.connectionId)!;
+            }
+
+            const added: BackendConnection = {
+                id: `backend_${connections.length}`,
+                kind: 'remote',
+                name: input.name,
+                url: input.url,
+                backendId: null,
+                user: null,
+                ca: input.ca ?? null,
+                status: 'starting',
+            };
+
+            connections = [...connections, added];
+            emit();
+
+            return added;
+        },
+        cancelSignIn: async () => false,
+        pendingSignIn: async () => null,
+        onSignInChange: () => () => undefined,
+        signOut: async id => {
+            connections = connections.map(connection =>
+                connection.id === id ? { ...connection, status: 'signedOut' } : connection
+            );
+            emit();
+
+            return connections.find(connection => connection.id === id)!;
+        },
+        onChange: listener => {
+            listeners.add(listener);
+
+            return () => listeners.delete(listener);
+        },
+    };
+}

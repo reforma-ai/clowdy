@@ -3,13 +3,16 @@ import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
-import { getDelegationSnapshot, readBrowserEnabled } from '../db/appSettings';
+import { getDelegationSnapshot, readAutopilotProfiles, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
+import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
+import { folderIdForPath } from '../domain/places';
 import { backendTaskTools } from './backend-task-tools';
 import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatPullRequestTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { gitTools } from './git-tools';
+import { memoryRoleOf, memoryTools } from './memory-tools';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
 import { orchestratorTaskTools } from './task-tools';
@@ -18,7 +21,7 @@ import { workerTools } from './worker-tools';
 import { workflowTools } from './workflow-tools';
 import { worktreeTools } from './worktree-tools';
 
-import type { ChatMode, Run } from '@clowdy/protocol';
+import type { BackendTaskUpdate, ChatMode, Run } from '@clowdy/protocol';
 import type { BackendTaskLink } from '../backend/client';
 import type { TaskChannel } from '../engine/acp/catalog';
 import type { ToolDefinition } from '../engine/types';
@@ -36,7 +39,7 @@ const asMcp = ({ cli: _shell, ...tool }: ToolDefinition): ToolDefinition => tool
  * reads, creates and changes tasks (`task_*`), starts and drives threads (`thread_*`, for a run with a chat), validates, starts, reads and stops workflows (`workflow_*`, likewise), names the branch of its worktree once (`worktree_name`, for a chat
  * whose worktree is its own and whose branch has no name yet), reads another chat in the project (`chat_read`), submits its result (`workflow_result`, for a worker
  * of a workflow call that asks for a structured one), and asks the user (`ask_user`) only in chats in the default mode. The task tools are shell commands (`clowdy task`) for an agent that uses the `cli` door and MCP tools for one that uses `mcp`
- * (`AgentSpec.taskTools`); chat, thread and workflow tools are shell commands for every agent.
+ * (`AgentSpec.taskTools`), and so are the memory tools (`memory_*`, see `memory-tools.ts`); chat, thread and workflow tools are shell commands for every agent.
  */
 export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel = 'cli'): ToolDefinition[] {
     // A delegated chat's role may deny Clowdy tools (`DelegationSnapshot.deny`). They are left out of the session: the bridge lists and calls only the
@@ -53,21 +56,65 @@ export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: 
  */
 function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolDefinition[] {
     const workers = workerStoreFor(deps.config.dataDir);
-    const ownerUserId = (run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id))
-        ?.userId;
+    const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
     const client = new BackendTaskClient(link, {
         chatId: run.chatId,
         runId: run.id,
-        ...(ownerUserId && { ownerUserId }),
+        ...(owner && { ownerUserId: owner.userId }),
     });
+    const onLocationPr = (prUrl: string, path: string) => {
+        if (!run.chatId) return;
+        const folderId = folderIdForPath(deps.store, run.projectId, path);
+        tryLinkChatPullRequest(deps.store, { chatId: run.chatId, url: prUrl, ...(folderId && { folderId }) });
+    };
     const own = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
     const membership = workers.linkOf(run.projectId)?.membership;
-    if (!own || own.projectId !== run.projectId || !membership) return backendTaskTools(client, run);
+    if (!membership) return backendTaskTools(client, run, undefined, onLocationPr);
+    const onTaskUpdate = (operationId: string, update: BackendTaskUpdate) => {
+        try {
+            deps.store.tx(() => {
+                deps.store.emit(
+                    run.projectId,
+                    {
+                        type: 'backend.taskUpdate',
+                        backendId: membership.backendId,
+                        spaceId: link.spaceId,
+                        runId: run.id,
+                        operationId,
+                        update,
+                    },
+                    undefined,
+                    owner
+                );
+            });
+        } catch (error) {
+            console.warn(`[clowdy] Could not publish a task update for run ${run.id}`, error);
+        }
+    };
+    if (!own || own.projectId !== run.projectId) {
+        return backendTaskTools(client, run, undefined, onLocationPr, onTaskUpdate);
+    }
     const chatId = own.id;
-    return backendTaskTools(client, run, {
-        record: taskId => workers.recordLocalTask(membership.backendId, link.spaceId, chatId, taskId),
-        taskIds: () => workers.localTasks(membership.backendId, chatId),
-    });
+    return backendTaskTools(
+        client,
+        run,
+        {
+            record: taskId => {
+                if (workers.recordLocalTask(membership.backendId, link.spaceId, chatId, taskId)) {
+                    deps.store.tx(() => {
+                        deps.store.emit(run.projectId, {
+                            type: 'link.chatTask',
+                            link: { chatId, taskId },
+                            present: true,
+                        });
+                    });
+                }
+            },
+            taskIds: () => workers.localTasks(membership.backendId, chatId),
+        },
+        onLocationPr,
+        onTaskUpdate
+    );
 }
 
 function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {
@@ -75,7 +122,12 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
     const tasks = link ? linkedTaskTools(deps, run, link) : orchestratorTaskTools(deps, run);
     const chat = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
-    const allowAskUser = !chat?.parentChatId && Boolean(resolveAutopilotPolicy(chat?.autopilotPolicy, mode).grill);
+    // Memory: a root chat reads and writes, a thread reads, a workflow worker gets none; off, or with no scope reachable, none at all.
+    const role = memoryRoleOf(chat);
+    const memory = role ? memoryTools(deps, run, role) : [];
+    const allowAskUser =
+        !chat?.parentChatId &&
+        Boolean(resolveAutopilotPolicy(chat?.autopilotPolicy, mode, readAutopilotProfiles(deps.store.db)).grill);
 
     return [
         ...gitTools(deps, run),
@@ -92,6 +144,7 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
               ).filter(tool => tool.name !== 'browser' || deps.browser?.connected)
             : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
+        ...(taskChannel === 'mcp' ? memory.map(asMcp) : memory),
         ...(run.chatId
             ? [
                   ...threadTools(deps, run),

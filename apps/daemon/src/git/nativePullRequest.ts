@@ -342,6 +342,10 @@ export class PullRequests {
         this.#hints.clear();
     }
 
+    hasBaseHint(path: string): boolean {
+        return this.#hints.peek(path) !== undefined;
+    }
+
     /**
      * The base branch of the pull request this place was last found to have (`main`), for the git reads that compare a place with its base (`BaseOptions.base`). It is what
      * `read` last found for the branch the place has checked out now: it asks git for that branch and never runs `gh`, so the routes of status and changes can pass it freely.
@@ -373,13 +377,15 @@ export class PullRequests {
 
     /** The repository of a folder, regardless of which branch it has checked out. Never takes a remote address from the client. */
     async #historyRepository(place: Place, branch: string): Promise<GitHubRepo | undefined> {
-        await this.#gitlab?.refresh();
         await checkHistoryBranch(branch);
         if (!(await workingTreeRoot(place.path))) return undefined;
 
         const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
+        const repo = address === undefined ? undefined : parseRemote(address);
 
-        return address === undefined ? undefined : parseRemote(address);
+        if (repo) await this.#gitlab?.refreshFor(repo);
+
+        return repo;
     }
 
     /** One recent history per repository and branch, with the archives shared by every checkout and chat. */
@@ -575,10 +581,10 @@ export class PullRequests {
 
         if (!(await workingTreeRoot(cwd))) return answer(cwd, { isRepository: false });
 
-        await this.#gitlab?.refresh();
         const { branch, commit, repo, githubCom, address } = await this.#target(cwd);
 
         if (!repo) return answer(cwd, { isRepository: true, access: 'no_remote' });
+        await this.#gitlab?.refreshFor(repo);
         const gitlab = this.#gitlabOf(repo);
         const remoteState = gitlab ? undefined : remoteAccess(repo);
         // The app pushes to origin explicitly. `get-url` applies insteadOf and pushInsteadOf, so compare those
@@ -946,13 +952,20 @@ export class PullRequests {
         return assemblePullRequest(chosen);
     }
 
+    async #resolveTriage(place: Place | undefined, link: ChatPullRequestLink): Promise<GitHubRepo | undefined> {
+        const holds = (candidate: GitHubRepo) => this.#gitlab?.holds(candidate) ?? false;
+        const initial = await resolveTriageRepo(place, link, holds);
+        if (initial && (initial.host === 'github.com' || this.#gitlab?.isRegistered(initial))) return initial;
+        await this.#gitlab?.refreshFor(initial);
+        return resolveTriageRepo(place, link, holds);
+    }
+
     /** Reads CI checks, mergeability, and comments/review threads for background PR triage. */
     async readTriageDetails(
         place: Place | undefined,
         link: ChatPullRequestLink
     ): Promise<PullRequestTriageDetails | undefined> {
-        await this.#gitlab?.refresh();
-        const repo = await resolveTriageRepo(place, link, candidate => this.#gitlab?.holds(candidate) ?? false);
+        const repo = await this.#resolveTriage(place, link);
         if (!repo) return undefined;
 
         const gitlab = this.#gitlabOf(repo);
@@ -1004,8 +1017,7 @@ export class PullRequests {
 
     /** Merges a clean open PR/MR without bypassing repository protection rules. */
     async mergePullRequest(place: Place | undefined, link: ChatPullRequestLink): Promise<void> {
-        await this.#gitlab?.refresh();
-        const repo = await resolveTriageRepo(place, link, candidate => this.#gitlab?.holds(candidate) ?? false);
+        const repo = await this.#resolveTriage(place, link);
         if (!repo) throw unavailable("Couldn't identify the PR repository");
 
         const gitlab = this.#gitlabOf(repo);

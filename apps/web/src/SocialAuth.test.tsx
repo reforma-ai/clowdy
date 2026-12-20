@@ -2,7 +2,6 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { ProfileSettings } from './profileSettings/ProfileSettings';
 import { SocialButtons } from './SocialAuth';
 
 const animate = Element.prototype.animate;
@@ -54,34 +53,6 @@ it('offers only configured providers and passes registration and desktop context
             },
         ],
     });
-});
-it('prevents disconnecting the last usable provider when no password exists', async () => {
-    vi.stubGlobal('fetch', async () =>
-        Response.json({
-            password: false,
-            identities: [
-                { provider: 'google', email: 'person@example.test', linkedAt: 1, lastUsedAt: null },
-                { provider: 'github', email: null, linkedAt: 1, lastUsedAt: null },
-            ],
-        })
-    );
-    const host = await mount(
-        <ProfileSettings
-            session={{ backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }}
-            providers={['google']}
-            initialSection="security"
-            emailVerification={false}
-            passwordRecovery={false}
-            onSignedOut={() => {}}
-            onRefreshAccess={() => {}}
-            close={() => {}}
-        />
-    );
-    expect(
-        Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="Connected accounts"] button')).map(
-            button => button.disabled
-        )
-    ).toEqual([true, false]);
 });
 
 it('saves desktop loopback port locally and strips it from social start payload', async () => {

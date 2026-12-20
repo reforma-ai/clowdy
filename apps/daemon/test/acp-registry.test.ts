@@ -16,8 +16,20 @@ const STABLE_ADAPTER = /^(?:@[a-z0-9-]+\/)?[a-z0-9-]+@\d+\.\d+\.\d+$/;
 /** What `AgentInfo.permissions` says for an agent whose provider declares none and whose person chose nothing: the client's pair, on Full access. */
 const GENERIC_PERMISSIONS: AgentPermissions = {
     presets: [
-        { id: 'ask', name: 'Ask for approval', description: expect.any(String) },
-        { id: 'full', name: 'Full access', description: expect.any(String) },
+        {
+            id: 'ask',
+            name: 'Ask for approval',
+            nameMessage: { key: 'daemon_permission_ask' },
+            description: expect.any(String),
+            descriptionMessage: { key: expect.any(String) },
+        },
+        {
+            id: 'full',
+            name: 'Full access',
+            nameMessage: { key: 'daemon_permission_full' },
+            description: expect.any(String),
+            descriptionMessage: { key: expect.any(String) },
+        },
     ],
     global: 'full',
     effective: 'full',
@@ -72,6 +84,31 @@ describe('shared agent settings', () => {
         ]);
         const stored = JSON.parse(readFileSync(join(dataDir, 'agents.json'), 'utf8'));
         expect(stored.overrides.codex.settings.subagents).toBe(true);
+    });
+    test('reports native sub-agent support and enablement per provider', () => {
+        const dataDir = join(root, 'native-subagents');
+        const reg = new AgentRegistry({ discovery: discovery(), dataDir });
+
+        expect(reg.supportsNativeSubagents('fake')).toBe(true);
+        expect(reg.supportsNativeSubagents('claude')).toBe(true);
+        expect(reg.supportsNativeSubagents('codex')).toBe(true);
+        expect(reg.supportsNativeSubagents('cursor')).toBe(true);
+        expect(reg.supportsNativeSubagents('antigravity')).toBe(false);
+        expect(reg.supportsNativeSubagents('opencode')).toBe(false);
+        expect(reg.supportsNativeSubagents('custom-missing')).toBe(false);
+
+        expect(reg.nativeSubagentsEnabled('fake')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('claude')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('codex')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('cursor')).toBe(true);
+        expect(reg.nativeSubagentsEnabled('antigravity')).toBe(false);
+
+        reg.setSharedSetting('subagents', false);
+        expect(reg.nativeSubagentsEnabled('fake')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('claude')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('codex')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('cursor')).toBe(false);
+        expect(reg.nativeSubagentsEnabled('antigravity')).toBe(false);
     });
     test('persists a registered Git text provider and rejects unsupported agents without changing the choice', () => {
         const dataDir = join(root, 'additional-provider');
@@ -1129,14 +1166,18 @@ describe('AgentRegistry', () => {
             expect((await byId(reg, 'claude'))?.settings?.find(setting => setting.id === 'commitMessage')).toEqual({
                 id: 'commitMessage',
                 label: 'Commit messages',
+                labelMessage: { key: expect.any(String) },
                 description: 'Send the changed files to Claude Code to write commit messages',
+                descriptionMessage: { key: 'daemon_commit_agent', values: { agent: 'Claude Code', note: '' } },
                 value: false,
                 default: false,
             });
             expect((await byId(reg, 'codex'))?.settings?.find(setting => setting.id === 'commitMessage')).toEqual({
                 id: 'commitMessage',
                 label: 'Commit messages',
+                labelMessage: { key: expect.any(String) },
                 description: 'Send the changed files to Codex to write commit messages',
+                descriptionMessage: { key: 'daemon_commit_agent', values: { agent: 'Codex', note: '' } },
                 value: false,
                 default: false,
             });
@@ -1441,8 +1482,18 @@ describe('AgentRegistry', () => {
 
             expect((await reg.list())[0]?.permissions).toEqual({
                 presets: [
-                    { id: 'accept-edits', name: 'Accept edits', description: 'Stub edits files' },
-                    { id: 'auto', name: 'Smart approval', description: 'Stub decides' },
+                    {
+                        id: 'accept-edits',
+                        name: 'Accept edits',
+                        nameMessage: { key: 'daemon_permission_accept_edits' },
+                        description: 'Stub edits files',
+                    },
+                    {
+                        id: 'auto',
+                        name: 'Smart approval',
+                        nameMessage: { key: 'daemon_permission_auto' },
+                        description: 'Stub decides',
+                    },
                 ],
                 global: 'full',
                 // The provider offers no Full access, so an agent that follows the global choice gets the first it offers.

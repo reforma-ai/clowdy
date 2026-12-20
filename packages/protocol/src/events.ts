@@ -1,7 +1,9 @@
+import type { BackendTask, MemorySettings } from './backend';
 import type { WorkerBackendLink } from './backendWorker';
 import type { DelegationSettings } from './commands';
 import type {
     Artifact,
+    AutopilotLevelProfiles,
     Chat,
     ChatId,
     ChatTaskLink,
@@ -38,11 +40,17 @@ export interface EventBase {
 
 export type ClowdyEvent = EventBase & { data: EventData };
 
+export type BackendTaskUpdate =
+    | { phase: 'pending'; taskRef: string; status: string }
+    | { phase: 'committed'; task: BackendTask }
+    | { phase: 'failed' };
+
 export type EventData =
     | { type: 'project.upserted'; project: Project; statuses: TaskStatus[] }
     /** The project (the event's `projectId`) and everything in it is gone from the daemon; its folder is untouched. */
     | { type: 'project.deleted' }
     | { type: 'settings.worktreeStart.changed'; value: WorktreeStart }
+    | { type: 'settings.autopilotProfiles.changed'; profiles: Partial<AutopilotLevelProfiles> }
     | { type: 'chat.upserted'; chat: Chat }
     /** The chat and `runIds` (its orchestrator and every run below it, with their streams and task links) are gone. */
     | { type: 'chat.deleted'; chatId: string; runIds: string[] }
@@ -53,6 +61,15 @@ export type EventData =
      * gets one event each); the event of a task that came back has no `archivedAt`.
      */
     | { type: 'task.upserted'; task: Task }
+    /** An agent's write to its project's shared task board, visible to the run's user. */
+    | {
+          type: 'backend.taskUpdate';
+          backendId: string;
+          spaceId: string;
+          runId: RunId;
+          operationId: string;
+          update: BackendTaskUpdate;
+      }
     /** The task is gone, its comments with it (there is no `task.comment.deleted` for each): a client drops what it holds of them. */
     | { type: 'task.deleted'; taskId: TaskId }
     /** A label was made, renamed or recolored. Its tasks are not announced: they hold its id, which did not change. */
@@ -137,6 +154,9 @@ export interface RootSnapshot {
     workflowMaxConcurrentAgents?: number;
     branchPrefix?: string;
     worktreeStart?: WorktreeStart;
+    /** Agent memory on this daemon (`settings.setMemory`). Absent from a daemon without memory. */
+    memory?: MemorySettings;
+    autopilotProfiles?: Partial<AutopilotLevelProfiles>;
     cursor: number;
     projects: Project[];
     /** Compact chat and run data for activity across spaces, at the same cursor. */

@@ -1,0 +1,39 @@
+import type { BackendBrowserProfile, BackendSocialProviderId } from '@clowdy/protocol';
+
+export interface WebAuthSession {
+    backendId: string;
+    userId: string;
+    csrf: string;
+    expiresAt: number;
+}
+
+export interface WebAuthAccess {
+    id: string;
+    expiresAt: number | null;
+    /** True for the current browser cookie session. */
+    current?: boolean;
+}
+
+export interface WebAuthCapabilities {
+    providers: BackendSocialProviderId[];
+    emailVerification: boolean;
+    passwordRecovery: boolean;
+    canCreateOrganization: boolean;
+    /** False on Desktop where password/OAuth/cookie flows live in the browser at `externalAccountUrl`. */
+    browserAccount?: boolean;
+    externalAccountUrl?: string;
+}
+
+/** Browser session (`/auth/*`) bridge passed from `apps/web` to shared Settings views in `@clowdy/app`. */
+export interface WebAuthBridge {
+    readonly session: WebAuthSession;
+    readonly capabilities: WebAuthCapabilities;
+    request: <T = unknown>(path: string, body?: object) => Promise<T>;
+    onSignedOut: () => void;
+    onAccountChange: () => void;
+    onProfileChange?: (profile: BackendBrowserProfile) => void;
+    /** Starts a browser OAuth linking redirect; defaults to `window.location.assign` with return path saved. */
+    onSocialRedirect?: (url: string, returnPath: string) => void;
+    /** Extracts an HTTP status from a rejected `request` error when available. */
+    statusOfError?: (error: unknown) => number | undefined;
+}

@@ -5,7 +5,6 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import localesPlugin from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
-import observingComponentsPlugin from 'babel-plugin-observing-components';
 import UnoCSS from 'unocss/vite';
 import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import babel from 'vite-plugin-babel';
@@ -13,6 +12,7 @@ import svgr from 'vite-plugin-svgr';
 
 import { compileMessages } from '../../packages/i18n/scripts/vite.ts';
 import { pinCssLayerOrderPlugin } from '../../packages/styles/layer-order.ts';
+import { observingComponents } from '../../scripts/observing-components.ts';
 
 const require = createRequire(import.meta.url);
 const webRoot = resolve(import.meta.dirname);
@@ -50,7 +50,10 @@ export default defineConfig({
                 configFile: false,
                 presets: [['@babel/preset-typescript', { onlyRemoveTypeImports: true, allowDeclareFields: true }]],
                 plugins: [
-                    observingComponentsPlugin({ importPath: 'mobx-react-lite' }),
+                    observingComponents({
+                        importPath: 'mobx-react-lite',
+                        roots: [resolve(webRoot, 'src'), resolve(monorepoRoot, 'packages/app/src')],
+                    }),
                     ['@babel/plugin-proposal-decorators', { version: '2023-05' }],
                 ],
             },

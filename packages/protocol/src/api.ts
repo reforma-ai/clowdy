@@ -17,6 +17,12 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
+export interface FolderRemovalPreview {
+    chatCount: number;
+    archiveToken: string;
+    archiveRetention: ArchiveRetention;
+}
+
 /** A consistent history snapshot page with an independent change cursor. Missing before means the beginning was reached.
  * Latest pages also carry older decision cards so unresolved interactions stay accessible.
  * The cursor is independent of item sequence numbers and survives daemon restart.
@@ -53,7 +59,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/health                         -> Health
  * GET  /v1/power                          -> PowerSettings (computer-wide idle sleep preference, kept by the daemon)
  * POST /v1/power                          -> PowerSettings (body PowerSettings; changes the idle sleep preference immediately)
- * GET  /v1/archive-retention              -> ArchiveRetentionSettings (when the daemon deletes archived chats for good; 30 days while the person chose nothing)
+ * GET  /v1/archive-retention              -> ArchiveRetentionSettings (the saved choice or `DEFAULT_ARCHIVE_RETENTION`)
  * POST /v1/archive-retention              -> ArchiveRetentionSettings (body ArchiveRetentionSettings: `never`, 3, 7, 10, 14 or 30, anything else is `invalid`; stores it and
  *                                            starts a sweep soon unless it is `never`)
  * GET  /v1/archive-retention/preview?value= -> ArchiveRetentionPreview (how many chats a sweep with that choice would delete now; nothing is deleted)
@@ -75,6 +81,9 @@ export interface RunPromptSuggestion {
  *                                            three days it keeps (`error.details.reason` is `ahead` or `pruned`): fetch a snapshot
  *                                            and resume from its cursor. A stream the pruner passes while it replays ends with a
  *                                            last `resync` frame (`SSE_RESYNC_EVENT`), after which the same 410 answers a reconnect.
+ * GET  /v1/projects/:id/folder-trash      -> folder IDs eligible for Trash when deleting a local space
+ * POST /v1/projects/:id/folder-trash      -> applies a folder edit or space deletion and reserves the confirmed directories
+ *                                            until the local desktop closes the response. The first line is a JSON command result.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
  * GET  /v1/runs/:id/items?history=changes&cursor=CURSOR -> HistoryChanges
@@ -234,6 +243,9 @@ export const ROUTES = {
     archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,
     snapshot: '/v1/snapshot',
     projectsInfo: '/v1/projects/info',
+    folderTrash: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/folder-trash`,
+    folderRemovalPreview: (projectId: string, folderId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/folder-removal?folderId=${encodeURIComponent(folderId)}`,
     projectSnapshot: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/snapshot`,
     events: '/v1/events',
     commands: '/v1/commands',
@@ -257,6 +269,8 @@ export const ROUTES = {
     projectGit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git`,
     projectGitStatus: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/status`,
     projectGitHead: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/head`,
+    projectGitHistory: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/history`,
+    gitAvatar: '/v1/git/avatar',
     projectGitChanges: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/changes`,
     projectGitFile: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/file`,
     projectGitViewed: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/viewed`,
@@ -449,6 +463,8 @@ export interface WorktreeInfo {
     merged?: boolean;
     /** The ref `merged` was checked against (`origin/main`): the base the worktree was made from, else the folder's own. Absent with `merged`. */
     base?: string;
+    /** Commits ahead of the comparison base for a present, named worktree branch, when there are any. */
+    comparisonAhead?: { base: string; count: number };
     /** The record Clowdy keeps of it (`Chat.workspace.id`), when a chat has worked in it or the new-chat page opened it. */
     workspaceId?: WorkspaceId;
     /** A nonterminal run has its working directory in this worktree, including an explicit thread directory. */

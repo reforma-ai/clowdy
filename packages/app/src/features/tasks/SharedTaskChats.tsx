@@ -1,0 +1,115 @@
+import { Chip } from '@clowdy/components/Chip';
+import { GridList, GridListItem } from '@clowdy/components/List';
+import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
+import { useCallback, useEffect, useState } from 'react';
+
+import { StatusDot } from '../../shared';
+import { AgentMark } from '../agents/AgentMark';
+import { type TaskChatActivityOptions, taskChatActivityRows } from '../backends/taskChatActivity';
+import { POLL_INTERVAL_MS } from '../backends/taskSource';
+import { InlineRetry, Section } from './DetailSections';
+import styles from './DetailSections.module.css';
+
+import type { BackendTaskChatActivity } from '@clowdy/protocol';
+import type { BackendTaskSource } from '../backends/taskSource';
+
+/** The chats working on a task of a shared Space, read from the backend while the task is open. */
+export const SharedTaskChats = observer(function SharedTaskChats({
+    taskId,
+    source,
+    onOpenLocal,
+    localChatOf,
+    onOpenRemote,
+    remoteChatOf,
+}: {
+    taskId: string;
+    source: BackendTaskSource;
+    /** Opens the member's own local chat of this computer. */
+    onOpenLocal?: (localChatId: string) => void;
+    localChatOf?: TaskChatActivityOptions['localChatOf'];
+    /** Opens the member's own chat hosted on an enrolled remote machine. */
+    onOpenRemote?: (machineId: string, chatId: string) => void;
+    remoteChatOf?: TaskChatActivityOptions['remoteChatOf'];
+}) {
+    const [state, setState] = useState<{ taskId: string; activity?: BackendTaskChatActivity[]; error?: string }>({
+        taskId,
+    });
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => setAttempt(value => value + 1), []);
+
+    useEffect(() => {
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        setState(current => (current.taskId === taskId ? current : { taskId }));
+        const read = async () => {
+            try {
+                const activity = await source.taskChats(taskId);
+                if (active) setState({ taskId, activity });
+            } catch (failure) {
+                // What was read stays shown; a failure before the first read says so.
+                if (active)
+                    setState(current =>
+                        current.taskId === taskId && current.activity
+                            ? current
+                            : { taskId, error: failure instanceof Error ? failure.message : String(failure) }
+                    );
+            } finally {
+                if (active) timer = setTimeout(() => void read(), POLL_INTERVAL_MS);
+            }
+        };
+        void read();
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
+        // `attempt` reads again at once after a failure.
+    }, [source, taskId, attempt]);
+
+    const current = state.taskId === taskId ? state : { taskId };
+    if (current.error && !current.activity)
+        return (
+            <Section title={m.desktop_workspace_chats()}>
+                <InlineRetry message={m.desktop_task_chats_failed()} onRetry={retry} />
+            </Section>
+        );
+    const rows = taskChatActivityRows(current.activity ?? [], userId => source.memberName(userId), {
+        localChatOf,
+        remoteChatOf,
+    });
+    if (rows.length === 0) return null;
+
+    return (
+        <Section title={m.desktop_workspace_chats()} count={rows.length}>
+            <GridList aria-label={m.desktop_workspace_task_chats()} className={styles.rows}>
+                {rows.map(row => (
+                    <GridListItem
+                        key={row.key}
+                        id={row.key}
+                        text={row.title}
+                        textValue={`${row.title}, ${row.who}, ${row.status}`}
+                        icon={<AgentMark engine={row.engine} />}
+                        description={row.who}
+                        onAction={
+                            row.remote && row.machineId && row.localChatId && onOpenRemote
+                                ? () => onOpenRemote(row.machineId!, row.localChatId!)
+                                : !row.remote && row.localChatId && onOpenLocal
+                                  ? () => onOpenLocal(row.localChatId!)
+                                  : undefined
+                        }
+                        endAffix={
+                            <Chip
+                                tone="neutral"
+                                shape="pill"
+                                icon={<StatusDot tone={row.claim ? 'accent' : 'neutral'} />}
+                                title={row.claim ? m.desktop_task_working() : undefined}
+                            >
+                                {row.status}
+                            </Chip>
+                        }
+                    />
+                ))}
+            </GridList>
+        </Section>
+    );
+});

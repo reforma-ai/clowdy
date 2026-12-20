@@ -10,7 +10,13 @@ import {
     sqlChatOwnerCondition,
 } from '../actor';
 import { toTaskAttachment } from '../attachments/service';
-import { readBranchPrefix, readDelegation, readWorktreeStart } from '../db/appSettings';
+import {
+    readAutopilotProfiles,
+    readBranchPrefix,
+    readDelegation,
+    readMemorySettings,
+    readWorktreeStart,
+} from '../db/appSettings';
 import { listArtifactsOfTask } from '../db/artifacts';
 import { listTaskAttachments } from '../db/attachments';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
@@ -32,6 +38,7 @@ import type {
     Task,
     TaskDetail,
 } from '@clowdy/protocol';
+import type { WorkerStore } from '../backend/worker/store';
 import type { Store } from '../store';
 
 /** The cursor and the state are read in one transaction, so a client resuming at `cursor` misses and repeats nothing. */
@@ -43,7 +50,9 @@ export function rootSnapshot(store: Store, actor: ActorContext = LOCAL_OWNER_ACT
         ...(actor.owner && { home: homedir() }),
         branchPrefix: readBranchPrefix(store.db),
         worktreeStart: readWorktreeStart(store.db),
+        autopilotProfiles: readAutopilotProfiles(store.db),
         delegation: readDelegation(store.db),
+        memory: readMemorySettings(store.db),
     }));
 }
 
@@ -120,20 +129,29 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
 export function projectSnapshot(
     store: Store,
     projectId: string,
-    actor: ActorContext = LOCAL_OWNER_ACTOR
+    actor: ActorContext = LOCAL_OWNER_ACTOR,
+    worker?: WorkerStore,
+    options?: { omitTasks?: boolean }
 ): ProjectSnapshot {
     return store.read(() => {
         assertProjectAccess(actor, projectId);
 
+        const omitTasks = options?.omitTasks === true;
+        const chats = listChats(store.db, projectId, actor);
+        const chatIds = new Set(chats.map(chat => chat.id));
+        const backendLinks = worker?.projectTaskLinks(projectId, actor.backendId) ?? [];
         return {
             cursor: store.headCursor(),
             project: requireProject(store, projectId),
-            statuses: listStatuses(store.db, projectId),
-            labels: listLabels(store.db, projectId),
-            chats: listChats(store.db, projectId, actor),
-            tasks: listTasks(store.db, projectId),
+            statuses: omitTasks ? [] : listStatuses(store.db, projectId),
+            labels: omitTasks ? [] : listLabels(store.db, projectId),
+            chats,
+            tasks: omitTasks ? [] : listTasks(store.db, projectId),
             runs: listRuns(store.db, projectId, actor),
-            chatTaskLinks: listChatTaskLinks(store.db, projectId, actor),
+            chatTaskLinks: [
+                ...listChatTaskLinks(store.db, projectId, actor),
+                ...backendLinks.filter(link => chatIds.has(link.chatId)),
+            ],
             runTaskLinks: listRunTaskLinks(store.db, projectId, actor),
         };
     });

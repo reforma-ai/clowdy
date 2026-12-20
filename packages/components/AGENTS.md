@@ -45,7 +45,7 @@ Forms
 - `ControlGroup`, `ControlGroupInput` — inputs joined into one control (a width and a height, a color's channels): a row of `columns` or `templateColumns` with a 1px seam between filled fields, only its outer corners round, and the group's `size` and `variant` handed to the inputs. Ported from Reforma without its labelled fields and select.
 - `Textarea` — `autoResize`, `isResizable`, `endAction`.
 - `Select` — `items` + `children(item)`, `showSearch`, `isVirtualized`.
-- `Checkbox`, `Radio`/`RadioGroup`, `Switch`.
+- `Checkbox`, `Radio`/`RadioGroup`, `Switch` (`disabledReason` shown while disabled).
 - `FormField` — `.Label`, `.Description`, `.Error` wired to the control.
 - `Autocomplete` — search field and list inside a popover; `useAutocompleteEnterAction`.
 - `RichInput` — TipTap message box and composer doc helpers.

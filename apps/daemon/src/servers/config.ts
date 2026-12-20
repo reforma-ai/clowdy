@@ -4,8 +4,9 @@ import { SERVER_FILES } from '@clowdy/protocol';
 
 import { CommandError, errorMessage, unavailable } from '../errors';
 import { isBelow, locate } from '../fs/paths';
+import { BRANCH_INPUT_DEFAULT, readLaunchBranch, readServerInputs, SERVER_INPUT_MARKER } from './inputs';
 
-import type { ServerFileProblem, ServerKind } from '@clowdy/protocol';
+import type { ServerFileProblem, ServerInputField, ServerKind } from '@clowdy/protocol';
 
 /** One of the files a place lists its servers in, as the protocol names them. */
 export type LaunchFile = (typeof SERVER_FILES)[number];
@@ -24,6 +25,7 @@ export interface ServerEntry {
     kind: ServerKind;
     /** What runs. Absent when the entry has no usable command, and for a link. */
     command?: ServerCommand;
+    inputs?: ServerInputField[];
     /** The command as a person reads it; empty when the entry has none. */
     commandLine: string;
     /** The folder it runs in, relative to the place with `/` separators, `''` for the place itself; for an entry whose `cwd` is refused, what the file says. */
@@ -82,6 +84,7 @@ interface Scope {
     root: string;
     /** The env files read so far in this pass, by the text that names them: one that several entries name is read once. */
     envFiles: Map<string, Promise<EnvFile>>;
+    branch?: Promise<string | undefined>;
 }
 
 /** An env file as read: its variables, or why it cannot be used (a phrase that names the file and never a value). */
@@ -251,6 +254,22 @@ async function judge(raw: Record<string, unknown>, name: string, file: LaunchFil
         return entry;
     }
 
+    const inputs = readServerInputs(raw.inputs, entry.command?.args);
+    if (typeof inputs === 'string') {
+        entry.problem = inputs;
+
+        return entry;
+    }
+    if (inputs) {
+        if (inputs.some(field => field.default === BRANCH_INPUT_DEFAULT)) {
+            const branch = await (scope.branch ??= readLaunchBranch(scope.root));
+            for (const field of inputs) {
+                if (field.default === BRANCH_INPUT_DEFAULT) field.default = branch;
+            }
+        }
+        entry.inputs = inputs;
+    }
+
     const envProblem = readEnv(raw, entry);
     const envFile = await readEnvFile(raw, scope);
     const variables: Variables = { env: entry.env, file: envFile };
@@ -306,6 +325,7 @@ function readCommand(raw: Record<string, unknown>, entry: ServerEntry): string |
     if (typeof main !== 'string' || main.trim() === '') {
         return `${field} must be a text`;
     }
+    if (main.includes(SERVER_INPUT_MARKER)) return 'Use input references in command arguments';
 
     const extra = words(hasExecutable ? raw.runtimeArgs : raw.args, hasExecutable ? 'runtimeArgs' : 'args');
 

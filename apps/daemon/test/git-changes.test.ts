@@ -17,7 +17,7 @@ import { parseDiff, placeChanges, placeFile } from '../src/git/changes';
 import { snapshotTree } from '../src/git/snapshot';
 import { folderGit } from '../src/git/state';
 import { mergeBaseOf, parseStatus, placeStatus, readBase, resolveRef } from '../src/git/status';
-import { cleanTempDirs, GIT_IDENTITY, git, makeRepo, restartHarness, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, GIT_IDENTITY, git, makeRepo, REAL_GIT, restartHarness, startHarness, tempDir } from './helpers';
 
 import type { GitChanges, GitFileSides, GitScope, GitStatus } from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
@@ -125,7 +125,7 @@ async function failure(promise: Promise<unknown>): Promise<CommandError> {
 async function gitProcessesOf(action: () => Promise<unknown>): Promise<string[]> {
     const shim = tempDir('git-changes-shim');
     const log = join(shim, 'processes.log');
-    const real = Bun.which('git');
+    const real = REAL_GIT;
 
     if (!real) throw new Error('git is not on the PATH');
 
@@ -601,6 +601,7 @@ describe('placeStatus', () => {
                 shortSha: second.slice(0, 7),
                 subject: 'Add two: with a "colon"',
                 author: 'Test',
+                authorEmail: 'test@example.com',
                 committedAt: expect.any(Number),
             },
             {
@@ -608,6 +609,7 @@ describe('placeStatus', () => {
                 shortSha: first.slice(0, 7),
                 subject: 'Add one',
                 author: 'Test',
+                authorEmail: 'test@example.com',
                 committedAt: expect.any(Number),
             },
         ]);
@@ -654,7 +656,7 @@ describe('the base', () => {
         // A git that dies without an answer when it is asked for a commit, as one that is killed for the time does.
         writeFileSync(
             join(bin, 'git'),
-            `#!/bin/sh\ncase "$1" in rev-parse) kill -9 $$ ;; esac\nexec ${Bun.which('git')} "$@"\n`
+            `#!/bin/sh\ncase "$1" in rev-parse) kill -9 $$ ;; esac\nexec ${REAL_GIT} "$@"\n`
         );
         chmodSync(join(bin, 'git'), 0o755);
         process.env.PATH = `${bin}:${path}`;
@@ -803,7 +805,7 @@ describe('placeChanges', () => {
     onPosix('reports a failed Git diff without exposing its output', async () => {
         const repo = makeRepo(tempDir('git-changes'));
         const bin = tempDir('git-changes-bin');
-        const real = Bun.which('git');
+        const real = REAL_GIT;
         if (!real) throw new Error('git is not on the PATH');
         writeFileSync(
             join(bin, 'git'),

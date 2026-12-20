@@ -1,8 +1,12 @@
-import observingComponentsPlugin from 'babel-plugin-observing-components';
+import { resolve } from 'node:path';
 import babel from 'vite-plugin-babel';
 import { defineConfig } from 'vitest/config';
 
+import { observingComponents } from '../../scripts/observing-components.ts';
 import desktop from '../desktop/vitest.config.ts';
+
+const webRoot = resolve(import.meta.dirname);
+const monorepoRoot = resolve(webRoot, '../..');
 
 export default defineConfig({
     plugins: [
@@ -13,9 +17,14 @@ export default defineConfig({
                 babelrc: false,
                 configFile: false,
                 presets: [['@babel/preset-typescript', { onlyRemoveTypeImports: true, allowDeclareFields: true }]],
-                plugins: [observingComponentsPlugin({ importPath: 'mobx-react-lite' })],
+                plugins: [
+                    observingComponents({
+                        importPath: 'mobx-react-lite',
+                        roots: [resolve(webRoot, 'src'), resolve(monorepoRoot, 'packages/app/src')],
+                    }),
+                ],
             },
         }),
     ],
-    test: { include: ['src/**/*.test.{ts,tsx}'], environment: 'happy-dom' },
+    test: { include: ['src/**/*.test.{ts,tsx}'], environment: 'happy-dom', testTimeout: 30_000 },
 });

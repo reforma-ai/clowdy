@@ -11,6 +11,7 @@ import type {
     GitBase,
     GitChangeKind,
     GitCommit,
+    GitCommitAuthor,
     GitHead,
     GitStatus,
     GitStatusEntry,
@@ -40,7 +41,7 @@ export async function commitAt(cwd: string, ref: string): Promise<string | undef
 }
 
 /** Whether `ancestor` is `descendant` or one of the commits it is built on. */
-async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+export async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
     return (await gitRead(cwd, ['merge-base', '--is-ancestor', ancestor, descendant])).ok;
 }
 
@@ -116,22 +117,28 @@ export type MergeBase =
  * made from (`WorkspaceRecord.base`), the folder's own (`baseOf`: its configured base branch, else the default branch). A branch with no commit is `unborn`, a repository
  * with nothing to compare with is `no_base`, and a base that shares no history with HEAD is `no_merge_base`.
  */
-export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Promise<MergeBase> {
+export async function mergeBaseOf(
+    place: Place,
+    options: BaseOptions = {},
+    listing?: { head: string; defaultBase?: string; resolve: (name: string) => Promise<ResolvedRef | undefined> }
+): Promise<MergeBase> {
     const cwd = place.path;
-    const head = await headCommit(cwd);
+    const head = listing?.head ?? (await headCommit(cwd));
 
     if (!head) return { state: 'unborn' };
 
+    const resolve = listing?.resolve ?? ((name: string) => resolveRef(cwd, name));
     const resolveBase = (name: string) => {
         const branch = name.replace(/^(?:refs\/remotes\/)?origin\//, '');
-        if (branch === options.localOnly) return resolveRef(cwd, `refs/heads/${branch}`);
-        return resolveRef(cwd, options.syncBase ? branch : name);
+        if (branch === options.localOnly) return resolve(`refs/heads/${branch}`);
+        return resolve(options.syncBase ? branch : name);
     };
+    const sharedCommit = (commit: string) => (commit === head ? head : gitAnswer(cwd, ['merge-base', commit, head]));
     const explicit = place.workspace?.comparisonBase;
     if (explicit) {
         const base = await resolveBase(explicit);
         if (!base) return { state: 'no_base', name: explicit };
-        const mergeBase = await gitAnswer(cwd, ['merge-base', base.commit, head]);
+        const mergeBase = await sharedCommit(base.commit);
         return mergeBase
             ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
             : { state: 'no_merge_base', name: base.name, commit: base.commit };
@@ -149,7 +156,7 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
 
     if (!base) {
         // The folder's own base reads the repository's branches, which a worktree shares with its folder: the place's path is read, so a folder that moved does not matter.
-        const fallback = await baseOf({ ...place.folder, path: cwd });
+        const fallback = listing ? listing.defaultBase : await baseOf({ ...place.folder, path: cwd });
 
         if (fallback && !asked.includes(fallback)) base = await resolveBase(fallback);
 
@@ -160,7 +167,7 @@ export async function mergeBaseOf(place: Place, options: BaseOptions = {}): Prom
         }
     }
 
-    const mergeBase = await gitAnswer(cwd, ['merge-base', base.commit, head]);
+    const mergeBase = await sharedCommit(base.commit);
 
     return mergeBase
         ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
@@ -172,6 +179,52 @@ function required<T>(value: T | undefined): T {
     if (value === undefined) throw unavailable('git did not answer');
 
     return value;
+}
+
+/** Log format carrying hash, author name/email, timestamp, subject, and body. */
+export const GIT_COMMIT_DETAIL_FORMAT = '%H%x1f%an%x1f%ae%x1f%ct%x1f%s%x1f%b';
+
+const CO_AUTHOR_LINE = /^\s*co-authored-by:\s*(.+?)\s*$/i;
+const NAME_AND_EMAIL = /^(.*?)\s*<([^>]+)>\s*$/;
+
+function parseCoAuthorLine(raw: string): GitCommitAuthor | undefined {
+    const match = NAME_AND_EMAIL.exec(raw.trim());
+    if (match) {
+        const name = (match[1] ?? '').trim();
+        const email = (match[2] ?? '').trim();
+        if (!name && !email) return undefined;
+        return { name: name || email, ...(email !== '' && { email }) };
+    }
+    const name = raw.trim();
+    return name ? { name } : undefined;
+}
+
+function samePerson(a: GitCommitAuthor, b: GitCommitAuthor): boolean {
+    if (a.email && b.email) return a.email.toLowerCase() === b.email.toLowerCase();
+    return a.name.toLowerCase() === b.name.toLowerCase() && !a.email && !b.email;
+}
+
+/** Extract unique co-authors from `Co-Authored-By:` lines, excluding the primary author. */
+export function parseCoAuthors(body: string, primary: GitCommitAuthor): GitCommitAuthor[] {
+    const coAuthors: GitCommitAuthor[] = [];
+    for (const line of body.split(/\r?\n/)) {
+        const match = CO_AUTHOR_LINE.exec(line);
+        if (!match) continue;
+        const parsed = parseCoAuthorLine(match[1] ?? '');
+        if (!parsed || samePerson(parsed, primary)) continue;
+        if (coAuthors.some(existing => samePerson(existing, parsed))) continue;
+        coAuthors.push(parsed);
+    }
+    return coAuthors;
+}
+
+function stripCoAuthorTrailers(body: string): string | undefined {
+    const kept = body
+        .split(/\r?\n/)
+        .filter(line => !CO_AUTHOR_LINE.test(line))
+        .join('\n')
+        .trim();
+    return kept === '' ? undefined : kept;
 }
 
 /** The commits `git log -z --format=%H%x1f%an%x1f%ct%x1f%s` printed, newest first. */
@@ -192,6 +245,44 @@ export function parseCommits(output: string): GitCommit[] {
         });
 }
 
+/** Parse `git log -z` records formatted with `GIT_COMMIT_DETAIL_FORMAT`. */
+export function parseCommitRecords(output: string, options: { includeBody?: boolean } = {}): GitCommit[] {
+    return output
+        .split('\0')
+        .filter(record => record !== '')
+        .map(record => {
+            const [sha = '', author = '', rawEmail = '', time = '0', subject = '', ...bodyParts] = record.split('\x1f');
+            const email = rawEmail.trim();
+            const rawBody = bodyParts.join('\x1f');
+            const coAuthors = parseCoAuthors(rawBody, { name: author, ...(email !== '' && { email }) });
+            const body = options.includeBody ? stripCoAuthorTrailers(rawBody) : undefined;
+
+            return {
+                sha,
+                shortSha: sha.slice(0, 7),
+                subject,
+                ...(body !== undefined && { body }),
+                author,
+                ...(email !== '' && { authorEmail: email }),
+                ...(coAuthors.length > 0 && { coAuthors }),
+                committedAt: Number(time) * 1000,
+            };
+        });
+}
+
+/** Read full commit metadata for one commit SHA. */
+export async function readCommitDetails(cwd: string, commit: string): Promise<GitCommit | undefined> {
+    const read = await gitRead(
+        cwd,
+        ['log', '-n', '1', '-z', '--no-color', '--no-show-signature', `--format=${GIT_COMMIT_DETAIL_FORMAT}`, commit],
+        { parsed: true }
+    );
+
+    if (!read.ok) return undefined;
+
+    return parseCommitRecords(read.stdout, { includeBody: true })[0];
+}
+
 /** How the branch stands against its base: `mergeBaseOf`, with the commits counted and listed when there is a base. */
 export async function readBase(place: Place, options: BaseOptions = {}): Promise<GitBase> {
     const merged = await mergeBaseOf(place, options);
@@ -210,7 +301,7 @@ export async function readBase(place: Place, options: BaseOptions = {}): Promise
                 '--no-color',
                 '--no-show-signature',
                 `--max-count=${MAX_GIT_COMMITS}`,
-                '--format=%H%x1f%an%x1f%ct%x1f%s',
+                `--format=${GIT_COMMIT_DETAIL_FORMAT}`,
                 `${commit}..${head}`,
             ],
             { parsed: true }
@@ -220,7 +311,7 @@ export async function readBase(place: Place, options: BaseOptions = {}): Promise
 
     if (!log.ok) throw unavailable('git did not answer');
 
-    return { state: 'ready', name, commit, mergeBase, ahead, behind, commits: parseCommits(log.stdout) };
+    return { state: 'ready', name, commit, mergeBase, ahead, behind, commits: parseCommitRecords(log.stdout) };
 }
 
 /** What `git status --porcelain=v2 --branch -z` says, before it is made into a `GitStatus`. */

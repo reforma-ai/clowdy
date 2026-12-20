@@ -81,6 +81,8 @@ export interface Timings {
     noticeWindowMs: number;
     /** The setup command of a new worktree (`Prepare workspace`) is stopped, with everything it started, after this long. */
     setupMs: number;
+    /** Duration of one configured minute for `ask_user` auto-answer timeouts (defaults to 60,000 ms). Tests shrink it. */
+    questionTimeoutMinuteMs?: number;
 }
 
 export const DEFAULT_TIMINGS: Timings = {

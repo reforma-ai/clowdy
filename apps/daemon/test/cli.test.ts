@@ -1,14 +1,20 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { BLOCKED_LABEL_COLOR, defaultAutopilotPolicy, TASK_LABEL_COLORS } from '@clowdy/protocol';
+import {
+    BLOCKED_LABEL_COLOR,
+    defaultAutopilotPolicy,
+    preferencesFromAutopilotPolicy,
+    TASK_LABEL_COLORS,
+} from '@clowdy/protocol';
 
+import { workerStoreFor } from '../src/backend/client';
 import { flagsOf } from '../src/cli/args';
 import { EXAMPLES } from '../src/cli/clowdy';
 import { parseGitCommitInvocation } from '../src/cli/git-wrapper';
 import { CLI_ENTRY, installShim } from '../src/cli/shim';
-import { writeGitAutoSync } from '../src/db/appSettings';
+import { writeGitAutoSync, writeMemorySettings } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { listLabels } from '../src/db/taskLabels';
@@ -16,6 +22,7 @@ import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { taskCommentsPage } from '../src/domain/taskComments';
 import { linkRunTask } from '../src/domain/tasks';
 import { ToolBridge } from '../src/engine/acp/bridge';
+import { memoryTools } from '../src/runs/memory-tools';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { collect, FAKE_AGENT, PROTOCOLS, rig, textOf, tool } from './acp-helpers';
@@ -24,6 +31,7 @@ import {
     git,
     latch,
     messageOf,
+    REAL_GIT,
     ScriptEngine,
     scriptEngines,
     startHarness,
@@ -549,7 +557,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         h.ok('chat.setArchived', { chatId: target.id, archived: true });
         const archived = chatOf(target.id);
         const cursor = h.store.headCursor();
-        const page = await json(`clowdy chat read chat:${target.id} --limit 1`);
+        const page = await json(`clowdy chat read ${target.id} --limit 1`);
         expect(page).toMatchObject({
             chatId: target.id,
             title: 'Earlier decisions',
@@ -1578,12 +1586,22 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(JSON.parse(ended.stdout)).toMatchObject({ ok: false, error: { code: 'unreachable' } });
     });
 
-    test("the help's examples use only commands and options the task, thread, workflow and worktree tools have", async () => {
+    test("the help's examples use only commands and options the task, thread, workflow, memory and worktree tools have", async () => {
         const { h, store, chat, tools } = await setup();
         const { runs, threads } = h.daemon.services;
+        // The memory tools are there only when a scope is reachable: a personal home that is a membership of this daemon is one.
+        workerStoreFor(h.config.dataDir).saveMembership({
+            backendId: 'home',
+            url: 'http://127.0.0.1:9',
+            machineId: 'm',
+            token: 't',
+            ca: null,
+        });
+        writeMemorySettings(store.db, { personalBackendId: 'home' });
         // `worktree_name` is there only for a chat whose worktree is its own and has no name yet; its definition is the same whichever chat asks.
         const all = [
             ...tools,
+            ...memoryTools(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), 'write'),
             worktreeNameTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), chat.id),
         ];
         const commands = new Map(
@@ -1605,6 +1623,10 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'git_pr_attribution',
             'lock_acquire',
             'lock_release',
+            'memory_delete',
+            'memory_list',
+            'memory_read',
+            'memory_write',
             'task_archive',
             'task_assignees',
             'task_attach',
@@ -1656,7 +1678,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     });
 
     test('git wrapper triggers post-commit sync in project repo when enabled and skips when disabled, merge-checkout, or outside project', async () => {
-        const { h, chat, parent } = await setup();
+        const { h, parent } = await setup();
         const bare = tempDir();
         const repoDir = h.daemon.services.runs.projectOf(parent).folders[0]!.path;
         git(bare, 'init', '--bare');
@@ -1719,15 +1741,9 @@ describe("clowdy in an agent's shell, against a daemon", () => {
 
         // Re-enable gitAutoSync, but set delivery to merge-checkout: commit stays local.
         writeGitAutoSync(h.daemon.services.store.db, true);
-        h.ok('chat.setAutopilot', {
-            chatId: chat.id,
-            policy: {
-                ...defaultAutopilotPolicy('safe'),
-                delivery: {
-                    mode: 'merge-checkout',
-                    triage: { enabled: false, comments: 'bots', autoReply: false, mergeWhenReady: false },
-                },
-            },
+        const profile = preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off'));
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { off: { ...profile, delivery: { ...profile.delivery, mode: 'merge-checkout' } } },
         });
         writeFileSync(join(repoDir, 'merge.txt'), 'three\n');
         git(repoDir, 'add', 'merge.txt');
@@ -1735,6 +1751,59 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect(mergeModeCommit.code).toBe(0);
         expect(mergeModeCommit.stdout).not.toContain('[clowdy] Synced');
         expect(git(bare, 'rev-parse', branch)).toBe(localHead);
+    });
+
+    test("the git wrapper passes over another daemon's wrapper on the PATH instead of calling it back", async () => {
+        const first = installShim(tempDir());
+        const second = installShim(tempDir());
+        const ran = await run([join(first.dir, 'git'), '--version'], {
+            env: { PATH: `${first.dir}${delimiter}${second.dir}${delimiter}${process.env.PATH}` },
+        });
+
+        expect(ran.code).toBe(0);
+        expect(ran.stdout).toStartWith('git version');
+    });
+
+    test('the git wrapper runs the git after its own folder on the PATH, not a script before it that calls the wrapper back', async () => {
+        const shim = installShim(tempDir());
+        const before = tempDir();
+        const entered = join(before, 'entered');
+
+        // A script that records git and calls the wrapper by its path, as a test's or a tool's would: run twice, the wrapper took it for git.
+        writeFileSync(
+            join(before, 'git'),
+            [
+                '#!/bin/sh',
+                `[ -e '${entered}' ] && exit 99`,
+                `touch '${entered}'`,
+                `exec '${join(shim.dir, 'git')}' "$@"`,
+            ].join('\n')
+        );
+        chmodSync(join(before, 'git'), 0o755);
+
+        const ran = await run([join(before, 'git'), '--version'], {
+            env: { PATH: `${before}${delimiter}${shim.dir}${delimiter}${process.env.PATH}` },
+        });
+
+        expect(ran.code).toBe(0);
+        expect(ran.stdout).toStartWith('git version');
+    });
+
+    test('the git wrapper still finds a git before its own folder when none comes after', async () => {
+        const shim = installShim(tempDir());
+        const real = tempDir();
+        const tools = tempDir();
+
+        // Only the real git before the wrapper, and after it only what the wrapper's script needs.
+        symlinkSync(REAL_GIT, join(real, 'git'));
+        for (const tool of ['dirname', 'sed', 'grep']) symlinkSync(Bun.which(tool) as string, join(tools, tool));
+
+        const ran = await run([join(shim.dir, 'git'), '--version'], {
+            env: { PATH: `${real}${delimiter}${shim.dir}${delimiter}${tools}` },
+        });
+
+        expect(ran.code).toBe(0);
+        expect(ran.stdout).toStartWith('git version');
     });
 
     test('parseGitCommitInvocation handles -C, --work-tree, --git-dir, dry-run flags, and non-commit subcommands', () => {

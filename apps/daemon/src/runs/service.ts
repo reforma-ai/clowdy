@@ -1,16 +1,19 @@
 import {
     ACTIVE_RUN_STATUSES,
     autopilotPermissionTier,
+    clampAutopilotPolicyForLevel,
     defaultAutopilotPolicy,
     isTerminalRunStatus,
     resolveAutopilotPolicy,
     STOPPED_TOOL,
     STOPPED_TOOL_MESSAGE,
+    shownRunStatus,
 } from '@clowdy/protocol';
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
-import { readBrowserSiteAccess } from '../db/appSettings';
+import { recordActivity } from '../db/activity';
+import { readAutopilotProfiles, readBrowserSiteAccess } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
     canReusePendingSession,
@@ -42,6 +45,7 @@ import {
     upsertRun,
 } from '../db/runs';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
+import { registeredPlaceForPath } from '../domain/places';
 import { linkRunTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
@@ -49,6 +53,7 @@ import { newId } from '../ids';
 import { EngineLimits } from './limits';
 import { killSurvivor, mayBeSameProcess, signalProcess } from './processes';
 import { QUEUE_REASON, Scheduler } from './scheduler';
+import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { canTransition, NEEDS_REASON } from './transitions';
 
 import type {
@@ -74,12 +79,18 @@ import type { Config } from '../config';
 import type { AttachmentRecord } from '../db/attachments';
 import type { RunProcess } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
-import type { ApprovalRequest, EngineRegistry } from '../engine/types';
+import type { ApprovalRequest, EngineRegistry, EngineUsage } from '../engine/types';
 import type { Store } from '../store';
 import type { AskQuestionPayload } from './tool-kit';
 import type { WorkerResults } from './worker-tools';
 
 const CANCEL_REASON = 'Cancelled by user';
+const NO_RECOMMENDATION_ANSWER = 'No option was marked recommended — decide on your own';
+
+export function formatAutoAnswerNote(minutes: number | undefined): string {
+    const duration = minutes !== undefined ? ` after ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : '';
+    return `Auto-answered${duration} because there was no user response; recommended options were selected where provided.`;
+}
 
 /** What the person answered a question: their words (the option's label, or their own) and the files they put with them, as the agent will read them. */
 export interface QuestionAnswer {
@@ -87,6 +98,7 @@ export interface QuestionAnswer {
     files: AgentFile[];
     byQuestion?: Record<string, { words: string; files: AgentFile[] }>;
     note?: { text: string; files: AgentFile[] };
+    autoAnsweredAfterMinutes?: number;
 }
 
 export interface QuestionAnswerInput {
@@ -126,6 +138,9 @@ export interface StatusOptions {
 }
 
 const isActive = (status: RunStatus) => ACTIVE_RUN_STATUSES.includes(status);
+
+const measured = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
 
 /** The part of a question item that shows the files of its answer: nothing for an answer of words alone. */
 const attached = (files: readonly AttachmentRecord[]) =>
@@ -173,6 +188,7 @@ export class RunService {
     private siteGrants = new Map<string, Set<string>>();
     private siteQueues = new Map<string, Promise<void>>();
     private ladders = new Set<ReturnType<typeof setTimeout>>();
+    private questionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
     constructor(
         private store: Store,
@@ -270,6 +286,7 @@ export class RunService {
                 nextPrompt: input.nextPrompt,
                 nextAttachments: input.nextAttachments,
             });
+            this.recordCreation(run);
             this.store.emit(project.id, { type: 'run.upserted', run });
 
             for (const task of assigned) {
@@ -314,10 +331,40 @@ export class RunService {
             };
 
             upsertRun(this.store.db, run);
+            this.recordCreation(run);
             this.store.emit(run.projectId, { type: 'run.upserted', run });
 
             return run;
         });
+    }
+
+    private recordCreation(run: Run): void {
+        const chat = run.chatId ? getChat(this.store.db, run.chatId) : undefined;
+        let runKind: 'orchestrator' | 'thread' | 'workflow' | 'native' = 'orchestrator';
+        if (run.origin === 'native') runKind = 'native';
+        else if (chat?.workflowRunId) runKind = 'workflow';
+        else if (chat?.parentChatId) runKind = 'thread';
+        recordActivity(this.store.db, {
+            kind: 'run.created',
+            at: run.createdAt,
+            projectId: run.projectId,
+            chatId: run.chatId,
+            runId: run.id,
+            executionPlace: this.activityPlace(run),
+            status: run.status,
+            engine: run.engine,
+            model: run.model,
+            runKind,
+        });
+    }
+
+    private activityPlace(run: Run) {
+        // Native sub-agents run inside their root's provider session.
+        const id = run.origin === 'native' ? run.rootRunId : run.id;
+        const cwd = this.store.db
+            .query<{ cwd: string | null }, [string]>('SELECT cwd FROM runs WHERE id = ?')
+            .get(id)?.cwd;
+        return cwd ? (registeredPlaceForPath(this.store, run.projectId, cwd) ?? null) : undefined;
     }
 
     /** The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to its parent. */
@@ -329,14 +376,17 @@ export class RunService {
     }
 
     /**
-     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full / Custom`); threads always run autonomously
+     * Effective Autopilot policy of `run`: root chats resolve their saved `autopilotPolicy` (`Off / Safe / Full`); threads always run autonomously
      * (falling back to `safe` when the root chat is `off`) and inherit the root chat's `review` and safety boundaries.
      */
     policyOf(run: Run): AutopilotPolicy {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
         const chat = chatId ? getChat(this.store.db, chatId) : undefined;
         if (!chat) return defaultAutopilotPolicy('safe');
-        if (!chat.parentChatId) return resolveAutopilotPolicy(chat.autopilotPolicy, chat.mode);
+        const profiles = readAutopilotProfiles(this.store.db);
+        const resolveRootPolicy = (target: Chat): AutopilotPolicy =>
+            resolveAutopilotPolicy(target.autopilotPolicy, target.mode, profiles);
+        if (!chat.parentChatId) return resolveRootPolicy(chat);
 
         let root: Chat = chat;
         const seen = new Set<string>([root.id]);
@@ -346,9 +396,9 @@ export class RunService {
             seen.add(parent.id);
             root = parent;
         }
-        const rootPolicy = resolveAutopilotPolicy(root.autopilotPolicy, root.mode);
+        const rootPolicy = resolveRootPolicy(root);
         if (rootPolicy.level === 'off') {
-            return { ...defaultAutopilotPolicy('safe'), review: rootPolicy.review };
+            return clampAutopilotPolicyForLevel({ ...rootPolicy, level: 'safe', grill: false });
         }
         return rootPolicy;
     }
@@ -491,6 +541,7 @@ export class RunService {
 
             refreshRunMessages(next);
             upsertRun(this.store.db, next);
+            this.recordTransition(run, next, now);
             if (status === 'running' && run.activeSince === undefined) {
                 // After the first slot, the prompt may reach the provider: only a normal rewind remains safe.
                 setRunWork(this.store.db, runId, { pendingEditItemId: null });
@@ -518,6 +569,34 @@ export class RunService {
         });
     }
 
+    private recordTransition(previous: Run, next: Run, at: number): void {
+        const awaitingUser = shownRunStatus(next) === 'waiting_user';
+        const usageLimited = next.usageLimitUntil !== undefined;
+        if (
+            previous.status === next.status &&
+            (shownRunStatus(previous) === 'waiting_user') === awaitingUser &&
+            (previous.usageLimitUntil !== undefined) === usageLimited
+        ) {
+            return;
+        }
+
+        recordActivity(this.store.db, {
+            kind: 'run.transition',
+            at,
+            projectId: next.projectId,
+            chatId: next.chatId,
+            runId: next.id,
+            executionPlace: this.activityPlace(next),
+            from: previous.status,
+            to: next.status,
+            engine: next.engine,
+            model: next.model,
+            failureCode: next.failureCode,
+            awaitingUser,
+            usageLimited,
+        });
+    }
+
     /** Puts a finished or waiting run back in the queue for its next turn. `message` identifies a single own prompt in the stream, never a batch. */
     resume(runId: string, prompt?: string, attachmentIds?: string[], message?: StreamItem): Run {
         return this.store.tx(() => {
@@ -533,7 +612,7 @@ export class RunService {
                 run.role === 'orchestrator' &&
                 run.chatId !== undefined &&
                 run.sessionId &&
-                !run.sessionId.startsWith('clowdy-promoted:') &&
+                !sessionReconstructionPrefix(run.sessionId) &&
                 this.store.forkable(run.engine) &&
                 !lostBackground?.length &&
                 message?.body.kind === 'user' &&
@@ -619,23 +698,34 @@ export class RunService {
     }
 
     activateDurableQuestion(runId: string, questionId: string): void {
+        let scheduled: { minutes: number; ms: number } | undefined;
         this.store.tx(() => {
             const item = findQuestion(this.store.db, runId, questionId);
             if (!item || item.body.kind !== 'question' || item.body.state !== 'preparing')
                 throw conflict('Question is no longer pending', undefined, { key: 'daemon_6faae8143d8a' });
-            const { state: _state, ...body } = item.body;
+            const timeout = this.questionTimeout(runId);
+            const { state: _state, autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
+            const body = timeout ? { ...baseBody, autoAnswerAt: Date.now() + timeout.ms } : baseBody;
             updateItem(this.store, runId, item.seq, body);
             if (this.statusOf(runId) !== 'waiting_user') {
                 this.setStatus(runId, 'waiting_user', { reason: 'Waiting for your answer' });
             }
             this.setAwaitingUser(runId, true);
+            if (timeout) {
+                scheduled = timeout;
+                this.store.afterCommit(() =>
+                    this.scheduleQuestionTimeout(runId, questionId, scheduled!.minutes, scheduled!.ms)
+                );
+            }
         });
     }
 
     cancelPreparedQuestion(runId: string, questionId: string): void {
+        this.clearQuestionTimeout(questionId);
         const item = findQuestion(this.store.db, runId, questionId);
         if (item?.body.kind === 'question' && item.body.state === 'preparing') {
-            updateItem(this.store, runId, item.seq, { ...item.body, state: 'cancelled' });
+            const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+            updateItem(this.store, runId, item.seq, { ...rest, state: 'cancelled' });
         }
     }
 
@@ -647,7 +737,9 @@ export class RunService {
             candidate => candidate.body.kind === 'question' && this.answers.has(candidate.body.questionId)
         );
         if (!item || item.body.kind !== 'question' || item.body.durable) return undefined;
-        updateItem(this.store, runId, item.seq, { ...item.body, durable: true, state: 'preparing' });
+        const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
+        updateItem(this.store, runId, item.seq, { ...baseBody, durable: true, state: 'preparing' });
+        this.clearQuestionTimeout(item.body.questionId);
         call.turnEnded = true;
         call.controller.abort();
         return item.body.questionId;
@@ -673,6 +765,8 @@ export class RunService {
         const withdrawn = new AbortController();
         const call = { controller: withdrawn, turnEnded: false };
         const questionSignal = AbortSignal.any([signal, withdrawn.signal]);
+        const timeout = this.questionTimeout(runId);
+        const autoAnswerAt = timeout ? Date.now() + timeout.ms : undefined;
         let counted = false;
         let parked = false;
         let answer: QuestionAnswer = { words: '', files: [] };
@@ -686,10 +780,20 @@ export class RunService {
             this.waitForPerson(
                 runId,
                 'Waiting for your answer',
-                () => appendItem(this.store, runId, { kind: 'question', questionId, ...question, acceptsNote: true }),
+                () =>
+                    appendItem(this.store, runId, {
+                        kind: 'question',
+                        questionId,
+                        ...question,
+                        acceptsNote: true,
+                        ...(autoAnswerAt !== undefined && { autoAnswerAt }),
+                    }),
                 true
             );
             counted = true;
+            if (timeout) {
+                this.scheduleQuestionTimeout(runId, questionId, timeout.minutes, timeout.ms);
+            }
 
             answer = await new Promise<QuestionAnswer>((resolve, reject) => {
                 this.answers.set(questionId, resolve);
@@ -700,9 +804,11 @@ export class RunService {
             failure = error;
             const item = findQuestion(this.store.db, runId, questionId);
             if (item?.body.kind === 'question' && item.body.answer === undefined && item.body.state === undefined) {
-                updateItem(this.store, runId, item.seq, { ...item.body, state: 'cancelled' });
+                const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                updateItem(this.store, runId, item.seq, { ...rest, state: 'cancelled' });
             }
         } finally {
+            this.clearQuestionTimeout(questionId);
             this.answers.delete(questionId);
             this.asking.delete(runId);
             this.questionCalls.delete(runId);
@@ -739,10 +845,136 @@ export class RunService {
             if (!item || item.body.kind !== 'question') throw notFound('Question', questionId);
             if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
                 throw conflict('This question is no longer open', undefined, { key: 'daemon_6017ec92f788' });
-            updateItem(this.store, runId, item.seq, { ...item.body, state: 'dismissed' });
+            const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+            updateItem(this.store, runId, item.seq, { ...rest, state: 'dismissed' });
             this.setAwaitingUser(runId, false);
             this.setStatus(runId, 'cancelled', { reason: 'Question cancelled' });
-            this.store.afterCommit(() => this.controllers.get(runId)?.abort());
+            this.store.afterCommit(() => {
+                this.clearQuestionTimeout(questionId);
+                this.controllers.get(runId)?.abort();
+            });
+        });
+    }
+
+    /** Stops the auto-answer countdown for an open question when the user begins interacting with it. */
+    cancelQuestionTimeout(runId: string, questionId: string): void {
+        this.store.tx(() => {
+            const run = this.require(runId);
+            const item = findQuestion(this.store.db, runId, questionId);
+            if (!item || item.body.kind !== 'question') throw notFound('Question', questionId);
+            if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined) {
+                return;
+            }
+            if (item.body.autoAnswerAt !== undefined) {
+                const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                updateItem(this.store, runId, item.seq, rest);
+            }
+            this.store.afterCommit(() => this.clearQuestionTimeout(questionId));
+        });
+    }
+
+    private questionTimeout(runId: string): { minutes: number; ms: number } | undefined {
+        const run = getRun(this.store.db, runId);
+        if (!run) return undefined;
+        const minutes = this.policyOf(run).grillTimeoutMinutes ?? 0;
+        if (minutes <= 0) return undefined;
+        const unitMs = this.config.timings.questionTimeoutMinuteMs ?? 60_000;
+        return { minutes, ms: minutes * unitMs };
+    }
+
+    private scheduleQuestionTimeout(runId: string, questionId: string, minutes: number, delayMs: number): void {
+        this.clearQuestionTimeout(questionId);
+        const timer = setTimeout(() => {
+            this.questionTimers.delete(questionId);
+            try {
+                this.autoAnswerQuestion(runId, questionId, minutes);
+            } catch (error) {
+                console.warn(`[clowdy] auto-answering question ${questionId} failed: ${errorMessage(error)}`);
+            }
+        }, delayMs);
+        timer.unref?.();
+        this.questionTimers.set(questionId, timer);
+    }
+
+    private clearQuestionTimeout(questionId: string): void {
+        const timer = this.questionTimers.get(questionId);
+        if (!timer) return;
+        clearTimeout(timer);
+        this.questionTimers.delete(questionId);
+    }
+
+    private autoAnswerQuestion(runId: string, questionId: string, timeoutMinutes: number): void {
+        this.store.tx(() => {
+            const run = getRun(this.store.db, runId);
+            if (!run || run.status !== 'waiting_user') return;
+            const item = findQuestion(this.store.db, runId, questionId);
+            if (!item || item.body.kind !== 'question') return;
+            if (
+                item.body.state !== undefined ||
+                item.body.answer !== undefined ||
+                item.body.autoAnswerAt === undefined
+            ) {
+                return;
+            }
+            const resolve = this.answers.get(questionId);
+            if (!item.body.durable && !resolve) return;
+
+            const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
+            const questions = baseBody.questions;
+            let words: string;
+            let storedAnswers: Record<string, QuestionEntryAnswer> | undefined;
+            let byQuestion: Record<string, { words: string; files: AgentFile[] }> | undefined;
+
+            if (questions?.length) {
+                storedAnswers = {};
+                byQuestion = {};
+                for (const question of questions) {
+                    const recommended = question.options.filter(
+                        option =>
+                            option.recommended === true ||
+                            (questions.length === 1 && baseBody.recommended === option.id)
+                    );
+                    const picked = question.multiSelect
+                        ? recommended.map(option => option.label).join(', ')
+                        : recommended[0]?.label;
+                    const text = picked || NO_RECOMMENDATION_ANSWER;
+                    storedAnswers[question.id] = { answer: text };
+                    byQuestion[question.id] = { words: text, files: [] };
+                }
+                words =
+                    questions.length === 1
+                        ? storedAnswers[questions[0]!.id]!.answer
+                        : questions.map(q => `${q.prompt}: ${storedAnswers![q.id]!.answer}`).join('\n');
+            } else {
+                const recommended = baseBody.options.find(
+                    option => option.recommended === true || baseBody.recommended === option.id
+                );
+                words = recommended?.label ?? NO_RECOMMENDATION_ANSWER;
+            }
+
+            updateItem(this.store, runId, item.seq, {
+                ...baseBody,
+                answer: words,
+                ...(storedAnswers && { answers: storedAnswers }),
+                autoAnswered: true,
+                autoAnsweredAfterMinutes: timeoutMinutes,
+            });
+
+            if (baseBody.durable) {
+                this.setAwaitingUser(runId, false);
+                this.resume(runId);
+                this.store.afterCommit(() => this.onDurableAnswer(runId));
+                return;
+            }
+
+            this.store.afterCommit(() =>
+                resolve!({
+                    words,
+                    files: [],
+                    ...(byQuestion && { byQuestion }),
+                    autoAnsweredAfterMinutes: timeoutMinutes,
+                })
+            );
         });
     }
 
@@ -950,13 +1182,16 @@ export class RunService {
             if (allFiles.some(file => noteIdsSet.has(file.id))) throw invalid('A file is listed more than once');
             const noteFiles = noteIds.length ? this.claimAnswerFiles(run, noteIds) : [];
 
+            const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
             updateItem(this.store, runId, item.seq, {
-                ...item.body,
+                ...baseBody,
                 answer: words,
                 ...(storedAnswers && { answers: storedAnswers }),
                 ...((noteText || noteFiles.length > 0) && { note: { text: noteText, ...attached(noteFiles) } }),
                 ...attached(allFiles),
             });
+
+            this.store.afterCommit(() => this.clearQuestionTimeout(questionId));
 
             if (item.body.durable) {
                 this.setAwaitingUser(runId, false);
@@ -1115,14 +1350,16 @@ export class RunService {
     private setAwaitingUser(runId: string, awaiting: boolean): void {
         try {
             const run = getRun(this.store.db, runId);
-
             if (!run || (run.awaitingUser === true) === awaiting || (awaiting && isTerminalRunStatus(run.status))) {
                 return;
             }
 
-            this.update(runId, ({ awaitingUser: _awaiting, ...rest }) =>
-                awaiting ? { ...rest, awaitingUser: true } : rest
-            );
+            this.update(runId, current => {
+                const { awaitingUser: _awaiting, ...rest } = current;
+                const next = awaiting ? { ...rest, awaitingUser: true } : rest;
+                this.recordTransition(current, next, Date.now());
+                return next;
+            });
         } catch (error) {
             console.warn(
                 `[clowdy] run ${runId} could not be marked ${awaiting ? 'as waiting for' : 'as no longer waiting for'} the person: ${errorMessage(error)}`
@@ -1153,6 +1390,12 @@ export class RunService {
         }
 
         this.ladders.clear();
+
+        for (const timer of this.questionTimers.values()) {
+            clearTimeout(timer);
+        }
+
+        this.questionTimers.clear();
 
         for (const controller of this.controllers.values()) {
             controller.abort();
@@ -1188,8 +1431,12 @@ export class RunService {
 
             for (const id of ids) {
                 for (const item of listOpenQuestions(this.store.db, id)) {
-                    if (item.body.kind === 'question' && item.body.durable)
-                        updateItem(this.store, id, item.seq, { ...item.body, state: 'cancelled' });
+                    if (item.body.kind === 'question' && item.body.durable) {
+                        const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                        updateItem(this.store, id, item.seq, { ...rest, state: 'cancelled' });
+                        const qId = item.body.questionId;
+                        this.store.afterCommit(() => this.clearQuestionTimeout(qId));
+                    }
                 }
                 for (const item of listPendingQuestionAnswers(this.store.db, id)) {
                     if (item.body.kind === 'question')
@@ -1368,7 +1615,7 @@ export class RunService {
                     this.note(run.id, 'Background work stopped while waiting for your answer');
                     this.setBackground(run.id, []);
                 }
-                const { state: _state, ...body } = pending.body;
+                const { state: _state, autoAnswerAt: _autoAnswerAt, ...body } = pending.body;
                 updateItem(this.store, run.id, pending.seq, body);
                 for (const item of listRunningTools(this.store.db, run.id)) {
                     if (item.body.kind === 'tool')
@@ -1395,7 +1642,15 @@ export class RunService {
                     this.setStatus(run.id, 'waiting_user', { reason: 'Waiting for your answer' });
                 durableWaiting.add(run.id);
             }
-            for (const runId of durableWaiting) this.setAwaitingUser(runId, true);
+            for (const runId of durableWaiting) {
+                for (const item of listOpenQuestions(this.store.db, runId)) {
+                    if (item.body.kind === 'question' && item.body.autoAnswerAt !== undefined) {
+                        const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                        updateItem(this.store, runId, item.seq, rest);
+                    }
+                }
+                this.setAwaitingUser(runId, true);
+            }
             const dead = listActiveRuns(this.store.db).filter(
                 run =>
                     !durableWaiting.has(run.id) &&
@@ -1508,32 +1763,80 @@ export class RunService {
         });
     }
 
+    /** Changes the provider session behind the same stream and task links, keeping accrued usage. */
+    handOffSession(runId: string, choice?: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>): Run {
+        this.update(runId, run => {
+            const { sessionId: _session, context: _context, ...rest } = run;
+            return { ...rest, ...choice };
+        });
+        setRunWork(this.store.db, runId, {
+            nextPrompt: null,
+            nextAttachments: null,
+            lostBackground: null,
+            pendingEditItemId: null,
+            ...(choice && { strictModel: null }),
+        });
+        this.store.afterCommit(() => this.grants.delete(runId));
+        return this.require(runId);
+    }
+
     /** Remembers the engine process of a run, for killing it after a cancel or a crash. */
     setProcess(runId: string, engineProcess: RunProcess | null): void {
         setRunWork(this.store.db, runId, { process: engineProcess });
     }
 
-    addUsage(runId: string, usage: RunUsage): void {
+    addUsage(runId: string, usage: Omit<EngineUsage, 'type'>): void {
+        const inputTokens = measured(usage.inputTokens);
+        const outputTokens = measured(usage.outputTokens);
+        const cacheInputTokens = measured(usage.cache?.inputTokens);
+        const cacheReadTokens = measured(usage.cache?.readTokens);
+        const cacheWriteTokens = measured(usage.cache?.writeTokens);
+        const costUsd = measured(usage.costUsd);
+        if (
+            [inputTokens, outputTokens, cacheInputTokens, cacheReadTokens, cacheWriteTokens, costUsd].every(
+                value => value === undefined
+            )
+        ) {
+            return;
+        }
+
         this.update(runId, run => {
+            recordActivity(this.store.db, {
+                kind: 'run.usage',
+                at: Date.now(),
+                projectId: run.projectId,
+                chatId: run.chatId,
+                runId,
+                executionPlace: this.activityPlace(run),
+                engine: run.engine,
+                model: usage.model,
+                inputTokens,
+                outputTokens,
+                cacheInputTokens,
+                cacheReadTokens,
+                cacheWriteTokens,
+                costUsd,
+            });
+            const previous = run.usage;
             const total: RunUsage = {
-                inputTokens: (run.usage?.inputTokens ?? 0) + usage.inputTokens,
-                outputTokens: (run.usage?.outputTokens ?? 0) + usage.outputTokens,
+                inputTokens: (previous?.inputTokens ?? 0) + (inputTokens ?? 0),
+                outputTokens: (previous?.outputTokens ?? 0) + (outputTokens ?? 0),
             };
-            const previousCache = run.usage?.cache;
-            const cache = usage.cache;
-            if (previousCache || cache) {
+            if (
+                previous?.cache ||
+                cacheInputTokens !== undefined ||
+                cacheReadTokens !== undefined ||
+                cacheWriteTokens !== undefined
+            ) {
                 total.cache = {
-                    inputTokens: (previousCache?.inputTokens ?? 0) + (cache?.inputTokens ?? 0),
-                    readTokens: (previousCache?.readTokens ?? 0) + (cache?.readTokens ?? 0),
-                    writeTokens: (previousCache?.writeTokens ?? 0) + (cache?.writeTokens ?? 0),
+                    inputTokens: (previous?.cache?.inputTokens ?? 0) + (cacheInputTokens ?? 0),
+                    readTokens: (previous?.cache?.readTokens ?? 0) + (cacheReadTokens ?? 0),
+                    writeTokens: (previous?.cache?.writeTokens ?? 0) + (cacheWriteTokens ?? 0),
                 };
             }
-            const cost = (run.usage?.costUsd ?? 0) + (usage.costUsd ?? 0);
-
-            if (run.usage?.costUsd !== undefined || usage.costUsd !== undefined) {
-                total.costUsd = cost;
+            if (previous?.costUsd !== undefined || costUsd !== undefined) {
+                total.costUsd = (previous?.costUsd ?? 0) + (costUsd ?? 0);
             }
-
             return { ...run, usage: total };
         });
     }

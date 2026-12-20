@@ -163,8 +163,8 @@ describe('task.start', () => {
             'autopilot'
         );
         expect(engine.turns[0].tools.map(tool => tool.name)).not.toContain('ask_user');
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('autopilot');
-        expect(h.ok('chat.create', { projectId: project.id, mode: 'default' }).chat.mode).toBe('default');
+        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
+        expect(h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
     });
 
     test('a project that keeps the last used agent and mode names neither to the daemon, which only the app can resolve', async () => {
@@ -178,7 +178,7 @@ describe('task.start', () => {
         expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
             'autopilot'
         );
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('autopilot');
+        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
     });
 
     test('refuses a task that already has an active run unless forced, and then opens a second chat', async () => {
@@ -466,8 +466,8 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('If deferred, load it via tool search');
         expect(prompt).toContain('Use chat only if discovery or the call fails or the user requests text');
         expect(prompt).toContain('Never use native CLI question tools');
-        // The budget includes the CLI guidance, execution rule, Off policy and rtk hint every run carries.
-        expect(prompt.length).toBeLessThan(1950);
+        // The budget includes the CLI guidance, execution rule, recap rule, Off policy and rtk hint every run carries.
+        expect(prompt.length).toBeLessThan(2200);
         // Autopilot has no one to ask: it is told to report its assumptions instead.
         expect(systemPrompt('autopilot', project)).not.toContain('ask_user');
         expect(systemPrompt('autopilot', project)).toContain('assumption');
@@ -478,12 +478,16 @@ describe('the prompts of a run', () => {
         const handsOn = systemPrompt('default', project, undefined, undefined, undefined, noSkills);
         const handsOff = systemPrompt('autopilot', project, undefined, undefined, undefined, noSkills);
 
-        expect(handsOn).toContain('Start clear work requests in the same turn');
-        expect(handsOff).toContain('Start clear work requests in the same turn');
+        expect(handsOn).toContain('Start authorized work in the same turn');
+        expect(handsOff).toContain('Start authorized work in the same turn');
+        expect(handsOn).toContain('workflow skill/guide');
+        expect(handsOff).toContain('workflow skill/guide');
         expect(handsOn).toContain('ask_user');
         expect(handsOff).not.toContain('ask_user');
         expect(handsOff).toContain('assumption');
         expect(handsOn).not.toContain('assumption');
+        expect(handsOn).not.toContain('Treat actionable suggestions');
+        expect(handsOff).toContain('Treat actionable suggestions');
         expect(handsOn).not.toContain('Follow clowdy:orchestrate');
         expect(handsOff).not.toContain('Follow clowdy:orchestrate');
     });
@@ -515,7 +519,7 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('AGENTS.md');
         expect(prompt).toContain('CLAUDE.md');
         expect(prompt).not.toContain('repository');
-        expect(prompt.length).toBeLessThan(2150);
+        expect(prompt.length).toBeLessThan(2400);
         // A run whose `cwd` is another folder of the project works there, and one in a copy outside the project works in none of them.
         expect(systemPrompt('default', several, '/notes/fleet')).toContain(
             '- /work/cars (main)\n- /work/cars-api\n- /notes/fleet (you work here)\n'
@@ -592,9 +596,13 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`"$CLOWDY_CLI"`');
         expect(chat).toContain('`EPERM`');
         expect(chat).toContain('`clowdy chat read <id>`');
-        expect(chat).toContain('`chat:<id>`');
+        expect(chat).toContain('`cht_<id>`');
+        expect(chat).toContain(':::recap');
+        expect(chat).toContain('fixed-order `[done]`/`[progress]`/`[todo]`');
+        expect(chat).toContain('Skip focused answers and proposals even across paragraphs');
+        expect(chat).toContain('send follow-ups to that agent');
         expect(chat).not.toContain('clowdy thread tell');
-        expect(chat.length).toBeLessThan(2900);
+        expect(chat.length).toBeLessThan(3150);
 
         // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
         expect(thread).toContain('"Plan the release"');
@@ -602,8 +610,25 @@ describe('the prompts of a run', () => {
         expect(thread).toContain('`clowdy thread tell cht_parent "<question>"`');
         expect(thread).toContain('clowdy:thread');
         expect(thread).toContain('`clowdy thread --help`');
+        expect(thread).not.toContain(':::recap');
         expect(thread.indexOf('cht_parent')).toBeLessThan(thread.indexOf('Car Rental'));
         expect(thread.length).toBeLessThan(3400);
+
+        const withoutNativeSubagents = systemPrompt(
+            'autopilot',
+            project,
+            undefined,
+            {},
+            undefined,
+            undefined,
+            undefined,
+            true,
+            false
+        );
+        expect(withoutNativeSubagents).not.toContain('Prefer native sub-agents');
+        expect(withoutNativeSubagents).not.toContain('advisor sub-agent');
+        expect(withoutNativeSubagents).toContain('advisor thread');
+        expect(withoutNativeSubagents).toContain('`clowdy thread`');
     });
 
     test("a thread's run is pointed to the thread skill too", () => {
@@ -654,6 +679,90 @@ describe('the prompts of a run', () => {
         // On demand: neither body is inlined.
         expect(engine.turns[1].systemPrompt).not.toContain('# Orchestrate');
         expect(engine.turns[1].systemPrompt).not.toContain('# Thread');
+    });
+
+    test('disables native sub-agents in the system prompt for providers without integration and when turned off', async () => {
+        const engine = new ScriptEngine(holding);
+        const h = await startHarness(
+            {},
+            {
+                engines: new Map([
+                    ['fake', engine],
+                    ['antigravity', engine],
+                    ['claude', engine],
+                    ['cursor', engine],
+                ]),
+            }
+        );
+        harnesses.push(h);
+
+        const folder = tempDir();
+        const { project } = h.ok('project.add', { name: 'Demo', folders: [folder] }) as { project: Project };
+        const agyChat = h.ok('chat.create', {
+            projectId: project.id,
+            engine: 'antigravity',
+            mode: 'autopilot',
+        }).chat as Chat;
+        h.ok('chat.send', { chatId: agyChat.id, text: 'Hello' });
+        await waitFor(() => engine.turns.length === 1, 'antigravity turn');
+        expect(framed(engine.turns[0].systemPrompt)).not.toContain('Prefer native sub-agents');
+        expect(framed(engine.turns[0].systemPrompt)).not.toContain('advisor sub-agent');
+        expect(framed(engine.turns[0].systemPrompt)).toContain('advisor thread');
+        expect(framed(engine.turns[0].systemPrompt)).toContain('Native sub-agents are disabled for this provider');
+        expect(framed(engine.turns[0].systemPrompt)).toContain('clowdy thread spawn');
+
+        const claudeChat = h.ok('chat.create', { projectId: project.id, engine: 'claude', mode: 'autopilot' })
+            .chat as Chat;
+        h.ok('chat.send', { chatId: claudeChat.id, text: 'Hello' });
+        await waitFor(() => engine.turns.length === 2, 'claude enabled turn');
+        expect(framed(engine.turns[1].systemPrompt)).toContain('Prefer native sub-agents');
+        expect(framed(engine.turns[1].systemPrompt)).toContain('advisor sub-agent');
+        expect(framed(engine.turns[1].systemPrompt)).not.toContain('Native sub-agents are disabled');
+
+        h.daemon.services.agents.setSharedSetting('subagents', false);
+        const claudeOffChat = h.ok('chat.create', { projectId: project.id, engine: 'claude' }).chat as Chat;
+        h.ok('chat.send', { chatId: claudeOffChat.id, text: 'Hello' });
+        await waitFor(() => engine.turns.length === 3, 'claude disabled turn');
+        expect(framed(engine.turns[2].systemPrompt)).not.toContain('Prefer native sub-agents');
+        expect(framed(engine.turns[2].systemPrompt)).toContain('Native sub-agents are disabled.');
+        expect(framed(engine.turns[2].systemPrompt)).toContain('clowdy thread spawn');
+
+        const cursorOffChat = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat as Chat;
+        h.ok('chat.send', { chatId: cursorOffChat.id, text: 'Hello' });
+        await waitFor(() => engine.turns.length === 4, 'cursor disabled turn');
+        expect(framed(engine.turns[3].systemPrompt)).not.toContain('Prefer native sub-agents');
+        expect(framed(engine.turns[3].systemPrompt)).toContain('Native sub-agents are disabled.');
+        expect(framed(engine.turns[3].systemPrompt)).not.toContain('does not report child sessions');
+        expect(framed(engine.turns[3].systemPrompt)).toContain('clowdy thread spawn');
+
+        // A chatless run has no `thread_spawn` tool and must not be told to use `clowdy thread spawn`.
+        const { runs, driver } = h.daemon.services;
+        const chatless = runs.createRun({
+            project,
+            engine: 'antigravity',
+            role: 'orchestrator',
+            summary: 'Chatless',
+            nextPrompt: 'Hello',
+        });
+        driver.launch(chatless.id);
+        await waitFor(() => engine.turns.length === 5, 'chatless turn');
+        expect(framed(engine.turns[4].systemPrompt)).toContain('Native sub-agents are disabled for this provider');
+        expect(framed(engine.turns[4].systemPrompt)).not.toContain('clowdy thread spawn');
+
+        // A workflow worker has no `clowdy thread spawn` guidance even when native sub-agents are off.
+        const workerPrompt = systemPrompt(
+            'autopilot',
+            project,
+            undefined,
+            { worker: { name: 'wf', index: 0, structured: false } },
+            undefined,
+            undefined,
+            undefined,
+            true,
+            false
+        );
+        expect(workerPrompt).not.toContain('clowdy thread');
+        expect(workerPrompt).not.toContain('Prefer native sub-agents');
     });
 
     test('a task becomes the first message of its chat', () => {

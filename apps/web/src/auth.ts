@@ -18,6 +18,8 @@ export interface Session {
     userId: string;
     csrf: string;
     expiresAt: number;
+    /** Short-lived in-memory bearer token for `/v1/*` and machine tunnels; never written to persistent storage. */
+    apiToken?: string;
 }
 export interface Access {
     id: string;

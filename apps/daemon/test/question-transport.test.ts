@@ -132,3 +132,39 @@ test('ask_user preserves optional question label and rejects blank or multiline 
         ).rejects.toThrow('Invalid input for ask_user');
     }
 });
+
+test('ask_user attributes auto-answered replies in its live tool result', async () => {
+    const tool = askUserTool(
+        {
+            directQuestionDefault: false,
+            runs: {
+                ask: async () => ({
+                    words: 'SQLite',
+                    files: [],
+                    autoAnsweredAfterMinutes: 5,
+                }),
+            },
+        } as unknown as ToolDeps,
+        { id: 'run' } as Run
+    );
+    const result = (await tool.execute(
+        {
+            questions: [
+                {
+                    id: 'db',
+                    prompt: 'Database?',
+                    options: [
+                        { id: 'sqlite', label: 'SQLite', recommended: true },
+                        { id: 'pg', label: 'Postgres' },
+                    ],
+                },
+            ],
+        },
+        AbortSignal.abort(),
+        false
+    )) as { answer: string; answers: Record<string, string> };
+
+    expect(result.answers['Database?']).toBe('SQLite');
+    expect(result.answer).toContain('SQLite');
+    expect(result.answer).toContain('Auto-answered after 5 minutes');
+});

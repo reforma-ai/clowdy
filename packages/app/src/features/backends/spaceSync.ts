@@ -1,0 +1,145 @@
+import { folderNames } from '@clowdy/protocol';
+
+import { isConnected } from './backendsView';
+
+import type { BackendFolder, Project, ProjectFolder } from '@clowdy/protocol';
+import type { Backends } from './backendsStore';
+
+const syncQueues = new Map<string, Promise<void>>();
+
+/** Portable Git sources match `apps/daemon/src/workspace-provisioning/gitRemote.ts`: HTTPS or SSH without embedded secrets. */
+export function isPortableGitUrl(value: unknown): value is string {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject control characters in portable Git sources
+    if (typeof value !== 'string' || value.length > 2000 || /[\s\x00-\x1f\x7f\\]/.test(value)) return false;
+    const host = '[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?';
+    const scp = new RegExp(`^git@(${host}):([^/?#][^?#]*)$`);
+    if (scp.test(value)) return true;
+    const address = new RegExp(`^(https|ssh)://(git@)?(${host})(?::([0-9]+))?(/[^?#]+)$`).exec(value);
+    if (!address || (address[1] === 'https' && address[2])) return false;
+    try {
+        const url = new URL(value);
+        return !url.password && (!url.username || (url.protocol === 'ssh:' && url.username === 'git'));
+    } catch {
+        return false;
+    }
+}
+
+export function portableGitUrl(value: string | undefined): string | null {
+    return isPortableGitUrl(value) ? value : null;
+}
+
+/** Matches a local folder ID or git remote URL to its corresponding backend `space_folders` record. */
+export function resolveBackendFolderId(
+    spaceFolders: readonly BackendFolder[],
+    localFolders: readonly ProjectFolder[],
+    targetFolderId: string,
+    folderRemoteUrls?: ReadonlyMap<string, string | null>
+): string | undefined {
+    const names = folderNames(localFolders);
+    const index = localFolders.findIndex(folder => folder.id === targetFolderId);
+    if (index === -1) return spaceFolders.find(folder => folder.id === targetFolderId)?.id;
+    const targetName = names[index] ?? localFolders[index]!.path;
+    const remoteUrl = folderRemoteUrls?.get(targetFolderId);
+    if (remoteUrl) {
+        const byGit = spaceFolders.find(folder => folder.git?.url === remoteUrl);
+        if (byGit) return byGit.id;
+    }
+    return spaceFolders.find(folder => folder.name === targetName)?.id;
+}
+
+function serializeSync(key: string, work: () => Promise<void>): Promise<void> {
+    const previous = syncQueues.get(key) ?? Promise.resolve();
+    const next = previous
+        .catch(() => undefined)
+        .then(work)
+        .finally(() => {
+            if (syncQueues.get(key) === next) syncQueues.delete(key);
+        });
+    syncQueues.set(key, next);
+    return next;
+}
+
+/**
+ * Keeps `space_folders` on a project's linked backend aligned with the local Space's folders and `origin` git URLs.
+ * Never throws; intended for Space creation, folder add/remove, and background reconciliation.
+ */
+export function syncLocalSpaceFolders({
+    backends,
+    project,
+    folderRemoteUrls,
+    removedFolderNames,
+    refreshSource,
+}: {
+    backends: Backends;
+    project: Pick<Project, 'id' | 'folders' | 'personal'>;
+    folderRemoteUrls?: ReadonlyMap<string, string | null>;
+    removedFolderNames?: readonly string[];
+    refreshSource?: () => void;
+}): Promise<void> {
+    const link = backends.linkOf(project.id);
+    const connection = link && backends.connectionOfBackend(link.backendId);
+    if (!link || !connection || !isConnected(connection)) return Promise.resolve();
+
+    const key = `${link.backendId}:${link.spaceId}:${project.id}`;
+    return serializeSync(key, async () => {
+        try {
+            const existing = await backends.request<BackendFolder[]>(
+                connection.id,
+                'GET',
+                `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders`
+            );
+            const names = folderNames(project.folders);
+            let changed = false;
+
+            for (const [index, folder] of project.folders.entries()) {
+                const name = names[index] ?? folder.path;
+                const hasCheckedRemote = folderRemoteUrls?.has(folder.id) ?? false;
+                const gitUrl = hasCheckedRemote ? (folderRemoteUrls?.get(folder.id) ?? null) : null;
+                const match =
+                    (gitUrl ? existing.find(candidate => candidate.git?.url === gitUrl) : undefined) ??
+                    existing.find(candidate => candidate.name === name);
+
+                if (!match) {
+                    const created = await backends.request<BackendFolder>(
+                        connection.id,
+                        'POST',
+                        `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders`,
+                        { name, ...(gitUrl && { gitUrl }) }
+                    );
+                    existing.push(created);
+                    changed = true;
+                } else if (hasCheckedRemote && gitUrl !== (match.git?.url ?? null)) {
+                    const updated = await backends.request<BackendFolder>(
+                        connection.id,
+                        'PATCH',
+                        `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders/${encodeURIComponent(match.id)}`,
+                        { name, gitUrl }
+                    );
+                    const idx = existing.indexOf(match);
+                    if (idx !== -1) existing[idx] = updated;
+                    changed = true;
+                }
+            }
+
+            if (removedFolderNames?.length) {
+                const activeNames = new Set(names);
+                for (const removedName of removedFolderNames) {
+                    if (activeNames.has(removedName)) continue;
+                    const obsolete = existing.filter(candidate => candidate.name === removedName);
+                    for (const folder of obsolete) {
+                        await backends.request(
+                            connection.id,
+                            'DELETE',
+                            `/v1/spaces/${encodeURIComponent(link.spaceId)}/folders/${encodeURIComponent(folder.id)}`
+                        );
+                        changed = true;
+                    }
+                }
+            }
+
+            if (changed) refreshSource?.();
+        } catch {
+            // Backends offline or missing folder routes must never break local Space operations.
+        }
+    });
+}

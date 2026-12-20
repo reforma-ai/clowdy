@@ -44,6 +44,8 @@ interface CloseOptions {
 const CLOSE_BUTTON_DISTANCE_THRESHOLD = 35;
 const CLICKOUT_CLOSE_DELAY = 100;
 const CLICKOUT_BLOCKING_LAYER_SELECTOR = '[data-modal-clickout-layer]';
+// Popovers consume the first outside click. Toasts, tooltips and opt-in surfaces only protect clicks that land on them.
+const CLICKOUT_IGNORED_TARGET_SELECTOR = `${CLICKOUT_BLOCKING_LAYER_SELECTOR}, [data-toast-region], [role="tooltip"], [data-modal-clickout-ignore]`;
 /** What Tab can reach inside a window. */
 const TABBABLE_SELECTOR = [
     'a[href]',
@@ -942,7 +944,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             const clickStartedOnAnchor = options.target?.contains(target) ?? false;
             const clickStartedInExcludedArea =
                 options.clickOutExclude?.some(selector => matchesSelector(target, selector)) ?? false;
-            const clickStartedInBlockingLayer = matchesSelector(target, CLICKOUT_BLOCKING_LAYER_SELECTOR);
+            const clickStartedInOverlayControl = matchesSelector(target, CLICKOUT_IGNORED_TARGET_SELECTOR);
             const clickStartedWithBlockingLayerOpen = hasOpenClickoutBlockingLayer(target.ownerDocument);
 
             wasLastOnPointerDown = lastModal === this;
@@ -952,7 +954,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
                 clickStartedInsideWindow ||
                 clickStartedOnAnchor ||
                 clickStartedInExcludedArea ||
-                clickStartedInBlockingLayer ||
+                clickStartedInOverlayControl ||
                 clickStartedWithBlockingLayerOpen;
         };
 
@@ -995,8 +997,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
             resetClickOutState();
 
-            // Ignore click inside own window
-            if (windowEl?.contains(target)) {
+            if (windowEl?.contains(target) || matchesSelector(target, CLICKOUT_IGNORED_TARGET_SELECTOR)) {
                 return;
             }
 
@@ -1015,11 +1016,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
                     );
                 }
 
-                return;
-            }
-
-            // Ignore clicks handled by a higher interaction layer
-            if (matchesSelector(target, CLICKOUT_BLOCKING_LAYER_SELECTOR)) {
                 return;
             }
 

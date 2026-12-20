@@ -1,0 +1,699 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AnsweredQuestion, QuestionPanel } from './QuestionPanel';
+import { dropQuestionDraft } from './questionDrafts';
+
+import type { StreamItemBody } from '@clowdy/protocol';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Question = Extract<StreamItemBody, { kind: 'question' }>;
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+});
+
+afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    // The drafts outlive a panel, and these questions share an id.
+    dropQuestionDraft('q1');
+    dropQuestionDraft('q2');
+});
+
+const question = (fields: Partial<Question> = {}): Question => ({
+    kind: 'question',
+    questionId: 'q1',
+    title: 'Who can export orders?',
+    description: 'The orders page is visible to every signed-in user.\n\nMy pick: Admins only.',
+    options: [
+        { id: 'admins', label: 'Admins only', consequence: 'Nobody gains access to personal data' },
+        { id: 'everyone', label: 'Everyone who sees orders' },
+    ],
+    recommended: 'admins',
+    ...fields,
+});
+const draw = (
+    fields?: Partial<Question>,
+    onAnswer?: (answer: string) => void | Promise<void>,
+    onCancel?: () => Promise<void>
+) =>
+    act(async () => root.render(<QuestionPanel question={question(fields)} onAnswer={onAnswer} onCancel={onCancel} />));
+const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+/** The block of the person's own answer, which is no row of the list. */
+const own = () => container.querySelector<HTMLElement>('[data-own-answer]') as HTMLElement;
+const row = (label: string) => rows().find(candidate => candidate.textContent?.includes(label));
+const send = () => container.querySelector<HTMLButtonElement>('button[aria-label="Next"]');
+const cancel = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Cancel');
+const field = () => container.querySelector<HTMLTextAreaElement>('textarea')!;
+const typeInField = async (text: string) => {
+    await act(async () => field().focus());
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field(), text);
+        field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+};
+const press = (key: string, init: KeyboardEventInit = {}) =>
+    act(async () => {
+        field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+    });
+
+describe('QuestionPanel', () => {
+    it('lists the options as numbered rows with their consequence, marks the recommended one, and starts unselected', async () => {
+        await draw(undefined, vi.fn());
+
+        // The words of the question are the card's, in the stream above the form; the form is named by them.
+        expect(container.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Who can export orders?');
+        expect(rows().map(candidate => candidate.textContent)).toEqual([
+            expect.stringMatching(/^1Admins onlyNobody gains access to personal data$/),
+            '2Everyone who sees orders',
+        ]);
+        expect(own().querySelector('textarea')).not.toBeNull();
+        expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
+        // The agent's pick is marked with a check, and only that row.
+        expect(row('Admins only')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
+        expect(row('Everyone')?.querySelector('[aria-label="Recommended option"]')).toBeNull();
+    });
+
+    it('hides redundant "(Recommended)" suffix from recommended option labels', async () => {
+        await draw(
+            {
+                options: [
+                    { id: 'admins', label: 'Admins only (Recommended)' },
+                    { id: 'everyone', label: 'Everyone (Recommended)' },
+                ],
+                recommended: 'admins',
+            },
+            vi.fn()
+        );
+
+        expect(row('Admins only')?.textContent).toBe('1Admins only');
+        expect(row('Admins only')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
+        // Unmarked rows keep their text if the option wasn't flagged as recommended.
+        expect(row('Everyone (Recommended)')?.textContent).toBe('2Everyone (Recommended)');
+    });
+
+    it('requires an explicit choice before sending when starting unselected', async () => {
+        const onAnswer = vi.fn();
+
+        await draw(undefined, onAnswer);
+        await act(async () => send()!.click());
+
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-invalid]')).not.toBeNull();
+        expect(container.textContent).toContain('Answer this to continue');
+
+        await act(async () => row('Admins only')!.click());
+        await act(async () => send()!.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('Admins only');
+    });
+
+    it('sends the label of the option the person picked', async () => {
+        const onAnswer = vi.fn();
+
+        await draw(undefined, onAnswer);
+        await act(async () => row('Everyone')!.click());
+
+        expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
+
+        await act(async () => send()!.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('Everyone who sees orders');
+    });
+
+    it('takes the person own words once they start typing, and sends them trimmed', async () => {
+        const onAnswer = vi.fn();
+
+        await draw(undefined, onAnswer);
+        await typeInField('  Only the owner  ');
+
+        expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+
+        await act(async () => send()!.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('Only the owner');
+    });
+
+    it('validates when the field is picked and empty instead of submitting', async () => {
+        const onAnswer = vi.fn();
+        await draw(undefined, onAnswer);
+        await act(async () => field().focus());
+        await act(async () => send()!.click());
+
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-invalid]')).not.toBeNull();
+        expect(container.textContent).toContain('Answer this to continue');
+
+        await typeInField('Something');
+        await act(async () => send()!.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('Something');
+    });
+
+    describe('a form left half done', () => {
+        const leave = async () => {
+            await act(async () => root.unmount());
+            root = createRoot(container);
+        };
+
+        it('comes back with the words and the row that were picked when the person moves to another chat and returns', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('Only the owner of the shop');
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('Only the owner of the shop');
+            expect(own().dataset.selected).toBe('true');
+            expect(send()?.disabled).toBe(false);
+        });
+
+        it('keeps the option that was picked instead of the recommended one', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => row('Everyone')?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        });
+
+        it('belongs to its question only, and a form cleared back to its start keeps nothing', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('For the first question');
+            await leave();
+            await draw({ questionId: 'q2' }, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+
+            await leave();
+            await draw(undefined, vi.fn());
+            await typeInField('');
+            await act(async () => row('Admins only')?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('true');
+        });
+
+        it('is forgotten once the question is answered', async () => {
+            await draw(undefined, vi.fn());
+            await typeInField('Sent words');
+            await act(async () => send()?.click());
+            await leave();
+            await draw(undefined, vi.fn());
+
+            expect(field().value).toBe('');
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        });
+    });
+
+    describe('the block of the own answer', () => {
+        it('is picked, and has the caret, when the block is pressed beside the field', async () => {
+            await draw(undefined, vi.fn());
+
+            expect(own().dataset.selected).toBeUndefined();
+
+            await act(async () => {
+                own().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+            });
+
+            expect(own().dataset.selected).toBe('true');
+            expect(document.activeElement).toBe(field());
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+        });
+
+        it('is picked when the caret goes into the field, and the list picks nothing then', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => field().focus());
+
+            expect(own().dataset.selected).toBe('true');
+            expect(rows().map(candidate => candidate.getAttribute('aria-selected'))).toEqual(['false', 'false']);
+        });
+
+        it('gives the pick back to an option when one is pressed', async () => {
+            await draw(undefined, vi.fn());
+            await act(async () => field().focus());
+            await act(async () => row('Everyone')?.click());
+
+            expect(own().dataset.selected).toBeUndefined();
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
+        });
+    });
+
+    it('sends on Enter in the field, and starts a new line on Shift+Enter', async () => {
+        const onAnswer = vi.fn();
+
+        await draw(undefined, onAnswer);
+        await typeInField('Only the owner');
+        await press('Enter', { shiftKey: true });
+
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        await press('Enter');
+
+        expect(onAnswer).toHaveBeenCalledOnce();
+        expect(onAnswer).toHaveBeenCalledWith('Only the owner');
+    });
+
+    it('is only the field when the question has no options', async () => {
+        const onAnswer = vi.fn();
+
+        await draw({ options: [], recommended: undefined }, onAnswer);
+
+        expect(rows()).toHaveLength(0);
+        await act(async () => send()!.click());
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(container.textContent).toContain('Answer this to continue');
+
+        await typeInField('Our own plan');
+        await act(async () => send()!.click());
+
+        expect(onAnswer).toHaveBeenCalledWith('Our own plan');
+    });
+
+    it('is read-only without a way to answer', async () => {
+        await draw();
+
+        expect(send()?.disabled).toBe(true);
+        expect(cancel()?.disabled).toBe(true);
+    });
+
+    it('cancels without answering the question', async () => {
+        const onAnswer = vi.fn();
+        const onCancel = vi.fn(async () => {});
+
+        await draw(undefined, onAnswer, onCancel);
+        await typeInField('Not sent');
+        await act(async () => cancel()!.click());
+
+        expect(onCancel).toHaveBeenCalledOnce();
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    it('takes no second answer while one is on its way', async () => {
+        const onAnswer = vi.fn(() => new Promise<void>(() => undefined));
+        const onCancel = vi.fn(async () => undefined);
+
+        await draw(undefined, onAnswer, onCancel);
+        await act(async () => row('Admins only')!.click());
+        await act(async () => send()!.click());
+        await act(async () => cancel()!.click());
+
+        expect(onAnswer).toHaveBeenCalledOnce();
+        expect(onCancel).not.toHaveBeenCalled();
+        expect(cancel()?.disabled).toBe(true);
+    });
+
+    describe('the words of an option', () => {
+        const words = (label: string) =>
+            [...container.querySelectorAll('span')].find(span => span.textContent === label)!;
+        /** A click as a mouse makes it: with a count, so that the library does not take it for a press by keyboard. */
+        const click = (element: Element) =>
+            act(async () => {
+                element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+            });
+        const press = (element: Element) =>
+            act(async () => {
+                element.dispatchEvent(
+                    new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 })
+                );
+            });
+
+        it('can be pressed on without picking the option, which a click that selected nothing then does', async () => {
+            await draw(undefined, vi.fn());
+            await press(words('Everyone who sees orders'));
+
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
+
+            await click(words('Everyone who sees orders'));
+
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('true');
+        });
+
+        it('leave the choice alone when the click ends a selection of them', async () => {
+            vi.spyOn(document, 'getSelection').mockReturnValue({ toString: () => 'Everyone who' } as Selection);
+            await draw(undefined, vi.fn());
+            await press(words('Everyone who sees orders'));
+            await click(words('Everyone who sees orders'));
+
+            expect(row('Admins only')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('Everyone')?.getAttribute('aria-selected')).toBe('false');
+
+            vi.restoreAllMocks();
+        });
+    });
+
+    describe('multiple questions and multi-select', () => {
+        it('renders multiple questions at once, validates missing answers, and submits all answers together', async () => {
+            const onAnswerQuestions = vi.fn();
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-multi',
+                title: 'First?',
+                options: [],
+                questions: [
+                    {
+                        id: 'platform',
+                        prompt: 'Where should it run (browser or desktop)?',
+                        options: [
+                            { id: 'web', label: 'Browser', description: 'No install', recommended: true },
+                            { id: 'desktop', label: 'Desktop' },
+                        ],
+                    },
+                    {
+                        id: 'features',
+                        prompt: 'Which features?',
+                        multiSelect: true,
+                        options: [
+                            { id: 'auth', label: 'Auth' },
+                            { id: 'billing', label: 'Billing' },
+                        ],
+                    },
+                ],
+            };
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel question={multiQuestion} onAnswerQuestions={onAnswerQuestions} onCancel={vi.fn()} />
+                )
+            );
+
+            expect(container.querySelectorAll('h4').length).toBe(2);
+            const firstTitle = container.querySelector('h4')!;
+            expect(firstTitle.textContent).toBe('Where should it run (browser or desktop)?');
+            const q1Badge = [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')][0]!;
+            expect(q1Badge.textContent).toBe('Q1');
+            expect(q1Badge.hasAttribute('data-active')).toBe(true);
+            expect(q1Badge.compareDocumentPosition(firstTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(container.textContent).toContain('Q2');
+            expect(container.textContent).toContain('0 of 2 answered');
+            expect(container.textContent).toContain('Select all that apply');
+
+            const prevBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Previous question"]');
+            const nextBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Next question"]');
+            const footerButtons = [...container.querySelectorAll<HTMLButtonElement>('[class*="footer"] button')];
+            expect(footerButtons.slice(-2).map(b => b.getAttribute('aria-label') || b.textContent)).toEqual([
+                'Cancel',
+                'Next',
+            ]);
+            expect(prevBtn()?.dataset.size).toBe('sm');
+            expect(nextBtn()?.dataset.size).toBe('sm');
+            expect(prevBtn()?.disabled).toBe(true);
+            expect(nextBtn()?.disabled).toBe(false);
+
+            const questionBlocks = [...container.querySelectorAll<HTMLElement>('[class*="question"]')];
+            const scrolledTo: Element[] = [];
+            for (const block of questionBlocks) {
+                block.scrollIntoView = () => {
+                    scrolledTo.push(block);
+                };
+            }
+
+            await act(async () => nextBtn()!.click());
+            expect(scrolledTo).toEqual([questionBlocks[1]]);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(true);
+            expect(prevBtn()?.disabled).toBe(false);
+            expect(nextBtn()?.disabled).toBe(true);
+
+            await act(async () => prevBtn()!.click());
+            expect(scrolledTo).toEqual([questionBlocks[1], questionBlocks[0]]);
+            expect(questionBlocks[0]?.hasAttribute('data-highlighted')).toBe(true);
+            expect(questionBlocks[1]?.hasAttribute('data-highlighted')).toBe(false);
+            expect(prevBtn()?.disabled).toBe(true);
+
+            // Clicking Send before answering refuses and flags both unanswered cards.
+            await act(async () => send()!.click());
+            expect(onAnswerQuestions).not.toHaveBeenCalled();
+            expect(container.querySelectorAll('[data-invalid]')).toHaveLength(2);
+            expect(container.textContent).toContain('Answer this to continue');
+
+            await act(async () => row('Browser')!.click());
+            expect(container.textContent).toContain('1 of 2 answered');
+            const badges = () => [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')];
+            expect(badges()[0]?.hasAttribute('data-active')).toBe(false);
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(true);
+
+            await act(async () => row('Auth')!.click());
+            expect(container.textContent).toContain('2 of 2 answered');
+            expect(badges()[1]?.hasAttribute('data-active')).toBe(false);
+
+            await act(async () => row('Billing')!.click());
+            await act(async () => send()!.click());
+
+            expect(onAnswerQuestions).toHaveBeenCalledWith({
+                platform: { answer: 'Browser' },
+                features: { answer: 'Auth, Billing' },
+            });
+        });
+
+        it('scrolls the enclosing stream scroller smoothly to the target question heading on Prev/Next', async () => {
+            const scroller = document.createElement('div');
+            scroller.style.overflowY = 'auto';
+            container.append(scroller);
+            Object.defineProperties(scroller, {
+                clientHeight: { value: 600, configurable: true },
+                scrollHeight: { value: 1800, configurable: true },
+            });
+            scroller.scrollTop = 100;
+            const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
+                const top = typeof options === 'number' ? y : options?.top;
+                if (typeof top === 'number') scroller.scrollTop = top;
+            });
+            scroller.scrollTo = scrollTo;
+
+            const innerRoot = createRoot(scroller);
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-scroll',
+                title: 'First?',
+                options: [],
+                questions: [
+                    { id: 'q1', prompt: 'Question one?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'q2', prompt: 'Question two?', options: [{ id: 'b', label: 'B' }] },
+                ],
+            };
+
+            try {
+                await act(async () =>
+                    innerRoot.render(<QuestionPanel question={multiQuestion} onAnswerQuestions={vi.fn()} />)
+                );
+
+                const blocks = [...scroller.querySelectorAll<HTMLElement>('[class*="question"]')];
+                vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({ top: 50 } as DOMRect);
+                vi.spyOn(blocks[0]!, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 120 - scroller.scrollTop,
+                        }) as DOMRect
+                );
+                vi.spyOn(blocks[1]!, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 620 - scroller.scrollTop,
+                        }) as DOMRect
+                );
+
+                await act(async () =>
+                    scroller.querySelector<HTMLButtonElement>('button[aria-label="Next question"]')?.click()
+                );
+                // 100 + (520 - 50) - 24 = 546
+                expect(scrollTo).toHaveBeenLastCalledWith({ top: 546, behavior: 'smooth' });
+
+                await act(async () =>
+                    scroller.querySelector<HTMLButtonElement>('button[aria-label="Previous question"]')?.click()
+                );
+                // 546 + ((120 - 546) - 50) - 24 = 46
+                expect(scrollTo).toHaveBeenLastCalledWith({ top: 46, behavior: 'smooth' });
+            } finally {
+                act(() => innerRoot.unmount());
+                vi.restoreAllMocks();
+                dropQuestionDraft('q-scroll');
+            }
+        });
+
+        it('keeps recommended options marked (not preselected) in multi-select and combines choices with custom words', async () => {
+            const onAnswer = vi.fn();
+            const multiSelect: Question = {
+                kind: 'question',
+                questionId: 'q-ms',
+                title: 'Pick providers',
+                options: [],
+                questions: [
+                    {
+                        id: 'providers',
+                        prompt: 'Pick providers',
+                        multiSelect: true,
+                        options: [
+                            { id: 'google', label: 'Google', recommended: true },
+                            { id: 'github', label: 'GitHub', recommended: true },
+                            { id: 'email', label: 'Email' },
+                        ],
+                    },
+                ],
+            };
+
+            await act(async () => root.render(<QuestionPanel question={multiSelect} onAnswer={onAnswer} />));
+
+            expect(row('Google')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('GitHub')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('Email')?.getAttribute('aria-selected')).toBe('false');
+            expect(row('Google')?.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
+
+            await act(async () => row('Google')!.click());
+            await act(async () => row('GitHub')!.click());
+            await typeInField('SAML');
+            await act(async () => send()!.click());
+
+            expect(onAnswer).toHaveBeenCalledWith('Google, GitHub, SAML');
+        });
+
+        it('uses custom question labels when supplied and falls back to Q1/Q2 or no badge by default', async () => {
+            const customMulti: Question = {
+                kind: 'question',
+                questionId: 'q1',
+                title: 'Round two',
+                options: [],
+                questions: [
+                    { id: 'five', label: 'Q5', prompt: 'Fifth?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'branch', label: 'Q3c', prompt: 'Branch?', options: [{ id: 'b', label: 'B' }] },
+                    { id: 'plain', prompt: 'Unlabelled?', options: [{ id: 'c', label: 'C' }] },
+                ],
+            };
+
+            await act(async () => root.render(<QuestionPanel question={customMulti} onAnswerQuestions={vi.fn()} />));
+
+            const badges = () => [...container.querySelectorAll<HTMLElement>('[class*="proseNumber"]')];
+            expect(badges().map(badge => badge.textContent)).toEqual(['Q5', 'Q3c', 'Q3']);
+
+            const singleLabeled: Question = {
+                kind: 'question',
+                questionId: 'q2',
+                title: 'Follow-up?',
+                options: [],
+                questions: [
+                    { id: 'follow', label: 'Follow-up', prompt: 'Follow-up?', options: [{ id: 'a', label: 'A' }] },
+                ],
+            };
+
+            await act(async () => root.render(<QuestionPanel question={singleLabeled} onAnswer={vi.fn()} />));
+            expect(badges().map(badge => badge.textContent)).toEqual(['Follow-up']);
+
+            await draw(undefined, vi.fn());
+            expect(badges()).toHaveLength(0);
+        });
+    });
+
+    describe('auto-answer countdown and attribution', () => {
+        it('shows the footer countdown and cancels it when an option is selected', async () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+            const onCancelTimeout = vi.fn();
+
+            try {
+                await act(async () =>
+                    root.render(
+                        <QuestionPanel
+                            question={question({ autoAnswerAt: Date.now() + 95_000 })}
+                            onAnswer={vi.fn()}
+                            onCancelTimeout={onCancelTimeout}
+                        />
+                    )
+                );
+
+                expect(container.textContent).toContain('Auto-answering in 1:35');
+
+                await act(async () => {
+                    vi.advanceTimersByTime(1000);
+                });
+                expect(container.textContent).toContain('Auto-answering in 1:34');
+
+                await act(async () => row('Everyone')!.click());
+                expect(onCancelTimeout).toHaveBeenCalledOnce();
+                expect(container.textContent).not.toContain('Auto-answering in');
+
+                await act(async () => row('Admins only')!.click());
+                expect(onCancelTimeout).toHaveBeenCalledOnce();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('cancels the countdown when the user starts typing a custom answer', async () => {
+            const onCancelTimeout = vi.fn();
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel
+                        question={question({ autoAnswerAt: Date.now() + 120_000 })}
+                        onAnswer={vi.fn()}
+                        onCancelTimeout={onCancelTimeout}
+                    />
+                )
+            );
+
+            expect(container.textContent).toContain('Auto-answering in');
+            await typeInField('Custom pick');
+            expect(onCancelTimeout).toHaveBeenCalledOnce();
+            expect(container.textContent).not.toContain('Auto-answering in');
+        });
+
+        it('restores the countdown without looping when cancelling the timeout fails', async () => {
+            const onCancelTimeout = vi.fn(async () => false);
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel
+                        question={question({ autoAnswerAt: Date.now() + 120_000 })}
+                        onAnswer={vi.fn()}
+                        onCancelTimeout={onCancelTimeout}
+                    />
+                )
+            );
+
+            await typeInField('Custom pick');
+            await act(async () => Promise.resolve());
+            expect(onCancelTimeout).toHaveBeenCalledOnce();
+            expect(container.textContent).toContain('Auto-answering in');
+        });
+
+        it('labels auto-answered questions in the stream', async () => {
+            await act(async () =>
+                root.render(
+                    <AnsweredQuestion
+                        question={question({
+                            answer: 'Admins only',
+                            autoAnswered: true,
+                            autoAnsweredAfterMinutes: 5,
+                        })}
+                    />
+                )
+            );
+            expect(container.textContent).toContain('Auto-answered after 5 minutes');
+
+            await act(async () =>
+                root.render(
+                    <AnsweredQuestion
+                        question={question({
+                            answer: 'Admins only',
+                            autoAnswered: true,
+                        })}
+                    />
+                )
+            );
+            expect(container.textContent).toContain('Auto-answered');
+        });
+    });
+});

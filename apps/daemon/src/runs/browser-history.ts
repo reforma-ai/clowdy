@@ -10,7 +10,13 @@ import type { StreamItem, ToolImageData } from '@clowdy/protocol';
 import type { Store } from '../store';
 
 /** Start with only the model's title; page content is supplied later by the approved-result path. */
-export function beginBrowserCall(store: Store, runId: string, title: string, code?: string): StreamItem {
+export function beginBrowserCall(
+    store: Store,
+    runId: string,
+    title: string,
+    code?: string,
+    surface?: 'computer'
+): StreamItem {
     return store.tx(() => {
         const run = getRun(store.db, runId);
         if (!run || isTerminalRunStatus(run.status)) throw new Error('Browser run is no longer active');
@@ -18,7 +24,7 @@ export function beginBrowserCall(store: Store, runId: string, title: string, cod
             kind: 'tool',
             toolCallId: randomUUID(),
             name: 'browser',
-            input: { title, ...(code !== undefined && { code }) },
+            input: { title, ...(code !== undefined && { code }), ...(surface !== undefined && { surface }) },
             state: 'running',
         });
     });
@@ -40,8 +46,15 @@ export function finishBrowserCall(
               tabId?: string;
               /** What the call did (`click`, `scroll`, ...), for the icon of its row. */
               operations?: string[];
+              /** Whether a `computer_js` call stayed on native apps (`computer`) or touched the embedded browser (`browser`). */
+              surface?: 'browser' | 'computer';
           }
-        | { state: 'error'; reason: 'denied' | 'cancelled' | 'timed_out' | 'paused' | 'failed' }
+        | {
+              state: 'error';
+              reason: 'denied' | 'cancelled' | 'timed_out' | 'paused' | 'failed';
+              operations?: string[];
+              surface?: 'browser' | 'computer';
+          }
 ): StreamItem {
     const images =
         result.state === 'done' && result.screenshot !== undefined ? prepareToolImages([result.screenshot]) : undefined;
@@ -71,10 +84,11 @@ export function finishBrowserCall(
             current.body.state !== 'running'
         )
             throw new Error('Browser call is no longer running');
-        const input = current.body.input as { title: string; code?: string };
+        const input = current.body.input as { title: string; code?: string; surface?: 'computer' };
         const pageTitle =
             result.state === 'done' ? result.pageTitle?.replace(/\s+/g, ' ').trim().slice(0, 200) : undefined;
-        const operations = result.state === 'done' ? result.operations?.slice(0, 10) : undefined;
+        const operations = result.operations?.slice(0, 10);
+        const surface = result.surface === 'browser' ? undefined : (result.surface ?? input.surface);
         const tabId =
             result.state === 'done' && typeof result.tabId === 'string' && /^[\w-]{1,200}$/.test(result.tabId)
                 ? result.tabId
@@ -85,6 +99,7 @@ export function finishBrowserCall(
             input: {
                 title: input.title,
                 ...(input.code !== undefined && { code: input.code }),
+                ...(surface !== undefined && { surface }),
                 ...(result.state === 'done' && result.navigationUrl && { url: result.navigationUrl }),
                 ...(result.state === 'done' && result.navigationUrl && pageTitle && { pageTitle }),
                 ...(result.state === 'done' && result.navigationUrl && tabId && { tabId }),
@@ -95,10 +110,10 @@ export function finishBrowserCall(
             ...(result.state === 'error' && {
                 error: {
                     denied: 'Site access was denied',
-                    cancelled: 'Browser call was cancelled',
-                    timed_out: 'Browser call timed out',
+                    cancelled: surface === 'computer' ? 'Computer action was cancelled' : 'Browser call was cancelled',
+                    timed_out: surface === 'computer' ? 'Computer action timed out' : 'Browser call timed out',
                     paused: 'Browser control was paused',
-                    failed: 'Browser call failed',
+                    failed: surface === 'computer' ? 'Computer action failed' : 'Browser call failed',
                 }[result.reason],
             }),
             ...(images !== undefined && { images: images.map(({ id, mimeType }) => ({ id, mimeType })) }),

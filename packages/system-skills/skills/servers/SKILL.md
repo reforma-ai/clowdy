@@ -20,7 +20,7 @@ So give a `port` (or a `url`) to what serves a page, and leave both out for what
 ## Rules first
 
 1. Two files, JSON with comments (`//`, `/* */`, trailing commas are fine): `.clowdy/launch.json` and `.claude/launch.json` (the file Claude Desktop reads). The app reads both and merges them by `name`; an entry of `.clowdy/launch.json` replaces the same-named entry of the other.
-2. Write `.clowdy/launch.json` for anything that uses a Clowdy field (`envFile`, `${env:NAME}`). Write `.claude/launch.json` only for a plain entry the user also wants in Claude Desktop. Edit the file that already holds the entry; make a new file only when neither exists.
+2. Write `.clowdy/launch.json` for anything that uses a Clowdy field (`inputs`, `envFile`, `${env:NAME}`). Write `.claude/launch.json` only for a plain entry the user also wants in Claude Desktop. Edit the file that already holds the entry; make a new file only when neither exists.
 3. Nothing runs by itself. Reading, opening a project, making a worktree and editing a file start no command: the user presses Play. Never start a launch entry yourself to show it works; run the command in your own shell if you need to test it.
 4. A worktree reads its own copy of each file, and for a file it does not have, the folder's checkout copy. A server always runs in the worktree. Servers work on this computer only; on a remote host the app says so and lists nothing.
 5. The files are committed and shared: no passwords or tokens in `env`. Put them in an `envFile` that is not committed.
@@ -49,6 +49,25 @@ Both have a command, and Clowdy runs it in a terminal of its own (its output is 
 ```
 
 `web` and `api` are servers; `install` names no address, so it is a command: Play opens its terminal.
+
+### Ask for arguments before starting
+
+Add `inputs` to a command or server and put each `${input:id}` in its own slot in `runtimeArgs` or `args`. Play opens the fields with their configured defaults. The user can change the values and then press Run. Cancel leaves the command idle.
+
+```jsonc
+{
+    "configurations": [
+        {
+            "name": "Deploy",
+            "runtimeExecutable": "bash",
+            "runtimeArgs": ["dev/remote.sh", "deploy", "${input:branch}"],
+            "inputs": [{ "id": "branch", "label": "Branch", "default": "${env:CLOWDY_BRANCH}" }]
+        }
+    ]
+}
+```
+
+Each field has a unique `id`, a `label`, and an optional text `default`. The special default `${env:CLOWDY_BRANCH}` uses the Git branch of the active checkout or worktree. With a detached HEAD or no Git repository, the field starts empty. Every field needs a value to run the command. The entered values apply to that run and appear as arguments in the terminal. The process can also read `CLOWDY_BRANCH` directly from its environment.
 
 A command's status: it is `running` as soon as its process is alive, and when the process ends the row reads `Finished` (a grey dot) after exit code 0 or after the user stopped it with Ctrl+C, and `Failed` (red) after any other exit code. The terminal keeps the output until the entry is started again or stopped. A server whose process ends the same way reads the same; one that ends before its address answers is told so, and its output is shown.
 

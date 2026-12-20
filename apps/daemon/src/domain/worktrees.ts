@@ -13,7 +13,7 @@ import {
 import { getChat } from '../db/chats';
 import { getRunWork, listActiveRuns } from '../db/runs';
 import { chatsOfWorkspace, listWorkspacesOfProject } from '../db/workspaces';
-import { unavailable } from '../errors';
+import { CommandError, unavailable } from '../errors';
 import { isBelow } from '../fs/paths';
 import {
     baseOf,
@@ -28,6 +28,7 @@ import {
     shortHash,
     workingTreeRoot,
 } from '../git/state';
+import { type BaseOptions, mergeBaseOf, resolveRef } from '../git/status';
 import { readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
 import { gitLine, gitRead } from './git';
 import { pathKey, placeOf as realPlace } from './workspaces';
@@ -44,6 +45,7 @@ import type {
 import type { WorkspaceRecord } from '../db/workspaces';
 import type { ListedWorktree } from '../git/state';
 import type { Store } from '../store';
+import type { Place } from './places';
 
 /** How many worktrees of one folder are inspected at once: each inspection starts a few gits, and a repository may have dozens of worktrees. */
 const INSPECTIONS = 4;
@@ -51,14 +53,51 @@ const INSPECTIONS = 4;
 /** What an inspection of a folder's worktrees shares: where git runs for the refs, and the commit of each base ref it is asked about. */
 export interface WorktreeContext {
     /** The folder's own checkout, where git reads the refs (a worktree shares them) and the ancestor checks run. */
-    folder: string;
+    folder: ProjectFolder;
     fresh?: boolean;
     /** The ref new worktrees of the folder start from (`baseOf`), for a worktree whose record keeps none; absent in a repository with no commit. */
     defaultBase?: string;
+    /** A repository-wide comparison base, independent of which branch a worktree has checked out. */
+    sharedBase?: string;
+    /** The comparison ref, resolved once per name for the listing. */
+    comparisonRef: (name: string) => ReturnType<typeof resolveRef>;
+    comparisonOptions: (place: Place) => Promise<BaseOptions>;
     /** The commit a base ref names as last fetched (`refs/heads/<name>`, then `refs/remotes/<name>`, no network); nothing when the repository has no such branch or git did not say. */
     commitOfBase: (name: string) => Promise<string | undefined | null>;
     /** The commit a local branch names (`refs/heads/<name>`): `null` when the repository has no such branch, nothing when git did not say. */
     commitOfBranch: (name: string) => Promise<string | undefined | null>;
+}
+
+/** Read the same comparison as Source Control, using the HEAD pinned by the worktree listing. */
+async function comparisonAhead(
+    context: WorktreeContext,
+    head: string,
+    branch: string,
+    workspace?: WorkspaceRecord
+): Promise<WorktreeInfo['comparisonAhead']> {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || /^0+$/.test(head)) return undefined;
+
+    try {
+        const place = { path: context.folder.path, folder: context.folder, workspace };
+        const options = workspace?.ready
+            ? await context.comparisonOptions({ ...place, path: workspace.path }).catch(error => {
+                  if (error instanceof CommandError && (error.code === 'conflict' || error.code === 'unavailable'))
+                      return {};
+                  throw error;
+              })
+            : {};
+        const base = await mergeBaseOf(place, options, {
+            head,
+            defaultBase: context.sharedBase ?? branch,
+            resolve: context.comparisonRef,
+        });
+        if (base.state !== 'ready' || base.mergeBase === head) return undefined;
+
+        const count = Number(await gitLine(context.folder.path, ['rev-list', '--count', `${base.commit}..${head}`]));
+        if (Number.isSafeInteger(count) && count > 0) return { base: base.name, count };
+    } catch (error) {
+        if (!(error instanceof CommandError && error.code === 'unavailable')) throw error;
+    }
 }
 
 /** The worktree's own facts that the database and the folder give: whether it is the folder's checkout, the record Clowdy keeps of it, and the chats that work in it. */
@@ -147,7 +186,7 @@ function branchCommits(folder: string): WorktreeContext['commitOfBranch'] {
  * with every worktree, so a worktree whose folder is gone is checked the same.
  */
 async function isInBase(context: WorktreeContext, entry: ListedWorktree, base: string): Promise<boolean | undefined> {
-    const { folder } = context;
+    const folder = context.folder.path;
 
     if (/^0*$/.test(entry.head)) {
         return undefined;
@@ -209,7 +248,12 @@ export async function inspectWorktree(
                         )
                       : keptCheckedOutSubmodules(present),
               ]);
-    const merged = base === undefined ? undefined : await isInBase(context, entry, base.commit);
+    const [merged, ahead] = await Promise.all([
+        base === undefined ? undefined : isInBase(context, entry, base.commit),
+        !owner.main && present !== undefined && entry.branch !== undefined
+            ? comparisonAhead(context, entry.head, entry.branch, owner.record)
+            : undefined,
+    ]);
     const chats = owner.chats ?? [];
     const blocked = blockOf(owner, entry.locked !== undefined, chats);
 
@@ -226,6 +270,7 @@ export async function inspectWorktree(
         // Unknown is not "yes": the red removal that follows a "yes" forces it, and git alone refuses a tree with submodules on a plain removal.
         submodules: counts[1] === true,
         ...(merged !== undefined && base !== undefined && { merged, base: base.name }),
+        ...(ahead && { comparisonAhead: ahead }),
         ...(owner.record && { workspaceId: owner.record.id }),
         managed: owner.record?.managed ?? false,
         ...(owner.active && { active: true }),
@@ -309,6 +354,7 @@ async function folderWorktrees(
     activePaths: readonly string[],
     usedPaths: readonly { id: string; path: string }[],
     foreignRecords: readonly WorkspaceRecord[],
+    comparisonOptions: WorktreeContext['comparisonOptions'],
     targetPath?: string,
     targetWorkspaceId?: string,
     fresh?: boolean
@@ -349,11 +395,23 @@ async function folderWorktrees(
                   bare: false,
                   prunable: false,
               };
-    const defaultBase = await baseOf(folder);
+    const sharedBase = await baseOf(folder, { includeHead: false });
+    const defaultBase = sharedBase ?? (await baseOf(folder));
+    const knownComparisonRefs = new Map<string, ReturnType<typeof resolveRef>>();
     const context: WorktreeContext = {
-        folder: folder.path,
+        folder,
         fresh,
         ...(defaultBase !== undefined && { defaultBase }),
+        sharedBase,
+        comparisonOptions,
+        comparisonRef: name => {
+            let ref = knownComparisonRefs.get(name);
+            if (!ref) {
+                ref = resolveRef(folder.path, name);
+                knownComparisonRefs.set(name, ref);
+            }
+            return ref;
+        },
         commitOfBase: baseCommits(folder.path),
         commitOfBranch: branchCommits(folder.path),
     };
@@ -417,7 +475,8 @@ export async function projectWorktrees(
     store: Store,
     project: Project,
     target?: { folderId: string; path: string; workspaceId?: string; fresh?: boolean },
-    actor: ActorContext = LOCAL_OWNER_ACTOR
+    actor: ActorContext = LOCAL_OWNER_ACTOR,
+    comparisonOptions: WorktreeContext['comparisonOptions'] = async () => ({})
 ): Promise<FolderWorktrees[]> {
     const { records, chatsOf, foreignRecords } = readWorkspaces(store, project.id, actor);
     const activePaths = store.read(() =>
@@ -444,6 +503,7 @@ export async function projectWorktrees(
                 activePaths,
                 usedPaths,
                 foreignRecords,
+                comparisonOptions,
                 target ? await keyOf(target.path) : undefined,
                 target?.workspaceId,
                 target?.fresh

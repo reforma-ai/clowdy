@@ -41,7 +41,7 @@ const TASK_COMMANDS = new Set([
 /** The commands of `clowdy thread`, the daemon's thread tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const THREAD_COMMANDS = new Set(['spawn', 'tell', 'stop', 'wait', 'output', 'log', 'list']);
 /** The read-only and message commands of `clowdy chat`, checked against the daemon like `TASK_COMMANDS`. */
-const CHAT_COMMANDS = new Set(['read', 'find', 'field', 'search', 'tell']);
+const CHAT_COMMANDS = new Set(['read', 'find', 'field', 'search', 'tell', 'pr-link', 'pr-unlink']);
 /** The commands of `clowdy workflow`, the daemon's workflow tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const WORKFLOW_COMMANDS = new Set(['validate', 'run', 'status', 'history', 'list', 'stop']);
 /** The commands of `clowdy git`, the daemon's git tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
@@ -49,6 +49,8 @@ const GIT_COMMANDS = new Set(['pr-attribution']);
 /** The board commands are public; lock acquire and release are internal to the local wrapper. */
 const BOARD_COMMANDS = new Set(['post', 'list']);
 const COMPUTER_COMMANDS = new Set(['js', 'cleanup']);
+/** The commands of `clowdy memory`, the daemon's memory tools marked as shell commands. */
+const MEMORY_COMMANDS = new Set(['list', 'read', 'write', 'delete']);
 const LOCAL_COMMANDS = new Set(['with-lock']);
 const COMMANDS: Record<string, ReadonlySet<string>> = {
     task: TASK_COMMANDS,
@@ -58,6 +60,7 @@ const COMMANDS: Record<string, ReadonlySet<string>> = {
     git: GIT_COMMANDS,
     board: BOARD_COMMANDS,
     computer: COMPUTER_COMMANDS,
+    memory: MEMORY_COMMANDS,
     lock: new Set(),
 };
 /** A snake_case word that looks like a tool name but is not one of ours. */
@@ -126,7 +129,7 @@ function lintText(label: string, text: string) {
     }
 
     for (const [, group, command] of text.matchAll(
-        /\bclowdy (task|thread|chat|workflow|git|board|computer|lock) ([a-z][a-z-]*)/g
+        /\bclowdy (task|thread|chat|workflow|git|board|computer|memory|lock) ([a-z][a-z-]*)/g
     )) {
         if (!COMMANDS[group].has(command))
             problems.push(

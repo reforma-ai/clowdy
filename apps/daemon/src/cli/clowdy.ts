@@ -144,6 +144,20 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy chat read <chat>                   # read a mentioned chat in your space',
         'clowdy chat read <chat> --before <nextBefore>   # read the preceding page',
     ],
+    memory_list: [
+        'clowdy memory list                        # the notes of both scopes: name, type, description',
+        'clowdy memory list --scope space          # one scope, all of it, when the index in the prompt was cut',
+    ],
+    memory_read: [
+        'clowdy memory read prefers-focused-tests   # the whole note; --scope personal|space when both have the name',
+    ],
+    memory_write: [
+        'clowdy memory write payments-freeze --scope space --type project --description "No deploys under services/payments until the audit ends" --body-file - <<\'EOF\'',
+        '<the note in Markdown: the fact first, then Why: and How to apply:>',
+        'EOF',
+        'clowdy memory write payments-freeze --description "The freeze ends 2027-02-01"   # updates the note of that name; fields left out stay',
+    ],
+    memory_delete: ['clowdy memory delete payments-freeze   # a note that is wrong or no longer useful'],
     worktree_name: [
         'clowdy worktree name fix-login-redirect   # once, before your first commit: the branch of your worktree is renamed where it stands',
     ],

@@ -17,7 +17,7 @@ async function setup() {
     harnesses.push(h);
 
     const project = h.openRepo();
-    const { chat } = h.ok('chat.create', { projectId: project.id });
+    const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' });
 
     return { h, project, chat };
 }

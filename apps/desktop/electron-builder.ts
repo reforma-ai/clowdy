@@ -1,4 +1,12 @@
-import type { Configuration, FileSet } from 'electron-builder';
+import { existsSync } from 'node:fs';
+import { cp, mkdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Arch, type Configuration, type FileSet } from 'electron-builder';
+
+const desktopRoot = path.dirname(fileURLToPath(import.meta.url));
+const appexEntitlements = path.join(desktopRoot, 'build/entitlements.mac.appex.plist');
 
 /**
  * `owner/name` of the repository with the releases (`.github/workflows/release-shell.yml` sets it). Only then does
@@ -18,7 +26,18 @@ function daemonResources(platform: 'darwin' | 'win32'): FileSet[] {
         {
             from: `runtime/${platform}-\${arch}`,
             to: 'bun',
-            filter: ['**/*', '!scroll.node', '!status-appearance.node', '!computer-use', '!computer-build/**'],
+            filter: [
+                '**/*',
+                '!scroll.node',
+                '!status-appearance.node',
+                '!notch-activity.node',
+                '!live-activity.node',
+                '!ClowdyLiveActivity.appex/**',
+                '!live-activity-build/**',
+                '!Clowdy Dev.app/**',
+                '!computer-use',
+                '!computer-build/**',
+            ],
         },
     ];
 }
@@ -63,6 +82,25 @@ export default {
         onlyLoadAppFromAsar: true,
     },
 
+    // Conditionally bundles macOS 27.3+ Live Activity artifacts when built on a supporting SDK, so older Xcode CI
+    // runners still build without ENOENT. Runs before signing so both `live-activity.node` and `.appex` get signed.
+    async afterPack(context) {
+        if (context.electronPlatformName !== 'darwin') return;
+        const arch = Arch[context.arch];
+        const runtimeDir = path.join(desktopRoot, 'runtime', `darwin-${arch}`);
+        const appBundle = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
+        const liveNode = path.join(runtimeDir, 'live-activity.node');
+        if (existsSync(liveNode)) {
+            await cp(liveNode, path.join(appBundle, 'Contents/Resources/live-activity.node'));
+        }
+        const liveAppex = path.join(runtimeDir, 'ClowdyLiveActivity.appex');
+        if (existsSync(liveAppex)) {
+            const plugInsDir = path.join(appBundle, 'Contents/PlugIns');
+            await mkdir(plugInsDir, { recursive: true });
+            await cp(liveAppex, path.join(plugInsDir, 'ClowdyLiveActivity.appex'), { recursive: true });
+        }
+    },
+
     // `bun run package` and `package:win` build unpacked apps (`--dir`). A release (`release:mac`) builds the dmg people
     // install from and the zip the updater installs, for both architectures in one run so one latest-mac.yml covers both.
     // It signs with the Developer ID from CSC_LINK and notarizes with the App Store Connect key in APPLE_API_KEY (a path to
@@ -76,12 +114,49 @@ export default {
         entitlements: 'build/entitlements.mac.plist',
         // Every other Mach-O in the bundle, Bun and ripgrep included, is signed with these.
         entitlementsInherit: 'build/entitlements.mac.inherit.plist',
+        // Preserve `com.apple.security.app-sandbox` on the embedded WidgetKit extension while keeping standard
+        // `entitlementsInherit` for Bun, ripgrep, and Electron helpers.
+        async sign(opts) {
+            const req = createRequire(import.meta.url);
+            const builderReq = createRequire(req.resolve('electron-builder'));
+            type IgnoreRule = string | RegExp | ((filePath: string) => boolean);
+            const { sign } = builderReq('app-builder-lib/out/codeSign/macCodeSign') as {
+                sign: (options: Omit<typeof opts, 'ignore'> & { ignore?: IgnoreRule[] }) => Promise<void>;
+            };
+            const appexPath = path.join(opts.app, 'Contents/PlugIns/ClowdyLiveActivity.appex');
+            const appexExecutable = path.join(appexPath, 'Contents/MacOS/ClowdyLiveActivity');
+            const rawIgnore = opts.ignore as IgnoreRule | IgnoreRule[] | undefined;
+            const existingIgnores = Array.isArray(rawIgnore) ? rawIgnore : rawIgnore ? [rawIgnore] : [];
+            const ignore = (filePath: string) => {
+                if (filePath === appexPath || filePath.startsWith(`${appexPath}/`)) return false;
+                return existingIgnores.some(rule =>
+                    typeof rule === 'function' ? rule(filePath) : Boolean(filePath.match(rule))
+                );
+            };
+            const binaries = [...(opts.binaries ?? [])];
+            if (existsSync(appexExecutable) && !binaries.includes(appexExecutable)) binaries.push(appexExecutable);
+            if (existsSync(appexPath) && !binaries.includes(appexPath)) binaries.push(appexPath);
+            const defaultOptionsForFile = opts.optionsForFile;
+            await sign({
+                ...opts,
+                binaries,
+                ignore: [ignore],
+                optionsForFile: filePath => {
+                    const base = defaultOptionsForFile ? defaultOptionsForFile(filePath) : {};
+                    if (filePath === appexPath || filePath === appexExecutable) {
+                        return { ...base, entitlements: appexEntitlements };
+                    }
+                    return base;
+                },
+            });
+        },
         notarize: false,
         target: ['dmg', 'zip'],
         extraResources: [
             ...daemonResources('darwin'),
             { from: 'runtime/darwin-${arch}/scroll.node', to: 'scroll.node' },
             { from: 'runtime/darwin-${arch}/status-appearance.node', to: 'status-appearance.node' },
+            { from: 'runtime/darwin-${arch}/notch-activity.node', to: 'notch-activity.node' },
             { from: 'runtime/darwin-${arch}/computer-use', to: 'computer-use' },
             speechResources('darwin'),
             { from: 'src/main/speech/vad', to: 'speech/vad' },
@@ -90,6 +165,14 @@ export default {
         extendInfo: {
             NSMicrophoneUsageDescription:
                 'Clowdy listens only while you dictate a message, and recognizes speech on this Mac',
+            NSSupportsLiveActivities: true,
+            NSSupportsLiveActivitiesFrequentUpdates: true,
+            CFBundleURLTypes: [
+                {
+                    CFBundleURLName: 'app.clowdy.desktop',
+                    CFBundleURLSchemes: ['clowdy'],
+                },
+            ],
         },
     },
 

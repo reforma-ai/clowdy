@@ -3,6 +3,7 @@ import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { spaceBranchPrefix } from '../backend/worker/settings';
+import { recordActivity } from '../db/activity';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -29,6 +30,7 @@ import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
 import { isAtRest } from '../runs/queue';
+import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 
 import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice, Task } from '@clowdy/protocol';
 import type { RepositoryFacts } from '../domain/workspaces';
@@ -223,7 +225,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
         const chat = promoteChat(store, command.chatId);
         if (before.parentChatId) {
             const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
-            if (run?.sessionId) runs.setSessionId(run.id, `clowdy-promoted:${run.sessionId}`);
+            if (run?.sessionId) runs.setSessionId(run.id, `${PROMOTED_SESSION_PREFIX}${run.sessionId}`);
             threads.forgetNotice(before.parentChatId, chat.id);
         }
         return { chat };
@@ -263,7 +265,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
         const chat = requireChat(store, command.chatId);
         const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
 
-        if (run?.sessionId?.startsWith('clowdy-promoted:')) {
+        if (sessionReconstructionPrefix(run?.sessionId)) {
             throw invalid('Send a message before compacting this moved chat');
         }
 
@@ -302,18 +304,22 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
     /** The person's message: see `sendMessage`. */
     'chat.send': (services, command) => {
-        const { chatId, runId } = sendMessage(services, command.chatId, {
+        const { chatId, runId, projectId } = sendMessage(services, command.chatId, {
             text: command.text,
             attachmentIds: command.attachmentIds,
-            mode: command.mode,
+            mode: command.mode === 'handoff' ? undefined : command.mode,
             editorContext: command.editorContext,
             browserContext: command.browserContext,
             annotations: command.annotations,
             annotationRevision: command.annotationRevision,
             reply: command.reply,
+            sessionHandoff: command.sessionHandoff,
+            idleContextThreshold: command.idleContextThreshold,
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
         });
+
+        recordActivity(services.store.db, { kind: 'chat.message', at: Date.now(), projectId, chatId, runId });
 
         return { chatId, runId };
     },

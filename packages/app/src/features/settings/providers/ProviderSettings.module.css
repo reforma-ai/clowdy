@@ -1,0 +1,47 @@
+@reference '@clowdy/styles/rulesets';
+
+.list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.list > * + * {
+    border-top: 1px solid var(--color-secondary-muted-border);
+}
+
+.advanced > * + * {
+    border-top: 1px solid var(--color-secondary-muted-border);
+}
+
+/* An inline button takes the size of the text around it; Advanced is in the size of the settings. */
+.trigger {
+    @ruleset typography-text-sm;
+}
+
+.advanced {
+    display: flex;
+    flex-direction: column;
+    margin: var(--settings-inset-block, var(--spacing-lg)) calc(-1 * var(--settings-inset-inline, var(--spacing-xl)))
+        calc(-1 * var(--settings-inset-block, var(--spacing-lg)));
+    border-top: 1px solid var(--color-secondary-muted-border);
+}
+
+.inputs {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.inputs > :first-child {
+    flex: 1;
+    min-width: 0;
+}
+
+/* The reason a value is refused, then Save at the start of its own line. */
+.envFooter {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+}

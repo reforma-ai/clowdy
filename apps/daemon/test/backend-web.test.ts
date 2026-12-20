@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,9 +10,9 @@ import { loadBackendWeb } from '../src/backend/web';
 const LAYERS = '@layer reset,base;';
 const INDEX = `<!doctype html><html><head><style>${LAYERS}</style><script type="module" src="/assets/index-a1.js"></script></head><body></body></html>`;
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+const cleanup: (() => unknown | Promise<unknown>)[] = [];
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
 
 function temporary(prefix: string): string {
@@ -36,10 +35,10 @@ function pages(): string {
     return folder;
 }
 
-function backend(web: ReturnType<typeof loadBackendWeb>) {
-    const store = new BackendStore(temporary('clowdy-backend-'));
+async function backend(web: ReturnType<typeof loadBackendWeb>) {
+    const store = await BackendStore.openSqlite(temporary('clowdy-backend-'));
     cleanup.push(() => store.close());
-    const bootstrap = store.bootstrap()!;
+    const bootstrap = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store, { web });
     cleanup.push(() => server.stop(true));
     const get = (path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${server.port}${path}`, init);
@@ -47,22 +46,20 @@ function backend(web: ReturnType<typeof loadBackendWeb>) {
 }
 
 test('the backend serves its web pages to a browser without credentials and with a strict policy', async () => {
-    const { get } = backend(loadBackendWeb(pages()));
+    const { get } = await backend(loadBackendWeb(pages()));
     const page = await get('/');
     expect(page.status).toBe(200);
     expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(page.headers.get('cache-control')).toBe('no-cache');
     expect(page.headers.get('x-content-type-options')).toBe('nosniff');
     const policy = page.headers.get('content-security-policy') ?? '';
-    expect(policy).toContain("img-src 'self' data: https://gravatar.com;");
+    expect(policy).toContain("img-src 'self' data: blob: https://gravatar.com;");
     expect(policy).not.toContain('img-src *');
     expect(policy).toContain("default-src 'none'");
     expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("style-src 'self' 'unsafe-inline'");
+    expect(policy).toContain("connect-src 'self' ws: wss:");
     expect(policy).toContain("frame-ancestors 'none'");
-    expect(policy).toContain(`'sha256-${createHash('sha256').update(LAYERS).digest('base64')}'`);
-    // The shared Button injects this exact rule at runtime; all other inline styles remain denied.
-    expect(policy).toContain("'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o='");
-    expect(policy).not.toContain("'unsafe-inline'");
     expect(await page.text()).toBe(INDEX);
     expect((await get('/index.html')).status).toBe(200);
     for (const path of [
@@ -100,33 +97,20 @@ test('the backend serves its web pages to a browser without credentials and with
 });
 
 test('only the files of a build are pages; everything else meets the API guards unchanged', async () => {
-    const { bootstrap, get } = backend(loadBackendWeb(pages()));
+    const { bootstrap, get } = await backend(loadBackendWeb(pages()));
     for (const path of [
         '/assets/notes.txt',
         '/.env',
         '/assets/linked.js',
         '/assets/../index.html.bak',
-        '/missing',
-        '/login/child',
-        '/signup/',
+        '/assets/missing.js',
+        '/favicon.ico',
         '/v1/unknown',
-        '/organizations/org/secrets',
-        '/organizations/org/spaces/space/unknown',
-        '/organizations/org/people/unknown',
-        '/account/unknown',
-        '/organizations/org/spaces',
-        '/organizations/org/spaces/space',
-        '/organizations/org/people',
-        '/organizations/org/policy',
-
-        '/o/C343d5/spaces',
-        '/o/c343d/spaces',
-        '/o/c343d55/spaces',
-        '/o/c343d5/secrets',
-        '/o/c343d5/spaces/space/unknown',
-        '/o/c343d5/people/unknown',
     ])
         expect((await get(path)).status).toBe(426);
+    for (const path of ['/spaces', '/machines', '/o/c343d5/spaces/space_1']) {
+        expect((await get(path)).status).toBe(200);
+    }
     expect((await get('/', { method: 'POST' })).status).toBe(426);
     expect((await get('/auth/unknown')).status).toBe(403);
     // The API still refuses a browser: an Origin is forbidden on every API route, with or without a credential.
@@ -144,7 +128,7 @@ test('only the files of a build are pages; everything else meets the API guards 
 
 test('a backend without a web folder serves no page', async () => {
     expect(loadBackendWeb(temporary('clowdy-web-empty-'))).toBeUndefined();
-    const { get } = backend(undefined);
+    const { get } = await backend(undefined);
     expect((await get('/')).status).toBe(426);
     expect((await get('/', { headers: { origin: 'http://127.0.0.1' } })).status).toBe(403);
 });

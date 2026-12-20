@@ -23,5 +23,7 @@ export async function buildNativeScroll(targets: readonly RuntimeTarget[]): Prom
         await $`xcrun clang++ -std=c++17 -fobjc-arc -bundle -undefined dynamic_lookup -arch ${arch} -mmacosx-version-min=11.0 -I${path.join(headers, 'include')} -framework AppKit ${path.join(root, 'native/scroll.mm')} -o ${output}`;
         // The menu bar activity badge reads the status item's appearance (`src/main/nativeActivity.ts`).
         await $`xcrun clang++ -std=c++17 -fobjc-arc -bundle -undefined dynamic_lookup -arch ${arch} -mmacosx-version-min=11.0 -I${path.join(headers, 'include')} -framework AppKit ${path.join(root, 'native/statusAppearance.mm')} -o ${path.join(path.dirname(output), 'status-appearance.node')}`;
+        // The macOS notch island overlay (`src/main/nativeActivity.ts`).
+        await $`xcrun clang++ -std=c++17 -fobjc-arc -bundle -undefined dynamic_lookup -arch ${arch} -mmacosx-version-min=12.0 -I${path.join(headers, 'include')} -framework AppKit ${path.join(root, 'native/notchActivity.mm')} -o ${path.join(path.dirname(output), 'notch-activity.node')}`;
     }
 }

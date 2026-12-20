@@ -31,11 +31,14 @@ export type {
 export { MenuTrigger, SubmenuTrigger };
 
 export type MenuSize = 'sm' | 'md' | 'lg';
+export type MenuSelectionAppearance = 'row' | 'control';
 
 export interface MenuProps<T extends object = object> extends Omit<AriaMenuProps<T>, 'className' | 'style'> {
     className?: string;
     size?: MenuSize;
     interactive?: boolean;
+    /** Show selected state by filling the row (`row`, default) or keep rows unshaded and hoverable when an end control (such as `SwitchIndicator`) carries selection (`control`). */
+    selectionAppearance?: MenuSelectionAppearance;
     style?: CSSProperties;
     width?: OverlayWidth;
 }
@@ -62,6 +65,7 @@ export function Menu<T extends object>({
     className,
     size = 'sm',
     selectionMode = 'none',
+    selectionAppearance = 'row',
     interactive = true,
     style: styleProp,
     width,
@@ -82,6 +86,7 @@ export function Menu<T extends object>({
             selectionMode={selectionMode}
             data-size={size}
             data-interactive={interactive || undefined}
+            data-selection-appearance={selectionAppearance === 'control' ? 'control' : undefined}
             {...props}
             ref={listRef}
         />

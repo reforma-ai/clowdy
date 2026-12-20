@@ -8,7 +8,7 @@ import { CommandError } from '../src/errors';
 import { failureLine, GitWrites } from '../src/git/commit';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { COMMIT_ATTRIBUTION } from '../src/runs/prompts';
-import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir } from './helpers';
 
 import type { GitCommitResult } from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
@@ -964,7 +964,7 @@ withScripts('GitWrites', () => {
 
         mkdirSync(bin);
         // A `git` that records what it is run with and runs the real one.
-        const real = Bun.which('git') as string;
+        const real = REAL_GIT;
 
         writeFileSync(join(bin, 'git'), ['#!/bin/sh', `echo "$@" >> '${argvLog}'`, `exec '${real}' "$@"`].join('\n'));
         chmodSync(join(bin, 'git'), 0o755);

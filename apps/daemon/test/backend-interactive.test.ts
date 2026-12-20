@@ -14,9 +14,9 @@ afterEach(async () => {
 async function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'backend-interactive-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
     cleanup.push(() => store.close());
-    const bootstrap = store.bootstrap()!;
+    const bootstrap = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store);
     cleanup.push(() => server.stop(true));
     const client = await interactiveClient(`http://127.0.0.1:${server.port}`, bootstrap.client.token);
@@ -45,7 +45,7 @@ test('client socket uses domain validation and refuses worker and privileged rou
 
 test('an established socket rechecks credential revocation before the next request', async () => {
     const { store, bootstrap, client } = await fixture();
-    store.resetCredential(bootstrap.admin.principal, bootstrap.user.id);
+    await store.db.write(tx => store.resetCredential(tx, bootstrap.admin.principal, bootstrap.user.id));
     expect(await client.request('GET', '/v1/identity')).toMatchObject({
         type: 'error',
         code: 'revoked',
@@ -55,9 +55,14 @@ test('an established socket rechecks credential revocation before the next reque
 
 test('membership removal affects the next request on an already authenticated socket', async () => {
     const { store, bootstrap, client } = await fixture();
-    const space = store.createSpace(bootstrap.client.principal, bootstrap.team.id, 'Shared');
-    const teammate = store.createUser(bootstrap.admin.principal, 'Teammate');
-    store.setMembership(bootstrap.admin.principal, bootstrap.team.id, teammate.user.id, 'member');
+    const { space, teammate } = await store.db.write(async tx => {
+        const space = await store.createSpace(tx, bootstrap.client.principal, bootstrap.team.id, 'Shared');
+        const teammate = await store.createUser(tx, bootstrap.admin.principal, 'Teammate');
+        await store.setMembership(tx, bootstrap.admin.principal, bootstrap.team.id, teammate.user.id, {
+            role: 'member',
+        });
+        return { space, teammate };
+    });
     // Reuse the same server URL as the first native client.
     const url = client.socket.url.replace(/^ws/, 'http').replace('/v1/interactive', '');
     const second = await interactiveClient(url, teammate.credential.token);
@@ -66,7 +71,9 @@ test('membership removal affects the next request on an already authenticated so
         type: 'response',
         status: 200,
     });
-    store.setMembership(bootstrap.admin.principal, bootstrap.team.id, teammate.user.id, null);
+    await store.db.write(tx =>
+        store.setMembership(tx, bootstrap.admin.principal, bootstrap.team.id, teammate.user.id, null)
+    );
     expect(await second.request('GET', `/v1/spaces/${space.id}/tasks`)).toMatchObject({
         type: 'response',
         status: 403,

@@ -1,12 +1,11 @@
-import '../src/renderer/styles';
+import '@clowdy/app/styles';
 
+import { FixtureTransport } from '@clowdy/app/daemon/fixtureTransport';
+import { overrideTransport } from '@clowdy/app/daemon/testing';
+import { RootStore } from '@clowdy/app/stores/RootStore';
+import { StreamView } from '@clowdy/app/stream/StreamView';
 import { observer } from 'mobx-react-lite';
 import { createRoot } from 'react-dom/client';
-
-import { FixtureTransport } from '../src/renderer/daemon/fixtureTransport';
-import { overrideTransport } from '../src/renderer/daemon/testing';
-import { RootStore } from '../src/renderer/stores/RootStore';
-import { StreamView } from '../src/renderer/stream/StreamView';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const rows = Array.from({ length: 600 }, (_, i) => ({

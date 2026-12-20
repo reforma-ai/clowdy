@@ -1,6 +1,7 @@
 import { ACTIVE_RUN_STATUSES, normalizeAutopilotPolicy } from '@clowdy/protocol';
 
 import { type ActorContext, type ChatOwner, sqlChatOwnerCondition } from '../actor';
+import { recordActivity } from './activity';
 import { clean, parseJson, toJson } from './json';
 import { deleteRuns } from './runs';
 import { EMBEDDED_WORKSPACE, embeddedWorkspace } from './workspaces';
@@ -137,6 +138,10 @@ export function searchChats(
  * and its call are set when made and nothing changes them.
  */
 export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
+    const previous = db.query('SELECT archived_at FROM chats WHERE id = ?').get(chat.id) as {
+        archived_at: number | null;
+    } | null;
+
     db.query(`
         INSERT INTO chats (id, project_id, side_chat, title, mode, autopilot_policy, engine, model, effort, fast, orchestrator_run_id, parent_chat_id, delegation_role, workflow_run_id, workflow_call, folder_id, workspace_id, source_chat_id, forked_at_seq,
             archived_at, queue, queue_paused, created_at, updated_at, owner_backend_id, owner_user_id)
@@ -172,6 +177,32 @@ export function upsertChat(db: Database, chat: Chat, owner?: ChatOwner): void {
         owner?.backendId ?? null,
         owner?.userId ?? null
     );
+
+    const scope = { projectId: chat.projectId, chatId: chat.id };
+    if (!previous) {
+        const chatKind =
+            chat.workflowRunId !== undefined
+                ? 'workflow'
+                : chat.parentChatId
+                  ? 'thread'
+                  : chat.sideChat
+                    ? 'side'
+                    : 'root';
+        recordActivity(db, { ...scope, kind: 'chat.created', chatKind, at: chat.createdAt });
+    } else if (previous.archived_at === null && chat.archivedAt !== undefined) {
+        recordActivity(db, { ...scope, kind: 'chat.archived', at: chat.archivedAt });
+    } else if (previous.archived_at !== null && chat.archivedAt === undefined) {
+        recordActivity(db, { ...scope, kind: 'chat.restored', at: Date.now() });
+    }
+}
+
+/** Writes the chat's place without letting a stale ordinary chat save change it back. */
+export function setChatPlace(db: Database, chatId: string, folderId: string, workspaceId?: string): void {
+    db.query('UPDATE chats SET folder_id = ?, workspace_id = ?, last_run = NULL WHERE id = ?').run(
+        folderId,
+        workspaceId ?? null,
+        chatId
+    );
 }
 
 /** Clears the parent without allowing stale chat saves to restore it. */
@@ -200,14 +231,22 @@ export function setForkPoint(db: Database, chatId: string, atSeq: number): void 
  * Takes the folder off every chat of the project that chose one outside `folderIds` (a folder the project no longer has), and its worktree with it (a worktree
  * is a checkout of that folder, and a chat that works in one has the folder it was made for), and returns those chats as they are now. The worktree stays on disk.
  */
-export function clearChatFolders(db: Database, projectId: string, folderIds: readonly string[]): Chat[] {
+export function clearChatFolders(
+    db: Database,
+    projectId: string,
+    folderIds: readonly string[],
+    resetChatIds: readonly string[] = []
+): Chat[] {
     const rows = db
         .query(`
         UPDATE chats SET folder_id = NULL, workspace_id = NULL
-        WHERE project_id = ? AND folder_id IS NOT NULL AND folder_id NOT IN (SELECT value FROM json_each(?))
+        WHERE project_id = ? AND (
+            (folder_id IS NOT NULL AND folder_id NOT IN (SELECT value FROM json_each(?)))
+            OR id IN (SELECT value FROM json_each(?))
+        )
         RETURNING *
     `)
-        .all(projectId, JSON.stringify(folderIds)) as ChatRow[];
+        .all(projectId, JSON.stringify(folderIds), JSON.stringify(resetChatIds)) as ChatRow[];
 
     return rows.map(toChat);
 }

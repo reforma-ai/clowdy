@@ -23,8 +23,8 @@ async function setup() {
     const h = await startHarness();
     harnesses.push(h);
     const project = h.openRepo();
-    const first = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
-    const second = (h.ok('chat.create', { projectId: project.id }) as { chat: Chat }).chat;
+    const first = (h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat }).chat;
+    const second = (h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat }).chat;
     const runId = (h.ok('chat.send', { chatId: first.id, text: 'first' }) as { runId: string }).runId;
     const otherRunId = (h.ok('chat.send', { chatId: second.id, text: 'second' }) as { runId: string }).runId;
     await waitFor(() => h.run(runId).status === 'succeeded' && h.run(otherRunId).status === 'succeeded', 'turns');
@@ -547,4 +547,41 @@ test('rolls back the action and capture when the transaction fails', async () =>
         h.store.headCursor(),
         h.store.db.query('SELECT count(*) AS n FROM tool_images').get(),
     ]).toEqual([before, cursor, { n: 0 }]);
+});
+
+test('computer_js calls keep computer surface and partial operations on error, and switch to browser when browser is used', async () => {
+    const { h, runId } = await setupActive();
+    const failedApp = beginBrowserCall(h.store, runId, 'Click Calculator', 'await calc.click(1)', 'computer');
+    expect(failedApp.body).toMatchObject({
+        state: 'running',
+        input: { title: 'Click Calculator', code: 'await calc.click(1)', surface: 'computer' },
+    });
+    const settledFailed = finishBrowserCall(h.store, failedApp, {
+        state: 'error',
+        reason: 'failed',
+        surface: 'computer',
+        operations: ['app'],
+    });
+    expect(settledFailed.body).toMatchObject({
+        state: 'error',
+        error: 'Computer action failed',
+        input: {
+            title: 'Click Calculator',
+            code: 'await calc.click(1)',
+            surface: 'computer',
+            operations: ['app'],
+        },
+    });
+
+    const usedBrowser = beginBrowserCall(h.store, runId, 'Open tab', 'await cua.createBrowserTab("iab")', 'computer');
+    const settledBrowser = finishBrowserCall(h.store, usedBrowser, {
+        state: 'done',
+        surface: 'browser',
+        operations: ['navigate'],
+    });
+    expect(settledBrowser.body).toMatchObject({
+        state: 'done',
+        input: { title: 'Open tab', code: 'await cua.createBrowserTab("iab")', operations: ['navigate'] },
+    });
+    expect((settledBrowser.body as { input: Record<string, unknown> }).input).not.toHaveProperty('surface');
 });

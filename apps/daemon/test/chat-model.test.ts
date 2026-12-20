@@ -3,6 +3,7 @@ import { commandSchema } from '@clowdy/protocol';
 
 import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
+import type { StreamItem } from '@clowdy/protocol';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -19,10 +20,10 @@ const finishing: Script = async function* ({ number }) {
     yield { type: 'done', result: 'ok' };
 };
 
-async function setup(script: Script = finishing) {
+async function setup(script: Script = finishing, otherScript: Script = script) {
     const engine = new ScriptEngine(script);
     // A second agent, for the tests that change a chat's provider.
-    const other = new ScriptEngine(script);
+    const other = new ScriptEngine(otherScript);
     const engines = new Map([...scriptEngines(engine), ['other', other]]);
     const h = await startHarness({}, { engines });
 
@@ -383,7 +384,7 @@ describe('the provider, model and reasoning level of a chat', () => {
         quiet(chat.id, { model: 'fast', effort: 'low' });
     });
 
-    test('the provider changes while the chat has no orchestrator, leaving behind the model and level of the old one, and is fixed after the first message', async () => {
+    test('setting the model can change a provider only before the chat has an orchestrator', async () => {
         const { h, project } = await setup();
         const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake', model: 'fast', effort: 'low' });
 
@@ -416,6 +417,139 @@ describe('the provider, model and reasoning level of a chat', () => {
         const { h } = await setup();
 
         expect(failure(h.send('chat.setModel', { chatId: 'cht_nope', model: 'fast' })).code).toBe('not_found');
+    });
+});
+
+describe('handing off a started chat in place', () => {
+    const mode = 'handoff';
+    const read = async (h: Harness, chatId: string) =>
+        (await (await h.fetch(`/v1/chats/${chatId}/items`)).json()) as StreamItem[];
+
+    test('preserves the conversation and gives the new provider bounded access to earlier messages', async () => {
+        const original = `first question ${'old discussion '.repeat(1200)} earlier detail`;
+        const { h, engine, other, project } = await setup(async function* ({ number, options }) {
+            yield {
+                type: 'session',
+                sessionId: options.resumeSessionId ?? `session-${options.model ?? 'old'}-${number}`,
+            };
+            yield { type: 'text', delta: 'an answer', done: true, messageId: `point-${number}` };
+            yield { type: 'context', used: 150_000, size: 200_000 };
+            yield { type: 'done', result: 'answered' };
+        });
+        engine.canFork = true;
+        other.canFork = true;
+        const { chat } = h.ok('chat.create', { projectId: project.id, model: 'old', effort: 'high', fast: true });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: original });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the original answer');
+        const before = await read(h, chat.id);
+        expect(before).toMatchObject([{ canEdit: true }, { canFork: true }]);
+
+        const change = {
+            requestId: 'same-handoff-request',
+            chatId: chat.id,
+            text: 'continue on the new provider',
+            mode,
+            sessionHandoff: { engine: 'other', model: 'next' },
+        };
+        expect(h.ok('chat.send', change)).toEqual({ chatId: chat.id, runId });
+        expect(h.ok('chat.send', change)).toEqual({ chatId: chat.id, runId });
+        await waitFor(() => other.turns.length === 1 && h.run(runId).status === 'succeeded', 'the handoff answer');
+        expect(failure(h.send('chat.send', { ...change, requestId: 'stale-handoff-request' })).code).toBe('conflict');
+
+        const turn = other.turns[0]!;
+        expect({ session: turn.resumeSessionId, model: turn.model, effort: turn.effort, fast: turn.fast }).toEqual({
+            session: undefined,
+            model: 'next',
+            effort: undefined,
+            fast: undefined,
+        });
+        expect(turn.prompt.length).toBeLessThan(3000);
+        expect(turn.prompt).toContain('earlier detail');
+        expect(turn.prompt).toContain(change.text);
+        const through = /--through (\S+)/.exec(turn.prompt)?.[1];
+        expect(through).toBe(before[1]!.id);
+        const tool = turn.tools.find(tool => tool.name === 'chat_read')!;
+        const history = await tool.execute({ chat: chat.id, through }, new AbortController().signal);
+        expect(history).toMatchObject({
+            chatId: chat.id,
+            messages: [
+                { id: before[0]!.id, text: original },
+                { id: before[1]!.id, text: 'an answer' },
+            ],
+        });
+
+        const after = await read(h, chat.id);
+        expect(after.map(item => [item.body.kind, item.canEdit, item.canFork])).toEqual([
+            ['user', undefined, undefined],
+            ['assistant', undefined, undefined],
+            ['session-handoff', undefined, undefined],
+            ['user', undefined, undefined],
+            ['assistant', undefined, true],
+        ]);
+        expect(after.slice(0, 2).map(item => item.id)).toEqual(before.map(item => item.id));
+        expect(after[2]?.body).toMatchObject({ kind: 'session-handoff', reason: 'provider', engine: 'other' });
+        expect(h.run(runId)).toMatchObject({ chatId: chat.id, engine: 'other', model: 'next' });
+    });
+
+    test('refuses a provider change during a turn and can start a fresh one after the answer', async () => {
+        const allowAnswer = latch();
+        const { h, other, project } = await setup(async function* ({ hold, options }) {
+            yield { type: 'session', sessionId: options.resumeSessionId ?? 'session' };
+            if (await hold(allowAnswer)) yield { type: 'done', result: 'answered' };
+        });
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'working' });
+        await waitFor(() => h.run(runId).status === 'running', 'the original turn');
+        const change = { chatId: chat.id, text: 'next turn', mode, sessionHandoff: { engine: 'other' } };
+
+        expect(failure(h.send('chat.send', change)).code).toBe('conflict');
+        expect((await read(h, chat.id)).map(item => item.body.kind)).toEqual(['user']);
+        allowAnswer.release();
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the original turn to finish');
+
+        expect(h.ok('chat.send', change)).toEqual({ chatId: chat.id, runId });
+        await waitFor(() => other.turns.length === 1 && h.run(runId).status === 'succeeded', 'the new turn to finish');
+        expect(other.turns[0]?.resumeSessionId).toBeUndefined();
+    });
+
+    test('switching back starts a fresh session even when that provider previously answered in the same chat', async () => {
+        const { h, engine, other, project } = await setup();
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'start' });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the original turn to finish');
+        h.ok('chat.send', { chatId: chat.id, text: 'switch away', mode, sessionHandoff: { engine: 'other' } });
+        await waitFor(() => other.turns.length === 1 && h.run(runId).status === 'succeeded', 'the other provider');
+
+        expect(
+            h.ok('chat.send', {
+                chatId: chat.id,
+                text: 'switch back',
+                mode,
+                sessionHandoff: { engine: 'fake' },
+            })
+        ).toEqual({ chatId: chat.id, runId });
+        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'the fresh session');
+        expect(engine.turns[1]?.resumeSessionId).toBeUndefined();
+    });
+
+    test('keeps an undelivered first message when the new provider fails before opening its session', async () => {
+        const { h, other, project } = await setup(finishing, async function* (turn) {
+            if (turn.number === 1) {
+                yield { type: 'error', message: 'The provider is offline' };
+                return;
+            }
+            yield* finishing(turn);
+        });
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'start' });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the original turn to finish');
+        h.ok('chat.send', { chatId: chat.id, text: 'the handoff request', mode, sessionHandoff: { engine: 'other' } });
+        await waitFor(() => h.run(runId).status === 'failed', 'the provider startup failure');
+
+        h.ok('chat.send', { chatId: chat.id, text: 'try again' });
+        await waitFor(() => other.turns.length === 2 && h.run(runId).status === 'succeeded', 'the retry');
+        expect(other.turns[1]?.prompt).toContain('the handoff request');
+        expect((await read(h, chat.id)).filter(item => item.body.kind === 'session-handoff')).toHaveLength(1);
     });
 });
 

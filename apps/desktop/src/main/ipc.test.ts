@@ -1,10 +1,11 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
 import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
+import { SPACE_FOLDER_REMOVAL_DIALOG } from '../shared/spaceFolders';
 import { registerIpc } from './ipc';
 
 vi.mock('electron', async () => {
@@ -19,6 +20,7 @@ vi.mock('electron', async () => {
         show() {}
     }
     return {
+        app: { getPath: vi.fn(() => '/app-data') },
         BrowserWindow: { fromWebContents: vi.fn() },
         dialog: {},
         Notification: FakeNotification,
@@ -78,6 +80,13 @@ function callFrom(frame: { url: string } | null, mainFrame: unknown = frame) {
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test('the app page cannot apply an isolated folder removal confirmation', async () => {
+    const { handlers } = register();
+    const event = callFrom({ url: `${TRUSTED}/` });
+    const apply = handlers.get(SPACE_FOLDER_REMOVAL_DIALOG.apply)!;
+    await expect(apply(event, true)).rejects.toThrow('Untrusted space folder confirmation');
+});
 
 describe('daemon communication diagnostics', () => {
     test('logs safe delayed categories once and reports recovery', () => {

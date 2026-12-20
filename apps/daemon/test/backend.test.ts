@@ -6,16 +6,16 @@ import { join, resolve } from 'node:path';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-    for (const close of cleanup.splice(0).reverse()) close();
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
-function fixture() {
+async function fixture() {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-    const store = new BackendStore(directory);
+    const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    const bootstrap = store.bootstrap()!;
+    const bootstrap = (await store.db.write(tx => store.bootstrap(tx)))!;
     const server = startBackend(store);
     cleanup.push(() => server.stop(true));
     const request = (token: string, path: string, body?: unknown, version = '1') =>
@@ -31,29 +31,29 @@ function fixture() {
     return { directory, store, bootstrap, request };
 }
 
-test('backend persists local identity and independent credentials', () => {
-    const { directory, store, bootstrap } = fixture();
-    const reopened = new BackendStore(directory);
+test('backend persists local identity and independent credentials', async () => {
+    const { directory, store, bootstrap } = await fixture();
+    const reopened = await BackendStore.openSqlite(directory);
     try {
-        expect(reopened.bootstrap()).toBeNull();
+        expect(await reopened.db.write(tx => reopened.bootstrap(tx))).toBeNull();
         expect(reopened.backendId).toBe(store.backendId);
-        expect(reopened.authenticate(bootstrap.client.token)).toEqual({
+        expect(await reopened.db.read(tx => reopened.authenticate(tx, bootstrap.client.token))).toEqual({
             backendId: store.backendId,
             kind: 'client',
             userId: bootstrap.user.id,
         });
-        expect(reopened.users(bootstrap.admin.principal)).toEqual([bootstrap.user]);
-        expect(reopened.memberships(bootstrap.admin.principal, bootstrap.team.id)).toEqual([
-            { teamId: bootstrap.team.id, userId: bootstrap.user.id, role: 'admin', spaceAccess: 'all' },
-        ]);
+        expect(await reopened.db.read(tx => reopened.users(tx, bootstrap.admin.principal))).toEqual([bootstrap.user]);
+        expect(
+            await reopened.db.read(tx => reopened.memberships(tx, bootstrap.admin.principal, bootstrap.team.id))
+        ).toEqual([{ teamId: bootstrap.team.id, userId: bootstrap.user.id, role: 'admin', spaceAccess: 'all' }]);
         expect(bootstrap.admin.token).not.toBe(bootstrap.client.token);
     } finally {
-        reopened.close();
+        await reopened.close();
     }
 });
 
 test('admin provisions users and membership removal revokes Space and assignee access', async () => {
-    const { bootstrap, request } = fixture();
+    const { bootstrap, request } = await fixture();
     const second = await (await request(bootstrap.admin.token, 'users', { name: 'Colleague' })).json();
     expect((await request(bootstrap.admin.token, 'teams', { name: 'Ownerless' })).status).toBe(400);
     const team = await (
@@ -99,8 +99,8 @@ test('admin provisions users and membership removal revokes Space and assignee a
 });
 
 test('backend identities and credentials do not cross instances', async () => {
-    const a = fixture();
-    const b = fixture();
+    const a = await fixture();
+    const b = await fixture();
     expect(a.store.backendId).not.toBe(b.store.backendId);
     expect((await b.request(a.bootstrap.client.token, 'identity')).status).toBe(401);
     expect((await a.request(a.bootstrap.client.token, 'identity', undefined, '2')).status).toBe(426);
@@ -142,19 +142,23 @@ test('standalone backend survives CLI exit and restarts with persisted identity'
     await second.child.exited;
 });
 
-test('failed local credential persistence rolls back bootstrap and permits retry', () => {
+test('failed local credential persistence rolls back bootstrap and permits retry', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-failure-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-    const store = new BackendStore(directory);
+    const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(() =>
-        store.bootstrap(() => {
-            throw new Error('Disk unavailable');
-        })
-    ).toThrow();
-    const bootstrap = store.bootstrap()!;
-    expect(store.users(bootstrap.admin.principal)).toEqual([bootstrap.user]);
-    expect(() =>
-        store.assertTeam({ kind: 'worker', backendId: store.backendId, machineId: 'worker' }, bootstrap.team.id)
-    ).toThrow();
+    await expect(
+        store.db.write(tx =>
+            store.bootstrap(tx, () => {
+                throw new Error('Disk unavailable');
+            })
+        )
+    ).rejects.toThrow();
+    const bootstrap = (await store.db.write(tx => store.bootstrap(tx)))!;
+    expect(await store.db.read(tx => store.users(tx, bootstrap.admin.principal))).toEqual([bootstrap.user]);
+    await expect(
+        store.db.read(tx =>
+            store.assertTeam(tx, { kind: 'worker', backendId: store.backendId, machineId: 'worker' }, bootstrap.team.id)
+        )
+    ).rejects.toThrow();
 });

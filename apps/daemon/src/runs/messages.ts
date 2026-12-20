@@ -1,18 +1,25 @@
+import { isTerminalRunStatus } from '@clowdy/protocol';
+
 import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
 import { taskIdsOfChat } from '../db/chats';
+import { firstUserItem, hasCompletedToolAfter } from '../db/items';
 import { getRunWork, linksOfRun } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, firstWords, requireChat, saveChat } from '../domain/chats';
-import { appendItem } from '../domain/items';
+import { appendItem, forgetRewindPoints, publishItemFlags } from '../domain/items';
 import { requireProject } from '../domain/projects';
 import { requireStartableTask, requireTask } from '../domain/tasks';
-import { assertChatAvailable } from '../domain/workspaces';
+import { assertChatAvailable, assertNoPendingChatChange, hasPendingChatChange } from '../domain/workspaces';
+import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { conflict, invalid, unavailable } from '../errors';
+import { sessionHandoffRecord } from './history';
 import { boundNote, FORKED_THREAD_ASSIGNMENT, firstMessage } from './prompts';
 import { isAtRest } from './queue';
+import { sessionReconstructionPrefix } from './sessionReconstruction';
+import { STOPPED_TO_SEND_REASON } from './transitions';
 
-import type { Command, MessageSource, QueuedMessageMode, StreamItemBody, Task } from '@clowdy/protocol';
+import type { Command, MessageSource, QueuedMessageMode, Run, StreamItemBody, Task } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
@@ -51,6 +58,8 @@ export interface MessageInput {
     annotations?: Extract<Command, { type: 'chat.send' }>['annotations'];
     annotationRevision?: number;
     reply?: Extract<Command, { type: 'chat.send' }>['reply'];
+    sessionHandoff?: Extract<Command, { type: 'chat.send' }>['sessionHandoff'];
+    idleContextThreshold?: number;
     handoffs?: Extract<Command, { type: 'chat.send' }>['handoffs'];
     handoffDoc?: unknown;
     /** Who wrote it when the person did not: the stream's `user` item and the queued message carry it. */
@@ -79,6 +88,34 @@ export function requireEnabled(agents: AgentRegistry, engine: string): void {
     }
 }
 
+const canHandOff = (run: Run): boolean =>
+    isTerminalRunStatus(run.status) && run.statusReason !== STOPPED_TO_SEND_REASON;
+
+const DEFAULT_CONTEXT_IDLE_MS = 30 * 60_000;
+
+/** A cold, large native session can be replaced without waiting for the provider to summarize it. */
+function shouldRefreshContext(deps: MessageDeps, run: Run, threshold: number, now: number): boolean {
+    const { store, agents, driver } = deps;
+    const idleLimit = agents.promptCacheTtl(run.engine) ?? DEFAULT_CONTEXT_IDLE_MS;
+    if (
+        run.finishedAt === undefined ||
+        now - run.finishedAt < idleLimit ||
+        !run.context ||
+        run.context.used <= threshold ||
+        !run.sessionId ||
+        sessionReconstructionPrefix(run.sessionId) ||
+        !canHandOff(run) ||
+        !driver.canHandOffSession(run.id) ||
+        (run.chatId && hasPendingChatChange(store, run.chatId))
+    ) {
+        return false;
+    }
+
+    // Claude can compact its idle session after the last user turn. Only a completed compaction
+    // is evidence of a newer warm cache: sending ends any idle compaction still in progress.
+    return !hasCompletedToolAfter(store.db, run.id, COMPACT_TOOL, now - idleLimit);
+}
+
 /**
  * Sends a message to a chat. The first message creates the chat's orchestrator run and names the chat after it (unless it was named). A message to a
  * finished chat starts a new turn of the same run: its stream keeps growing and its session is resumed; one to an orchestrator that waits for background
@@ -94,7 +131,7 @@ export function sendMessage(
     deps: MessageDeps,
     chatId: string,
     input: MessageInput
-): { chatId: string; runId: string; delivery: Delivery } {
+): { chatId: string; runId: string; projectId: string; delivery: Delivery } {
     const { store, runs, driver, attachments, agents, queue, autopilot, prTriage } = deps;
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
@@ -108,15 +145,32 @@ export function sendMessage(
     const { archivedAt: _, ...chat } = requireChat(store, chatId);
     assertChatAvailable(store, chatId);
 
+    const project = requireProject(store, chat.projectId);
+    let run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
+    const handoff = input.sessionHandoff;
+    if (handoff) {
+        if (!run || input.from) throw invalid('Only a started chat can switch providers');
+        if (chat.workflowRunId !== undefined) throw conflict('This chat uses its workflow’s provider');
+        if (handoff.engine === run.engine) throw conflict('This chat already uses the selected provider');
+        assertNoPendingChatChange(store, chatId);
+        if (!canHandOff(run) || !driver.canHandOffSession(run.id)) {
+            throw conflict('Wait for the current turn to finish or stop it before switching providers');
+        }
+    }
+    const engine = runs.resolveEngine(project, handoff?.engine ?? run?.engine ?? chat.engine);
+
+    requireEnabled(agents, engine);
+    if (handoff) {
+        const status = agents.knownStatus(engine);
+        if (status === 'missing' || status === 'needs-runtime') {
+            throw unavailable(`${agents.nameOf(engine)} is unavailable on this machine`);
+        }
+    }
+
     if (!input.from) {
         autopilot?.personWrote(chatId);
         prTriage?.personWrote(chatId);
     }
-
-    const project = requireProject(store, chat.projectId);
-    const engine = runs.resolveEngine(project, chat.engine);
-
-    requireEnabled(agents, engine);
 
     const chatOwner = getChatOwner(store.db, chat.id);
     const chatActor = chatOwner
@@ -178,7 +232,7 @@ export function sendMessage(
         : withEditor;
     const handoffNotes = input.handoffs?.map(
         ({ chatId, through, checkpoint }) =>
-            `For the handoff from chat:${chatId}, use clowdy chat read, find or field to inspect only the portions needed. Pass both --through ${through} and --checkpoint ${checkpoint} on every command and every page. If history is unavailable or changed, stop and ask for a new handoff.`
+            `For the handoff from ${chatId}, use clowdy chat read, find or field to inspect only the portions needed. Pass both --through ${through} and --checkpoint ${checkpoint} on every command and every page. If history is unavailable or changed, stop and ask for a new handoff.`
     );
     const replyNote =
         input.reply && input.reply.chatId !== chatId
@@ -212,7 +266,7 @@ export function sendMessage(
     };
     const now = Date.now();
 
-    if (!chat.orchestratorRunId) {
+    if (!run) {
         const title = chat.title === DEFAULT_CHAT_TITLE ? firstWords({ text, attachments: attached }) : chat.title;
         // A chat made for a task (`chat.create` with a `taskId`) has the link before its first message: the orchestrator is assigned to the task and told so, as `task.start` does.
         // The task is judged again, since time passed between the two: no agent may work on it by now, nor may it be archived. A thread names its tasks itself (`start.assigned`) in its own brief.
@@ -244,10 +298,8 @@ export function sendMessage(
         if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
         driver.launch(run.id);
 
-        return { chatId, runId: run.id, delivery: 'started' };
+        return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };
     }
-
-    const run = runs.require(chat.orchestratorRunId);
 
     if (!isAtRest(run)) {
         queue.enqueue({ ...chat, updatedAt: now }, run, {
@@ -263,7 +315,37 @@ export function sendMessage(
             from: input.from,
         });
 
-        return { chatId, runId: run.id, delivery: 'queued' };
+        return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'queued' };
+    }
+
+    const threshold = input.idleContextThreshold;
+    const refresh =
+        !handoff &&
+        !input.from &&
+        chat.workflowRunId === undefined &&
+        threshold !== undefined &&
+        shouldRefreshContext(deps, run, threshold, now);
+    let history: string | undefined;
+    if (handoff || refresh) {
+        history = sessionHandoffRecord(store, chat.id, run.id);
+        const first = firstUserItem(store.db, run.id);
+        forgetRewindPoints(store, run);
+        run = runs.handOffSession(
+            run.id,
+            handoff && {
+                engine,
+                model: handoff.model || undefined,
+                effort: handoff.effort || undefined,
+                fast: handoff.fast || undefined,
+            }
+        );
+        appendItem(store, run.id, {
+            kind: 'session-handoff',
+            reason: handoff ? 'provider' : 'idle',
+            engine,
+            providerName: agents.nameOf(engine),
+        });
+        if (first) publishItemFlags(store, run, first.id);
     }
 
     // Sending a message as the person from a stopped chat resumes the conversation, so any held queue continues after this turn; failed queues stay held until resumed explicitly.
@@ -272,6 +354,7 @@ export function sendMessage(
     const message = appendItem(store, run.id, body);
     saveChat(store, {
         ...(!input.from && !input.preservePaused && chat.queuePaused === 'stopped' ? unpaused : chat),
+        ...(handoff && { engine: run.engine, model: run.model, effort: run.effort, fast: run.fast }),
         updatedAt: now,
     });
     // A thread stopped before its first brief was sent still needs it on retry. A fork already has a session, but its first brief is new to it.
@@ -280,8 +363,9 @@ export function sendMessage(
     const pending = unsentWork?.nextPrompt;
     const unsent = run.sessionId === undefined || pending?.startsWith(FORKED_THREAD_ASSIGNMENT) ? pending : undefined;
 
-    // A first message that was rewritten opens a session with nothing behind it: it is told again which tasks the chat is bound to.
-    const notes = input.fresh
+    // A new provider session or a rewritten first message needs the chat's task links again.
+    const fresh = input.fresh || handoff !== undefined || refresh;
+    const notes = fresh
         ? linksOfRun(store.db, run.id)
               .filter(link => link.relation === 'assigned')
               .map(link => boundNote(requireTask(store, link.taskId)))
@@ -289,12 +373,18 @@ export function sendMessage(
 
     runs.resume(
         run.id,
-        unsent ? `${unsent}\n\n${content}` : input.fresh ? firstMessage([content, ...notes].join('\n\n')) : content,
+        unsent
+            ? `${unsent}\n\n${content}`
+            : fresh
+              ? firstMessage([...(history ? [history] : []), content, ...notes].join('\n\n'))
+              : content,
         [...(unsent ? (unsentWork?.nextAttachments ?? []) : []), ...[...images, ...files].map(file => file.id)],
         message
     );
-    if (!input.from) store.afterCommit(() => runs.limits.retry(run.engine, run.id));
+    // This is the selected provider, including after a handoff.
+    const runId = run.id;
+    if (!input.from) store.afterCommit(() => runs.limits.retry(engine, runId));
     driver.launch(run.id);
 
-    return { chatId, runId: run.id, delivery: 'started' };
+    return { chatId, runId: run.id, projectId: chat.projectId, delivery: 'started' };
 }

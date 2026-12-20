@@ -1,9 +1,17 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { ACTIVE_RUN_STATUSES, isBusyRunStatus, isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
+import {
+    ACTIVE_RUN_STATUSES,
+    defaultAutopilotPolicy,
+    isBusyRunStatus,
+    isTerminalRunStatus,
+    preferencesFromAutopilotPolicy,
+    shownRunStatus,
+} from '@clowdy/protocol';
 
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
 import { listRuns, runningCounts, upsertRun } from '../src/db/runs';
+import { createChat } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
 import { QUEUE_REASON } from '../src/runs/scheduler';
 import { describeItem, threadState } from '../src/runs/threads';
@@ -15,6 +23,7 @@ import {
     Harness,
     restartHarness,
     ScriptEngine,
+    SHORT_TIMINGS,
     scriptEngines,
     startHarness,
     waitFor,
@@ -1182,5 +1191,255 @@ describe('daemon shutdown', () => {
 
         harnesses.push(again);
         expect(again.run(runId)).toMatchObject({ status: 'interrupted', statusReason: 'Daemon restarted' });
+    });
+});
+
+describe('ask_user auto-answer timeout', () => {
+    test('auto-answers live multi-question and multi-select cards with recommended options and falls back when none is marked', async () => {
+        const { h, project } = await setup({ timings: { ...SHORT_TIMINGS, questionTimeoutMinuteMs: 10 } });
+        const { runs } = h.daemon.services;
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    grill: true,
+                    grillTimeoutMinutes: 3,
+                },
+            },
+        });
+        const chat = createChat(h.store, {
+            projectId: project.id,
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+        });
+        const run = runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: chat.id,
+            summary: 'Auto-answer test',
+        });
+        runs.setStatus(run.id, 'running');
+
+        const live = new AbortController();
+        const asked = runs.ask(
+            run.id,
+            {
+                title: 'Storage?',
+                options: [
+                    { id: 'sqlite', label: 'SQLite', recommended: true },
+                    { id: 'pg', label: 'Postgres' },
+                ],
+                recommended: 'sqlite',
+                questions: [
+                    {
+                        id: 'storage',
+                        prompt: 'Storage?',
+                        options: [
+                            { id: 'sqlite', label: 'SQLite', recommended: true },
+                            { id: 'pg', label: 'Postgres' },
+                        ],
+                    },
+                    {
+                        id: 'providers',
+                        prompt: 'Providers?',
+                        multiSelect: true,
+                        options: [
+                            { id: 'gh', label: 'GitHub', recommended: true },
+                            { id: 'gl', label: 'GitLab', recommended: true },
+                            { id: 'bb', label: 'Bitbucket' },
+                        ],
+                    },
+                    {
+                        id: 'style',
+                        prompt: 'Style?',
+                        options: [
+                            { id: 'a', label: 'Option A' },
+                            { id: 'b', label: 'Option B' },
+                        ],
+                    },
+                ],
+            },
+            live.signal
+        );
+
+        const openItem = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect(openItem?.body.kind === 'question' && typeof openItem.body.autoAnswerAt).toBe('number');
+
+        const answer = await asked;
+        expect(answer).toMatchObject({
+            autoAnsweredAfterMinutes: 3,
+            byQuestion: {
+                storage: { words: 'SQLite', files: [] },
+                providers: { words: 'GitHub, GitLab', files: [] },
+                style: { words: 'No option was marked recommended — decide on your own', files: [] },
+            },
+        });
+
+        const settled = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect(settled?.body).toMatchObject({
+            kind: 'question',
+            autoAnswered: true,
+            autoAnsweredAfterMinutes: 3,
+            answers: {
+                storage: { answer: 'SQLite' },
+                providers: { answer: 'GitHub, GitLab' },
+                style: { answer: 'No option was marked recommended — decide on your own' },
+            },
+        });
+        expect((settled?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
+    });
+
+    test('cancelling timeout stops auto-answer and manual answer still resumes', async () => {
+        const { h, project } = await setup({ timings: { ...SHORT_TIMINGS, questionTimeoutMinuteMs: 12 } });
+        const { runs } = h.daemon.services;
+        const chat = createChat(h.store, {
+            projectId: project.id,
+            mode: 'autopilot',
+            autopilotPolicy: { ...defaultAutopilotPolicy('safe'), grill: true, grillTimeoutMinutes: 2 },
+        });
+        const run = runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: chat.id,
+            summary: 'Cancel timeout test',
+        });
+        runs.setStatus(run.id, 'running');
+
+        const live = new AbortController();
+        const asked = runs.ask(
+            run.id,
+            {
+                title: 'Pick one?',
+                options: [
+                    { id: 'a', label: 'A', recommended: true },
+                    { id: 'b', label: 'B' },
+                ],
+                recommended: 'a',
+            },
+            live.signal
+        );
+
+        const openItem = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        const questionId = openItem!.body.kind === 'question' ? openItem!.body.questionId : '';
+        expect(openItem?.body.kind === 'question' && openItem.body.autoAnswerAt).toBeDefined();
+
+        h.ok('run.cancelQuestionTimeout', { runId: run.id, questionId });
+        const afterCancel = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect((afterCancel?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
+
+        await Bun.sleep(50);
+        expect(h.run(run.id).status).toBe('waiting_user');
+
+        h.ok('run.answer', { runId: run.id, questionId, answer: 'B' });
+        expect(await asked).toEqual({ words: 'B', files: [] });
+        const settled = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect((settled?.body as { autoAnswered?: boolean }).autoAnswered).toBeUndefined();
+    });
+
+    test('auto-answers durable questions and resumes the run with timeout attribution', async () => {
+        const { h, project } = await setup({ timings: { ...SHORT_TIMINGS, questionTimeoutMinuteMs: 10 } });
+        const { runs } = h.daemon.services;
+        const durableAnswers: string[] = [];
+        runs.onDurableAnswer = id => durableAnswers.push(id);
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    grill: true,
+                    grillTimeoutMinutes: 4,
+                },
+            },
+        });
+        const chat = createChat(h.store, {
+            projectId: project.id,
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+        });
+        const run = runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: chat.id,
+            summary: 'Durable timeout test',
+        });
+        runs.setStatus(run.id, 'running');
+
+        const questionId = runs.prepareDurableQuestion(run.id, {
+            title: 'Deploy target?',
+            options: [
+                { id: 'staging', label: 'Staging', recommended: true },
+                { id: 'prod', label: 'Production' },
+            ],
+            recommended: 'staging',
+        });
+        // While preparing, no autoAnswerAt or timer is active yet.
+        const preparing = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect((preparing?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
+
+        runs.activateDurableQuestion(run.id, questionId);
+        const activated = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect((activated?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeNumber();
+
+        await waitFor(() => durableAnswers.includes(run.id), 'durable question to auto-answer');
+        const settled = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect(settled?.body).toMatchObject({
+            kind: 'question',
+            answer: 'Staging',
+            autoAnswered: true,
+            autoAnsweredAfterMinutes: 4,
+        });
+    });
+
+    test('strips stale autoAnswerAt across live-to-durable preparation and daemon restart recovery', async () => {
+        const first = await startHarness({ timings: { ...SHORT_TIMINGS, questionTimeoutMinuteMs: 1000 } });
+        const project = first.openRepo();
+        first.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    grill: true,
+                    grillTimeoutMinutes: 5,
+                },
+            },
+        });
+        const chat = createChat(first.store, {
+            projectId: project.id,
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+        });
+        const run = first.daemon.services.runs.createRun({
+            project: getProject(first.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: chat.id,
+            summary: 'Live-to-durable timeout cleanup',
+        });
+        first.daemon.services.runs.setStatus(run.id, 'running');
+
+        const live = new AbortController();
+        const asked = first.daemon.services.runs.ask(
+            run.id,
+            {
+                title: 'Which branch?',
+                options: [{ id: 'main', label: 'main', recommended: true }],
+                recommended: 'main',
+            },
+            live.signal
+        );
+        const preparedId = first.daemon.services.runs.prepareLiveQuestion(run.id);
+        expect(preparedId).toBeDefined();
+        await expect(asked).rejects.toThrow();
+        const preparing = listItems(first.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect(preparing?.body).toMatchObject({ kind: 'question', durable: true, state: 'preparing' });
+        expect((preparing?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
+
+        first.daemon.services.runs.activateDurableQuestion(run.id, preparedId!);
+        const activated = listItems(first.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect((activated?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeNumber();
+
+        await first.stop();
+        const second = await restartHarness(first);
+        harnesses.push(second);
+        const recovered = listItems(second.store.db, run.id, 0).find(item => item.body.kind === 'question');
+        expect(recovered?.body).toMatchObject({ kind: 'question', durable: true });
+        expect((recovered?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
     });
 });

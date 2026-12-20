@@ -1,0 +1,685 @@
+// @vitest-environment happy-dom
+import { Dialog } from '@clowdy/components/Modal';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createUnavailableTransport } from '../../daemon/config';
+import { AddProjectForm } from '../../shell/AddProjectForm';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { Backends } from '../backends/backendsStore';
+import { createWebBackendsBridge } from '../backends/webBackends';
+import { SettingsWindow } from './SettingsWindow';
+
+import type { WebAuthBridge } from '../../bridge/webAuth';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function memoryStorage() {
+    const data: Record<string, string> = {};
+    return {
+        getItem: (key: string) => data[key] ?? null,
+        setItem: (key: string, value: string) => {
+            data[key] = value;
+        },
+        removeItem: (key: string) => {
+            delete data[key];
+        },
+    };
+}
+
+function flush(): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+    const prototype = Object.getPrototypeOf(input);
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value');
+    descriptor?.set?.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+describe('Embedded Account, Organization, People & Cloud Space settings', () => {
+    let container: HTMLDivElement;
+    let reactRoot: Root;
+    let root: RootStore;
+    let backends: Backends;
+    let requests: Array<{ path: string; body?: object }>;
+    let spacesState: Array<{
+        id: string;
+        teamId: string;
+        name: string;
+        createdAt: number;
+        archivedAt?: number;
+        personal?: boolean;
+    }>;
+    let orgsState: Array<{ id: string; shortId: string; name: string; role: 'admin' | 'member' }>;
+    let onSignedOut: () => void;
+    let onAccountChange: () => void;
+    let orgRole: 'admin' | 'member';
+    let authUserMismatch: boolean;
+    let identitiesFixture: { password: boolean; identities: Array<{ provider: string; email: string | null }> };
+
+    function createFixture(withWebAuth = true) {
+        requests = [];
+        onSignedOut = vi.fn<() => void>();
+        onAccountChange = vi.fn<() => void>();
+        orgRole = 'admin';
+        authUserMismatch = false;
+        identitiesFixture = { password: true, identities: [{ provider: 'github', email: 'ada@github.test' }] };
+        let profileName = 'Ada Lovelace';
+        let aiMembers: Array<{ id: string; name: string; role: string; instructions: string; archived?: boolean }> = [];
+        spacesState = [{ id: 'spc_1', teamId: 'org_1', name: 'Core Cloud', createdAt: 1 }];
+        orgsState = [{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }];
+        let memberships = [{ userId: 'usr_1', role: 'admin', spaceAccess: 'all', spaceIds: [] as string[] }];
+        let invitations = [
+            {
+                id: 'inv_1',
+                teamId: 'org_1',
+                role: 'member',
+                spaceAccess: 'all',
+                spaceIds: [],
+                state: 'pending',
+                expiresAt: Date.now() + 86_400_000,
+                createdAt: 1,
+            },
+        ];
+
+        const webAuth: WebAuthBridge | undefined = withWebAuth
+            ? {
+                  session: {
+                      backendId: 'backend_1',
+                      userId: 'usr_1',
+                      csrf: 'csrf_1',
+                      expiresAt: Date.now() + 3600_000,
+                  },
+                  capabilities: {
+                      providers: ['github', 'google'],
+                      emailVerification: true,
+                      passwordRecovery: true,
+                      canCreateOrganization: true,
+                  },
+                  onSignedOut,
+                  onAccountChange,
+                  onProfileChange: vi.fn(),
+                  request: vi.fn(async (path: string, body?: object) => {
+                      requests.push({ path, body });
+                      const returnedUserId = authUserMismatch ? 'usr_other' : 'usr_1';
+                      if (path === 'profile' && !body) {
+                          return {
+                              id: returnedUserId,
+                              name: profileName,
+                              email: 'ada@example.com',
+                              avatar: { kind: 'gaze' },
+                          };
+                      }
+                      if (path === 'profile' && body) {
+                          const patch = body as { name?: string };
+                          if (patch.name) profileName = patch.name;
+                          return {
+                              id: returnedUserId,
+                              name: profileName,
+                              email: 'ada@example.com',
+                              avatar: { kind: 'gaze' },
+                          };
+                      }
+                      if (path === 'account') {
+                          return { id: returnedUserId, login: 'ada', email: 'ada@example.com', name: profileName };
+                      }
+                      if (path === 'social/identities') {
+                          return identitiesFixture;
+                      }
+                      if (path === 'sessions') {
+                          return [{ id: 'sess_1', current: true, expiresAt: Date.now() + 3600_000 }];
+                      }
+                      if (path === 'credentials') {
+                          return [{ id: 'cred_1', expiresAt: null }];
+                      }
+                      if (path === 'credential-revoke' || path === 'logout') {
+                          return { ok: true };
+                      }
+                      if (path === 'directory') {
+                          return {
+                              account: { id: returnedUserId, name: profileName, email: 'ada@example.com' },
+                              organizations: orgsState.map((org, idx) => (idx === 0 ? { ...org, role: orgRole } : org)),
+                              spaces: spacesState,
+                          };
+                      }
+                      if (path === 'spaces' && body) {
+                          const payload = body as { teamId: string; name: string };
+                          const created = {
+                              id: `spc_${spacesState.length + 1}`,
+                              teamId: payload.teamId,
+                              name: payload.name,
+                              createdAt: Date.now(),
+                          };
+                          spacesState = [...spacesState, created];
+                          return created;
+                      }
+                      if (path === 'spaces/update' && body) {
+                          const payload = body as {
+                              spaceId: string;
+                              name?: string;
+                              archived?: boolean;
+                              targetTeamId?: string;
+                          };
+                          spacesState = spacesState.map(space =>
+                              space.id === payload.spaceId
+                                  ? {
+                                        ...space,
+                                        ...(payload.name ? { name: payload.name } : {}),
+                                        ...(payload.targetTeamId ? { teamId: payload.targetTeamId } : {}),
+                                        ...(payload.archived !== undefined
+                                            ? { archivedAt: payload.archived ? Date.now() : undefined }
+                                            : {}),
+                                    }
+                                  : space
+                          );
+                          return { ok: true };
+                      }
+                      if (path.startsWith('ai-members?')) return aiMembers;
+                      if (path === 'ai-members' && body) {
+                          const { profile } = body as { profile: (typeof aiMembers)[number] };
+                          aiMembers = [...aiMembers.filter(m => m.id !== profile.id), profile];
+                          return profile;
+                      }
+                      if (path.startsWith('members?')) {
+                          return {
+                              users: [{ id: 'usr_1', name: profileName, disabled: false }],
+                              memberships,
+                          };
+                      }
+                      if (path.startsWith('invitations?')) return invitations;
+                      if (path === 'invitations' && body) {
+                          return {
+                              id: 'inv_2',
+                              token: 'tok_secret_123',
+                              teamId: 'org_1',
+                              role: 'member',
+                              spaceAccess: 'all',
+                              spaceIds: [],
+                              state: 'pending',
+                              expiresAt: Date.now() + 86_400_000,
+                              createdAt: Date.now(),
+                          };
+                      }
+                      if (path === 'invitations/revoke' && body) {
+                          const { id } = body as { id: string };
+                          invitations = invitations.map(inv => (inv.id === id ? { ...inv, state: 'revoked' } : inv));
+                          return { ok: true };
+                      }
+                      throw new Error(`Unexpected auth path: ${path}`);
+                  }) as WebAuthBridge['request'],
+              }
+            : undefined;
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/identity') {
+                return Response.json({
+                    backendId: 'backend_1',
+                    protocol: 1,
+                    principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                    user: { id: 'usr_1', name: profileName, disabled: false },
+                });
+            }
+            if (url.pathname === '/v1/machines') return Response.json([]);
+            if (url.pathname === '/v1/teams') {
+                return Response.json(
+                    orgsState.map(org => ({ id: org.id, name: org.name, role: org.role, createdAt: 1 }))
+                );
+            }
+            if (url.pathname === '/v1/spaces') return Response.json(spacesState.filter(s => s.archivedAt == null));
+            if (url.pathname.includes('/tasks')) {
+                return Response.json({ revision: 1, statuses: [], tasks: [], labels: [], links: [] });
+            }
+            if (url.pathname.endsWith('/folders') || url.pathname.endsWith('/assignees')) return Response.json([]);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        backends = new Backends();
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => (withWebAuth ? 'live-token' : null),
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            cloudOnly: true,
+            webAuth,
+        });
+        root.watchLinks();
+        return backends.start(bridge, undefined).loaded.then(async () => {
+            await backends.refresh();
+            await root.load();
+            await root.refreshSharedSpaces(true);
+        });
+    }
+
+    beforeEach(() => {
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+    });
+
+    afterEach(() => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root?.dispose();
+        backends?.start(undefined, undefined);
+    });
+
+    it('shows Account, Organization, and People tabs in SettingsWindow when webAuth is present and omits them otherwise', async () => {
+        await createFixture(false);
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+        expect(container.textContent).not.toContain('Account');
+        expect(container.textContent).not.toContain('Organization');
+
+        root.dispose();
+        backends.start(undefined, undefined);
+        await createFixture(true);
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+        expect(container.textContent).toContain('Account');
+        expect(container.textContent).toContain('Organization');
+        expect(container.querySelector('nav[aria-label]')?.textContent).not.toContain('People');
+    });
+
+    it('updates profile name, opens Active sessions, and signs out in AccountPage', async () => {
+        await createFixture(true);
+        await act(async () => {
+            root.ui.openSettings('account');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const nameInput = container.querySelector('input[type="text"]') as HTMLInputElement;
+        expect(nameInput.value).toBe('Ada Lovelace');
+
+        await act(async () => {
+            setInputValue(nameInput, 'Grace Hopper');
+            await flush();
+        });
+
+        const saveButton = Array.from(container.querySelectorAll('button')).find(btn =>
+            btn.textContent?.includes('Save changes')
+        );
+        expect(saveButton).toBeDefined();
+
+        await act(async () => {
+            saveButton!.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+        expect(requests.some(r => r.path === 'profile' && (r.body as { name?: string })?.name === 'Grace Hopper')).toBe(
+            true
+        );
+
+        const sessionsBtn = Array.from(container.querySelectorAll('button')).find(btn =>
+            btn.textContent?.includes('Manage sessions')
+        );
+        await act(async () => {
+            sessionsBtn!.click();
+            await flush();
+        });
+        expect(container.textContent).toContain('Sign out everywhere');
+
+        const signOutBtn = Array.from(container.querySelectorAll('button')).find(
+            btn => btn.getAttribute('aria-label') === 'Sign out'
+        );
+        await act(async () => {
+            signOutBtn!.click();
+            await flush();
+        });
+        expect(onSignedOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('unifies Organization settings with People and hides Space creation and single-org switcher', async () => {
+        await createFixture(true);
+        await act(async () => {
+            root.ui.openSettings('organization');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        expect(container.textContent).toContain('Acme');
+        expect(container.textContent).not.toContain('New Space');
+        expect(container.querySelector('[aria-label="Organization"]')).toBeNull();
+        expect(container.textContent).toContain('Ada Lovelace');
+
+        const inviteBtn = Array.from(container.querySelectorAll('button')).find(btn =>
+            btn.textContent?.includes('Invite')
+        );
+        await act(async () => {
+            inviteBtn!.click();
+            await flush();
+        });
+        const issueForm = container.querySelector('form');
+        await act(async () => {
+            issueForm!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+        expect(requests.some(r => r.path === 'invitations')).toBe(true);
+        expect(container.textContent).toContain('/#invite=tok_secret_123');
+    });
+
+    it('creates a Cloud Space directly from AddProjectForm when cloudOnly has zero machines', async () => {
+        await createFixture(true);
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Dialog isOpen onOpenChange={() => undefined} ariaLabel="Add space">
+                        <AddProjectForm root={root} />
+                    </Dialog>
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const input = document.body.querySelector('input[type="text"]') as HTMLInputElement;
+        expect(input).not.toBeNull();
+        await act(async () => {
+            setInputValue(input, 'Mobile Launch');
+            await flush();
+        });
+        await act(async () => {
+            input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        expect(requests.some(r => r.path === 'spaces' && (r.body as { name?: string })?.name === 'Mobile Launch')).toBe(
+            true
+        );
+        expect(root.sharedSpaces.some(choice => choice.space.name === 'Mobile Launch')).toBe(true);
+    });
+
+    it('fails closed on userId mismatch in AccountPage and directory', async () => {
+        await createFixture(true);
+        authUserMismatch = true;
+
+        await act(async () => {
+            root.ui.openSettings('account');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        expect(onAccountChange).toHaveBeenCalled();
+        expect(container.textContent).not.toContain('ada@example.com');
+
+        await act(async () => {
+            root.ui.showSettingsPage('organization');
+            await flush();
+        });
+        expect(container.textContent).not.toContain('Core Cloud');
+    });
+
+    it('shows clear non-admin copy without trailing periods in OrganizationPage and AddProjectForm', async () => {
+        await createFixture(true);
+        orgRole = 'member';
+
+        await act(async () => {
+            root.ui.openSettings('organization');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+        expect(container.textContent).toContain('Only organization administrators can manage people');
+        expect(container.textContent).not.toContain('can change them.');
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Dialog isOpen onOpenChange={() => undefined} ariaLabel="Add space">
+                        <AddProjectForm root={root} />
+                    </Dialog>
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+        expect(document.body.textContent).toContain('Only Organization administrators can create Spaces');
+        expect(document.body.textContent).not.toContain('can change them.');
+    });
+
+    it('prevents disconnecting the last usable provider when no password is set', async () => {
+        await createFixture(true);
+        identitiesFixture = {
+            password: false,
+            identities: [
+                { provider: 'google', email: 'ada@example.test' },
+                { provider: 'github', email: null },
+            ],
+        };
+        // Only google is configured in capabilities (`providers: ['github', 'google']` above, test google-only).
+        root.webAuth!.capabilities.providers = ['google'];
+
+        await act(async () => {
+            root.ui.openSettings('account');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const buttons = Array.from(
+            container.querySelectorAll<HTMLButtonElement>('[aria-label="Connected accounts"] button')
+        );
+        expect(buttons.map(button => button.disabled)).toEqual([true, false]);
+    });
+
+    it('shows Organization switcher when 2+ orgs exist and moves non-personal Cloud Spaces in Spaces settings', async () => {
+        await createFixture(true);
+        orgsState = [
+            { id: 'org_1', shortId: 'org001', name: 'Personal', role: 'admin' },
+            { id: 'org_2', shortId: 'org002', name: 'Reforma', role: 'admin' },
+        ];
+        spacesState = [
+            { id: 'spc_personal', teamId: 'org_1', name: 'Personal', createdAt: 1, personal: true },
+            { id: 'spc_reforma', teamId: 'org_1', name: 'Reforma', createdAt: 2 },
+            { id: 'spc_old', teamId: 'org_1', name: 'Legacy', createdAt: 3, archivedAt: 1234 },
+        ];
+        await root.refreshSharedSpaces(true);
+
+        await act(async () => {
+            root.ui.openSettings('organization');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+        expect(container.querySelector('[aria-label="Organization"]')).not.toBeNull();
+
+        await act(async () => {
+            root.ui.showSettingsPage('projects');
+            await flush();
+            await flush();
+        });
+        expect(container.textContent).toContain('Show archived');
+
+        const configureReforma = Array.from(container.querySelectorAll('button')).find(
+            btn => btn.getAttribute('aria-label') === 'Configure Reforma on Clowdy Cloud'
+        );
+        await act(async () => {
+            configureReforma!.click();
+            await flush();
+        });
+        expect(container.textContent).toContain('Move this Space and its board to another Organization you administer');
+
+        await act(async () => {
+            root.ui.setSettingsProject(null);
+            await flush();
+        });
+
+        const openPersonal = Array.from(container.querySelectorAll('button')).find(
+            btn => btn.getAttribute('aria-label') === 'Configure Personal on Clowdy Cloud'
+        );
+        await act(async () => {
+            openPersonal!.click();
+            await flush();
+        });
+        expect(container.textContent).not.toContain('Move this Space and its board');
+    });
+
+    it('exposes Cloud Settings (Account + Organization) on Desktop via /v1/* and supports targeted email invites', async () => {
+        const postCalls: Array<{ path: string; body: unknown }> = [];
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = new URL(String(input));
+            const method = init?.method ?? 'GET';
+            if (method === 'POST') {
+                postCalls.push({ path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+            }
+            if (url.pathname === '/v1/identity') {
+                return Response.json({
+                    backendId: 'backend_1',
+                    protocol: 1,
+                    principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                    user: { id: 'usr_1', name: 'Ada', disabled: false },
+                });
+            }
+            if (url.pathname === '/v1/machines') return Response.json([]);
+            if (url.pathname === '/v1/teams' || url.pathname === '/v1/organizations') {
+                return Response.json([{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }]);
+            }
+            if (url.pathname === '/v1/spaces') return Response.json([]);
+            if (url.pathname === '/v1/directory') {
+                return Response.json({
+                    account: { id: 'usr_1', name: 'Ada', email: 'ada@example.test' },
+                    organizations: [{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }],
+                    spaces: [],
+                });
+            }
+            if (url.pathname === '/v1/profile') {
+                return Response.json({
+                    id: 'usr_1',
+                    name: 'Ada',
+                    email: 'ada@example.test',
+                    avatar: { kind: 'gaze' },
+                });
+            }
+            if (url.pathname === '/v1/credentials') return Response.json([]);
+            if (url.pathname === '/v1/members') {
+                return Response.json({
+                    users: [{ id: 'usr_1', name: 'Ada', disabled: false }],
+                    memberships: [{ userId: 'usr_1', role: 'admin', spaceAccess: 'all', spaceIds: [] }],
+                });
+            }
+            if (url.pathname === '/v1/invitations' && method === 'GET') return Response.json([]);
+            if (url.pathname === '/v1/invitations' && method === 'POST') {
+                return Response.json({
+                    id: 'inv_new',
+                    teamId: 'org_1',
+                    role: 'member',
+                    spaceAccess: 'all',
+                    spaceIds: [],
+                    state: 'pending',
+                    expiresAt: Date.now() + 86_400_000,
+                    createdAt: 1,
+                    inviteeEmail: 'teammate@example.test',
+                    token: 'tok-email',
+                });
+            }
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        backends = new Backends();
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon', false), {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: false,
+        });
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+
+        expect(root.webAuth?.capabilities.browserAccount).toBe(false);
+
+        await act(async () => {
+            root.ui.openSettings('account');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const navText = container.querySelector('[role="listbox"]')?.textContent ?? '';
+        expect(navText).toContain('Cloud');
+        expect(navText).toContain('Account');
+        expect(navText).toContain('Organization');
+        expect(container.textContent).toContain('Manage in browser');
+        expect(container.textContent).toContain('Signed-in devices');
+
+        await act(async () => {
+            root.ui.showSettingsPage('organization');
+            await flush();
+        });
+
+        const inviteBtn = Array.from(container.querySelectorAll('button')).find(btn =>
+            btn.textContent?.includes('Invite person')
+        );
+        await act(async () => {
+            inviteBtn!.click();
+            await flush();
+        });
+
+        const emailInput = container.querySelector('input[aria-label="Invitee email"]') as HTMLInputElement;
+        expect(emailInput).not.toBeNull();
+        await act(async () => {
+            setInputValue(emailInput, 'teammate@example.test');
+            await flush();
+        });
+        await act(async () => {
+            emailInput.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        expect(
+            postCalls.some(
+                call =>
+                    call.path === '/v1/invitations' &&
+                    (call.body as { email?: string })?.email === 'teammate@example.test'
+            )
+        ).toBe(true);
+    });
+});

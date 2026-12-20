@@ -16,12 +16,12 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
 });
-function fixture() {
+async function fixture() {
     const dir = mkdtempSync(join(tmpdir(), 'backend-rate-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const store = new BackendStore(dir);
+    const store = await BackendStore.openSqlite(dir);
     cleanup.push(() => store.close());
-    return { dir, store, local: store.bootstrap()! };
+    return { dir, store, local: (await store.db.write(tx => store.bootstrap(tx)))! };
 }
 
 test('account limits recover after the window and unrelated accounts remain available', () => {
@@ -33,7 +33,7 @@ test('account limits recover after the window and unrelated accounts remain avai
 });
 
 test('pair redemption is limited by transport peer and returns Retry-After', async () => {
-    const { store } = fixture();
+    const { store } = await fixture();
     const server = startBackend(store);
     cleanup.push(() => server.stop(true));
     const request = () =>
@@ -78,7 +78,7 @@ function certificate(dir: string) {
 }
 
 test('TLS primary accepts administrative bearer from loopback peers', async () => {
-    const { dir, store, local } = fixture();
+    const { dir, store, local } = await fixture();
     // IPv4-mapped loopback is local-only but outside the primary listener hostname allowlist.
     const server = startBackend(store, {
         hostname: '::ffff:127.0.0.1',
@@ -94,7 +94,7 @@ test('TLS primary accepts administrative bearer from loopback peers', async () =
 });
 
 test.each(['192.0.2.1', null])('network listener refuses administrative bearer for peer %s', async peer => {
-    const { dir, store, local } = fixture();
+    const { dir, store, local } = await fixture();
     const server = startBackend(store, {
         network: { hostname: '127.0.0.1', port: 0, tls: certificate(dir), allowedHosts: ['127.0.0.1'] },
     });
@@ -119,8 +119,8 @@ test.each(['192.0.2.1', null])('network listener refuses administrative bearer f
 });
 
 test('credential issuing shares an account limit across client bearers', async () => {
-    const { store, local } = fixture();
-    const second = store.issue(local.client.principal);
+    const { store, local } = await fixture();
+    const second = await store.db.write(tx => store.issue(tx, local.client.principal));
     const server = startBackend(store);
     cleanup.push(() => server.stop(true));
     const request = (token: string) =>

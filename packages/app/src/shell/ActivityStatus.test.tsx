@@ -1,0 +1,296 @@
+// @vitest-environment happy-dom
+import { setLocale } from '@clowdy/i18n';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ActivityStatus } from './ActivityStatus';
+
+import type { ActivityEntry } from '../stores/ActivityStore';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const state = vi.hoisted(() => ({
+    store: {
+        selectProject: vi.fn((_id: string, options: { after: () => void }) => options.after()),
+        ui: { closeSettings: vi.fn(), forProject: vi.fn(() => ({ openDraftId: state.openDraftId })) },
+        projects: [
+            { id: 'one', name: 'Clowdy' },
+            { id: 'two', name: 'Reforma' },
+        ],
+        navigationProjects: undefined as Array<{ id: string; name: string }> | undefined,
+        activity: {
+            status: 'ready',
+            total: 3,
+            unreadTotal: 0,
+            attentionTotal: 0,
+            draftTotal: 0,
+            chats: new Map(),
+            runs: new Map(),
+            spaces: [
+                {
+                    projectId: 'one',
+                    working: true,
+                    unread: true,
+                    finishedAt: 10,
+                    entries: [
+                        { id: 'a', chatId: 'chat-one', title: 'Spaces', kind: 'chat', engine: 'codex' },
+                        { id: 'b', chatId: 'chat-one', runId: 'run-two', title: 'Research', kind: 'subagent' },
+                    ],
+                },
+                {
+                    projectId: 'two',
+                    working: true,
+                    unread: false,
+                    entries: [{ id: 'c', chatId: 'chat-two', title: 'Layout', kind: 'chat' }],
+                },
+            ],
+            open: vi.fn(),
+            markSeen: vi.fn(),
+        },
+    },
+    openDraftId: vi.fn(),
+}));
+
+vi.mock('../stores', () => ({ useRootStore: () => state.store }));
+vi.mock('../shared/ProjectIcon', () => ({ ProjectIcon: () => null }));
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    state.store.activity.status = 'ready';
+    state.store.activity.total = 3;
+    state.store.activity.unreadTotal = 0;
+    state.store.activity.attentionTotal = 0;
+    state.store.activity.draftTotal = 0;
+    state.store.navigationProjects = undefined;
+    state.openDraftId.mockClear();
+    state.store.selectProject.mockClear();
+    state.store.activity.runs.clear();
+    state.store.activity.markSeen.mockClear();
+    state.store.activity.open.mockClear();
+});
+
+afterEach(() => {
+    act(() => root.unmount());
+    setLocale('en');
+    document.body.innerHTML = '';
+});
+
+describe('agent activity in the title band', () => {
+    it('opens a draft in another space even when no agent is active', async () => {
+        state.store.activity.total = 0;
+        state.store.activity.draftTotal = 1;
+        const entries = state.store.activity.spaces[1].entries as ActivityEntry[];
+        const original = entries.splice(0, entries.length, {
+            id: 'draft:one',
+            chatId: '',
+            newDraftId: 'one',
+            title: 'Unsent',
+            kind: 'chat',
+            draft: true,
+            draftOnly: true,
+        });
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+            const row = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+                item.textContent?.includes('Unsent')
+            )!;
+            expect(row.querySelector('[aria-label="Draft"]')).not.toBeNull();
+            await act(async () => row.click());
+            expect(state.store.selectProject).toHaveBeenCalledWith('two', expect.anything());
+            expect(state.openDraftId).toHaveBeenCalledWith('one');
+        } finally {
+            entries.splice(0, entries.length, ...original);
+        }
+    });
+    it('shows a question and marks its parent as waiting', async () => {
+        state.store.activity.total = 0;
+        state.store.activity.attentionTotal = 1;
+        const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
+        const original = entries.splice(
+            0,
+            entries.length,
+            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
+            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+        );
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
+                'Waiting for you',
+                'Waiting for you',
+                'Working',
+            ]);
+        } finally {
+            entries.splice(0, entries.length, ...original);
+        }
+    });
+
+    it('keeps a parent failure visible when its thread asks', async () => {
+        state.store.activity.total = 0;
+        state.store.activity.attentionTotal = 1;
+        state.store.activity.runs.set('parent', { status: 'failed' });
+        const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
+        const original = entries.splice(
+            0,
+            entries.length,
+            { id: 'parent', chatId: 'parent', title: 'Parent', kind: 'chat', context: true, askingInside: true },
+            { id: 'child', chatId: 'child-chat', title: 'Question', kind: 'chat', attention: true }
+        );
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+            const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            expect(rows.map(row => row.querySelector('[role="img"]')?.getAttribute('aria-label'))).toEqual([
+                'Failed',
+                'Waiting for you',
+                'Working',
+            ]);
+        } finally {
+            entries.splice(0, entries.length, ...original);
+        }
+    });
+
+    it('hides when no agents are active and appears again when work starts', async () => {
+        state.store.activity.total = 0;
+        await act(async () => root.render(<ActivityStatus />));
+        expect(container.querySelector('button')).toBeNull();
+
+        state.store.activity.total = 1;
+        await act(async () => root.render(<ActivityStatus />));
+        expect(container.querySelector('button[aria-label="Agent activity: 1 agent"]')).not.toBeNull();
+    });
+
+    it('puts the unread count before its label in the Russian summary', async () => {
+        setLocale('ru');
+        state.store.activity.total = 1;
+        state.store.activity.unreadTotal = 2;
+        state.store.activity.draftTotal = 1;
+
+        await act(async () => root.render(<ActivityStatus />));
+
+        expect(container.querySelector('button')?.textContent).toBe('1 агент, 2 непрочитано, 1 черновик');
+    });
+
+    it('groups active chats and subagents by Space and opens the selected agent', async () => {
+        await act(async () => root.render(<ActivityStatus />));
+        const badge = container.querySelector<HTMLButtonElement>('button[aria-label="Agent activity: 3 agents"]')!;
+        expect([badge.dataset.tone, badge.dataset.shape]).toEqual(['success', 'pill']);
+        expect(badge.querySelector('[data-live]')).not.toBeNull();
+
+        await act(async () => badge.click());
+
+        const sections = [...document.body.querySelectorAll<HTMLElement>('section')];
+        expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Clowdy', 'Reforma']);
+        expect(sections[0].textContent).toContain('Spaces');
+        expect(sections[0].textContent).toContain('Research');
+        expect(sections[1].textContent).toContain('Layout');
+        expect(sections[0].querySelector('[data-provider="codex"]')).not.toBeNull();
+
+        const research = [...sections[0].querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes('Research')
+        )!;
+        const layout = [...sections[1].querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+            item.textContent?.includes('Layout')
+        )!;
+        expect(research.querySelector('svg')).not.toBeNull();
+        expect(layout.querySelector('svg')).not.toBeNull();
+        await act(async () => research.click());
+        expect(state.store.activity.open).toHaveBeenCalledWith('one', 'chat-one', 'run-two');
+    });
+
+    it('keeps the menu open when an unread completion is dismissed without navigation', async () => {
+        state.store.activity.total = 0;
+        state.store.activity.unreadTotal = 1;
+        const entries = state.store.activity.spaces[0].entries as ActivityEntry[];
+        entries.push({
+            id: 'done',
+            chatId: 'chat-done',
+            title: 'Finished',
+            kind: 'chat',
+            engine: 'codex',
+            unread: true,
+            finishedAt: 10,
+        });
+        await act(async () => root.render(<ActivityStatus />));
+        await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+        const action = document.querySelector<HTMLButtonElement>('button[aria-label="Mark Finished completion seen"]')!;
+        await act(async () => {
+            action.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+        });
+        expect(state.store.activity.markSeen).toHaveBeenCalledWith('one', 'done', 10, undefined);
+        expect(state.store.activity.open).not.toHaveBeenCalled();
+        expect(document.querySelector('[role="menu"]')).not.toBeNull();
+        entries.pop();
+    });
+
+    it('does not say Idle while activity is unavailable', async () => {
+        state.store.activity.status = 'unavailable';
+        state.store.activity.total = 0;
+        await act(async () => root.render(<ActivityStatus />));
+
+        expect(container.querySelector('button[aria-label="Agent activity: Activity unavailable"]')).not.toBeNull();
+        expect(container.textContent).not.toContain('Idle');
+    });
+
+    it('opens the activity list from the keyboard', async () => {
+        await act(async () => root.render(<ActivityStatus />));
+        const badge = container.querySelector<HTMLButtonElement>('button[aria-label="Agent activity: 3 agents"]')!;
+
+        await act(async () => {
+            badge.focus();
+            badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            badge.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
+
+        expect(document.body.querySelector('section[aria-label="Clowdy"]')).not.toBeNull();
+        const first = document.querySelector<HTMLElement>('section[aria-label="Clowdy"] [role="menuitem"]')!;
+        await act(async () => {
+            first.focus();
+            first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+            first.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true }));
+        });
+        expect(document.activeElement?.textContent).toContain('Research');
+    });
+
+    it('lists shared spaces from navigationProjects when local projects is empty', async () => {
+        const originalProjects = state.store.projects;
+        state.store.projects = [];
+        state.store.navigationProjects = originalProjects;
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+            const sections = [...document.body.querySelectorAll<HTMLElement>('section')];
+            expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Clowdy', 'Reforma']);
+            expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
+        } finally {
+            state.store.projects = originalProjects;
+            state.store.navigationProjects = undefined;
+        }
+    });
+
+    it('shows the empty placeholder when counts are nonzero but no visible spaces have entries', async () => {
+        const originalProjects = state.store.projects;
+        state.store.projects = [];
+        state.store.navigationProjects = [];
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+            const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            expect(items.map(item => item.textContent)).toEqual(['No activity']);
+        } finally {
+            state.store.projects = originalProjects;
+            state.store.navigationProjects = undefined;
+        }
+    });
+});

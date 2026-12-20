@@ -33,7 +33,7 @@ export const PanelLoadingState = observer(function PanelLoadingState({
 }) {
     return (
         <Box direction="row" align="center" gap="md" padding="lg" role="status" className={cn('m-auto', className)}>
-            <Loader size="xs" />
+            <Loader size="xs" decorative />
             <Text color="secondary">{label}</Text>
         </Box>
     );

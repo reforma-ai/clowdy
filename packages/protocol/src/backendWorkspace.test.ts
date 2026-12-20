@@ -185,6 +185,7 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=src/a.ts', 'path-resolve'],
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=', 'path-resolve'],
         ['GET', '/v1/projects/prj_1/snapshot', 'project-snapshot'],
+        ['GET', '/v1/projects/prj_1/snapshot?omitTasks=1', 'project-snapshot'],
         ['GET', '/v1/projects/prj_1/worktrees', 'project-worktrees'],
         ['GET', '/v1/projects/prj_1/worktrees?fresh=1', 'project-worktrees'],
         ['GET', '/v1/projects/prj_1/docs?workspaceId=wsp_1', 'project-docs'],
@@ -210,6 +211,17 @@ describe('standard project operations', () => {
             'GET',
             '/v1/projects/prj_1/git/file?folderId=fld_1&scope=branch&path=new.ts&oldPath=old.ts&from=abc1234',
             'git-file',
+        ],
+        ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1', 'git-pull-request'],
+        ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1&workspaceId=wsp_1', 'git-pull-request'],
+        ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main', 'git-pull-requests'],
+        ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main&view=badge', 'git-pull-requests'],
+        ['GET', '/v1/projects/prj_1/chats/cht_1/pull-requests', 'chat-pull-requests-list'],
+        ['POST', '/v1/projects/prj_1/chats/cht_1/pull-requests', 'chat-pull-requests-link'],
+        [
+            'DELETE',
+            '/v1/projects/prj_1/chats/cht_1/pull-requests?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1',
+            'chat-pull-requests-unlink',
         ],
         ['GET', '/v1/projects/prj_1/git/viewed?folderId=fld_1&scope=uncommitted', 'git-viewed'],
     ])('classifies %s %s', (method, target, operation) => {
@@ -238,6 +250,9 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/worktrees?workspaceId=wsp_1'],
         ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=%2Ftmp%2F..%2Fetc'],
         ['GET', '/v1/projects/prj_1/worktrees?folderId=fld_1&path=%2Ftmp%0Atree'],
+        ['GET', '/v1/projects/prj_1/snapshot?omitTasks=0'],
+        ['GET', '/v1/projects/prj_1/snapshot?omitTasks=true'],
+        ['GET', '/v1/projects/prj_1/snapshot?includeTasks=0'],
         ['GET', '/v1/projects/prj_1/worktrees?fresh=0'],
         ['GET', '/v1/projects/prj_1/files?limit=1e3'],
         ['GET', '/v1/projects/prj_1/files?query=a%0Ab'],
@@ -248,13 +263,22 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&scope=all'],
         ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&path=a.ts&from=HEAD~1'],
         ['GET', '/v1/projects/prj_1/git/file?folderId=fld_1&path=..%2Fa.ts'],
-        ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1'],
-        ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main'],
+        ['GET', '/v1/projects/prj_1/git/pull-request'],
+        ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1&branch=main'],
+        ['GET', '/v1/projects/prj_1/git/pull-requests'],
+        ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1'],
+        ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch='],
+        ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main&view=other'],
+        ['GET', '/v1/projects/prj_1/git/github-access'],
         ['GET', '/v1/projects/prj_1/git/commit'],
         ['POST', '/v1/projects/prj_1/git/commit?folderId=fld_1'],
         ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1'],
         ['DELETE', '/v1/projects/prj_1/git/viewed?folderId=fld_1&path=..%2Fa'],
-        ['GET', '/v1/git/github/account'],
+        ['DELETE', '/v1/projects/prj_1/chats/cht_1/pull-requests'],
+        ['DELETE', '/v1/projects/prj_1/chats/cht_1/pull-requests?url='],
+        ['GET', '/v1/git/gitlab/account'],
+        ['GET', '/v1/git/gitlab/account?host='],
+        ['GET', '/v1/projects/prj_1/folder-removal'],
         ['GET', '/v1/servers'],
         ['GET', '/v1/terminals'],
         ['GET', '/v1/machines'],
@@ -262,6 +286,11 @@ describe('standard project operations', () => {
     ])('refuses %s %s', (method, target) => {
         for (const transport of ['http', 'sse', 'websocket'])
             expect(classifyBackendWorkspaceRoute(method, target, transport)).toBeNull();
+    });
+
+    test('keeps BACKEND_WORKSPACE_LIVE_OPERATIONS unique and properly sized for the control handshake', () => {
+        expect(new Set(BACKEND_WORKSPACE_LIVE_OPERATIONS).size).toBe(BACKEND_WORKSPACE_LIVE_OPERATIONS.length);
+        expect(BACKEND_WORKSPACE_LIVE_OPERATIONS.length).toBeLessThanOrEqual(256);
     });
 
     test('names how each operation carries its request and how long its answer may take to start', () => {
@@ -552,10 +581,56 @@ describe('local repository writes', () => {
 });
 
 test('ownerOnly gate marks remote Git routes and privileged commands cleanly', () => {
+    expect(
+        classifyBackendWorkspaceRoute('GET', '/v1/projects/p1/git/github-access?folderId=f1', 'http')?.ownerOnly
+    ).toBe(true);
+    expect(
+        classifyBackendWorkspaceRoute('GET', '/v1/projects/p1/git/github-access?folderId=f1&workspaceId=w1', 'http')
+            ?.ownerOnly
+    ).toBe(true);
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/git/github/account', 'http')?.ownerOnly).toBe(true);
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/git/gitlab/account?host=gitlab.com', 'http')?.ownerOnly).toBe(
+        true
+    );
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/projects/p1/folder-removal?folderId=f1', 'http')?.ownerOnly).toBe(
+        true
+    );
     expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/push', 'http')?.ownerOnly).toBe(true);
     expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/publish', 'http')?.ownerOnly).toBe(true);
     expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/sync', 'sse')?.ownerOnly).toBe(true);
     expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/commit', 'http')?.ownerOnly).toBeUndefined();
+    expect(
+        parseBackendWorkspaceBody(
+            'chat-pull-requests-link',
+            JSON.stringify({ url: 'https://github.com/acme/app/pull/1', branch: 'main' })
+        )
+    ).not.toBeNull();
+    expect(parseBackendWorkspaceBody('mcp-probe', JSON.stringify({ id: 'linear', projectId: 'p1' }))).not.toBeNull();
+    expect(
+        parseBackendWorkspaceBody(
+            'mcp-oauth-start',
+            JSON.stringify({ id: 'linear', redirectUri: 'http://127.0.0.1:4321/callback' })
+        )
+    ).not.toBeNull();
+    expect(
+        parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', code: 'code_1' }))
+    ).not.toBeNull();
+    expect(parseBackendWorkspaceBody('mcp-oauth-sign-out', JSON.stringify({ id: 'linear' }))).not.toBeNull();
+    expect(backendWorkspaceDeadlineMs('mcp-probe')).toBe(75_000);
+    expect(backendWorkspaceDeadlineMs('mcp-oauth-start')).toBe(75_000);
+    expect(backendWorkspaceDeadlineMs('mcp-oauth-finish')).toBe(75_000);
+    expect(parseBackendWorkspaceBody('chat-pull-requests-link', JSON.stringify({ url: '' }))).toBeNull();
+    expect(
+        parseBackendWorkspaceBody(
+            'chat-pull-requests-link',
+            JSON.stringify({ url: 'https://github.com/acme/app/pull/1', extra: true })
+        )
+    ).toBeNull();
+    expect(parseBackendWorkspaceBody('mcp-probe', JSON.stringify({ id: 'linear', projectId: '../bad' }))).toBeNull();
+    expect(parseBackendWorkspaceBody('mcp-probe', JSON.stringify({}))).toBeNull();
+    expect(parseBackendWorkspaceBody('mcp-oauth-start', JSON.stringify({ id: 'linear' }))).toBeNull();
+    expect(parseBackendWorkspaceBody('mcp-oauth-finish', JSON.stringify({ state: 'st_1', extra: 'nope' }))).toBeNull();
+    expect(parseBackendWorkspaceBody('mcp-oauth-sign-out', JSON.stringify({ id: 'a'.repeat(201) }))).toBeNull();
 
     expect(isOwnerOnlyWorkspaceCommand(JSON.stringify({ requestId: '1', type: 'project.add', name: 'X' }))).toBe(true);
     expect(
@@ -625,4 +700,8 @@ test('managed servers validate native projectId/folderId/name bodies strictly', 
         for (const extra of [{ command: 'sh' }, { port: 3000 }, { url: 'http://localhost' }, { host: 'localhost' }])
             expect(parseBackendWorkspaceBody(op, JSON.stringify({ ...body, ...extra }))).toBeNull();
     }
+    const input = { revision: 'a'.repeat(64), values: { branch: 'feature/search' } };
+    const start = { ...body, input };
+    expect(parseBackendWorkspaceBody('server-start', JSON.stringify(start))).not.toBeNull();
+    expect(parseBackendWorkspaceBody('server-stop', JSON.stringify(start))).toBeNull();
 });

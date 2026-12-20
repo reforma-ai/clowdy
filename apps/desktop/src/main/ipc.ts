@@ -2,8 +2,9 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { THEMES, type Theme } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { MAX_ATTACHMENT_BYTES, ROUTES } from '@clowdy/protocol';
-import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 
 import {
     type ClipboardFile,
@@ -27,7 +28,9 @@ import { readComputerInfo as defaultReadComputerInfo } from './computerInfo';
 import { changeLocale, localeSnapshot } from './locale';
 import { nativeScrollAvailable, nativeScrollSnapshot } from './nativeScroll';
 import { isTrustedUrl } from './security';
+import { registerSpaceFolderRemovalDialogs } from './spaceFolderRemovalDialog';
 import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
+import { prepareSpaceFolderRemoval } from './trashSpaceFolders';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type { BackendsBridge } from '../shared/backends';
@@ -506,6 +509,23 @@ export function registerIpc(
         assertTrustedSender(event, trustedOrigin);
 
         return openPath(path, app);
+    });
+
+    const folderRemovalDialogs = registerSpaceFolderRemovalDialogs(ipcMain, trustedOrigin);
+    ipcMain.handle(IPC_CHANNELS.confirmSpaceFolderRemoval, async (event, edit: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        const window = BrowserWindow.fromWebContents(event.sender);
+        if (!window?.isFocused()) throw new Error(m.desktop_settings_trash_verify_failed());
+        const daemon = await getDaemon();
+        if (!daemon) throw new Error(m.desktop_settings_trash_verify_failed());
+        const prepared = await prepareSpaceFolderRemoval(
+            edit,
+            daemon,
+            path => shell.trashItem(path),
+            app.getPath('userData')
+        );
+        if (window.isDestroyed() || !window.isFocused()) return { canceled: true };
+        return folderRemovalDialogs.open(window, prepared);
     });
 
     ipcMain.handle(IPC_CHANNELS.clipboardFiles, event => {

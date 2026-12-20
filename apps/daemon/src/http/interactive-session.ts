@@ -65,7 +65,7 @@ export interface InteractiveHost {
     /** Runs the request as its HTTP twin would, authenticated as the socket is. */
     dispatch(request: Request): Promise<Response>;
     /** Whether the socket's credential is still good; asked before each route starts. A session whose credential stopped being good closes. */
-    authorize?(): boolean;
+    authorize?(): boolean | Promise<boolean>;
     feed?: InteractiveFeed;
     /** Optional slow-route logging. Describe must return only a safe endpoint template, never a raw URL or body. */
     diagnostics?: {
@@ -436,28 +436,32 @@ export class InteractiveSession {
     }
 
     private async run(pending: Pending): Promise<void> {
-        if (this.host.authorize && !this.host.authorize()) {
-            this.finish(
-                pending,
-                JSON.stringify(
-                    interactiveError('revoked', 'The credential is no longer valid', 'not_started', pending.id)
-                ),
-                'revoked'
-            );
-            this.close(INTERACTIVE_CLOSE.revoked, 'The credential is no longer valid');
-            return;
-        }
-        if (
-            !this.send(
-                JSON.stringify({ v: INTERACTIVE_VERSION, type: 'request-state', id: pending.id, state: 'started' })
-            )
-        )
-            return;
-        pending.startedAt = performance.now();
+        // Authorization can wait on storage. Reserve the lane before yielding.
         this.running[pending.pool]++;
         this.executing.add(pending);
         const { frame } = pending;
         try {
+            const authorization = this.host.authorize?.() ?? true;
+            const authorized = typeof authorization === 'boolean' ? authorization : await authorization;
+            if (pending.done || this.closed) return;
+            if (!authorized) {
+                this.finish(
+                    pending,
+                    JSON.stringify(
+                        interactiveError('revoked', 'The credential is no longer valid', 'not_started', pending.id)
+                    ),
+                    'revoked'
+                );
+                this.close(INTERACTIVE_CLOSE.revoked, 'The credential is no longer valid');
+                return;
+            }
+            if (
+                !this.send(
+                    JSON.stringify({ v: INTERACTIVE_VERSION, type: 'request-state', id: pending.id, state: 'started' })
+                )
+            )
+                return;
+            pending.startedAt = performance.now();
             const request = new Request(pending.url, {
                 method: frame.method,
                 signal: pending.controller.signal,

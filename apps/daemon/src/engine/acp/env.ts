@@ -48,17 +48,32 @@ export function buildAgentEnv({ daemonEnv, path, scrub = [], set = {} }: AgentEn
 export function withCli(
     env: Record<string, string>,
     cli: CliAccess | undefined,
-    shim: Shim | undefined
+    shim: Shim | undefined,
+    agentId: string
 ): Record<string, string> {
     if (!cli || !shim) {
         return env;
     }
 
-    return {
+    const next: Record<string, string> = {
         ...env,
         CLOWDY_CLI_URL: cli.url,
         CLOWDY_CLI_AUTH: cli.auth,
         CLOWDY_CLI: shim.command,
         PATH: env.PATH ? `${shim.dir}${delimiter}${env.PATH}` : shim.dir,
     };
+
+    if (agentId === 'codex') {
+        // Discovery already includes the login-shell PATH. Running startup scripts again can put system Git ahead of the shim.
+        try {
+            const config: unknown = JSON.parse(env.CODEX_CONFIG?.trim() || '{}');
+            if (config && typeof config === 'object' && !Array.isArray(config)) {
+                next.CODEX_CONFIG = JSON.stringify({ ...config, allow_login_shell: false });
+            }
+        } catch {
+            // Leave malformed user configuration for the adapter to handle.
+        }
+    }
+
+    return next;
 }

@@ -23,6 +23,7 @@
 Running one coding agent is easy. Running a whole team across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
 - **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work. Enable fast mode in supported chats.
+- **Keep context across agents:** One memory shared by Claude, Codex and every other agent, and a chat that can move to another provider mid-conversation without losing its history (awaiting integration).
 - **Control the process:** Define how agents plan, review and deliver. Decide when they need your input.
 - **Control your code:** Organize repositories and worktrees, review changes and merge them when ready.
 - **Control your workspace:** Make the layout, notifications and behavior your own.
@@ -57,10 +58,21 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 - **Make the most of your subscriptions:** Balance delegation across providers based on available usage limits and reset windows, with an optional preference for the parent chat’s provider. When supported agents hit a recognized quota limit, Clowdy can wait for it to reset and resume their work automatically.
 - **Agents that actually talk to each other:** Agents can discover other chats, read relevant conversations and exchange messages when authorized. A temporary shared coordination board helps them share findings, track activity and avoid overlapping changes.
 - **Full visibility:** Each delegated thread is a real chat. See its decisions and outputs, steer it directly, or give it a separate worktree.
+- **Readable shell activity (awaiting integration):** See Git operations, code searches, file reads and project checks in chat. Expand a row for the original command and output, including for calls that run several commands together.
 - **Forked threads (awaiting integration):** With a provider that supports chat forks, an agent can start a thread with the conversation through a selected answer and give it a new assignment.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.
+- **Refresh context after inactivity (awaiting integration):** Set a token threshold to continue a large idle chat in a fresh session with access to earlier messages.
 
 ![Demo of opening delegated Codex and Claude agent chats and returning to the orchestrator](./assets/readme-orchestration.gif)
+
+### One memory, any agent
+
+Most coding agents keep their own memory, so what you teach Claude stays with Claude and Codex starts from zero. Clowdy keeps one memory for all of them (awaiting integration).
+
+- **Shared across agents:** Your preferences, corrections and project decisions are visible to every agent in every run, whichever provider it uses. Teach one agent once, and the next one already knows.
+- **Personal and per Space:** Notes about you follow you across projects and every computer you sign in to. Notes about a Space are shared by every chat, thread and teammate working in it, and synced Spaces keep them in the cloud.
+- **Yours to review:** See which agent wrote each note, then edit or delete it, or turn memory off, in Settings → Memory. Agents save only what matters later, never secrets.
+- **Switch providers mid-chat:** Choose another provider in the model picker and keep going. The chat keeps its conversation, worktree and task links, and the new agent picks up with the same memory.
 
 ### Task-driven agent orchestration
 
@@ -96,8 +108,9 @@ Built-in system skills teach agents the engineering process and coordination too
 A monorepo, frontend and backend in separate repositories, or a dozen unrelated projects: organize them the way you actually work.
 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
-- **Folders:** Add or clone multiple repositories, wherever they live on disk, and manage each one's branches and worktrees independently.
-- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together. [Share worktree setup in your repository](./docs/worktree-setup.md). Manage defaults, folder setup, and worktrees in Settings. Clowdy can automatically clean up merged, clean worktrees belonging to long-archived chats.
+- **Folders:** Add, clone, remove or reorder folders together in the space's folder editor. Manage each repository's branches and worktrees independently.
+- **Commands and links:** Keep commands, preview servers, and links for a repository. Add scripts from `package.json` in Info and configure commands to ask for arguments before starting (awaiting integration).
+- **Worktrees:** Give parallel features separate checkouts, choose where each chat works, see exactly which changes belong to which agent, and bring completed work together. Move an idle chat by dragging it onto a folder or worktree heading. Its worktree menu also lets you choose an existing worktree or create one from its current checkout (awaiting integration). [Share worktree setup in your repository](./docs/worktree-setup.md). Manage defaults, folder setup, and worktrees in Settings. Clowdy can automatically clean up merged, clean worktrees belonging to long-archived chats.
 
 #### Git, without the busywork
 
@@ -143,6 +156,7 @@ Clowdy brings the developer tools and the conversation together:
 
 - **Context-rich prompts:** Mention files, documents, tasks and chats; quote terminal output, selected code or messages; attach images, Git diffs and browser context. Recall and edit earlier prompts with the arrow keys.
 - **Quick Search:** Jump to chats, documents, files or matching lines of code. Browse and edit files and run terminals in the chat's worktree.
+- **Syntax highlighting:** Edit files and review diffs with support for Bash, YAML, SCSS, Python, Go, Rust, SQL and dozens of other languages (awaiting integration).
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
 - **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. App approval and the Computer Use settings page are awaiting integration.
 - **Preview servers:** Start project commands and development servers, then open their configured URLs. Chat Markdown renders Mermaid diagrams.
@@ -156,7 +170,7 @@ Connect Clowdy to a remote Linux machine over managed SSH, or pair execution mac
 
 The backend tunnels requests from authorized desktop clients directly to an enrolled machine's native daemon API (`POST /v1/machines/:id/daemon/v1/*`), so standard chats, worktrees, Files, Docs, Terminal, Changes, search, and dev server controls work across machines from one window. Machine workspace access is private by default. An explicit grant gives another member access as the machine’s OS account, scoped to their own chats on shared Spaces.
 
-Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and browser profile settings cover names, avatars, appearance and account security. Clowdy Cloud sign-in, remote device pairing, remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections support incremental chat recovery after reconnect. See the [installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md).
+Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and signed-in browsers and Desktop clients share Cloud Account, Organization, People and Space settings—with canonical Personal Space merging, synced Space icons, cross-Organization Space moves, an Organization switcher for multi-Organization accounts, and sidebar invitation cards (awaiting integration)—leaving chat creation locked in a web Space until a paired execution machine is online. Clowdy Cloud sign-in, remote device pairing, remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections support incremental chat recovery after reconnect. See the [installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md).
 
 ### No tracking. Your agents, your accounts.
 

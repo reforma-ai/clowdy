@@ -3,9 +3,11 @@ import { mainFolder } from '@clowdy/protocol';
 
 import { type ActorContext, isWorkspaceVisible } from '../actor';
 import { getChat } from '../db/chats';
+import { getProject } from '../db/projects';
 import { getRunWork, listActiveRuns } from '../db/runs';
-import { getWorkspace } from '../db/workspaces';
+import { getWorkspace, listWorkspacesOfProject } from '../db/workspaces';
 import { invalid, notFound, unavailable } from '../errors';
+import { isBelow } from '../fs/paths';
 import { samePlace } from './workspaces';
 
 import type { Chat, FolderId, Project, ProjectFolder, WorkspaceId } from '@clowdy/protocol';
@@ -161,4 +163,24 @@ export function chatsWorkingIn(store: Store, project: Project, path: string): nu
     }
 
     return working.size;
+}
+
+/** Resolves the registered place owning `path`, checking worktrees first and then project folder roots/subpaths. */
+export function registeredPlaceForPath(store: Store, projectId: string, path: string) {
+    if (!path) return undefined;
+    const match = (root: string) => samePlace(root, path) || isBelow(root, path, { allowSelf: true });
+    const workspaces = listWorkspacesOfProject(store.db, projectId)
+        .filter(workspace => match(workspace.path))
+        .sort((a, b) => b.path.length - a.path.length);
+    const workspace = workspaces[0];
+    if (workspace) return { folderId: workspace.folderId, workspaceId: workspace.id, workspaceReady: workspace.ready };
+
+    const folders = (getProject(store.db, projectId)?.folders ?? [])
+        .filter(folder => match(folder.path))
+        .sort((a, b) => b.path.length - a.path.length);
+    return folders[0] && { folderId: folders[0].id };
+}
+
+export function folderIdForPath(store: Store, projectId: string, path: string): string | undefined {
+    return registeredPlaceForPath(store, projectId, path)?.folderId;
 }

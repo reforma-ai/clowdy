@@ -1,0 +1,71 @@
+@reference '@clowdy/styles/rulesets';
+
+.field {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.fieldHeader,
+.destinationRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.fieldHeader {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin-block-end: var(--spacing-sm);
+}
+
+.destinationRow {
+    flex-wrap: wrap;
+}
+
+.destinationRow > button {
+    flex: none;
+    margin-inline-start: auto;
+}
+
+.destination {
+    display: flex;
+    flex: 1 1 10rem;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+    min-height: var(--spacing-36);
+    padding: var(--spacing-xs) var(--spacing-md);
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.folderIcon {
+    flex: none;
+    color: var(--color-secondary-muted-text);
+}
+
+.path {
+    @ruleset typography-text-code-sm;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.destination[aria-busy='true'] .path,
+.path[aria-busy='true'] {
+    color: var(--color-secondary-muted-text);
+}
+
+.feedback,
+.failure {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    overflow-wrap: anywhere;
+}
+
+.feedback:not(:empty) {
+    margin-block-start: var(--spacing-sm);
+}

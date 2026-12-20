@@ -8,7 +8,7 @@ import { Glab } from '../src/gitlab/glab';
 import { GitLabHosts } from '../src/gitlab/hosts';
 import { GitLabSetupService } from '../src/gitlab/setup';
 import { runProgram } from '../src/process/run';
-import { cleanTempDirs, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, REAL_GIT, startHarness, tempDir } from './helpers';
 
 import type { GitLabSetup, TerminalInfo } from '@clowdy/protocol';
 import type { OperationRunner } from '../src/providers/maintenance';
@@ -30,7 +30,7 @@ afterEach(async () => {
 
 const CAT = ['/bin/cat', '/usr/bin/cat'].find(path => existsSync(path)) ?? '/bin/cat';
 const SLEEP = ['/bin/sleep', '/usr/bin/sleep'].find(path => existsSync(path)) ?? '/bin/sleep';
-const GIT = Bun.which('git') ?? '/usr/bin/git';
+const GIT = REAL_GIT;
 
 /**
  * A `glab` that answers from files in `state/`: `login-<host>` holds the username signed in there, `protocol` glab's git protocol. Every call is logged with the GitLab
@@ -435,5 +435,60 @@ withStandIns('GitLab setup routes', () => {
             refused.status,
             ((await removed.json()) as GitLabSetup).hosts.map(host => host.host),
         ]).toEqual([200, ['gitlab.com', 'gitlab.example.com'], 400, ['gitlab.com']]);
+    });
+
+    test('read returns signed-in custom hosts even when discovery and another host time out', async () => {
+        const machine = new Machine();
+        machine.set('login-git.flexbe.net', 'max');
+        machine.script(
+            'glab',
+            `#!/bin/sh
+host=''
+prev=''
+for arg in "$@"; do
+    if [ "$prev" = '--hostname' ] || [ "$prev" = '--host' ]; then host="$arg"; fi
+    prev="$arg"
+done
+case "$1" in
+    --version) echo 'glab 1.117.0 (test)'; exit 0 ;;
+    auth) ${SLEEP} 2; exit 1 ;;
+    api)
+        if [ "$host" = 'gitlab.com' ]; then ${SLEEP} 2; exit 1; fi
+        printf '{"username":"%s"}' "$(${CAT} "\${0%/*}/../state/login-$host")"; exit 0 ;;
+esac
+exit 2
+`
+        );
+
+        const glab = new Glab({
+            env: machine.env,
+            fallbackPaths: [],
+            authStatusTimeoutMs: 120,
+            loginTimeoutMs: 120,
+        });
+        const hosts = new GitLabHosts(machine.db, glab);
+        hosts.add('git.flexbe.net');
+        const setup = new GitLabSetupService({ glab, hosts, announce: () => {} });
+        services.push(setup);
+
+        const read = await setup.read();
+        expect(read.glab.installed).toBe(true);
+        expect(read.hosts).toEqual([
+            {
+                host: 'gitlab.com',
+                builtIn: true,
+                signIn: {
+                    status: 'unknown',
+                    checkedAt: expect.any(Number),
+                    detail: "GitLab CLI didn't answer in time",
+                },
+                signInMethod: 'device',
+            },
+            {
+                host: 'git.flexbe.net',
+                signIn: { status: 'signed-in', login: 'max', checkedAt: expect.any(Number) },
+                signInMethod: 'terminal',
+            },
+        ]);
     });
 });

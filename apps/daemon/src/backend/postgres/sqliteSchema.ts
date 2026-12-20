@@ -1,0 +1,2428 @@
+/** Schema 32 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+export const SQLITE_SCHEMA = [
+    {
+        type: 'index',
+        name: 'account_identities_user',
+        tbl_name: 'account_identities',
+        sql: 'CREATE INDEX account_identities_user ON account_identities(userId)',
+    },
+    {
+        type: 'index',
+        name: 'account_links_expiry',
+        tbl_name: 'account_links',
+        sql: 'CREATE INDEX account_links_expiry ON account_links(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'browser_sessions_expiry',
+        tbl_name: 'browser_sessions',
+        sql: 'CREATE INDEX browser_sessions_expiry ON browser_sessions(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'desktop_authorizations_expiry',
+        tbl_name: 'desktop_authorizations',
+        sql: 'CREATE INDEX desktop_authorizations_expiry ON desktop_authorizations(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'email_links_address',
+        tbl_name: 'email_links',
+        sql: 'CREATE INDEX email_links_address ON email_links(email,purpose)',
+    },
+    {
+        type: 'index',
+        name: 'email_links_expiry',
+        tbl_name: 'email_links',
+        sql: 'CREATE INDEX email_links_expiry ON email_links(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'invitation_targets_email',
+        tbl_name: 'invitation_targets',
+        sql: 'CREATE INDEX invitation_targets_email ON invitation_targets(email)',
+    },
+    {
+        type: 'index',
+        name: 'invitation_targets_user',
+        tbl_name: 'invitation_targets',
+        sql: 'CREATE INDEX invitation_targets_user ON invitation_targets(userId)',
+    },
+    {
+        type: 'index',
+        name: 'invitations_expiry',
+        tbl_name: 'invitations',
+        sql: 'CREATE INDEX invitations_expiry ON invitations(state,expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'invitations_organization',
+        tbl_name: 'invitations',
+        sql: 'CREATE INDEX invitations_organization ON invitations(teamId)',
+    },
+    {
+        type: 'index',
+        name: 'login_attempts_until',
+        tbl_name: 'login_attempts',
+        sql: 'CREATE INDEX login_attempts_until ON login_attempts(until)',
+    },
+    {
+        type: 'index',
+        name: 'machine_chats_machine',
+        tbl_name: 'machine_chats',
+        sql: 'CREATE INDEX machine_chats_machine ON machine_chats(machineId, projectId)',
+    },
+    {
+        type: 'index',
+        name: 'machine_chats_space_owner',
+        tbl_name: 'machine_chats',
+        sql: 'CREATE INDEX machine_chats_space_owner ON machine_chats(spaceId, ownerUserId, createdAt)',
+    },
+    {
+        type: 'index',
+        name: 'machine_controllers_active',
+        tbl_name: 'machine_controllers',
+        sql: 'CREATE UNIQUE INDEX machine_controllers_active ON machine_controllers(machineId, credentialId) WHERE revokedAt IS NULL',
+    },
+    {
+        type: 'index',
+        name: 'machine_controllers_credential',
+        tbl_name: 'machine_controllers',
+        sql: 'CREATE INDEX machine_controllers_credential ON machine_controllers(credentialId) WHERE revokedAt IS NULL',
+    },
+    {
+        type: 'index',
+        name: 'machine_requests_open',
+        tbl_name: 'machine_requests',
+        sql: 'CREATE INDEX machine_requests_open ON machine_requests(machineId, state)',
+    },
+    {
+        type: 'index',
+        name: 'machine_workspace_grants_user',
+        tbl_name: 'machine_workspace_grants',
+        sql: 'CREATE INDEX machine_workspace_grants_user ON machine_workspace_grants(userId)',
+    },
+    {
+        type: 'index',
+        name: 'organization_creators_user',
+        tbl_name: 'organization_creators',
+        sql: 'CREATE INDEX organization_creators_user ON organization_creators(userId)',
+    },
+    {
+        type: 'index',
+        name: 'pending_signups_expiry',
+        tbl_name: 'pending_signups',
+        sql: 'CREATE INDEX pending_signups_expiry ON pending_signups(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'social_flows_expiry',
+        tbl_name: 'social_flows',
+        sql: 'CREATE INDEX social_flows_expiry ON social_flows(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'social_handoffs_expiry',
+        tbl_name: 'social_handoffs',
+        sql: 'CREATE INDEX social_handoffs_expiry ON social_handoffs(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'task_attachments_task',
+        tbl_name: 'task_attachments',
+        sql: 'CREATE INDEX task_attachments_task ON task_attachments(taskId, detachedAt, createdAt)',
+    },
+    {
+        type: 'index',
+        name: 'task_claims_live',
+        tbl_name: 'task_claims',
+        sql: "CREATE UNIQUE INDEX task_claims_live ON task_claims(taskId) WHERE state IN ('pending','accepted')",
+    },
+    {
+        type: 'index',
+        name: 'task_local_chats_chat',
+        tbl_name: 'task_local_chats',
+        sql: 'CREATE INDEX task_local_chats_chat ON task_local_chats(machineId, localChatId)',
+    },
+    {
+        type: 'table',
+        name: 'account_emails',
+        tbl_name: 'account_emails',
+        sql: 'CREATE TABLE account_emails (userId TEXT PRIMARY KEY REFERENCES users(id), email TEXT UNIQUE NOT NULL, verifiedAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'account_identities',
+        tbl_name: 'account_identities',
+        sql: "CREATE TABLE account_identities (provider TEXT NOT NULL CHECK(provider IN ('google','github')), subject TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users(id), email TEXT, linkedAt INTEGER NOT NULL, lastUsedAt INTEGER, PRIMARY KEY(provider,subject), UNIQUE(provider,userId))",
+    },
+    {
+        type: 'table',
+        name: 'account_links',
+        tbl_name: 'account_links',
+        sql: 'CREATE TABLE account_links (hash TEXT PRIMARY KEY, userId TEXT UNIQUE NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'account_passwords',
+        tbl_name: 'account_passwords',
+        sql: 'CREATE TABLE account_passwords (userId TEXT PRIMARY KEY REFERENCES users(id), login TEXT UNIQUE NOT NULL, password TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'audit_events',
+        tbl_name: 'audit_events',
+        sql: 'CREATE TABLE audit_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, teamId TEXT, userId TEXT, detail TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'browser_sessions',
+        tbl_name: 'browser_sessions',
+        sql: 'CREATE TABLE browser_sessions (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, proof TEXT NOT NULL, csrf TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users(id), origin TEXT NOT NULL, expiresAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'controller_epochs',
+        tbl_name: 'controller_epochs',
+        sql: 'CREATE TABLE controller_epochs (\n        machineId TEXT NOT NULL,\n        credentialId TEXT NOT NULL,\n        epoch INTEGER NOT NULL,\n        PRIMARY KEY(machineId, credentialId)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'controller_pairings',
+        tbl_name: 'controller_pairings',
+        sql: 'CREATE TABLE controller_pairings (\n        hash TEXT PRIMARY KEY,\n        machineId TEXT NOT NULL REFERENCES machines(id),\n        expiresAt INTEGER NOT NULL\n    )',
+    },
+    {
+        type: 'table',
+        name: 'credential_lifecycle',
+        tbl_name: 'credential_lifecycle',
+        sql: 'CREATE TABLE credential_lifecycle (hash TEXT PRIMARY KEY REFERENCES credentials(hash) ON DELETE CASCADE, id TEXT UNIQUE NOT NULL, userId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER)',
+    },
+    {
+        type: 'table',
+        name: 'credentials',
+        tbl_name: 'credentials',
+        sql: 'CREATE TABLE credentials (hash TEXT PRIMARY KEY, principal TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'desktop_authorizations',
+        tbl_name: 'desktop_authorizations',
+        sql: 'CREATE TABLE desktop_authorizations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL, expiresAt INTEGER NOT NULL, userId TEXT REFERENCES users(id), code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, grantHash TEXT, grantUserId TEXT REFERENCES users(id))',
+    },
+    {
+        type: 'table',
+        name: 'email_links',
+        tbl_name: 'email_links',
+        sql: "CREATE TABLE email_links (hash TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('register','email','reset','notice')), email TEXT NOT NULL, userId TEXT REFERENCES users(id), createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL)",
+    },
+    {
+        type: 'table',
+        name: 'github_authorizations',
+        tbl_name: 'github_authorizations',
+        sql: 'CREATE TABLE github_authorizations (hash TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'github_grants',
+        tbl_name: 'github_grants',
+        sql: 'CREATE TABLE github_grants (\n            spaceId TEXT NOT NULL REFERENCES spaces(id), repository TEXT NOT NULL,\n            value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(spaceId,repository))',
+    },
+    {
+        type: 'table',
+        name: 'github_installations',
+        tbl_name: 'github_installations',
+        sql: 'CREATE TABLE github_installations (\n            installationId INTEGER PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id))',
+    },
+    {
+        type: 'table',
+        name: 'identity',
+        tbl_name: 'identity',
+        sql: 'CREATE TABLE identity (id TEXT PRIMARY KEY)',
+    },
+    {
+        type: 'table',
+        name: 'invitation_targets',
+        tbl_name: 'invitation_targets',
+        sql: 'CREATE TABLE invitation_targets (invitationId TEXT PRIMARY KEY REFERENCES invitations(id), email TEXT NOT NULL, userId TEXT REFERENCES users(id))',
+    },
+    {
+        type: 'table',
+        name: 'invitations',
+        tbl_name: 'invitations',
+        sql: "CREATE TABLE invitations (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, teamId TEXT NOT NULL REFERENCES teams(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), spaceAccess TEXT NOT NULL CHECK(spaceAccess IN ('all','selected')), spaceIds TEXT NOT NULL, expiresAt INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','accepted','revoked','expired')), acceptedUserId TEXT REFERENCES users(id), issuer TEXT)",
+    },
+    {
+        type: 'table',
+        name: 'login_attempts',
+        tbl_name: 'login_attempts',
+        sql: 'CREATE TABLE login_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'machine_chat_tasks',
+        tbl_name: 'machine_chat_tasks',
+        sql: 'CREATE TABLE machine_chat_tasks (\n        chatId TEXT NOT NULL REFERENCES machine_chats(id) ON DELETE CASCADE,\n        taskId TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,\n        PRIMARY KEY(chatId, taskId)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'machine_chats',
+        tbl_name: 'machine_chats',
+        sql: "CREATE TABLE machine_chats (\n        id TEXT PRIMARY KEY,\n        spaceId TEXT NOT NULL REFERENCES spaces(id),\n        machineId TEXT NOT NULL REFERENCES machines(id),\n        projectId TEXT NOT NULL DEFAULT '',\n        ownerUserId TEXT NOT NULL REFERENCES users(id),\n        runStatus TEXT,\n        createdAt INTEGER NOT NULL,\n        updatedAt INTEGER NOT NULL\n    )",
+    },
+    {
+        type: 'table',
+        name: 'machine_controllers',
+        tbl_name: 'machine_controllers',
+        sql: "CREATE TABLE machine_controllers (\n        id TEXT PRIMARY KEY,\n        machineId TEXT NOT NULL REFERENCES machines(id),\n        credentialId TEXT NOT NULL REFERENCES credential_lifecycle(id) ON DELETE CASCADE,\n        userId TEXT NOT NULL REFERENCES users(id),\n        name TEXT NOT NULL,\n        platform TEXT NOT NULL CHECK(platform IN ('linux','darwin','windows')),\n        createdAt INTEGER NOT NULL,\n        lastSeenAt INTEGER,\n        revokedAt INTEGER\n    )",
+    },
+    {
+        type: 'table',
+        name: 'machine_grants',
+        tbl_name: 'machine_grants',
+        sql: 'CREATE TABLE machine_grants (machineId TEXT NOT NULL REFERENCES machines(id), spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(machineId, spaceId))',
+    },
+    {
+        type: 'table',
+        name: 'machine_requests',
+        tbl_name: 'machine_requests',
+        sql: "CREATE TABLE machine_requests (\n        id TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id), requesterUserId TEXT NOT NULL REFERENCES users(id),\n        op TEXT NOT NULL, payload TEXT NOT NULL, spaceId TEXT REFERENCES spaces(id), chatId TEXT, runId TEXT,\n        state TEXT NOT NULL CHECK(state IN ('pending','delivered','accepted','completed','failed','expired')),\n        result TEXT, error TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL,\n        seq INTEGER PRIMARY KEY AUTOINCREMENT, UNIQUE(machineId, requesterUserId, id))",
+    },
+    {
+        type: 'table',
+        name: 'machine_users',
+        tbl_name: 'machine_users',
+        sql: 'CREATE TABLE machine_users (machineId TEXT NOT NULL REFERENCES machines(id), userId TEXT NOT NULL REFERENCES users(id), PRIMARY KEY(machineId, userId))',
+    },
+    {
+        type: 'table',
+        name: 'machine_workspace_grants',
+        tbl_name: 'machine_workspace_grants',
+        sql: 'CREATE TABLE machine_workspace_grants (\n        machineId TEXT NOT NULL REFERENCES machines(id), userId TEXT NOT NULL REFERENCES users(id),\n        teamId TEXT NOT NULL REFERENCES teams(id), grantedByUserId TEXT NOT NULL REFERENCES users(id),\n        grantedAt INTEGER NOT NULL, confirmation TEXT NOT NULL, PRIMARY KEY(machineId, userId))',
+    },
+    {
+        type: 'table',
+        name: 'machines',
+        tbl_name: 'machines',
+        sql: "CREATE TABLE machines (\n        id TEXT PRIMARY KEY, machineKey TEXT NOT NULL UNIQUE, name TEXT NOT NULL, ownerUserId TEXT NOT NULL REFERENCES users(id),\n        platform TEXT NOT NULL CHECK(platform IN ('linux','darwin','windows')), arch TEXT NOT NULL,\n        teamId TEXT REFERENCES teams(id), restricted INTEGER NOT NULL DEFAULT 0, capabilities TEXT, lastSeenAt INTEGER,\n        createdAt INTEGER NOT NULL, revokedAt INTEGER, controllerRequired INTEGER NOT NULL DEFAULT 0)",
+    },
+    {
+        type: 'table',
+        name: 'membership_spaces',
+        tbl_name: 'membership_spaces',
+        sql: 'CREATE TABLE membership_spaces (teamId TEXT NOT NULL, userId TEXT NOT NULL, spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(teamId,userId,spaceId), FOREIGN KEY(teamId,userId) REFERENCES memberships(teamId,userId) ON DELETE CASCADE)',
+    },
+    {
+        type: 'table',
+        name: 'memberships',
+        tbl_name: 'memberships',
+        sql: "CREATE TABLE memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected')), PRIMARY KEY(teamId,userId))",
+    },
+    {
+        type: 'table',
+        name: 'memory_notes',
+        tbl_name: 'memory_notes',
+        sql: "CREATE TABLE memory_notes (id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK(scope IN ('personal','space')), subjectId TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('user','feedback','project','reference')), body TEXT NOT NULL, revision INTEGER NOT NULL, author TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, UNIQUE(scope, subjectId, name))",
+    },
+    {
+        type: 'table',
+        name: 'organization_creators',
+        tbl_name: 'organization_creators',
+        sql: 'CREATE TABLE organization_creators (teamId TEXT PRIMARY KEY REFERENCES teams(id), userId TEXT NOT NULL REFERENCES users(id), createdAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'organization_routes',
+        tbl_name: 'organization_routes',
+        sql: "CREATE TABLE organization_routes (\n        teamId TEXT PRIMARY KEY REFERENCES teams(id),\n        shortId TEXT NOT NULL UNIQUE CHECK(length(shortId)=6 AND shortId NOT GLOB '*[^a-z0-9]*')\n    )",
+    },
+    {
+        type: 'table',
+        name: 'pairings',
+        tbl_name: 'pairings',
+        sql: 'CREATE TABLE pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'pending_signups',
+        tbl_name: 'pending_signups',
+        sql: "CREATE TABLE pending_signups (binder TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL, code TEXT NOT NULL, expiresAt INTEGER NOT NULL, sentAt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, sends INTEGER NOT NULL DEFAULT 1, preferred_locale TEXT CHECK(preferred_locale IN ('en','es','ru')))",
+    },
+    {
+        type: 'table',
+        name: 'personal_organizations',
+        tbl_name: 'personal_organizations',
+        sql: 'CREATE TABLE personal_organizations (userId TEXT PRIMARY KEY REFERENCES users(id), teamId TEXT UNIQUE NOT NULL REFERENCES teams(id))',
+    },
+    {
+        type: 'table',
+        name: 'personal_spaces',
+        tbl_name: 'personal_spaces',
+        sql: 'CREATE TABLE personal_spaces (userId TEXT PRIMARY KEY REFERENCES users(id), spaceId TEXT UNIQUE NOT NULL REFERENCES spaces(id))',
+    },
+    {
+        type: 'table',
+        name: 'scoped_settings',
+        tbl_name: 'scoped_settings',
+        sql: 'CREATE TABLE scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))',
+    },
+    {
+        type: 'table',
+        name: 'social_flows',
+        tbl_name: 'social_flows',
+        sql: "CREATE TABLE social_flows (hash TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK(provider IN ('google','github')), intent TEXT NOT NULL CHECK(intent IN ('sign-in','register','link')), binder TEXT NOT NULL, verifier TEXT NOT NULL, nonce TEXT, userId TEXT REFERENCES users(id), sessionId TEXT, desktopId TEXT, desktopState TEXT, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL)",
+    },
+    {
+        type: 'table',
+        name: 'social_handoffs',
+        tbl_name: 'social_handoffs',
+        sql: 'CREATE TABLE social_handoffs (hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), binder TEXT NOT NULL, expiresAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'space_ai_members',
+        tbl_name: 'space_ai_members',
+        sql: 'CREATE TABLE space_ai_members (spaceId TEXT NOT NULL REFERENCES spaces(id), id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, instructions TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(spaceId,id))',
+    },
+    {
+        type: 'table',
+        name: 'space_folders',
+        tbl_name: 'space_folders',
+        sql: 'CREATE TABLE space_folders (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, gitUrl TEXT, createdAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'space_icons',
+        tbl_name: 'space_icons',
+        sql: 'CREATE TABLE space_icons (spaceId TEXT PRIMARY KEY REFERENCES spaces(id), icon TEXT NOT NULL, updatedAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'spaces',
+        tbl_name: 'spaces',
+        sql: 'CREATE TABLE spaces (id TEXT PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id), name TEXT NOT NULL, archivedAt INTEGER)',
+    },
+    {
+        type: 'table',
+        name: 'task_ai_assignees',
+        tbl_name: 'task_ai_assignees',
+        sql: 'CREATE TABLE task_ai_assignees (taskId TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, spaceId TEXT NOT NULL, memberId TEXT NOT NULL, FOREIGN KEY(spaceId,memberId) REFERENCES space_ai_members(spaceId,id))',
+    },
+    {
+        type: 'table',
+        name: 'task_archive',
+        tbl_name: 'task_archive',
+        sql: 'CREATE TABLE task_archive (taskId TEXT PRIMARY KEY REFERENCES tasks(id), archivedAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'task_attachments',
+        tbl_name: 'task_attachments',
+        sql: 'CREATE TABLE task_attachments (\n        id TEXT PRIMARY KEY,\n        taskId TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,\n        name TEXT NOT NULL,\n        mediaType TEXT NOT NULL,\n        size INTEGER NOT NULL,\n        createdAt INTEGER NOT NULL,\n        createdBy TEXT NOT NULL,\n        detachedAt INTEGER\n    )',
+    },
+    {
+        type: 'table',
+        name: 'task_claims',
+        tbl_name: 'task_claims',
+        sql: "CREATE TABLE task_claims (\n        id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), machineId TEXT NOT NULL REFERENCES machines(id), chatId TEXT NOT NULL, runId TEXT,\n        actor TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','accepted','failed','released')), reason TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)",
+    },
+    {
+        type: 'table',
+        name: 'task_comment_edits',
+        tbl_name: 'task_comment_edits',
+        sql: 'CREATE TABLE task_comment_edits (commentId TEXT PRIMARY KEY REFERENCES task_comments(id), editedAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'task_comments',
+        tbl_name: 'task_comments',
+        sql: 'CREATE TABLE task_comments (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), author TEXT NOT NULL, body TEXT NOT NULL, createdAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'task_deps',
+        tbl_name: 'task_deps',
+        sql: 'CREATE TABLE task_deps (taskId TEXT NOT NULL REFERENCES tasks(id), dependsOnId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(taskId, dependsOnId))',
+    },
+    {
+        type: 'table',
+        name: 'task_label_links',
+        tbl_name: 'task_label_links',
+        sql: 'CREATE TABLE task_label_links (taskId TEXT NOT NULL REFERENCES tasks(id), labelId TEXT NOT NULL REFERENCES task_labels(id), position INTEGER NOT NULL, PRIMARY KEY(taskId, labelId))',
+    },
+    {
+        type: 'table',
+        name: 'task_labels',
+        tbl_name: 'task_labels',
+        sql: 'CREATE TABLE task_labels (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL COLLATE NOCASE, color TEXT NOT NULL, UNIQUE(spaceId, name))',
+    },
+    {
+        type: 'table',
+        name: 'task_local_chats',
+        tbl_name: 'task_local_chats',
+        sql: 'CREATE TABLE task_local_chats (\n        taskId TEXT NOT NULL REFERENCES tasks(id), spaceId TEXT NOT NULL REFERENCES spaces(id), machineId TEXT NOT NULL REFERENCES machines(id),\n        ownerUserId TEXT NOT NULL REFERENCES users(id), localChatId TEXT NOT NULL, runStatus TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(taskId, machineId, localChatId))',
+    },
+    {
+        type: 'table',
+        name: 'task_locations',
+        tbl_name: 'task_locations',
+        sql: 'CREATE TABLE task_locations (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), machineId TEXT NOT NULL REFERENCES machines(id), chatId TEXT NOT NULL, runId TEXT, path TEXT NOT NULL, prUrl TEXT)',
+    },
+    {
+        type: 'table',
+        name: 'task_references',
+        tbl_name: 'task_references',
+        sql: 'CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(taskId, position))',
+    },
+    {
+        type: 'table',
+        name: 'task_spaces',
+        tbl_name: 'task_spaces',
+        sql: 'CREATE TABLE task_spaces (spaceId TEXT PRIMARY KEY REFERENCES spaces(id), prefix TEXT NOT NULL, nextNumber INTEGER NOT NULL, revision INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'task_statuses',
+        tbl_name: 'task_statuses',
+        sql: "CREATE TABLE task_statuses (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, category TEXT NOT NULL CHECK(category IN ('backlog','todo','active','review','done','canceled')), position INTEGER NOT NULL)",
+    },
+    {
+        type: 'table',
+        name: 'tasks',
+        tbl_name: 'tasks',
+        sql: "CREATE TABLE tasks (\n        id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,\n        statusId TEXT NOT NULL REFERENCES task_statuses(id), parentId TEXT REFERENCES tasks(id), assigneeUserId TEXT REFERENCES users(id),\n        createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, closedAt INTEGER, revision INTEGER NOT NULL, priority TEXT CHECK(priority IN ('urgent','high','medium','low')), estimate TEXT CHECK(estimate IN ('xs','s','m','l','xl')),\n        UNIQUE(spaceId, number))",
+    },
+    {
+        type: 'table',
+        name: 'teams',
+        tbl_name: 'teams',
+        sql: 'CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'user_profiles',
+        tbl_name: 'user_profiles',
+        sql: 'CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'users',
+        tbl_name: 'users',
+        sql: "CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL, disabledAt INTEGER, preferred_locale TEXT CHECK(preferred_locale IN ('en','es','ru')))",
+    },
+    {
+        type: 'table',
+        name: 'workspace_grant_epochs',
+        tbl_name: 'workspace_grant_epochs',
+        sql: 'CREATE TABLE workspace_grant_epochs (machineId TEXT NOT NULL, userId TEXT NOT NULL, epoch INTEGER NOT NULL, PRIMARY KEY(machineId,userId))',
+    },
+    {
+        type: 'table',
+        name: 'workspace_user_epochs',
+        tbl_name: 'workspace_user_epochs',
+        sql: 'CREATE TABLE workspace_user_epochs (userId TEXT PRIMARY KEY, epoch INTEGER NOT NULL)',
+    },
+    {
+        type: 'trigger',
+        name: 'machine_controller_deleted',
+        tbl_name: 'machine_controllers',
+        sql: 'CREATE TRIGGER machine_controller_deleted AFTER DELETE ON machine_controllers\n    WHEN OLD.revokedAt IS NULL BEGIN\n        INSERT INTO controller_epochs VALUES (OLD.machineId, OLD.credentialId, 1)\n        ON CONFLICT(machineId, credentialId) DO UPDATE SET epoch=epoch+1;\n    END',
+    },
+    {
+        type: 'trigger',
+        name: 'machine_controller_revoked',
+        tbl_name: 'machine_controllers',
+        sql: 'CREATE TRIGGER machine_controller_revoked AFTER UPDATE OF revokedAt ON machine_controllers\n    WHEN OLD.revokedAt IS NULL AND NEW.revokedAt IS NOT NULL BEGIN\n        INSERT INTO controller_epochs VALUES (NEW.machineId, NEW.credentialId, 1)\n        ON CONFLICT(machineId, credentialId) DO UPDATE SET epoch=epoch+1;\n    END',
+    },
+    {
+        type: 'trigger',
+        name: 'workspace_grant_deleted',
+        tbl_name: 'machine_workspace_grants',
+        sql: 'CREATE TRIGGER workspace_grant_deleted AFTER DELETE ON machine_workspace_grants BEGIN\n        INSERT INTO workspace_grant_epochs VALUES (OLD.machineId, OLD.userId, 1)\n        ON CONFLICT(machineId,userId) DO UPDATE SET epoch=epoch+1;\n    END',
+    },
+    {
+        type: 'trigger',
+        name: 'workspace_user_disabled',
+        tbl_name: 'users',
+        sql: 'CREATE TRIGGER workspace_user_disabled AFTER UPDATE OF disabledAt ON users\n    WHEN OLD.disabledAt IS NULL AND NEW.disabledAt IS NOT NULL BEGIN\n        INSERT INTO workspace_user_epochs VALUES (NEW.id, 1)\n        ON CONFLICT(userId) DO UPDATE SET epoch=epoch+1;\n    END',
+    },
+];
+
+export const TABLES: {
+    name: string;
+    columns: { name: string; type: string; pk: number }[];
+    sequenceColumn?: string;
+}[] = [
+    {
+        name: 'account_emails',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'email',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'verifiedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'account_identities',
+        columns: [
+            {
+                name: 'provider',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'subject',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'email',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'linkedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'lastUsedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'account_links',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'account_passwords',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'login',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'password',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'audit_events',
+        columns: [
+            {
+                name: 'seq',
+                type: 'INTEGER',
+                pk: 1,
+            },
+            {
+                name: 'at',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'actor',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'action',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'detail',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+        sequenceColumn: 'seq',
+    },
+    {
+        name: 'browser_sessions',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'proof',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'csrf',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'origin',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'controller_epochs',
+        columns: [
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'credentialId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'epoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'controller_pairings',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'credential_lifecycle',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'credentials',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'principal',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'desktop_authorizations',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'state',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'code',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'attempts',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'grantHash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'grantUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'email_links',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'purpose',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'email',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'github_authorizations',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'value',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'github_grants',
+        columns: [
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'repository',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'value',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'github_installations',
+        columns: [
+            {
+                name: 'installationId',
+                type: 'INTEGER',
+                pk: 1,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'identity',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+        ],
+    },
+    {
+        name: 'invitation_targets',
+        columns: [
+            {
+                name: 'invitationId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'email',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'invitations',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'role',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'spaceAccess',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'spaceIds',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'state',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'acceptedUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'issuer',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'login_attempts',
+        columns: [
+            {
+                name: 'key',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'count',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'until',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'machine_chat_tasks',
+        columns: [
+            {
+                name: 'chatId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 2,
+            },
+        ],
+    },
+    {
+        name: 'machine_chats',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'projectId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'ownerUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'runStatus',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'machine_controllers',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'credentialId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'platform',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'lastSeenAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'revokedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'machine_grants',
+        columns: [
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 2,
+            },
+        ],
+    },
+    {
+        name: 'machine_requests',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'requesterUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'op',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'payload',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'chatId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'state',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'result',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'error',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'seq',
+                type: 'INTEGER',
+                pk: 1,
+            },
+        ],
+        sequenceColumn: 'seq',
+    },
+    {
+        name: 'machine_users',
+        columns: [
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 2,
+            },
+        ],
+    },
+    {
+        name: 'machine_workspace_grants',
+        columns: [
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'grantedByUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'grantedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'confirmation',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'machines',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineKey',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'ownerUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'platform',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'arch',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'restricted',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'capabilities',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'lastSeenAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'revokedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'controllerRequired',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'membership_spaces',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+        ],
+    },
+    {
+        name: 'memberships',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'role',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'spaceAccess',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'memory_notes',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'scope',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'subjectId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'description',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'type',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'body',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'author',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_creators',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_routes',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'shortId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'pairings',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'ownerUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'pending_signups',
+        columns: [
+            {
+                name: 'binder',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'email',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'password',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'code',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'sentAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'attempts',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'sends',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'preferred_locale',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'personal_organizations',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'personal_spaces',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'scoped_settings',
+        columns: [
+            {
+                name: 'scope',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'subjectId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'value',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'social_flows',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'provider',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'intent',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'binder',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'verifier',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'nonce',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'sessionId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'desktopId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'desktopState',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'social_handoffs',
+        columns: [
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'binder',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'space_ai_members',
+        columns: [
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'role',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'instructions',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'archived',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'space_folders',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'gitUrl',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'space_icons',
+        columns: [
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'icon',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'spaces',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'archivedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_ai_assignees',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'memberId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_archive',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'archivedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_attachments',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'mediaType',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'size',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'createdBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'detachedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_claims',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'chatId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'actor',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'state',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'reason',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_comment_edits',
+        columns: [
+            {
+                name: 'commentId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'editedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_comments',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'author',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'body',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_deps',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'dependsOnId',
+                type: 'TEXT',
+                pk: 2,
+            },
+        ],
+    },
+    {
+        name: 'task_label_links',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'labelId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_labels',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'color',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_local_chats',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'ownerUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'localChatId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'runStatus',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_locations',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'chatId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'runId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'path',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'prUrl',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_references',
+        columns: [
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 2,
+            },
+            {
+                name: 'folderId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'path',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_spaces',
+        columns: [
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'prefix',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'nextNumber',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_statuses',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'category',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'position',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'tasks',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'number',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'title',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'description',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'statusId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'parentId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'assigneeUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdBy',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'closedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'priority',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'estimate',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'teams',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'user_profiles',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'avatar',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'users',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'disabledAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'preferred_locale',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'workspace_grant_epochs',
+        columns: [
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'epoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'workspace_user_epochs',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'epoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+];

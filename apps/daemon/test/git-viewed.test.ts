@@ -1,7 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { MAX_GIT_REVISION_LENGTH, MAX_GIT_VIEWED_MARKS, MAX_GIT_VIEWED_PATH_LENGTH, turnScope } from '@clowdy/protocol';
+import {
+    MAX_GIT_REVISION_LENGTH,
+    MAX_GIT_VIEWED_MARKS,
+    MAX_GIT_VIEWED_PATH_LENGTH,
+    ROUTES,
+    turnScope,
+} from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
 import {
@@ -506,7 +512,14 @@ describe('over HTTP', () => {
         await mark('uncommitted', 'lib.ts', 'rev-other-tree', workspaceId, otherId);
         expect(rows()).toHaveLength(3);
 
-        h.ok('project.update', { projectId: project.id, folders: [{ id: folderId }] });
+        // The other folder has a chat, so its removal archives it, which the preview confirms.
+        const { archiveToken } = await (await h.fetch(ROUTES.folderRemovalPreview(project.id, otherId))).json();
+
+        h.ok('project.update', {
+            projectId: project.id,
+            folders: [{ id: folderId }],
+            folderArchiveToken: archiveToken,
+        });
         expect(rows().map(row => row.revision)).toEqual(['rev-main']);
 
         h.ok('project.delete', { projectId: project.id });

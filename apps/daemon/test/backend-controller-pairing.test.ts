@@ -33,12 +33,14 @@ async function openInteractive(url: string, machineId: string, token: string) {
 
 test('requires controller code for same-account and cross-account devices, lists controllers, and revokes live tunnels', async () => {
     const f = await fixture();
-    const sameUserSecondDevice = f.store.issue({
-        backendId: f.backendId,
-        kind: 'client',
-        userId: f.user.id,
-    });
-    const otherUser = f.store.createUser(f.admin.principal, 'Bob');
+    const sameUserSecondDevice = await f.store.db.write(tx =>
+        f.store.issue(tx, {
+            backendId: f.backendId,
+            kind: 'client',
+            userId: f.user.id,
+        })
+    );
+    const otherUser = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
 
     // Enabling controller pairing requires explicit code approval even for another device on the same account.
     const pairingRes = await f.call(f.client.token, `/v1/machines/${f.machine.id}/controller-pairings`, 'POST', {
@@ -157,7 +159,7 @@ test('rejects expired controller pairing codes', async () => {
     const { code } = (await pairingRes.json()) as BackendControllerPairing;
 
     setSystemTime(now + 11 * 60_000);
-    const otherUser = f.store.createUser(f.admin.principal, 'Bob');
+    const otherUser = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
     const redeem = await f.call(otherUser.credential.token, '/v1/controller-pairings/redeem', 'POST', {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code, name: 'Bob Laptop', platform: 'linux' }),

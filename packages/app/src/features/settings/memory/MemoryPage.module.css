@@ -1,0 +1,72 @@
+/* The scopes of the Memory page, each a card of its own, as the cloud Spaces of Settings > Spaces. */
+.list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+/* A note of a scope, laid out as an MCP server row. */
+.row {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xl);
+}
+
+.body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
+.titleLine {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.name {
+    min-width: 0;
+}
+
+.summary {
+    overflow-wrap: anywhere;
+}
+
+.skeletonRow {
+    display: flex;
+    align-items: center;
+    min-height: 68px;
+}
+
+.skeletonBody {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 0;
+}
+
+.skeletonTitle {
+    width: 35%;
+    height: 16px;
+}
+
+.skeletonLine {
+    width: 75%;
+    height: 14px;
+}
+
+/* The note is the main field of its dialog: room for a few paragraphs before it scrolls. */
+.noteBody [contenteditable] {
+    min-height: 10rem;
+}
+
+/* Holds the editor's place while the note's body is read: the plate's shape, its compact toolbar (33px), page padding and least height. */
+.noteBodySkeleton {
+    height: calc(10rem + 2 * var(--spacing-md) + 35px);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}

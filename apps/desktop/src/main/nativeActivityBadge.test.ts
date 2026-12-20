@@ -10,6 +10,8 @@ import {
     renderActivityBadge,
     renderActivityRowIcon,
     rowStatus,
+    topActivityIndicators,
+    topIslandIndicators,
 } from './nativeActivityBadge';
 import { BADGE_SPRITES } from './nativeActivitySprites';
 
@@ -25,11 +27,27 @@ describe('native activity badge', () => {
         expect(renderActivityBadge(none, 2, dark)).toBeUndefined();
     });
 
-    it('omits zero counters and keeps the menu order', () => {
+    it('omits zero counters and keeps at most two in drafts/unread/attention/working order', () => {
+        expect(topActivityIndicators({ working: 2, unread: 1, attention: 1, drafts: 3 })).toEqual([
+            { kind: 'attention', count: 1 },
+            { kind: 'working', count: 2 },
+        ]);
+        expect(topActivityIndicators({ working: 0, unread: 1, attention: 2, drafts: 3 })).toEqual([
+            { kind: 'unread', count: 1 },
+            { kind: 'attention', count: 2 },
+        ]);
+        expect(topIslandIndicators({ working: 0, unread: 1, attention: 0, drafts: 3 })).toEqual([
+            { kind: 'unread', count: 1 },
+        ]);
+        expect(topIslandIndicators({ working: 0, unread: 0, attention: 0, drafts: 3 })).toEqual([]);
         const kinds = badgeParts({ working: 0, unread: 2, attention: 0, drafts: 1 }).map(part =>
             part.kind === 'dot' ? part.tone : part.kind
         );
-        expect(kinds).toEqual(['mark', 'unread', 'digits', 'pen', 'digits']);
+        expect(kinds).toEqual(['mark', 'pen', 'digits', 'unread', 'digits']);
+        const capped = badgeParts({ working: 3, unread: 2, attention: 1, drafts: 4 }).map(part =>
+            part.kind === 'dot' ? part.tone : part.kind
+        );
+        expect(capped).toEqual(['mark', 'attention', 'digits', 'working', 'digits']);
     });
 
     it('lays the 2x image out exactly twice as large as the 1x one', () => {
@@ -50,7 +68,7 @@ describe('native activity badge', () => {
     });
 
     it('draws no background: ink in the menu bar color, colored dots only when the appearance is known', () => {
-        const counts = { working: 1, unread: 1, attention: 1, drafts: 0 };
+        const counts = { working: 1, unread: 0, attention: 1, drafts: 0 };
         const opaque = (badge: NonNullable<ReturnType<typeof renderActivityBadge>>) => {
             const colors = new Set<string>();
             for (let index = 0; index < badge.width * badge.height; index++)
@@ -62,11 +80,14 @@ describe('native activity badge', () => {
         expect(pixel(onDark, 0, 0)[3]).toBe(0);
         expect(pixel(onDark, onDark.width - 1, onDark.height / 2)[3]).toBe(0);
         expect(opaque(onDark)).toEqual(
-            new Set(['255,255,255,255', ...Object.values(BADGE_TONES).map(tone => [...tone, 255].join())])
+            new Set(['255,255,255,255', [...BADGE_TONES.working, 255].join(), [...BADGE_TONES.attention, 255].join()])
         );
         // On a light bar the ink is the label color, 85% black, and waiting for you takes the light theme's purple.
-        const onLight = renderActivityBadge(counts, 2, 'light')!;
-        expect(opaque(onLight)).toEqual(new Set(['92,155,108,255', '217,164,65,255', '109,106,248,255']));
+        const onLight = renderActivityBadge({ working: 1, unread: 1, attention: 1, drafts: 0 }, 2, 'light')!;
+        expect(opaque(onLight)).toEqual(new Set(['92,155,108,255', '109,106,248,255']));
+        expect(opaque(renderActivityBadge({ working: 0, unread: 1, attention: 0, drafts: 0 }, 2, 'light')!)).toEqual(
+            new Set(['217,164,65,255'])
+        );
         const ink = Array.from({ length: onLight.width * onLight.height }, (_, index) =>
             onLight.rgba.subarray(index * 4, index * 4 + 4).join()
         );

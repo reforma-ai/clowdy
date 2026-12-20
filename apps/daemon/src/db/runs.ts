@@ -170,7 +170,7 @@ export function upsertRun(db: Database, run: Run): void {
             finished_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET summary = excluded.summary, status = excluded.status, status_reason = excluded.status_reason, usage_limit_until = excluded.usage_limit_until,
-            model = excluded.model, effort = excluded.effort, fast = excluded.fast, session_id = excluded.session_id, worktree = excluded.worktree, result = excluded.result,
+            engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast, session_id = excluded.session_id, worktree = excluded.worktree, result = excluded.result,
             error = excluded.error, failure_code = excluded.failure_code, usage = excluded.usage, context = excluded.context, background = excluded.background,
             awaiting_user = excluded.awaiting_user, started_at = excluded.started_at, active_since = excluded.active_since, finished_at = excluded.finished_at
     `).run(

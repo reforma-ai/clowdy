@@ -1,0 +1,19 @@
+@reference '@clowdy/styles/rulesets';
+
+.stack {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+}
+
+.item {
+    position: relative;
+    flex-shrink: 0;
+    border-radius: var(--radius-full);
+    background-color: var(--color-surface);
+    box-shadow: 0 0 0 1.5px var(--color-surface);
+}
+
+.item + .item {
+    margin-inline-start: calc(var(--spacing-4) * -1);
+}

@@ -1,0 +1,499 @@
+import { Alert, AlertAction, AlertDescription } from '@clowdy/components/Alert';
+import { Button } from '@clowdy/components/Button';
+import { ContentColumn } from '@clowdy/components/ContentColumn';
+import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
+import { folderNames, mainFolder } from '@clowdy/protocol';
+import { useEffect, useRef } from 'react';
+
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { ChatDropZone } from '../chats/ChatDropZone';
+import { ChatGreeting } from '../chats/ChatGreeting';
+import { Composer, type ComposerHandle } from '../chats/Composer';
+import { saveDraft } from '../chats/composerDrafts';
+import { useDraftSending } from '../chats/draftSending';
+import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
+import { refreshFolderGit, useFolderGit } from '../openWith';
+import { currentPlace } from '../sidePanel/currentPlace';
+import { draftTarget, visibleChats } from './agentTree';
+import { chatListPreferences } from './chatListPreferences';
+import styles from './DraftChat.module.css';
+import { DraftFolderSelect } from './DraftFolderSelect';
+import { DraftMachineSelect } from './DraftMachineSelect';
+import { useDraftWorkspaceRow } from './useDraftWorkspaceRow';
+import { useFolderRepository } from './useFolderRepository';
+import { useMainBranch } from './useMainBranch';
+import { WorkspaceChips } from './WorkspaceChips';
+import { effectiveChoice } from './workspaceChoice';
+import { worktreeCards, worktreeKey } from './worktreeCards';
+
+import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
+import type { DaemonMachineChoice } from '../../stores/RootStore';
+
+/** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
+
+/**
+ * The new-chat row's page, a start page: the heading and the message box in the middle. No chat exists yet: the composer
+ * makes it when the first message is sent, and then this page gives way to the chat. A hand-off from another chat arrives
+ * with its words already in the box's draft and its conversation as a file in `ui.pendingFiles`. A line under the box (drawn by the composer, with the mode at its end) says which folder the chat is for
+ * (`ui.draftFolderId`, the main folder's when none): a select in a project of several folders, hidden for a single folder.
+ * The workspace control (`WorkspaceChips`) chooses the branch of the folder's checkout, a new worktree, or an existing one, from what git says of the folder (`useFolderRepository`) and what the person
+ * chose (`ui.draftWorkspace`); the first message sends what that read bears out (`effectiveChoice`). A branch picked for the folder's own checkout is switched by the daemon as the chat is made
+ * (`useMainBranch`): the message goes only once that is done, and a refusal keeps the words in the box and says why in the pill. A worktree that exists, once chosen, is also the place of the window's tabs (`useDraftWorkspaceRow`). `missing` are the folders gone from the disk, which the select lists and does not let be
+ * picked. While the first message is on its way the same line keeps the place and will not change it: Send already spins, so the line does not say the message is sending. A message saved and waiting to go again says `Message ready to retry` beside the place.
+ * The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
+ */
+export function DraftChat({
+    missing,
+    sidebarWorktrees,
+    spaceFolders,
+    remoteNoGitIds,
+    disableRemoteReason,
+    machineChoices,
+    selectedDaemonId,
+    ensuringMachine,
+    machineStatusError,
+    onPickMachine,
+    onEnsureFolder,
+    onRetryMachine,
+    noMachineReason,
+}: {
+    missing: ReadonlySet<FolderId>;
+    sidebarWorktrees?: readonly FolderWorktrees[];
+    spaceFolders?: readonly ProjectFolder[];
+    remoteNoGitIds?: ReadonlySet<FolderId>;
+    disableRemoteReason?: string;
+    machineChoices?: readonly DaemonMachineChoice[];
+    selectedDaemonId?: string;
+    ensuringMachine?: string | null;
+    machineStatusError?: string | null;
+    onPickMachine?: (choice: DaemonMachineChoice) => void;
+    onEnsureFolder?: (folder: ProjectFolder) => void;
+    onRetryMachine?: () => void;
+    noMachineReason?: string;
+}) {
+    const project = useProjectState();
+    if (noMachineReason || project.project.folders.length === 0) {
+        return (
+            <DisabledDraftChat
+                reason={noMachineReason ?? m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
+                ensuringMachine={ensuringMachine}
+                machineStatusError={machineStatusError}
+                onRetryMachine={onRetryMachine}
+            />
+        );
+    }
+    return (
+        <ActiveDraftChat
+            missing={missing}
+            sidebarWorktrees={sidebarWorktrees}
+            spaceFolders={spaceFolders}
+            remoteNoGitIds={remoteNoGitIds}
+            disableRemoteReason={disableRemoteReason}
+            machineChoices={machineChoices}
+            selectedDaemonId={selectedDaemonId}
+            ensuringMachine={ensuringMachine}
+            machineStatusError={machineStatusError}
+            onPickMachine={onPickMachine}
+            onEnsureFolder={onEnsureFolder}
+            onRetryMachine={onRetryMachine}
+        />
+    );
+}
+
+function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; busy?: boolean; onRetry?: () => void }) {
+    if (!error) return null;
+    return (
+        <Alert color="danger" className={styles.machineError} role="status">
+            <AlertDescription>{error}</AlertDescription>
+            {onRetry && (
+                <AlertAction>
+                    <Button size="sm" variant="bordered" onPress={onRetry} isDisabled={busy}>
+                        {m.web_try_again()}
+                    </Button>
+                </AlertAction>
+            )}
+        </Alert>
+    );
+}
+
+function DisabledDraftChat({
+    reason,
+    ensuringMachine,
+    machineStatusError,
+    onRetryMachine,
+}: {
+    reason: string;
+    ensuringMachine?: string | null;
+    machineStatusError?: string | null;
+    onRetryMachine?: () => void;
+}) {
+    const root = useRootStore();
+    const project = useProjectState();
+
+    return (
+        <div className={styles.draft}>
+            <div className={styles.center}>
+                <ChatGreeting />
+
+                <ContentColumn className={styles.composerSlot}>
+                    <Composer
+                        chat={undefined}
+                        run={undefined}
+                        minLines={3}
+                        start={{
+                            projectId: project.id,
+                            disabled: true,
+                            disabledPlaceholder: reason,
+                            disabledAction: {
+                                label: m.desktop_connections_connect_machine(),
+                                onPress: () => root.ui.openSettings('machines'),
+                            },
+                            waiting: reason,
+                            onStarted: () => false,
+                        }}
+                        controls={<Text color="secondary">{reason}</Text>}
+                    />
+                    <MachineErrorBanner
+                        error={machineStatusError}
+                        busy={Boolean(ensuringMachine)}
+                        onRetry={onRetryMachine}
+                    />
+                </ContentColumn>
+            </div>
+        </div>
+    );
+}
+
+function ActiveDraftChat({
+    missing,
+    sidebarWorktrees,
+    spaceFolders,
+    remoteNoGitIds,
+    disableRemoteReason,
+    machineChoices,
+    selectedDaemonId,
+    ensuringMachine,
+    machineStatusError,
+    onPickMachine,
+    onEnsureFolder,
+    onRetryMachine,
+}: {
+    missing: ReadonlySet<FolderId>;
+    sidebarWorktrees?: readonly FolderWorktrees[];
+    spaceFolders?: readonly ProjectFolder[];
+    remoteNoGitIds?: ReadonlySet<FolderId>;
+    disableRemoteReason?: string;
+    machineChoices?: readonly DaemonMachineChoice[];
+    selectedDaemonId?: string;
+    ensuringMachine?: string | null;
+    machineStatusError?: string | null;
+    onPickMachine?: (choice: DaemonMachineChoice) => void;
+    onEnsureFolder?: (folder: ProjectFolder) => void;
+    onRetryMachine?: () => void;
+}) {
+    const root = useRootStore();
+    const project = useProjectState();
+    const ui = useProjectUi();
+    // What Settings > Chat asks a new chat to start with; what it leaves out starts where the last chat left off. A page opened for an
+    // agent (a hand-off to another one, `ui.draftEngine`) starts on it, whatever those say; the person's own pick in the box comes before all of them.
+    const defaults = {
+        ...startingChoice(newChatDefaults),
+        ...(ui.draftEngine && { engine: ui.draftEngine }),
+    };
+    const composer = useRef<ComposerHandle>(null);
+    const pending = ui.pendingFiles;
+    const { folders } = project.project;
+    const sidebarCards = worktreeCards(
+        visibleChats([...project.chats.values()]),
+        project.chats.values(),
+        folders,
+        sidebarWorktrees,
+        undefined,
+        ui.worktreeOrder
+    );
+    const target = draftTarget(folders, ui.draftFolderId);
+    // The main folder is what a chat works in when it names no folder.
+    const folderId = target.isMain ? undefined : target.folder.id;
+    const repository = useFolderRepository(project.id, target.folder.id);
+    const folderHead = useFolderGit(project.id, target.folder.id);
+    const selected = ui.draftWorkspace;
+    // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.
+    const workspace =
+        effectiveChoice(selected, repository) ??
+        (selected?.mode === 'existing' || selected?.mode === 'new' ? selected : undefined);
+
+    // The branch of the folder's own checkout, when the person picked one: the daemon switches it as the chat is made.
+    const mainBranch = useMainBranch(project.id, target.folder.id, workspace);
+    // A worktree that exists is the place of the page (its files, shells and `@` list) as soon as it is chosen, and the chat the first message makes works in the same row.
+    useDraftWorkspaceRow(project.id, target.folder.id, workspace);
+
+    // The worktree the page works in once its row is there: the same the window's tabs show, and the box's `@` list reads.
+    const workspaceRow = currentPlace(project, ui).workspace;
+    const workspaceHead = useFolderGit(project.id, target.folder.id, workspaceRow, !!workspaceRow);
+    const draftId = ui.draftId;
+    const draftScopeId = ui.projectId;
+    const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
+    const sending = useDraftSending(draftId ? `@new-chat:${draftScopeId}:${draftId}` : undefined);
+    const locked =
+        sending ||
+        Boolean(savedDraft?.operation || savedDraft?.createdChat || savedDraft?.firstMessage || savedDraft?.deleting);
+    const journalFor = (id: string) => ({
+        key: `@new-chat:${draftScopeId}:${id}`,
+        get: () => ui.newChatDrafts.get(id),
+        set: (
+            operation: import('@clowdy/protocol').Command | undefined,
+            chat?: import('@clowdy/protocol').Chat,
+            firstMessage?: import('../../stores/NewChatDrafts').NewChatDraft['firstMessage'],
+            attachments?: readonly import('@clowdy/protocol').Attachment[],
+            reply?: import('../../stream/MessageActions').ReplyMessage,
+            workspaceOrderPath?: string
+        ) => {
+            const previous = ui.newChatDrafts.get(id);
+            if (
+                chat?.workspace &&
+                !previous?.createdChat &&
+                previous?.operation?.type === 'chat.create' &&
+                previous.operation.workspace?.mode === 'new'
+            ) {
+                const key = worktreeKey(chat.workspace.folderId, chat.workspace.path);
+                const canonical = worktreeKey(chat.workspace.folderId, workspaceOrderPath ?? chat.workspace.path);
+                ui.placeNewWorktree(chat.workspace.folderId, [canonical, key], chat.createdAt, chat.id);
+            }
+            return ui.newChatDrafts.updateOperation(
+                id,
+                operation as import('../../stores/NewChatDrafts').NewChatDraft['operation'],
+                chat,
+                firstMessage,
+                attachments,
+                reply
+            );
+        },
+        clearRefused: () => ui.newChatDrafts.clearRefused(id),
+        setReply: (reply?: import('../../stream/MessageActions').ReplyMessage) =>
+            ui.newChatDrafts.updateReply(id, reply),
+    });
+
+    // The branch or base for a new worktree comes from the Git listing. An existing checkout is validated by path.
+    const waiting =
+        selected?.mode === 'new' && repository.status !== 'loading' && !effectiveChoice(selected, repository)
+            ? "Couldn't use a new worktree in this folder"
+            : selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
+              ? "Wait until the folder's worktrees are read"
+              : undefined;
+
+    // A project with no chat shows this page whether or not the store says the new-chat page is open (`resolveSelection`), and the store keeps what is chosen here (the folder, where it works, the
+    // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
+    useEffect(() => {
+        if (!ui.draft && !ui.chatId && !ui.runId)
+            ui.openDraft(
+                [],
+                null,
+                newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
+                null,
+                selectedDaemonId ?? null
+            );
+    }, [ui, selectedDaemonId]);
+
+    // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is
+    // what the store hands over, so a second run of it (strict mode) finds nothing and adds nothing.
+    useEffect(() => {
+        if (pending.length === 0 || !composer.current) return;
+
+        const files = ui.takePendingFiles();
+
+        if (files.length > 0) composer.current.addFiles(files);
+    }, [pending, ui]);
+
+    return (
+        <ChatDropZone disabled={locked} onFiles={files => composer.current?.addFiles(files)}>
+            <div className={styles.draft}>
+                <div className={styles.center}>
+                    <ChatGreeting />
+
+                    <ContentColumn className={styles.composerSlot}>
+                        {!!savedDraft?.annotationCaptures?.length && (
+                            <div role="status">
+                                <Text color="secondary">{m.desktop_draft_held_screenshot()}</Text>
+                            </div>
+                        )}
+                        <Composer
+                            ref={composer}
+                            chat={undefined}
+                            run={undefined}
+                            minLines={3}
+                            start={{
+                                projectId: project.id,
+                                ...(draftId && {
+                                    draftKey: `@new-chat:${draftScopeId}:${draftId}`,
+                                    draftDoc: savedDraft?.doc,
+                                    journal: journalFor(draftId),
+                                }),
+                                ensureJournal: () => {
+                                    if (!ui.draftId) ui.openDraft();
+                                    return journalFor(ui.draftId!);
+                                },
+                                onDraftChange: (doc: import('@clowdy/components/RichInput').ComposerDoc) => {
+                                    if (!draftId && !ui.draft && !ui.chatId && !ui.runId) ui.openDraft();
+                                    const id = draftId ?? ui.draftId;
+                                    if (!id) return;
+                                    saveDraft(`@new-chat:${draftScopeId}:${id}`, doc);
+                                    ui.newChatDrafts.updateDoc(id, doc);
+                                },
+                                folderId,
+                                workspace,
+                                ...(savedDraft?.taskId && { taskId: savedDraft.taskId }),
+                                ...(workspaceRow && { workspaceRow }),
+                                ...(mainBranch.around && { around: mainBranch.around }),
+                                waiting:
+                                    waiting ??
+                                    (ensuringMachine
+                                        ? m.desktop_conversation_preparing_space_on_the_selected_machine()
+                                        : undefined),
+                                onStarted: (chatId, key) => {
+                                    const id = key?.slice(`@new-chat:${draftScopeId}:`.length) ?? draftId;
+                                    const selected = ui.draft && ui.draftId === id;
+                                    if (id && !ui.newChatDrafts.remove(id)) return false;
+                                    if (id) ui.promoteDraftSidePanel(id, chatId);
+                                    if (selected) ui.openChat(chatId);
+                                    return true;
+                                },
+                                defaults,
+                                onModelPick: choice => {
+                                    if (draftId)
+                                        ui.newChatDrafts.updateHandoffChoice(
+                                            draftId,
+                                            choice.engine,
+                                            choice.model,
+                                            choice.effort,
+                                            choice.fast
+                                        );
+                                },
+                                initialModel:
+                                    savedDraft?.model && savedDraft.engine
+                                        ? {
+                                              engine: savedDraft.engine,
+                                              model: savedDraft.model,
+                                              effort: savedDraft.effort,
+                                              fast: savedDraft.fast,
+                                          }
+                                        : undefined,
+                            }}
+                            controls={
+                                <>
+                                    {machineChoices &&
+                                        machineChoices.length > 0 &&
+                                        (machineChoices.length > 1 || !machineChoices[0]?.isLocal) &&
+                                        onPickMachine && (
+                                            <DraftMachineSelect
+                                                choices={machineChoices}
+                                                selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
+                                                ensuring={Boolean(ensuringMachine)}
+                                                disabled={locked}
+                                                disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                                disableRemoteReason={disableRemoteReason}
+                                                onPick={onPickMachine}
+                                            />
+                                        )}
+                                    {(spaceFolders ?? folders).length > 1 &&
+                                        (() => {
+                                            const menuFolders =
+                                                spaceFolders && spaceFolders.length > 0 ? spaceFolders : folders;
+                                            const isRemote = Boolean(
+                                                selectedDaemonId &&
+                                                    !machineChoices?.find(
+                                                        choice => choice.daemonId === selectedDaemonId
+                                                    )?.isLocal
+                                            );
+                                            const activeNames = folderNames(folders);
+                                            const menuNames = folderNames(menuFolders);
+                                            const currentActiveIndex = folders.findIndex(
+                                                f => f.id === target.folder.id
+                                            );
+                                            const currentActiveName =
+                                                currentActiveIndex !== -1 ? activeNames[currentActiveIndex] : undefined;
+                                            const selectedMenuFolder =
+                                                menuFolders.find(f => f.id === target.folder.id) ??
+                                                (currentActiveName
+                                                    ? menuFolders.find((_, i) => menuNames[i] === currentActiveName)
+                                                    : undefined) ??
+                                                target.folder;
+                                            return (
+                                                <DraftFolderSelect
+                                                    folders={menuFolders}
+                                                    selectedId={selectedMenuFolder.id}
+                                                    missing={missing}
+                                                    remoteNoGitIds={remoteNoGitIds}
+                                                    isRemoteMachine={isRemote}
+                                                    disabled={locked}
+                                                    disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                                    onPick={picked => {
+                                                        const direct = folders.find(f => f.id === picked.id);
+                                                        const pickedIndex = menuFolders.indexOf(picked);
+                                                        const pickedName =
+                                                            pickedIndex !== -1 ? menuNames[pickedIndex] : undefined;
+                                                        const byName = pickedName
+                                                            ? folders.find((_, i) => activeNames[i] === pickedName)
+                                                            : undefined;
+                                                        const resolved = direct ?? byName;
+                                                        if (resolved) {
+                                                            ui.setDraftFolder(
+                                                                resolved.id === mainFolder(project.project).id
+                                                                    ? null
+                                                                    : resolved.id
+                                                            );
+                                                            return;
+                                                        }
+                                                        onEnsureFolder?.(picked);
+                                                    }}
+                                                />
+                                            );
+                                        })()}
+                                    <WorkspaceChips
+                                        worktreeStart={root.worktreeStart}
+                                        folderHead={folderHead}
+                                        workspaceHead={workspaceHead}
+                                        onOpen={() => refreshFolderGit(project.id, target.folder.id)}
+                                        folders={folders}
+                                        selectedFolderId={target.folder.id}
+                                        missing={missing}
+                                        repository={repository}
+                                        choice={workspace}
+                                        workspaceRow={workspaceRow}
+                                        chats={project.chats}
+                                        worktreeOrder={ui.worktreeOrder}
+                                        sidebarCards={sidebarCards}
+                                        sidebarGrouped={ui.groupByWorktree}
+                                        draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
+                                            (draft.folderId ?? mainFolder(project.project).id) === target.folder.id &&
+                                            draft.workspace?.mode === 'existing'
+                                                ? [draft.workspace.path]
+                                                : []
+                                        )}
+                                        showUnusedWorktrees={
+                                            ui.groupByWorktree && chatListPreferences.showUnusedWorktrees
+                                        }
+                                        main={mainBranch.controls}
+                                        disabled={locked}
+                                        disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                        onChoose={choice => ui.setDraftWorkspace(choice)}
+                                        onManage={() => root.ui.openWorktreeSettings(project.id, target.folder.id)}
+                                    />
+                                    {locked && !sending && (
+                                        <Text color="secondary">{m.desktop_conversation_message_ready_to_retry()}</Text>
+                                    )}
+                                </>
+                            }
+                        />
+                        <MachineErrorBanner
+                            error={machineStatusError}
+                            busy={Boolean(ensuringMachine)}
+                            onRetry={onRetryMachine}
+                        />
+                    </ContentColumn>
+                </div>
+            </div>
+        </ChatDropZone>
+    );
+}

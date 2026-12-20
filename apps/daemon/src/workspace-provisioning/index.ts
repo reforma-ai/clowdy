@@ -94,7 +94,11 @@ export class WorkspaceProvisioner {
         this.root = resolve(managedRoot);
     }
 
-    private async git(cwd: string, args: string[]): Promise<string> {
+    private async git(
+        cwd: string,
+        args: string[],
+        failureMessage = 'Git could not prepare the workspace'
+    ): Promise<string> {
         const result = await runProgram('git', ['-c', 'core.hooksPath=', ...args], {
             cwd,
             env: {
@@ -109,7 +113,7 @@ export class WorkspaceProvisioner {
         });
         // Do not expose remote URLs, credentials or Git's raw output in routed errors.
         if (result.code !== 0 || result.error || result.timedOut)
-            throw new ProvisionError('git_failed', 'Git could not prepare the workspace');
+            throw new ProvisionError('git_failed', failureMessage);
         return result.stdout.trimEnd();
     }
 
@@ -185,7 +189,12 @@ export class WorkspaceProvisioner {
                 // Git owns only this fresh destination; no existing checkout is ever cleaned or reset.
                 try {
                     if (this.clone) await this.clone(container, folder.git.url, rootPath);
-                    else await this.git(container, ['clone', '--', folder.git.url, rootPath]);
+                    else
+                        await this.git(
+                            container,
+                            ['clone', '--', folder.git.url, rootPath],
+                            'Git could not clone this repository on this machine'
+                        );
                 } catch (error) {
                     await rm(rootPath, { recursive: true, force: true });
                     throw error;
@@ -194,7 +203,11 @@ export class WorkspaceProvisioner {
             }
         }
         if (folder.git) {
-            const top = await this.git(rootPath, ['rev-parse', '--show-toplevel']);
+            const top = await this.git(
+                rootPath,
+                ['rev-parse', '--show-toplevel'],
+                'Linked folder is not a Git repository'
+            );
             if ((await realpath(top)) !== (await realpath(rootPath)))
                 throw new ProvisionError('conflict', 'The linked path must be a repository root');
         }
@@ -216,15 +229,15 @@ export class WorkspaceProvisioner {
             } else {
                 if (registered) throw new ProvisionError('conflict', 'The registered worktree is missing');
                 // Accept a branch or remote branch, never an option or an ambiguous tag.
-                await this.git(rootPath, ['check-ref-format', '--branch', choice.base]);
+                await this.git(rootPath, ['check-ref-format', '--branch', choice.base], 'Invalid base branch name');
                 const local = `refs/heads/${choice.base}`;
                 const remote = `refs/remotes/${choice.base}`;
                 const readRef = async (ref: string): Promise<string | undefined> => {
-                    const output = await this.git(rootPath, [
-                        'for-each-ref',
-                        '--format=%(refname)%00%(objectname)',
-                        ref,
-                    ]);
+                    const output = await this.git(
+                        rootPath,
+                        ['for-each-ref', '--format=%(refname)%00%(objectname)', ref],
+                        'Git could not resolve the base branch'
+                    );
                     return output
                         .split('\n')
                         .find(line => line.startsWith(`${ref}\0`))
@@ -236,23 +249,31 @@ export class WorkspaceProvisioner {
                     if (slash < 1) throw new ProvisionError('invalid', 'The base branch is unavailable');
                     const remoteName = choice.base.slice(0, slash);
                     const branchName = choice.base.slice(slash + 1);
-                    await this.git(rootPath, [
-                        'fetch',
-                        '--no-tags',
-                        '--',
-                        remoteName,
-                        `+refs/heads/${branchName}:${remote}`,
-                    ]);
+                    await this.git(
+                        rootPath,
+                        ['fetch', '--no-tags', '--', remoteName, `+refs/heads/${branchName}:${remote}`],
+                        'Git could not fetch the base branch'
+                    );
                     commit = await readRef(remote);
                 }
                 if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit))
                     throw new ProvisionError('invalid', 'The base branch is unavailable');
                 await managedDirectory(join(this.root, 'worktrees'));
-                await this.git(rootPath, ['worktree', 'add', '-b', branch, '--', path, commit]);
+                await this.git(
+                    rootPath,
+                    ['worktree', 'add', '-b', branch, '--', path, commit],
+                    'Git could not create the workspace worktree'
+                );
             }
         }
         const dirty = folder.git
-            ? Boolean(await this.git(path, ['status', '--porcelain', '--untracked-files=normal']))
+            ? Boolean(
+                  await this.git(
+                      path,
+                      ['status', '--porcelain', '--untracked-files=normal'],
+                      'Git could not read repository status'
+                  )
+              )
             : false;
         return { folderId: folder.id, rootPath, path, source: links.length ? 'linked' : 'managed', dirty };
     }

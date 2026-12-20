@@ -19,7 +19,6 @@ import {
     QuotaBannerFilter,
     Thought,
     ToolLedger,
-    usageEvent,
 } from './mapper-core';
 import { TIMED_TOOLS, timingOf } from './timed';
 
@@ -140,7 +139,7 @@ export class UpdateMapperV2 {
 
     constructor(options: MapperOptions) {
         this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
-        this.gauges = new Gauges(options.log, options.compactWindow);
+        this.gauges = new Gauges(options.log, options.compactWindow, options.model);
         this.costBefore = options.costBefore;
     }
 
@@ -237,15 +236,22 @@ export class UpdateMapperV2 {
             return this.compaction(update);
         } else if (SessionUpdate.isUsageUpdate(update)) {
             return this.gauges.update(update);
+        } else if (SessionUpdate.isConfigOptionUpdate(update)) {
+            this.gauges.setConfigOptions(update.configOptions);
         }
 
         // Plans, commands, modes, titles and notices: nothing the runtime shows. The background work of the session is `background`'s.
         return [];
     }
 
+    /** The session can combine several completed turns into one usage report. */
+    noteTurnUsage(tokens: Tokens | null | undefined): void {
+        this.gauges.noteTurnUsage(tokens);
+    }
+
     /** The turn ended: closes the open message and reports what the turn used, the cost measured from where the turn before it left the session's. */
     stop(tokens: Tokens | null | undefined): EngineEvent[] {
-        const events = [...this.close(), ...usageEvent(tokens, this.gauges.cost, this.costBefore)];
+        const events = [...this.close(), ...this.gauges.usage(tokens, this.costBefore)];
 
         this.costBefore = this.gauges.cost ?? this.costBefore;
 

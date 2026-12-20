@@ -1,0 +1,5618 @@
+import { MemoryFileSystem } from '@clowdy/file-manager/memory';
+import {
+    ACTIVE_RUN_STATUSES,
+    branchNameProblem,
+    branchPrefixOf,
+    branchPrefixProblem,
+    COMMIT_MESSAGE_SETTING_ID,
+    chatModeForAutopilotLevel,
+    chatsForRemovedFolders,
+    commitMessageAgent,
+    DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_GLOBAL_PERMISSION,
+    DEFAULT_SLEEP_MODE,
+    folderNames,
+    followedPreset,
+    isBusyRunStatus,
+    isTerminalRunStatus,
+    latestBranchPullRequest,
+    MAX_ATTACHMENT_BYTES,
+    MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
+    MAX_BROWSER_COMMENT_IMAGE_BYTES,
+    mainFolder,
+    normalizeAutopilotPolicy,
+    PROTOCOL_VERSION,
+    parsePullRequestUrl,
+    resolveAutopilotPolicy,
+    STOPPED_TOOL,
+    turnScopeTrees,
+    writesCommitMessages,
+} from '@clowdy/protocol';
+
+import {
+    catalogTokens,
+    createFixtureData,
+    DEFAULT_STATUSES,
+    docsSources,
+    FIXTURE_GIT_COMMITS,
+    FIXTURE_HISTORY_COMMITS,
+    FIXTURE_LIVE_RUN_ID,
+    FIXTURE_LIVE_TEXT_ID,
+    FIXTURE_LIVE_TOOL_ID,
+    FIXTURE_PERSONAL_PROJECT_ID,
+    FIXTURE_PULL_REQUEST_UNAVAILABLE,
+    FIXTURE_WORKSPACES_ROOT,
+    type FixtureData,
+    fixtureChatWorkspace,
+    fixtureFolderGit,
+    fixtureGitChanges,
+    fixtureGitFile,
+    fixtureGitPullRequest,
+    fixtureGitStatus,
+    fixtureHasCommit,
+    fixtureProjectWorktrees,
+    fixtureViewedProblem,
+    fixtureWorkspaceLog,
+} from './fixtureData';
+import { fixtureFileContents } from './fixtureFiles';
+import { applyFolderSettings } from './fixtureFolderSettings';
+import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
+import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
+import { FixtureGitHubSetup, fixtureMachine } from './fixtureGitHubSetup';
+import { FixtureGitLab } from './fixtureGitLabSetup';
+import { FixtureGitPublish } from './fixtureGitPublish';
+import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
+import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
+import { fail, type Outcome, ok } from './fixtureOutcome';
+import { FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
+import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
+import { FixtureTasks } from './fixtureTasks';
+import { FixtureTerminals } from './fixtureTerminals';
+import {
+    type CommandInput,
+    type FeedStatus,
+    type GitCloneProgress,
+    type GitHubRepositoryAccessMode,
+    type GitStashDiff,
+    type PageQuery,
+    type PlaceRef,
+    type ProjectFileSystem,
+    type ProjectSnapshotQuery,
+    type ResolvedPath,
+    type StreamTarget,
+    type Transport,
+    TransportError,
+} from './transport';
+
+import type {
+    AgentInfo,
+    AgentModels,
+    AgentOverrides,
+    ApprovalDecision,
+    ArchiveRetention,
+    ArchiveRetentionPreview,
+    ArchiveRetentionSettings,
+    Attachment,
+    BrowserSettings,
+    BrowserSiteAccess,
+    Chat,
+    ChatId,
+    ChatPullRequestItem,
+    ChatPullRequestLink,
+    ChatWorkspace,
+    ChatWorkspaceRemoval,
+    ClowdyEvent,
+    CommandResult,
+    DatabaseCompactResult,
+    DatabaseInfo,
+    DirectoryListing,
+    DocsTree,
+    EventData,
+    FolderGit,
+    FolderId,
+    FolderRemovalPreview,
+    FolderWorktrees,
+    GitBranchDeleteRequest,
+    GitBranchDeleteResult,
+    GitBranches,
+    GitBranchMergePreview,
+    GitBranchMergeRequest,
+    GitBranchMergeResult,
+    GitBranchPullRequests,
+    GitBranchPullRequestView,
+    GitChangedFile,
+    GitChanges,
+    GitCloneRequest,
+    GitCloneTarget,
+    GitCommitResult,
+    GitDiscardResult,
+    GitFileSides,
+    GitHistoryResult,
+    GitHubAccountResult,
+    GitHubAppDisconnectResult,
+    GitHubAppStatus,
+    GitHubRepositoryAccess,
+    GitHubSetup,
+    GitHubToolId,
+    GitInitResult,
+    GitLabAccountResult,
+    GitLabSetup,
+    GitManagedStash,
+    GitMessage,
+    GitPublishRequest,
+    GitPublishResult,
+    GitPullRequestArchiveRequest,
+    GitPullRequestInfo,
+    GitPullRequestSummary,
+    GitPushRequest,
+    GitRemoteAction,
+    GitRemoteResult,
+    GitScope,
+    GitStatus,
+    GitSwitchRequest,
+    GitSwitchResult,
+    GitSyncProgress,
+    GitSyncResult,
+    GitSyncTarget,
+    GitViewedMark,
+    GlobalPermissionPresetId,
+    Health,
+    McpCatalog,
+    McpServerEntry,
+    PowerSettings,
+    Project,
+    ProjectFileMatch,
+    ProjectId,
+    ProjectInfo,
+    ProjectSnapshot,
+    ProjectWorkspaceInfo,
+    QuestionNoteInput,
+    QueuedMessage,
+    QueuedMessageMode,
+    ReplyReference,
+    RootSnapshot,
+    Run,
+    RunId,
+    ServerInfo,
+    ServerList,
+    SkillCatalog,
+    SleepMode,
+    StreamItem,
+    StreamItemBody,
+    Task,
+    TaskArchivePage,
+    TaskCommentsPage,
+    TaskDetail,
+    TaskId,
+    TerminalCreate,
+    TerminalId,
+    TerminalInfo,
+    ThreadNotice,
+    WorkerBackendLink,
+    WorkerBackendLinkRequest,
+    WorkerBackendPairRequest,
+    WorkerBackendPairResult,
+    WorkerBackendState,
+    WorkspaceId,
+} from '@clowdy/protocol';
+import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
+import type { FixtureGitLabScript } from './fixtureGitLabSetup';
+import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
+
+export interface FixtureTransportOptions {
+    /** Starts from other data. Tests use this. */
+    data?: FixtureData;
+    /** Events nobody asked for (a tool finishing, text streaming in) after the first subscription. */
+    timeline?: boolean;
+    /** How a commit and a request for a commit message end (`fixtureGitWrites.ts`): they go through unless a script says otherwise. */
+    gitWrites?: FixtureGitWritesOptions;
+    /** What the folder's branches and a switch are like (`fixtureGitBranches.ts`): a plain list and a switch that goes through unless a script says otherwise. */
+    branches?: readonly FixtureBranchScript[];
+    /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
+    clone?: FixtureCloneScript;
+    /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
+    gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
+    /** What the GitLab machine starts as (`fixtureGitLabSetup.ts`): `glab` installed and signed in on GitLab.com and the fixture's self-managed host unless a script says otherwise. Its install and sign-in end as `gitHub` says. */
+    gitLab?: FixtureGitLabScript;
+    /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
+    servers?: FixtureServersOptions;
+}
+
+/** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
+interface StoredFile {
+    projectId: ProjectId;
+    attachment: Attachment;
+    blob: Blob;
+    sent: boolean;
+}
+
+/** Where the fixture's programs are found when a path override is cleared. */
+const FIXTURE_PROGRAMS: Record<string, string> = {
+    claude: '/Users/dev/.local/bin/claude',
+    codex: '/opt/homebrew/bin/codex',
+    cursor: '/Users/dev/.local/bin/cursor-agent',
+};
+
+/** The sign-in link each fixture agent prints, and when the scripted sign-in prints it and ends. */
+const FIXTURE_SIGN_IN_LINKS: Record<string, string> = {
+    claude: 'https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code',
+    codex: 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73',
+    cursor: 'https://cursor.com/loginDeepControl?challenge=3f9c1e&mode=login',
+};
+const SIGN_IN_LINK_MS = 400;
+const SIGN_IN_DONE_MS = 4000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a turn the fixture starts lasts, and how long its agent takes to take a steer. */
+const TURN_MS = 1400;
+const STEER_MS = 800;
+/** How long the fixture's agent takes to compact its context, and what the queue shows for a Compact pressed while it works. */
+const COMPACT_MS = 1200;
+const COMPACT_TEXT = 'Compact the conversation';
+
+const isCompact = (item: QueuedMessage) => item.command === 'compact';
+
+/** The bundle version the fixture daemon says it runs. */
+const FIXTURE_DAEMON_VERSION = 'fixtures';
+
+/** The agents whose chats offer Fork and Edit, as the daemon's catalog flags them (`AgentSpec.fork`): Claude Code only. */
+const FORKABLE_ENGINES: ReadonlySet<string> = new Set(['claude']);
+const REPLY = 'Got it. I will split this into tasks, start the independent ones in parallel, and report back here.';
+/** What the fixture's agent says when it is told that threads stopped. */
+const NOTICE_REPLY = 'Noted. I will look at what the thread found and carry on.';
+/** How much of a thread's last words its parent is told. */
+const NOTICE_TEXT_MAX = 600;
+
+/** The words of a notice's outcome, as the queue's summary says them. */
+const OUTCOME_SUMMARY: Record<ThreadNotice['outcome'], string> = {
+    finished: 'finished',
+    failed: 'failed',
+    interrupted: 'was interrupted',
+    moved: 'moved to root chats',
+};
+
+/** The one line a queued notice shows: `Thread "Fix login" finished`, or how many threads stopped. */
+/** Give each fixture ref and each merge a distinct, repeatable commit ID. */
+function mergeCommitId(ref: string): string {
+    let hash = 0;
+
+    for (const character of ref) hash = Math.imul(hash, 31) + character.charCodeAt(0);
+
+    return (hash >>> 0).toString(16).padStart(40, '0');
+}
+
+function noticeSummary(threads: readonly ThreadNotice[]): string {
+    if (threads.length === 1) return `Thread "${threads[0].title}" ${OUTCOME_SUMMARY[threads[0].outcome]}`;
+
+    return `${threads.length} threads stopped`;
+}
+
+/** The stream item a queued message becomes when the agent gets it: a notice has no words of its own, a thread's message keeps its sender. */
+function userBody(item: QueuedMessage): StreamItemBody {
+    const text = item.from?.kind === 'threadNotice' ? '' : item.text;
+
+    return {
+        kind: 'user',
+        text,
+        ...(item.reply && { reply: item.reply }),
+        ...(item.attachments && { attachments: item.attachments }),
+        ...(item.annotations && { annotations: item.annotations }),
+        ...(item.from && { from: item.from }),
+    };
+}
+
+/** Puts a message at the end of its own kind (or at `index` in it), the steers before the next turns, as the daemon does. */
+function placeQueued(queue: readonly QueuedMessage[], item: QueuedMessage, index?: number): QueuedMessage[] {
+    const others = queue.filter(entry => entry.id !== item.id);
+    const steers = others.filter(entry => entry.mode === 'steer');
+    const turns = others.filter(entry => entry.mode !== 'steer');
+    const part = item.mode === 'steer' ? steers : turns;
+
+    part.splice(Math.min(index ?? part.length, part.length), 0, item);
+
+    return [...steers, ...turns];
+}
+
+/** The overrides of an agent without the parts that are not set, or none at all when nothing is left. */
+function withoutEmpty(overrides: AgentOverrides): AgentOverrides | undefined {
+    const { path, env } = overrides;
+
+    return path === undefined && env === undefined
+        ? undefined
+        : { ...(path !== undefined && { path }), ...(env !== undefined && { env }) };
+}
+
+/** The title of a fork: `foo` becomes `(1) foo` and `(1) foo` becomes `(2) foo`, as the daemon numbers it; a chat with no title of its own keeps none. */
+function forkTitle(title: string): string {
+    const text = title.trim();
+
+    if (!text || text === 'New chat') return 'New chat';
+
+    const numbered = /^\((\d{1,6})\) (\S.*)$/s.exec(text);
+
+    return numbered ? `(${Number(numbered[1]) + 1}) ${numbered[2]}` : `(1) ${text}`;
+}
+
+/** What a field becomes when a command may name it: the value it names, nothing for `null`, and `kept` when the command leaves it out. */
+const named = <T>(change: T | null | undefined, kept: T | undefined): T | undefined =>
+    change === undefined ? kept : (change ?? undefined);
+
+/**
+ * A daemon in memory: scripted data in the shape of the protocol, and commands that change it and announce the
+ * change as events, so the UI is interactive without a daemon. Not a model of the real daemon's rules, except for the
+ * tasks, their tree, their archive and their comments, which follow the daemon's (`fixtureTasks.ts`).
+ */
+function fixtureFolderArchiveKey(projectId: string, removed: ReadonlySet<string>, chats: readonly Chat[]) {
+    return JSON.stringify([projectId, [...removed].sort(), chats.map(chat => chat.id).sort()]);
+}
+
+export class FixtureTransport implements Transport {
+    isLocal = true;
+    readonly #data: FixtureData;
+    readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
+    #systemSkillsEnabled = true;
+    #delegation: NonNullable<RootSnapshot['delegation']> = {};
+    #memory: NonNullable<RootSnapshot['memory']> = { enabled: true, personalBackendId: null };
+    #workflowMaxConcurrentAgents = 8;
+    #threadLimits: NonNullable<RootSnapshot['threadLimits']> = {
+        maxThreadDepth: 3,
+        maxActiveThreads: 30,
+        maxThreads: 300,
+    };
+    readonly #timeline: boolean;
+    readonly #startedAt = Date.now();
+    readonly #log: ClowdyEvent[] = [];
+    readonly #subscribers = new Set<(event: ClowdyEvent) => void>();
+    #cursor = 1000;
+    #idCounter = 100;
+    #timelineStarted = false;
+    readonly #files = new Map<string, StoredFile>();
+    readonly #annotationPins = new Map<string, 'active' | 'released'>();
+    readonly #annotationPinImages = new Map<string, string>();
+    readonly #annotationUploads = new Map<string, Promise<Attachment>>();
+    readonly #annotationImageDraft = new Map<string, string>();
+    readonly #discardedAnnotationDrafts = new Set<string>();
+    /** The file system of each folder, made when the file manager first asks and kept, so what the person edits stays for the session. */
+    readonly #fileSystems = new Map<string, MemoryFileSystem>();
+    /** The turn each run is on, so the end of an older turn does not end a newer one. */
+    readonly #turns = new Map<RunId, number>();
+    /** The ref each worktree that is not made yet starts from, by the workspace's id: what the step that makes it logs. */
+    readonly #bases = new Map<string, string>();
+    /** The files marked as viewed, by place and scope: the revision each had when it was marked, by path. Lost with the page, as the rest of the fixture's changes are. */
+    readonly #viewed = new Map<string, Map<string, string>>();
+    /** The worktrees `workspace.open` answered that no chat works in (yet), by the workspace's id: the places read them as they read a chat's. */
+    readonly #opened = new Map<string, { projectId: ProjectId; workspace: ChatWorkspace }>();
+    /** How many times an edit rewrote each run's stream: an item written after one gets an id of its own, as the daemon's items do, though it takes the freed number. */
+    readonly #rewrites = new Map<RunId, number>();
+    /** The daemon's rules for tasks, their archive and their comments. */
+    readonly #tasks: FixtureTasks;
+    /** The shells, which run nothing: see `fixtureTerminals.ts`. */
+    readonly #terminals = new FixtureTerminals();
+    /** The preview servers of the fixture project, whose terminals are among the shells: see `fixtureServers.ts`. */
+    readonly #servers: FixtureServers;
+    /** What the commits made here took out of each place's uncommitted files. */
+    readonly #gitWrites: FixtureGitWrites;
+    /** Where each place's branch stands against its upstream, which a fetch, a pull, a push and a commit move. */
+    readonly #gitRemote: FixtureGitRemote;
+    /** The account `gh` is signed in to, and what publishing a repository to GitHub does (`fixtureGitPublish.ts`). */
+    readonly #gitPublish: FixtureGitPublish;
+    readonly #gitHub: FixtureGitHubSetup;
+    /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
+    readonly #gitLab: FixtureGitLab;
+    readonly #branches: FixtureGitBranches;
+    /** Where a clone goes and how it ends, over a few folders of a fake disk. */
+    readonly #gitClone: FixtureGitClone;
+    readonly #branchMerges = new Map<string, { sourceCommit: string; commit: string }>();
+    readonly #mergeConflicts = new Map<string, Extract<GitBranchMergeResult, { state: 'conflicts' }>>();
+    readonly #archivedPullRequests = new Map<string, boolean>();
+    readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
+
+    constructor({
+        data = createFixtureData(),
+        timeline = false,
+        gitWrites,
+        branches,
+        clone,
+        gitHub,
+        gitLab,
+        servers,
+    }: FixtureTransportOptions = {}) {
+        this.#data = data;
+        this.#timeline = timeline;
+        this.#servers = new FixtureServers(
+            {
+                openTerminal: (projectId, place, terminal) => {
+                    const project = this.#project(projectId);
+                    const workspace =
+                        place.workspaceId === undefined
+                            ? undefined
+                            : this.#workspaceOf(project, place.workspaceId, place.folderId);
+
+                    return this.#terminals.create(
+                        project,
+                        { projectId, ...place, cols: 120, rows: 30 },
+                        workspace,
+                        terminal
+                    ).id;
+                },
+                closeTerminal: id => this.#terminals.close(id),
+            },
+            servers
+        );
+        this.#gitWrites = new FixtureGitWrites(gitWrites);
+        this.#gitRemote = new FixtureGitRemote(gitWrites?.remote);
+        const machine = fixtureMachine(gitWrites?.github);
+
+        this.#gitPublish = new FixtureGitPublish(gitWrites, machine);
+        this.#gitHub = new FixtureGitHubSetup(machine, { github: gitWrites?.github, ...gitHub }, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'github.changed' }))
+        );
+        this.#gitLab = new FixtureGitLab({ gitlab: gitLab, ...gitHub, publish: gitWrites?.publish }, () =>
+            this.#data.projects.forEach(project => this.#emit(project.id, { type: 'gitlab.changed' }))
+        );
+        this.#branches = new FixtureGitBranches(branches);
+        this.#gitClone = new FixtureGitClone(clone);
+
+        // `&branches=idle`: no run is working, so nothing but the tree stands in the way of a switch.
+        if (this.#branches.idle) {
+            for (const run of data.runs) {
+                if (isTerminalRunStatus(run.status)) continue;
+
+                run.status = 'succeeded';
+                run.finishedAt = Date.now();
+            }
+        }
+
+        this.#tasks = new FixtureTasks(data, {
+            emit: (projectId, event) => this.#emit(projectId, event),
+            id: prefix => this.#id(prefix),
+        });
+
+        for (const { projectId, attachment, content } of data.attachments) {
+            this.#files.set(attachment.id, {
+                projectId,
+                attachment,
+                blob: new Blob([content], { type: attachment.mediaType }),
+                sent: true,
+            });
+        }
+    }
+
+    #worktreeStart: import('@clowdy/protocol').WorktreeStart = 'checkout';
+    #autopilotProfiles: Partial<import('@clowdy/protocol').AutopilotLevelProfiles> = {};
+
+    async getRootSnapshot(): Promise<RootSnapshot> {
+        const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
+        const visible = new Set(this.#data.chats.filter(chat => chat.archivedAt === undefined).map(chat => chat.id));
+        for (const id of visible) {
+            const parent = byId.get(id)?.parentChatId;
+            if (parent && byId.has(parent)) visible.add(parent);
+        }
+        return structuredClone({
+            cursor: this.#cursor,
+            projects: this.#listed(),
+            activity: {
+                chats: this.#data.chats
+                    .filter(chat => visible.has(chat.id))
+                    .map(({ id, projectId, title, engine, orchestratorRunId, parentChatId, sideChat, archivedAt }) => ({
+                        id,
+                        projectId,
+                        title,
+                        engine,
+                        orchestratorRunId,
+                        parentChatId,
+                        sideChat,
+                        archivedAt,
+                    })),
+                runs: this.#data.runs
+                    .filter(
+                        run =>
+                            run.archivedAt === undefined &&
+                            (this.#data.chats.some(
+                                chat => chat.archivedAt === undefined && chat.orchestratorRunId === run.id
+                            ) ||
+                                (run.parentRunId !== undefined &&
+                                    ['running', 'waiting_background', 'waiting_user', 'queued', 'blocked'].includes(
+                                        run.status
+                                    )))
+                    )
+                    .map(
+                        ({
+                            id,
+                            projectId,
+                            rootRunId,
+                            parentRunId,
+                            chatId,
+                            name,
+                            summary,
+                            engine,
+                            status,
+                            awaitingUser,
+                            finishedAt,
+                        }) => ({
+                            id,
+                            projectId,
+                            rootRunId,
+                            parentRunId,
+                            chatId,
+                            name,
+                            summary,
+                            engine,
+                            status,
+                            awaitingUser,
+                            finishedAt,
+                        })
+                    ),
+            },
+            home: '/Users/dev',
+            worktreeStart: this.#worktreeStart,
+            autopilotProfiles: this.#autopilotProfiles,
+            delegation: this.#delegation,
+            memory: this.#memory,
+            threadLimits: this.#threadLimits,
+            workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
+        });
+    }
+
+    async getFolderRemovalPreview(projectId: ProjectId, folderId: FolderId): Promise<FolderRemovalPreview> {
+        const project = this.#data.projects.find(candidate => candidate.id === projectId);
+        if (!project?.folders.some(folder => folder.id === folderId)) throw new TransportError('No such folder');
+        const chats = this.#data.chats.filter(chat => chat.projectId === projectId);
+        const removed = new Set([folderId]);
+        const affected = chatsForRemovedFolders(chats, mainFolder(project).id, removed);
+        const key = fixtureFolderArchiveKey(project.id, removed, affected);
+        const archiveToken = this.#id('archive');
+        this.#folderRemovalTokens.set(folderId, { key, token: archiveToken });
+        return { chatCount: affected.length, archiveToken, archiveRetention: this.#archiveRetention };
+    }
+
+    async getProjectsInfo(projectId?: ProjectId): Promise<ProjectInfo[]> {
+        const { chats, tasks, git } = this.#data;
+
+        return structuredClone(
+            this.#listed()
+                .filter(project => projectId === undefined || project.id === projectId)
+                .map(project => {
+                    // The worktrees the project's chats work in, and those `workspace.open` answered that no chat works in (yet), as the daemon reads them: whether each is made, and the branch it
+                    // has now.
+                    const workspaces = new Map<string, ProjectWorkspaceInfo>();
+                    const rows = [
+                        ...chats
+                            .filter(chat => chat.projectId === project.id)
+                            .flatMap(chat => (chat.workspace ? [chat.workspace] : [])),
+                        ...[...this.#opened.values()]
+                            .filter(entry => entry.projectId === project.id)
+                            .map(entry => entry.workspace),
+                    ];
+
+                    for (const workspace of rows) {
+                        workspaces.set(workspace.id, {
+                            workspaceId: workspace.id,
+                            exists: workspace.ready,
+                            ...(workspace.ready && workspace.branch !== undefined && { branch: workspace.branch }),
+                        });
+                    }
+
+                    return {
+                        projectId: project.id,
+                        folders: project.folders.map(folder => ({
+                            folderId: folder.id,
+                            exists: true,
+                            ...git[folder.path],
+                            chats: chats.filter(chat => chat.projectId === project.id && chat.folderId === folder.id)
+                                .length,
+                        })),
+                        chats: chats.filter(chat => chat.projectId === project.id).length,
+                        tasks: tasks.filter(task => task.projectId === project.id).length,
+                        activeRuns: this.#activeRuns(project.id),
+                        ...(workspaces.size > 0 && { workspaces: [...workspaces.values()] }),
+                    };
+                })
+        );
+    }
+
+    async getFolderGit(projectId: ProjectId, folderId: FolderId): Promise<FolderGit> {
+        const folder = this.#project(projectId).folders.find(candidate => candidate.id === folderId);
+
+        if (!folder) throw new TransportError(`No such folder: ${folderId}`, 404);
+
+        return structuredClone(
+            fixtureFolderGit(
+                folder.path,
+                this.#data.git[folder.path],
+                folder.settings?.baseBranch,
+                this.#data.worktreeEdits?.[folder.path]
+            )
+        );
+    }
+
+    async getProjectWorktrees(
+        projectId: ProjectId,
+        options: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string } = {}
+    ): Promise<FolderWorktrees[]> {
+        const groups = structuredClone(fixtureProjectWorktrees(this.#project(projectId), this.#data));
+        if (options.folderId === undefined || options.path === undefined) return groups;
+        return groups
+            .filter(group => group.folderId === options.folderId)
+            .map(group => ({
+                ...group,
+                worktrees: group.worktrees.filter(
+                    row =>
+                        row.path === options.path ||
+                        (options.workspaceId !== undefined && row.workspaceId === options.workspaceId)
+                ),
+            }));
+    }
+
+    async getGitHead(projectId: ProjectId, place: PlaceRef): Promise<{ branch?: string; detached?: boolean }> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+        const git = fixtureGitStatus(head, workspace, this.#gitWrites.settledOf(place.workspaceId ?? ''));
+        if (!git.isRepository) return {};
+        return git.head.kind === 'detached'
+            ? { branch: git.head.commit.slice(0, 7), detached: true }
+            : { branch: git.head.name };
+    }
+
+    async getGitStatus(projectId: ProjectId, place: PlaceRef): Promise<GitStatus> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        const remotePlace = this.#remotePlace(head, workspace, place);
+        const upstream = this.#gitRemote.upstreamOf(remotePlace);
+        const { lastFetchedAt, hasOrigin, head: script } = this.#gitRemote;
+
+        const status = fixtureGitStatus(head, workspace, this.#gitWrites.settledOf(place.workspaceId ?? ''), {
+            ...(upstream && { upstream }),
+            ...(lastFetchedAt !== undefined && { lastFetchedAt }),
+            ...(!hasOrigin && { origin: false }),
+            ...(script && { head: script }),
+        });
+
+        const chosen = workspace ? workspace.comparisonBase : folder.settings?.baseBranch;
+        if (chosen && status.isRepository && status.base.state === 'ready') status.base.name = chosen;
+        if (status.isRepository && status.head.kind === 'branch') {
+            const updated = this.#gitRemote.updatedHeadOf(remotePlace);
+            if (updated) {
+                status.head.commit = updated.commit;
+                if (status.base.state === 'ready') status.base.behind = 0;
+            }
+            const key = `${projectId}/${place.folderId}/${status.head.name}`;
+            const merged = this.#branchMerges.get(key);
+            const pending = this.#mergeConflicts.get(key);
+
+            if (merged) status.head.commit = merged.commit;
+            if (pending) {
+                if (pending.operation === 'rebase') status.rebasing = true;
+                else status.merging = { conflicts: pending.conflicts };
+                status.entries = [
+                    { path: 'notes.md', staged: 'added' },
+                    { path: 'src/booking/price.ts', staged: 'modified' },
+                    { path: 'src/limits.ts', unstaged: 'conflicted' },
+                ];
+            }
+        }
+
+        if (!workspace) return structuredClone(this.#branches.dirtied(status));
+
+        if (status.isRepository && status.head.kind === 'branch' && head && !head.detached) {
+            const checkout = this.#branches.list(this.#branchPlace(projectId, folder, head, undefined));
+            const target = checkout.local.find(branch => branch.current)?.name;
+            if (target && target !== status.head.name) {
+                const sourceKey = `${projectId}/${folder.id}/${status.head.name}`;
+                const targetKey = `${projectId}/${folder.id}/${target}`;
+                const sourceCommit =
+                    this.#branchMerges.get(sourceKey)?.commit ??
+                    this.#gitRemote.updatedHeadOf(remotePlace)?.commit ??
+                    mergeCommitId(`refs/heads/${sourceKey}`);
+                const merged = this.#branchMerges.get(targetKey);
+                status.mainWorktree = {
+                    branch: target,
+                    ahead: merged?.sourceCommit === sourceCommit ? 0 : FIXTURE_GIT_COMMITS.length,
+                };
+            }
+        }
+
+        if (this.#branches.merged && status.isRepository && status.base.state === 'ready')
+            status.base = { ...status.base, ahead: 0, commits: [] };
+
+        return structuredClone(status);
+    }
+
+    /** The place as the fixture's remote keeps it: a checkout is level with its upstream, a worktree's branch is not published until a push says so. */
+    #remotePlace(
+        head: { branch?: string; detached?: true } | undefined,
+        workspace: Pick<ChatWorkspace, 'branch'> | undefined,
+        place: PlaceRef
+    ): FixtureRemotePlace {
+        const branch =
+            head?.detached || this.#gitRemote.head === 'detached'
+                ? undefined
+                : workspace
+                  ? (workspace.branch ?? 'clowdy/ab12cd34')
+                  : head?.branch;
+
+        return { key: `${place.folderId}/${place.workspaceId ?? ''}`, branch, worktree: workspace !== undefined };
+    }
+
+    /** Runs a fetch, a pull or a push in a place, judged as the daemon judges it: a folder that is no repository is `400`. */
+    async #remote(action: GitRemoteAction, projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        return structuredClone(await this.#gitRemote.run(action, this.#remotePlace(head, workspace, place)));
+    }
+
+    fetchGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
+        return this.#remote('fetch', projectId, place);
+    }
+
+    async syncGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        target: GitSyncTarget,
+        onProgress?: (progress: GitSyncProgress) => void
+    ): Promise<GitSyncResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        let remotePlace = this.#remotePlace(head, workspace, place);
+        const { branch, commit } = target;
+
+        if (target.destination && branch !== remotePlace.branch) {
+            const listing = this.#branches.list(this.#branchPlace(projectId, folder, head, workspace));
+            const holder = listing.local.find(local => local.name === branch)?.heldBy;
+            if (!holder) throw new TransportError(`Check out ${branch} before syncing it`, 409);
+
+            remotePlace = {
+                branch,
+                key:
+                    holder.workspaceId !== undefined || holder.main
+                        ? `${folder.id}/${holder.workspaceId ?? ''}`
+                        : `${projectId}/${folder.id}/${branch}`,
+                worktree: holder.workspaceId !== undefined,
+            };
+        }
+
+        if (remotePlace.branch !== branch || this.#gitRemote.head !== undefined)
+            throw new TransportError(`Switch to ${branch} to sync it`, 409);
+
+        return this.#gitRemote.sync(remotePlace, branch, commit ?? 'a'.repeat(40), onProgress);
+    }
+
+    async getGitCloneTarget(url: string, folder?: string, signal?: AbortSignal): Promise<GitCloneTarget> {
+        signal?.throwIfAborted();
+
+        return structuredClone(this.#gitClone.target(url, folder));
+    }
+
+    async listDirectories(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
+        signal?.throwIfAborted();
+        const home = '/Users/dev';
+        const target = !path || path === '~' ? home : path.startsWith('~/') ? `${home}/${path.slice(2)}` : path;
+        const normalized = target.replace(/\/+$/, '') || '/';
+        const parent = normalized === '/' ? null : normalized.slice(0, normalized.lastIndexOf('/')) || '/';
+        const knownDirs: Record<string, string[]> = {
+            '/': ['Users', 'srv', 'tmp'],
+            '/Users': ['dev'],
+            '/Users/dev': ['car-rental', 'code', 'projects'],
+            '/Users/dev/code': ['api', 'web'],
+            '/Users/dev/projects': ['clowdy'],
+            '/srv': ['apps', 'repos'],
+        };
+        const entries = (knownDirs[normalized] ?? []).map(name => ({
+            name,
+            path: normalized === '/' ? `/${name}` : `${normalized}/${name}`,
+        }));
+        return { path: normalized, parent, home, entries };
+    }
+
+    cloneGit(
+        request: GitCloneRequest,
+        onProgress?: (progress: GitCloneProgress) => void,
+        signal?: AbortSignal
+    ): Promise<string> {
+        return this.#gitClone.clone(request, onProgress, signal);
+    }
+
+    pullGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
+        return this.#remote('pull', projectId, place);
+    }
+
+    async pushGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        expectedHead?: GitPushRequest['expectedHead']
+    ): Promise<GitRemoteResult> {
+        if (expectedHead) {
+            const { head, workspace } = this.#gitPlace(projectId, place);
+            const { branch } = this.#remotePlace(head, workspace, place);
+
+            if (branch !== expectedHead.branch)
+                throw new TransportError(`The checkout switched from ${expectedHead.branch}`, 409);
+        }
+
+        return this.#remote('push', projectId, place);
+    }
+
+    updateGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
+        return this.#remote('update', projectId, place);
+    }
+
+    abortGit(projectId: ProjectId, place: PlaceRef): Promise<GitRemoteResult> {
+        return this.#remote('abort', projectId, place);
+    }
+
+    /** The place as the fixture's branches keep it: the folder's head, or the worktree's branch. */
+    #branchPlace(
+        projectId: ProjectId,
+        folder: { id: FolderId; path: string },
+        head: { branch?: string; detached?: true } | undefined,
+        workspace: Pick<ChatWorkspace, 'branch'> | undefined
+    ): FixtureBranchPlace {
+        const worktrees = [
+            ...[...this.#opened.values()].flatMap(entry => (entry.projectId === projectId ? [entry.workspace] : [])),
+            ...this.#data.chats.flatMap(chat =>
+                chat.projectId === projectId && chat.workspace ? [chat.workspace] : []
+            ),
+        ].filter(candidate => candidate.ready && candidate.folderId === folder.id);
+
+        return {
+            key: `${projectId}/${folder.id}`,
+            branch: head?.detached ? undefined : head?.branch,
+            mainPath: folder.path,
+            worktree: workspace !== undefined,
+            ...(workspace && { worktreeBranch: workspace.branch ?? 'clowdy/ab12cd34' }),
+            worktrees,
+        };
+    }
+
+    async getGitBranches(projectId: ProjectId, place: PlaceRef): Promise<GitBranches> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) return { isRepository: false };
+
+        return structuredClone(this.#branches.list(this.#branchPlace(projectId, folder, head, workspace)));
+    }
+
+    async deleteGitBranch(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: GitBranchDeleteRequest
+    ): Promise<GitBranchDeleteResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        const branchPlace = this.#branchPlace(projectId, folder, head, workspace);
+        if (workspace) {
+            const status = await this.getGitStatus(projectId, place);
+            if (status.isRepository) branchPlace.changes = status.entries.length;
+        }
+
+        return this.#branches.deleteBranch(branchPlace, request, branch =>
+            this.switchGitBranch(projectId, place, branch)
+        );
+    }
+
+    async branchMergeGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: GitBranchMergeRequest
+    ): Promise<GitBranchMergeResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const branches = this.#branches.list(this.#branchPlace(projectId, folder, head, workspace));
+        const current = branches.local.find(branch => branch.current)?.name;
+
+        if (current === undefined || this.#gitRemote.head !== undefined)
+            throw new TransportError('Switch to a branch with commits first', 400);
+
+        const target = 'target' in request ? request.target : request.direction === 'from' ? current : request.branch;
+        const destination = branches.local.find(branch => branch.name === target);
+
+        if (!destination) throw new TransportError(`No such local branch: ${target}`, 400);
+
+        const refKey = (branch: string) => `${projectId}/${folder.id}/${branch}`;
+        const key = refKey(target);
+        const merged = this.#branchMerges.get(key);
+        const pending = this.#mergeConflicts.get(key);
+        const holder = destination.heldBy;
+        const targetPath = target === current ? (workspace?.path ?? folder.path) : holder?.path;
+        const workspaceId = target === current ? place.workspaceId : holder?.workspaceId;
+        const remotePlace: FixtureRemotePlace = {
+            key: workspaceId !== undefined || targetPath === folder.path ? `${folder.id}/${workspaceId ?? ''}` : key,
+            branch: target,
+            worktree: workspaceId !== undefined,
+        };
+
+        if (request.action === 'push') {
+            if (merged?.commit !== request.commit) throw new TransportError(`${target} moved since the merge`, 409);
+
+            await this.#gitRemote.run('push', remotePlace);
+            return { state: 'pushed', target };
+        }
+
+        if (request.action === 'abort') {
+            if (
+                pending?.commit !== request.commit ||
+                pending.sourceCommit !== request.sourceCommit ||
+                pending.operation !== request.operation
+            )
+                throw new TransportError('The merge is no longer in progress', 409);
+
+            this.#mergeConflicts.delete(key);
+            return { state: 'aborted', target, ...(request.operation && { operation: request.operation }) };
+        }
+
+        if (request.current !== current) throw new TransportError('The current branch changed', 409);
+        if (request.strategy === 'rebase' && request.direction === 'into')
+            throw new TransportError('Open the destination branch to rebase it', 400);
+
+        const isRemote = request.remote === true;
+        const source = request.direction === 'into' ? current : isRemote ? `origin/${request.branch}` : request.branch;
+        const available = isRemote ? branches.origin : branches.local;
+
+        if (
+            (isRemote && (request.direction === 'into' || !this.#gitRemote.hasOrigin)) ||
+            !available?.some(branch => branch.name === request.branch)
+        )
+            throw new TransportError(`No such branch: ${request.branch}`, 400);
+
+        const sourceCommit =
+            (isRemote ? undefined : this.#branchMerges.get(refKey(source))?.commit) ??
+            (source === current
+                ? this.#gitRemote.updatedHeadOf(this.#remotePlace(head, workspace, place))?.commit
+                : undefined) ??
+            mergeCommitId(refKey(isRemote ? `refs/remotes/${source}` : `refs/heads/${source}`));
+        const targetCommit = merged?.commit ?? mergeCommitId(refKey(`refs/heads/${target}`));
+        const outgoingConflict = request.direction === 'into' && this.#branches.mergeConflict;
+        const relationship =
+            source === target || merged?.sourceCommit === sourceCommit
+                ? 'up-to-date'
+                : outgoingConflict || source === 'origin/main' || source === 'origin/feature/search'
+                  ? 'merge-commit'
+                  : 'fast-forward';
+        const mode =
+            relationship !== 'up-to-date' && (request.strategy === 'squash' || request.strategy === 'rebase')
+                ? request.strategy
+                : relationship;
+        const squashConflict = mode === 'squash' && (outgoingConflict || source === 'origin/feature/search');
+        const preview: GitBranchMergePreview = {
+            state: 'preview',
+            source,
+            target,
+            sourceCommit,
+            targetCommit,
+            mode,
+            commits: mode === 'up-to-date' ? 0 : FIXTURE_GIT_COMMITS.length,
+            commitList:
+                mode === 'up-to-date' || (mode === 'rebase' && relationship !== 'merge-commit')
+                    ? []
+                    : FIXTURE_GIT_COMMITS,
+            ...(mode === 'rebase' && { replayCommits: relationship === 'merge-commit' ? 2 : 0 }),
+            ...(targetPath && { targetPath }),
+            ...(targetPath &&
+                (mode === 'squash' ||
+                    (request.direction === 'into' &&
+                        mode === 'merge-commit' &&
+                        request.strategy !== 'fast-forward-only')) && {
+                    conflictCheck: outgoingConflict || squashConflict ? 'conflicts' : 'clean',
+                }),
+        };
+
+        if (request.action === 'preview') return preview;
+
+        const allowMoved = request.recheck === true || request.autoUpdateSource === true;
+        if (!allowMoved && (request.sourceCommit !== sourceCommit || request.targetCommit !== targetCommit))
+            throw new TransportError('The branches moved since the preview', 409);
+
+        if (mode === 'up-to-date') return { state: 'done', target, commit: targetCommit, canPush: false };
+        if (request.strategy === 'fast-forward-only' && mode !== 'fast-forward')
+            throw new TransportError(`Can't fast-forward ${target} because the branches have diverged`, 409);
+        if (!targetPath) throw new TransportError(`Check out ${target} before merging into it`, 409);
+        if (outgoingConflict || squashConflict)
+            throw new TransportError(
+                `Can't ${mode === 'squash' ? 'squash' : 'merge'} into ${target} because the branches conflict`,
+                409,
+                `In a chat on ${target}, use Merge from branch to merge ${source} and resolve the conflicts`,
+                { mergeConflict: { source, target, strategy: mode === 'squash' ? 'squash' : 'merge' } }
+            );
+
+        const status =
+            target === current || workspaceId !== undefined || holder?.main
+                ? await this.getGitStatus(projectId, { folderId: folder.id, workspaceId })
+                : undefined;
+
+        if (pending || (status?.isRepository && (status.entries.length > 0 || status.merging)))
+            throw new TransportError('Finish the changes in the destination checkout first', 409);
+
+        if (source === 'origin/feature/search' && targetPath) {
+            const result = {
+                state: 'conflicts',
+                target,
+                commit: targetCommit,
+                sourceCommit,
+                targetPath,
+                conflicts: 1,
+                ...(mode === 'rebase' && { operation: 'rebase' as const }),
+            } as const;
+            this.#mergeConflicts.set(key, result);
+            return result;
+        }
+
+        const commit = mode === 'fast-forward' ? sourceCommit : mergeCommitId(`${targetCommit}+${sourceCommit}`);
+        this.#branchMerges.set(key, { sourceCommit, commit });
+
+        this.#gitRemote.committed(remotePlace);
+
+        return { state: 'done', target, commit, canPush: this.#gitRemote.hasOrigin };
+    }
+
+    async createGitBranch(
+        projectId: ProjectId,
+        place: PlaceRef,
+        branch: string,
+        create: NonNullable<GitSwitchRequest['create']>
+    ): Promise<GitSwitchResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+        return this.#branches.switch(this.#branchPlace(projectId, folder, head, workspace), { branch, create }, true);
+    }
+
+    async switchGitBranch(
+        projectId: ProjectId,
+        place: PlaceRef,
+        branch: string,
+        create?: GitSwitchRequest['create'],
+        dirtyPolicy?: GitSwitchRequest['dirtyPolicy']
+    ): Promise<GitSwitchResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        const branchPlace = this.#branchPlace(projectId, folder, head, workspace);
+
+        if (workspace) {
+            const status = await this.getGitStatus(projectId, place);
+
+            if (status.isRepository) branchPlace.changes = status.entries.length;
+        }
+
+        const answer = structuredClone(
+            await this.#branches.switch(branchPlace, {
+                branch,
+                ...(create && { create }),
+                ...(dirtyPolicy && { dirtyPolicy }),
+            })
+        );
+
+        if (answer.head.kind === 'branch') {
+            const name = answer.head.name;
+
+            if (workspace) {
+                workspace.branch = name;
+                for (const chat of this.#data.chats) {
+                    if (chat.workspace?.id === workspace.id) chat.workspace.branch = name;
+                }
+
+                const opened = this.#opened.get(workspace.id);
+
+                if (opened) opened.workspace.branch = name;
+            } else {
+                this.#data.git[folder.path] = {
+                    ...(head.remoteUrl !== undefined && { remoteUrl: head.remoteUrl }),
+                    branch: name,
+                };
+            }
+        }
+
+        return answer;
+    }
+
+    /** The place of a managed stash request, as the fixture's branches know it. */
+    #stashPlace(projectId: ProjectId, place: PlaceRef) {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        return this.#branchPlace(projectId, folder, head, workspace);
+    }
+
+    async listGitStashes(projectId: ProjectId, place: PlaceRef): Promise<GitManagedStash[]> {
+        return this.#branches.listStashes(this.#stashPlace(projectId, place));
+    }
+
+    async getGitStashFile(
+        projectId: ProjectId,
+        place: PlaceRef,
+        stash: GitManagedStash,
+        path: string
+    ): Promise<GitFileSides> {
+        this.#branches.stashDiff(this.#stashPlace(projectId, place), stash);
+        const sides =
+            path === 'notes.md'
+                ? {
+                      state: 'text' as const,
+                      original: null,
+                      modified: '# Notes\n\nAsk about weekend prices\n',
+                      revision: stash.oid,
+                  }
+                : path === 'src/limits.ts'
+                  ? {
+                        state: 'text' as const,
+                        original: 'export const MAX_DAYS = 30;\nexport const MIN_AGE = 21;\n',
+                        modified: 'export const MAX_DAYS = 45;\nexport const MIN_AGE = 21;\n',
+                        revision: stash.oid,
+                    }
+                  : path === 'src/booking/price.ts'
+                    ? {
+                          state: 'text' as const,
+                          original:
+                              'export function price(days: number, rate: number): number {\n    return days * rate;\n}\n',
+                          modified:
+                              'export function price(days: number, rate: number): number {\n    const weekly = days >= 7 ? 0.9 : 1;\n    return Math.round(days * rate * weekly);\n}\n',
+                          revision: stash.oid,
+                      }
+                    : undefined;
+        if (!sides) throw new TransportError('Saved file does not exist', 404);
+        return { ...sides, revision: stash.oid };
+    }
+
+    async getGitStashDiff(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<GitStashDiff> {
+        return this.#branches.stashDiff(this.#stashPlace(projectId, place), stash);
+    }
+
+    async restoreGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
+        this.#branches.restoreStash(this.#stashPlace(projectId, place), stash);
+    }
+
+    async deleteGitStash(projectId: ProjectId, place: PlaceRef, stash: GitManagedStash): Promise<void> {
+        this.#branches.deleteStash(this.#stashPlace(projectId, place), stash);
+    }
+
+    async getGitHistory(
+        projectId: ProjectId,
+        place: PlaceRef,
+        options?: { ref?: string; offset?: number; limit?: number; query?: string }
+    ): Promise<GitHistoryResult> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) return { isRepository: false };
+
+        const all = workspace ? [...FIXTURE_GIT_COMMITS, ...FIXTURE_HISTORY_COMMITS] : [...FIXTURE_HISTORY_COMMITS];
+        const startIndex = options?.ref ? all.findIndex(commit => commit.sha.startsWith(options.ref!)) : 0;
+        const sliced = startIndex >= 0 ? all.slice(startIndex) : [];
+        const q = options?.query?.trim().toLowerCase() ?? '';
+        const filtered =
+            q === ''
+                ? sliced
+                : sliced.filter(
+                      commit =>
+                          commit.subject.toLowerCase().includes(q) ||
+                          (commit.body?.toLowerCase().includes(q) ?? false) ||
+                          commit.author.toLowerCase().includes(q) ||
+                          commit.sha.toLowerCase().startsWith(q)
+                  );
+        const offset = options?.offset ?? 0;
+        const limit = options?.limit ?? 50;
+        const page = filtered.slice(offset, offset + limit);
+
+        return {
+            isRepository: true,
+            refCommit: sliced[0]?.sha,
+            commits: structuredClone(page),
+            ...(filtered.length > offset + limit && { nextOffset: offset + limit }),
+        };
+    }
+
+    async getGitAvatar(_email: string): Promise<Blob | undefined> {
+        return undefined;
+    }
+
+    async getGitChanges(projectId: ProjectId, place: PlaceRef, scope: GitScope): Promise<GitChanges> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+        const branch = workspace?.branch ?? head?.branch;
+        const merging = this.#mergeConflicts.has(`${projectId}/${place.folderId}/${branch}`);
+        const committed = merging ? new Set<string>() : this.#gitWrites.committedOf(place.workspaceId ?? '');
+        // A checkout that has uncommitted files (`&branches=dirty`) has the worktree's, in the scopes that list them.
+        const dirtyCheckout =
+            workspace === undefined && this.#branches.dirty && (scope === 'all' || scope === 'uncommitted');
+        const found = fixtureGitChanges(
+            head,
+            workspace !== undefined || dirtyCheckout,
+            dirtyCheckout ? 'uncommitted' : scope,
+            committed,
+            this.#gitWrites.discardedOf(place.workspaceId ?? '')
+        );
+        const changes =
+            dirtyCheckout && found?.isRepository
+                ? { ...found, scope, ...(scope === 'all' && { baseState: 'ready' as const }) }
+                : found;
+
+        // A run whose trees git has pruned is `unavailable`, a commit the repository does not have is `not_found`.
+        if (!changes && turnScopeTrees(scope))
+            throw new TransportError('The changes of that run are no longer in the repository', 503);
+
+        if (!changes) throw new TransportError(`Commit ${scope.slice('commit:'.length)} does not exist`, 404);
+
+        if (merging && changes.isRepository && (scope === 'all' || scope === 'uncommitted')) {
+            changes.files = changes.files.map(file =>
+                file.path === 'src/limits.ts' ? { ...file, kind: 'conflicted' } : file
+            );
+        }
+
+        return structuredClone(changes);
+    }
+
+    async getGitFile(
+        projectId: ProjectId,
+        place: PlaceRef,
+        scope: GitScope,
+        path: string,
+        _oldPath?: string,
+        from?: string
+    ): Promise<GitFileSides> {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        // The fixture draws no diff of its own, so a start is only judged as the daemon judges it: a hash, of a commit the repository has.
+        if (from !== undefined && !/^[0-9a-f]{7,64}$/i.test(from))
+            throw new TransportError('The start of the comparison is not a hash', 400);
+
+        if (from !== undefined && !fixtureHasCommit(from))
+            throw new TransportError(`Commit ${from} does not exist`, 404);
+
+        const sides = (workspace !== undefined || this.#branches.dirty) && fixtureGitFile(scope, path);
+
+        if (!sides) throw new TransportError(`Changed file ${path} does not exist`, 404);
+
+        return structuredClone(sides);
+    }
+
+    async getGitViewed(projectId: ProjectId, place: PlaceRef, scope: GitScope): Promise<GitViewedMark[]> {
+        const marks = [...this.#viewedIn(projectId, place, scope)].map(([path, revision]) => ({ path, revision }));
+
+        // In the order of the bytes of the paths, as the daemon lists them.
+        return marks.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    }
+
+    async setGitViewed(
+        projectId: ProjectId,
+        place: PlaceRef,
+        scope: GitScope,
+        path: string,
+        revision: string
+    ): Promise<GitViewedMark> {
+        const problem = fixtureViewedProblem(path, revision);
+
+        if (problem) throw new TransportError(problem, 400);
+
+        this.#viewedIn(projectId, place, scope).set(path, revision);
+
+        return { path, revision };
+    }
+
+    async clearGitViewed(projectId: ProjectId, place: PlaceRef, scope: GitScope, path: string): Promise<void> {
+        const problem = fixtureViewedProblem(path, 'a');
+
+        if (problem) throw new TransportError(problem, 400);
+
+        this.#viewedIn(projectId, place, scope).delete(path);
+    }
+
+    /**
+     * The marks of viewed files of a scope of a place (the revision of each file by path), judged as the daemon judges the request: the place is the project's, a folder that is no
+     * repository is `400`, a commit the fixture's repository does not have is `404`. Kept in memory under the place and the scope (the fixture's base never changes), so a file
+     * ticked in the tab stays ticked while the page is open.
+     */
+    #viewedIn(projectId: ProjectId, place: PlaceRef, scope: GitScope): Map<string, string> {
+        const { head } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        if (scope.startsWith('commit:') && !fixtureHasCommit(scope.slice('commit:'.length)))
+            throw new TransportError(`Commit ${scope.slice('commit:'.length)} does not exist`, 404);
+
+        const key = `${projectId}/${place.folderId}/${place.workspaceId ?? ''}/${scope}`;
+        const kept = this.#viewed.get(key) ?? new Map<string, string>();
+
+        this.#viewed.set(key, kept);
+
+        return kept;
+    }
+
+    async commitGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        paths: string[],
+        message: string,
+        options?: { conclude?: true }
+    ): Promise<GitCommitResult> {
+        if (options?.conclude) {
+            if (message.trim() === '') throw new TransportError('Write a message for the commit', 400);
+
+            const subject = message.trim().split('\n')[0]!.trim();
+
+            return { sha: 'a'.repeat(40), shortSha: 'aaaaaaa', subject };
+        }
+        const committed = structuredClone(
+            await this.#gitWrites.commit(place.workspaceId ?? '', this.#uncommitted(projectId, place), paths, message)
+        );
+        const { head, workspace } = this.#gitPlace(projectId, place);
+
+        // A commit puts the branch one ahead of its upstream.
+        this.#gitRemote.committed(this.#remotePlace(head, workspace, place));
+
+        return committed;
+    }
+
+    async discardGit(projectId: ProjectId, place: PlaceRef, paths: string[]): Promise<GitDiscardResult> {
+        const { head } = this.#gitPlace(projectId, place);
+
+        if (!head?.branch) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        return structuredClone(
+            await this.#gitWrites.discard(place.workspaceId ?? '', this.#uncommittedFiles(projectId, place), paths)
+        );
+    }
+
+    async initGit(projectId: ProjectId, place: PlaceRef): Promise<GitInitResult> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+
+        if (workspace) throw new TransportError('A worktree is already a git repository', 409);
+
+        if (head?.branch) throw new TransportError(`${folder.path} is already a git repository`, 409);
+
+        const result = await this.#gitWrites.init();
+
+        // The fixtures keep no files: the folder now has a branch, as a repository has, and what the fixtures say of a checkout is what it shows.
+        this.#data.git[folder.path] = { branch: result.branch };
+
+        return structuredClone(result);
+    }
+
+    async getGitHubAccount(): Promise<GitHubAccountResult> {
+        return structuredClone(await this.#gitPublish.account());
+    }
+
+    getGitHubAppStatus(): Promise<GitHubAppStatus> {
+        return this.#gitHub.readApp();
+    }
+
+    async startGitHubAppAuthorization(): Promise<void> {
+        this.#gitHub.authorizeApp();
+    }
+
+    async cancelGitHubAppAuthorization(): Promise<void> {
+        this.#gitHub.cancelApp();
+    }
+
+    async disconnectGitHubApp(): Promise<GitHubAppDisconnectResult> {
+        this.#gitHub.disconnectApp();
+        return { revokeUrl: 'https://github.com/settings/apps/authorizations' };
+    }
+
+    async getGitHubRepositoryAccess(projectId: ProjectId, place: PlaceRef): Promise<GitHubRepositoryAccess> {
+        const status = await this.getGitStatus(projectId, place);
+        if (!status.isRepository || !status.origin) return { state: 'not_github' };
+        const { head } = this.#gitPlace(projectId, place);
+        const found =
+            head?.remoteUrl &&
+            /^(?:git@github\.com:|https:\/\/github\.com\/)([^/]+)\/([^/]+?)(?:\.git)?$/.exec(head.remoteUrl);
+        if (!found) return { state: 'not_github' };
+        return this.#gitHub.repositoryAccess(found[1]!, found[2]!);
+    }
+
+    async setGitHubRepositoryAccessMode(
+        projectId: ProjectId,
+        place: PlaceRef,
+        mode: GitHubRepositoryAccessMode,
+        repository: { owner: string; name: string }
+    ): Promise<GitHubRepositoryAccess> {
+        const access = await this.getGitHubRepositoryAccess(projectId, place);
+        if (
+            !('owner' in access) ||
+            `${access.owner}/${access.name}`.toLowerCase() !== `${repository.owner}/${repository.name}`.toLowerCase()
+        )
+            throw new TransportError("The folder's origin no longer names this repository", 409);
+        this.#gitHub.setRepositoryMode(access.owner, access.name, mode);
+        return this.getGitHubRepositoryAccess(projectId, place);
+    }
+
+    /** Simulates returning from GitHub after granting a repository, without live account access */
+    grantFixtureGitHubRepository(owner: string, name: string): void {
+        this.#gitHub.grantRepository(owner, name);
+    }
+
+    getGitHubSetup(): Promise<GitHubSetup> {
+        return this.#gitHub.read();
+    }
+
+    async installGitHubTool(tool: GitHubToolId): Promise<void> {
+        this.#gitHub.install(tool);
+    }
+
+    async startGitHubSignIn(): Promise<void> {
+        this.#gitHub.signIn();
+    }
+
+    async cancelGitHubSignIn(): Promise<void> {
+        this.#gitHub.cancelSignIn();
+    }
+
+    getGitLabSetup(): Promise<GitLabSetup> {
+        return this.#gitLab.read();
+    }
+
+    async installGitLab(): Promise<void> {
+        this.#gitLab.install();
+    }
+
+    async startGitLabSignIn(host: string): Promise<void> {
+        this.#gitLab.signIn(host);
+    }
+
+    async cancelGitLabSignIn(): Promise<void> {
+        this.#gitLab.cancelSignIn();
+    }
+
+    addGitLabHost(host: string): Promise<GitLabSetup> {
+        return this.#gitLab.addHost(host);
+    }
+
+    removeGitLabHost(host: string): Promise<GitLabSetup> {
+        return this.#gitLab.removeHost(host);
+    }
+
+    async getGitLabAccount(host: string): Promise<GitLabAccountResult> {
+        return structuredClone(await this.#gitLab.account(host));
+    }
+
+    async publishGit(
+        projectId: ProjectId,
+        place: PlaceRef,
+        request: Omit<GitPublishRequest, 'folderId' | 'workspaceId'>
+    ): Promise<GitPublishResult> {
+        const status = await this.getGitStatus(projectId, place);
+
+        if (!status.isRepository) throw new TransportError('The folder is not the root of a git repository', 400);
+
+        if (status.origin) throw new TransportError('The repository already has an origin', 409);
+
+        const { head: position, merging, rebasing } = status;
+
+        if (position.kind === 'detached') throw new TransportError('HEAD is detached, switch to a branch first', 409);
+
+        if (position.kind === 'unborn') throw new TransportError('The branch has no commits yet', 409);
+
+        if (rebasing) throw new TransportError('A rebase is in progress', 409);
+
+        if (merging) throw new TransportError('A merge is in progress', 409);
+
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const remotePlace = this.#remotePlace(head, workspace, place);
+
+        const target = {
+            folderPath: folder.path,
+            branch: position.name,
+            // The repository is on GitHub or GitLab: the folder has `origin` from here on, whether the push goes through or not.
+            onCreated: (remote: string) => {
+                this.#data.git[folder.path] = { ...this.#data.git[folder.path], remoteUrl: remote };
+                this.#gitRemote.originAdded();
+            },
+        };
+        const result =
+            request.provider === 'gitlab'
+                ? await this.#gitLab.publish(request, target)
+                : await this.#gitPublish.publish(request, target);
+
+        this.#gitRemote.published(remotePlace);
+
+        return structuredClone(result);
+    }
+
+    async generateGitMessage(
+        projectId: ProjectId,
+        place: PlaceRef,
+        paths: string[],
+        signal?: AbortSignal
+    ): Promise<GitMessage> {
+        const agent = commitMessageAgent(this.#data.agents);
+        if (!writesCommitMessages(agent)) throw new TransportError("Couldn't write the message", agent ? 503 : 400);
+
+        return structuredClone(
+            await this.#gitWrites.message(place.workspaceId ?? '', this.#uncommitted(projectId, place), paths, signal)
+        );
+    }
+
+    async createGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
+        signal?: AbortSignal
+    ): Promise<{ url: string }> {
+        signal?.throwIfAborted();
+        const status = await this.getGitStatus(projectId, place);
+        if (
+            !status.isRepository ||
+            status.head.kind !== 'branch' ||
+            status.head.name !== target.branch ||
+            status.head.commit !== target.commit ||
+            status.base.state !== 'ready' ||
+            status.base.name !== target.base.name ||
+            status.base.commit !== target.base.commit
+        )
+            throw new TransportError('The branch changed. Refresh and try again', 409);
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const info = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
+        if (!info || !info.isRepository || info.access !== 'ready')
+            throw new TransportError(
+                info?.isRepository && info.provider === 'gitlab'
+                    ? 'Sign in to GitLab with glab and try again'
+                    : 'Sign in to GitHub with gh and try again',
+                503
+            );
+        if (info.pullRequest?.state === 'open' || info.pullRequest?.state === 'draft')
+            throw new TransportError(
+                info.provider === 'gitlab'
+                    ? 'A merge request already exists for this branch'
+                    : 'A PR already exists for this branch',
+                409
+            );
+        const scripts = this.#data.pullRequests[folder.path] ?? {};
+        this.#data.pullRequests[folder.path] = { ...scripts, [workspace ? 'worktree' : 'checkout']: 'open' };
+        const path = info.provider === 'gitlab' ? '-/merge_requests' : 'pull';
+        return { url: `https://${info.repo!.host}/${info.repo!.owner}/${info.repo!.name}/${path}/128` };
+    }
+
+    /** The paths the place's uncommitted changes list now (the fixture's checkout is clean; the worktree has files, less what was committed or discarded). */
+    #uncommitted(projectId: ProjectId, place: PlaceRef): string[] {
+        return this.#uncommittedFiles(projectId, place).map(file => file.path);
+    }
+
+    /** The files the place's uncommitted changes list now. */
+    #uncommittedFiles(projectId: ProjectId, place: PlaceRef): GitChangedFile[] {
+        const { head, workspace } = this.#gitPlace(projectId, place);
+        const changes = fixtureGitChanges(
+            head,
+            workspace !== undefined,
+            'uncommitted',
+            this.#gitWrites.committedOf(place.workspaceId ?? ''),
+            this.#gitWrites.discardedOf(place.workspaceId ?? '')
+        );
+
+        return changes?.isRepository ? changes.files : [];
+    }
+
+    async getGitPullRequest(projectId: ProjectId, place: PlaceRef): Promise<GitPullRequestInfo> {
+        const { folder, head, workspace } = this.#gitPlace(projectId, place);
+        const answer = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
+
+        if (!answer) throw new TransportError(FIXTURE_PULL_REQUEST_UNAVAILABLE, 503);
+
+        return structuredClone(answer);
+    }
+
+    async getGitBranchPullRequests(
+        projectId: ProjectId,
+        folderId: FolderId,
+        branch: string,
+        view: GitBranchPullRequestView = 'history'
+    ): Promise<GitBranchPullRequests> {
+        const { folder, head } = this.#gitPlace(projectId, { folderId });
+        const workspace = branch === head?.branch ? undefined : { branch };
+        const answer = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
+
+        if (!answer) throw new TransportError(FIXTURE_PULL_REQUEST_UNAVAILABLE, 503);
+        if (!answer.isRepository) return { branch, access: 'no_remote', pullRequests: [] };
+
+        const { access, repo, pullRequest, provider } = answer;
+        const explicit = this.#data.branchPullRequests?.[folder.path]?.[branch];
+        const history = explicit ?? (pullRequest ? [pullRequest] : []);
+        const pullRequests =
+            repo && access === 'ready'
+                ? history
+                      .map(
+                          ({
+                              number,
+                              title,
+                              url,
+                              state,
+                              base,
+                              head,
+                              updatedAt,
+                              archived,
+                              movedPast,
+                          }: GitPullRequestSummary) => ({
+                              number,
+                              title,
+                              url,
+                              state,
+                              base,
+                              head,
+                              updatedAt,
+                              ...(state === 'merged' && movedPast && { movedPast: true as const }),
+                              ...((state === 'merged' || state === 'closed') &&
+                                  (this.#archivedPullRequests.get(this.#pullRequestKey(repo, number)) ?? archived) && {
+                                      archived: true as const,
+                                  }),
+                          })
+                      )
+                      .sort((a, b) => b.number - a.number)
+                : [];
+
+        const latest = view === 'badge' ? latestBranchPullRequest(pullRequests) : undefined;
+        return structuredClone({
+            branch,
+            ...(provider && { provider }),
+            access,
+            repo,
+            pullRequests: view === 'badge' ? (latest ? [latest] : []) : pullRequests,
+        });
+    }
+
+    async setGitPullRequestArchived(
+        projectId: ProjectId,
+        { folderId, branch, number, archived, repo }: GitPullRequestArchiveRequest
+    ): Promise<GitBranchPullRequests> {
+        const history = await this.getGitBranchPullRequests(projectId, folderId, branch);
+        const pr = history.pullRequests.find(candidate => candidate.number === number);
+
+        if (!pr || !history.repo) throw new TransportError('PR not found', 404);
+        if (this.#pullRequestKey(history.repo, number) !== this.#pullRequestKey(repo, number))
+            throw new TransportError("The folder's origin has changed", 409);
+        if (archived && pr.state !== 'merged' && pr.state !== 'closed')
+            throw new TransportError('Only merged or closed PRs can be archived', 409);
+
+        this.#archivedPullRequests.set(this.#pullRequestKey(history.repo, number), archived);
+
+        return this.getGitBranchPullRequests(projectId, folderId, branch);
+    }
+
+    #pullRequestKey(repo: NonNullable<GitBranchPullRequests['repo']>, number: number): string {
+        return `${repo.host}/${repo.owner}/${repo.name}#${number}`.toLowerCase();
+    }
+
+    #rootChatId(projectId: ProjectId, chatId: ChatId): ChatId {
+        let current = this.#data.chats.find(candidate => candidate.id === chatId && candidate.projectId === projectId);
+        if (!current) throw new TransportError('Chat not found', 404);
+        const seen = new Set<ChatId>();
+        while (current.parentChatId && !seen.has(current.id)) {
+            seen.add(current.id);
+            const parent = this.#data.chats.find(
+                candidate => candidate.id === current!.parentChatId && candidate.projectId === projectId
+            );
+            if (!parent) break;
+            current = parent;
+        }
+        return current.id;
+    }
+
+    async getChatPullRequests(projectId: ProjectId, chatId: ChatId): Promise<{ items: ChatPullRequestItem[] }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const links = this.#chatPullRequests.get(rootId) ?? [];
+        const items: ChatPullRequestItem[] = links.map(link => ({
+            link,
+            pr: {
+                number: link.number,
+                title: link.branch ? `${link.branch} (#${link.number})` : `#${link.number}`,
+                url: link.url,
+                state: 'open',
+                base: '',
+                head: link.branch ?? '',
+                updatedAt: link.createdAt,
+            },
+        }));
+        return { items: structuredClone(items) };
+    }
+
+    async linkChatPullRequest(
+        projectId: ProjectId,
+        chatId: ChatId,
+        url: string,
+        branch?: string
+    ): Promise<{ link: ChatPullRequestLink }> {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId && candidate.projectId === projectId);
+        if (!chat) throw new TransportError('Chat not found', 404);
+        const parsed = parsePullRequestUrl(url);
+        if (!parsed) throw new TransportError('Enter a valid GitHub PR or GitLab MR HTTPS URL', 400);
+        const rootId = this.#rootChatId(projectId, chatId);
+        const current = this.#chatPullRequests.get(rootId) ?? [];
+        const existing = current.find(entry => entry.url === parsed.url);
+        const link: ChatPullRequestLink = existing
+            ? { ...existing, ...(branch && { branch }) }
+            : {
+                  id: `cpr_${current.length + 1}`,
+                  projectId,
+                  chatId: rootId,
+                  repo: parsed.repo,
+                  number: parsed.number,
+                  url: parsed.url,
+                  ...(branch && { branch }),
+                  ...(chat.id !== rootId && { sourceChatId: chat.id, sourceTitle: chat.title }),
+                  provider: parsed.provider,
+                  createdAt: Date.now(),
+              };
+        this.#chatPullRequests.set(rootId, [link, ...current.filter(entry => entry.url !== parsed.url)]);
+        this.#emit(projectId, { type: 'chat.pullRequests.changed', chatId: rootId });
+        return { link: structuredClone(link) };
+    }
+
+    async unlinkChatPullRequest(projectId: ProjectId, chatId: ChatId, url: string): Promise<{ removed: boolean }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const normalized = parsePullRequestUrl(url)?.url ?? url.trim();
+        const current = this.#chatPullRequests.get(rootId) ?? [];
+        const next = current.filter(entry => entry.url !== normalized && entry.id !== normalized);
+        this.#chatPullRequests.set(rootId, next);
+        const removed = next.length !== current.length;
+        if (removed) this.#emit(projectId, { type: 'chat.pullRequests.changed', chatId: rootId });
+        return { removed };
+    }
+
+    /** The folder a git read names and what the fixture's git says of it, and the worktree when the read names one (judged as the daemon judges a place). */
+    #gitPlace(projectId: ProjectId, { folderId, workspaceId }: PlaceRef) {
+        const project = this.#project(projectId);
+        const folder = project.folders.find(candidate => candidate.id === folderId);
+
+        if (!folder) throw new TransportError(`Folder ${folderId} does not exist`, 404);
+
+        return {
+            folder,
+            head: this.#data.git[folder.path],
+            workspace: workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId, folderId),
+        };
+    }
+
+    async getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId);
+
+        if (!chat) throw new TransportError(`No such chat: ${chatId}`, 404);
+
+        return this.#removal(chat);
+    }
+
+    #isStandaloneWorktree(path: string): boolean {
+        return Object.values(this.#data.worktreeEdits ?? {}).some(edits =>
+            edits.created.some(tree => tree.path === path)
+        );
+    }
+
+    /** A chat may remove its worktree when it is ready, shared only with its threads, and was created for a chat. */
+    #removal(chat: Chat): ChatWorkspaceRemoval {
+        const { workspace } = chat;
+
+        if (!workspace) return { removable: false };
+
+        const below = new Set([chat.id, ...this.#threadsBelow(chat).map(thread => thread.id)]);
+        const shared = this.#data.chats.some(
+            other => other.workspace?.id === workspace.id && other.archivedAt === undefined && !below.has(other.id)
+        );
+
+        return {
+            removable: workspace.managed && workspace.ready && !shared && !this.#isStandaloneWorktree(workspace.path),
+            path: workspace.path,
+            ...(workspace.branch !== undefined && { branch: workspace.branch }),
+        };
+    }
+
+    #worktreeEdits(path: string) {
+        const edits = (this.#data.worktreeEdits ??= {});
+
+        return (edits[path] ??= { created: [], removed: [], deleted: [], kept: [] });
+    }
+
+    #createWorktree(command: Extract<CommandInput, { type: 'workspace.create' }>): Outcome {
+        const project = this.#data.projects.find(candidate => candidate.id === command.projectId);
+
+        if (!project) return fail('not_found', `Space ${command.projectId} does not exist`);
+
+        const problem = branchPrefixProblem(command.branchPrefix) ?? branchNameProblem(command.branchName);
+
+        if (problem) return fail('invalid', problem);
+
+        const folder = project.folders.find(candidate => candidate.id === command.folderId);
+
+        if (!folder) return fail('invalid', `Folder ${command.folderId} does not belong to space ${project.id}`);
+
+        const group = fixtureProjectWorktrees(project, this.#data).find(candidate => candidate.folderId === folder.id);
+        const edits = this.#worktreeEdits(folder.path);
+        const git = fixtureFolderGit(folder.path, this.#data.git[folder.path], folder.settings?.baseBranch, edits);
+
+        if (!git.isRepository)
+            return fail('invalid', 'A worktree needs the root of a git repository, and this folder is not one');
+
+        const branch = `${branchPrefixOf(command.branchPrefix)}/${command.branchName}`;
+
+        if (
+            group?.worktrees.some(worktree => worktree.branch === branch) ||
+            git.branches.some(candidate => !candidate.remote && candidate.name === branch)
+        )
+            return fail('conflict', `The branch name ${branch} is taken`);
+
+        const id = this.#id('wks');
+        const path = `${FIXTURE_WORKSPACES_ROOT}/${id}/${group?.name ?? 'folder'}`;
+
+        edits.deleted = edits.deleted.filter(name => name !== branch);
+        edits.created.push({ path, branch });
+        this.#opened.set(id, {
+            projectId: project.id,
+            workspace: { id, path, branch, folderId: folder.id, managed: true, ready: true },
+        });
+
+        return ok({ path, branch });
+    }
+
+    /**
+     * `workspace.remove` as the daemon answers it, from what `getProjectWorktrees` describes: a worktree the folder's repository lists goes, and the reads then answer as if git no
+     * longer had it (`FixtureData.removed`). Refused, in the daemon's words, for the folder's own checkout, a locked worktree, one a chat works in and a changed tree without
+     * `discard`; the branch goes only with `deleteBranch` and otherwise stays as a local branch. A row `workspace.open` answered for it goes with it. The fixtures keep no files, so
+     * a changed tree is what `changes` and `submodules` say.
+     */
+    #removeWorktree(command: Extract<CommandInput, { type: 'workspace.remove' }>): Outcome {
+        const data = this.#data;
+        const project = data.projects.find(candidate => candidate.id === command.projectId);
+
+        if (!project) return fail('not_found', `Space ${command.projectId} does not exist`);
+
+        const folder = project.folders.find(candidate => candidate.id === command.folderId);
+
+        if (!folder) return fail('invalid', `Folder ${command.folderId} does not belong to space ${command.projectId}`);
+
+        if (!command.path.startsWith('/')) return fail('invalid', 'The path of a worktree must be absolute');
+
+        const group = fixtureProjectWorktrees(project, data).find(candidate => candidate.folderId === folder.id);
+
+        if (!group?.isRepository)
+            return fail('invalid', 'A worktree needs the root of a git repository, and this folder is not one');
+
+        const listed = group.worktrees.find(candidate => candidate.path === command.path);
+        const linkedHere = data.chats.filter(
+            chat =>
+                chat.projectId === project.id &&
+                chat.workspace?.folderId === folder.id &&
+                chat.workspace.path === command.path
+        );
+        if (
+            command.forgetMissing &&
+            (!command.chatDisposition ||
+                command.expectedChatIds === undefined ||
+                command.deleteBranch ||
+                command.discard ||
+                command.tidy)
+        )
+            return fail(
+                'invalid',
+                'Finishing a missing worktree requires confirmed chats and leaves files and branch untouched'
+            );
+        if (command.forgetMissing && listed) return fail('conflict', 'Git lists this worktree again');
+        if (!listed && (!command.forgetMissing || !linkedHere.length))
+            return fail('conflict', 'Git does not list it as a worktree of the folder');
+        if (
+            command.forgetMissing &&
+            data.chats.some(chat => {
+                const place = chat.workspace;
+                return (
+                    place &&
+                    place.id !== linkedHere[0]?.workspace?.id &&
+                    (place.path === command.path || place.path.startsWith(`${command.path}/`))
+                );
+            })
+        )
+            return fail('conflict', 'Another space or folder has chats in this worktree');
+        const worktree = listed ?? {
+            path: command.path,
+            head: '',
+            main: false,
+            missing: true,
+            changes: 0,
+            submodules: false,
+            managed: false,
+            chats: linkedHere.map(chat => ({
+                id: chat.id,
+                title: chat.title,
+                archived: chat.archivedAt !== undefined,
+            })),
+        };
+
+        if (
+            command.expectedBranch &&
+            (worktree.branch !== command.expectedBranch.name || worktree.headOid !== command.expectedBranch.commit)
+        )
+            return fail('conflict', 'The branch changed. Try again');
+
+        if (command.expectedChatIds !== undefined && !command.chatDisposition) {
+            return fail('invalid', 'Expected chats require a chat disposition');
+        }
+
+        if (command.tidy && (command.discard || command.chatDisposition === 'delete')) {
+            return fail('invalid', 'Tidy up cannot discard changes or delete chats');
+        }
+        if (command.tidy && command.chatDisposition === 'archive' && command.expectedChatIds === undefined) {
+            return fail('invalid', 'Tidy up requires the confirmed chat IDs when archiving');
+        }
+
+        const linked = data.chats.filter(chat => worktree.chats.some(each => each.id === chat.id));
+        const affected = [
+            ...new Map(
+                linked.flatMap(chat => [chat, ...this.#threadsBelow(chat)]).map(chat => [chat.id, chat])
+            ).values(),
+        ];
+        if (command.expectedChatIds !== undefined) {
+            const expected = new Set(command.expectedChatIds);
+            if (expected.size !== affected.length || affected.some(chat => !expected.has(chat.id))) {
+                return fail('conflict', 'The chats linked to this worktree changed. Try again');
+            }
+        }
+        const depths = new Map(affected.map(chat => [chat.id, this.#threadsBelow(chat).length]));
+        affected.sort((a, b) => (depths.get(a.id) ?? 0) - (depths.get(b.id) ?? 0));
+        const busy = worktree.chats.find(chat => !chat.archived);
+
+        if (busy && !command.chatDisposition)
+            return fail('conflict', `The chat "${busy.title}" works in this worktree`);
+        if ((command.chatDisposition ? affected : linked).some(chat => this.#isChatBusy(chat))) {
+            return fail('conflict', 'The agents of this chat or of its threads are still working. Stop them first.');
+        }
+
+        if (worktree.active) return fail('conflict', 'A run is still working in this worktree');
+
+        if (worktree.main) return fail('conflict', "That is the folder's own checkout");
+
+        if (
+            worktree.blocked === 'main' ||
+            data.projects.some(each =>
+                each.folders.some(
+                    candidate => candidate.path === worktree.path || candidate.path.startsWith(`${worktree.path}/`)
+                )
+            )
+        ) {
+            return fail('conflict', 'That is another folder of the space');
+        }
+        if (worktree.blocked === 'other-space') {
+            return fail('conflict', 'Another space or folder has chats in this worktree');
+        }
+        if (
+            command.deleteBranch &&
+            worktree.branch &&
+            group.worktrees.some(each => each.path !== worktree.path && each.branch === worktree.branch)
+        ) {
+            return fail('conflict', 'The branch is checked out in another worktree');
+        }
+
+        if (command.tidy) {
+            if (worktree.missing || worktree.merged !== true || worktree.base === undefined) {
+                return fail('conflict', 'The worktree is not present and merged into its base');
+            }
+            if (
+                command.deleteBranch &&
+                worktree.branch !== undefined &&
+                (worktree.branch === worktree.base ||
+                    worktree.branch === worktree.base.slice(worktree.base.indexOf('/') + 1))
+            ) {
+                return fail('conflict', 'The base branch cannot be deleted by Tidy up');
+            }
+        }
+
+        if (worktree.locked !== undefined) return fail('conflict', 'The worktree is locked');
+
+        if (!worktree.missing && command.discard !== true && (worktree.changes > 0 || worktree.submodules)) {
+            return fail(
+                'conflict',
+                worktree.changes > 0
+                    ? 'The worktree has changes that are not committed'
+                    : 'The worktree has submodules checked out'
+            );
+        }
+
+        if (command.chatDisposition === 'archive') {
+            const now = Date.now();
+            for (const chat of affected) {
+                if (chat.archivedAt === undefined) {
+                    chat.archivedAt = now;
+                    this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                }
+            }
+        } else if (command.chatDisposition === 'delete') {
+            this.#deleteChats(affected);
+        }
+
+        const edits = this.#worktreeEdits(folder.path);
+        const deleted = command.deleteBranch === true && worktree.branch !== undefined;
+
+        if (listed) edits.removed.push(worktree.path);
+
+        if (worktree.branch !== undefined) (deleted ? edits.deleted : edits.kept).push(worktree.branch);
+
+        for (const [id, opened] of this.#opened) {
+            if (opened.workspace.path === worktree.path) this.#opened.delete(id);
+        }
+
+        return ok({ path: worktree.path, branchDeleted: deleted });
+    }
+
+    async getProjectSnapshot(projectId: ProjectId, query?: ProjectSnapshotQuery): Promise<ProjectSnapshot> {
+        const project = this.#project(projectId);
+        const data = this.#data;
+        const omitTasks = query?.omitTasks === true;
+        const chatIds = new Set(data.chats.filter(chat => chat.projectId === projectId).map(chat => chat.id));
+        const runIds = new Set(data.runs.filter(run => run.projectId === projectId).map(run => run.id));
+
+        return structuredClone({
+            cursor: this.#cursor,
+            project,
+            statuses: omitTasks ? [] : (data.statuses[projectId] ?? DEFAULT_STATUSES),
+            labels: omitTasks ? [] : data.labels.filter(label => label.projectId === projectId),
+            chats: data.chats.filter(chat => chat.projectId === projectId),
+            // Like the daemon, which leaves the archive out: `getArchivedTasks` pages it.
+            tasks: omitTasks
+                ? []
+                : data.tasks.filter(task => task.projectId === projectId && task.archivedAt === undefined),
+            runs: data.runs.filter(run => run.projectId === projectId),
+            chatTaskLinks: data.chatTaskLinks.filter(link => chatIds.has(link.chatId)),
+            runTaskLinks: data.runTaskLinks.filter(link => runIds.has(link.runId)),
+        });
+    }
+
+    subscribe(
+        cursor: number,
+        onEvent: (event: ClowdyEvent) => void,
+        onStatus: (status: FeedStatus) => void
+    ): () => void {
+        let active = true;
+        // Events arrive on their own turn, as they would over the network.
+        const deliver = (event: ClowdyEvent) => queueMicrotask(() => active && onEvent(event));
+
+        this.#subscribers.add(deliver);
+        this.#log.filter(event => event.cursor > cursor).forEach(deliver);
+        queueMicrotask(() => active && onStatus('connected'));
+
+        if (this.#timeline && !this.#timelineStarted) {
+            this.#timelineStarted = true;
+            this.#runTimeline();
+        }
+
+        return () => {
+            active = false;
+            this.#subscribers.delete(deliver);
+        };
+    }
+
+    async command(command: CommandInput): Promise<CommandResult> {
+        const requestId = crypto.randomUUID();
+        // A chat on a branch of the folder's checkout waits for the switch, as the daemon's does (`&branches=slow` makes it take a while).
+        const outcome =
+            command.type === 'chat.create' && command.workspace?.mode === 'main'
+                ? await this.#createOnBranch(command, command.workspace.branch)
+                : this.#apply(command);
+
+        return outcome.ok
+            ? { ok: true, requestId, data: outcome.data }
+            : { ok: false, requestId, error: outcome.error };
+    }
+
+    async getPromptSuggestion(): Promise<null> {
+        return null;
+    }
+
+    async getItems(target: StreamTarget, afterSeq = 0): Promise<StreamItem[]> {
+        const runId =
+            'runId' in target
+                ? target.runId
+                : this.#data.chats.find(chat => chat.id === target.chatId)?.orchestratorRunId;
+
+        return structuredClone((runId ? (this.#data.items[runId] ?? []) : []).filter(item => item.seq > afterSeq));
+    }
+
+    /**
+     * `chat.create` with `{ mode: 'main', branch }`, as the daemon answers it: the agent and the folder are judged first, then the folder's checkout is switched with the rules of the
+     * Changes sidebar's switch (`switchGitBranch`: the same refusals, in the same words, as `conflict` with `details.hint`), and only then is the chat made, as the folder's own checkout
+     * with no worktree; a refusal makes no chat. The answer carries the switch's `warning` when it had one.
+     */
+    async #createOnBranch(command: Extract<CommandInput, { type: 'chat.create' }>, branch: string): Promise<Outcome> {
+        const project = this.#data.projects.find(candidate => candidate.id === command.projectId);
+
+        if (!project) return fail('not_found', `Space ${command.projectId} does not exist`);
+
+        const refused = this.#refuseEngine(command.engine);
+
+        if (refused) return refused;
+
+        const folder =
+            command.folderId === undefined
+                ? mainFolder(project)
+                : project.folders.find(candidate => candidate.id === command.folderId);
+
+        if (!folder) return fail('invalid', `Folder ${command.folderId} does not belong to space ${command.projectId}`);
+
+        let warning: string | undefined;
+
+        try {
+            ({ warning } = await this.switchGitBranch(project.id, { folderId: folder.id }, branch));
+        } catch (error) {
+            if (!(error instanceof TransportError)) throw error;
+
+            return fail(
+                error.status === 409 ? 'conflict' : 'invalid',
+                error.message,
+                error.hint === undefined ? undefined : { hint: error.hint }
+            );
+        }
+
+        const { workspace: _branch, ...own } = command;
+        const made = this.#apply(own);
+
+        return made.ok && warning !== undefined ? ok({ ...(made.data as object), warning }) : made;
+    }
+
+    #taskFiles = new Map<string, import('@clowdy/protocol').TaskAttachment>();
+    #removedTaskFiles = new Map<string, import('@clowdy/protocol').TaskAttachment>();
+    #taskDemoSeeded = false;
+    async uploadTaskAttachment(taskId: TaskId, file: File): Promise<import('@clowdy/protocol').TaskAttachment> {
+        const attachment: import('@clowdy/protocol').TaskAttachment = {
+            id: crypto.randomUUID(),
+            taskId,
+            name: file.name,
+            mediaType: file.type,
+            size: file.size,
+            createdAt: Date.now(),
+            createdBy: { kind: 'user' },
+        };
+        this.#taskFiles.set(attachment.id, attachment);
+        const task = this.#data.tasks.find(task => task.id === taskId);
+        if (task) this.#emit(task.projectId, { type: 'task.attachment.upserted', attachment });
+        return attachment;
+    }
+    async getTaskAttachment(_taskId: TaskId, _attachmentId: string): Promise<Blob> {
+        return new Blob(
+            [
+                '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#ed8c6a"/><text x="28" y="105" font-size="28">Task panel</text></svg>',
+            ],
+            { type: 'image/svg+xml' }
+        );
+    }
+
+    async getTaskDetail(taskId: TaskId): Promise<TaskDetail> {
+        const data = this.#data;
+        const task = data.tasks.find(candidate => candidate.id === taskId);
+
+        // Like the daemon, which answers 404 for a task it does not have.
+        if (!task) throw new TransportError(`No such task: ${taskId}`, 404);
+
+        if (!this.#taskDemoSeeded && taskId === data.tasks[0]?.id) {
+            this.#taskDemoSeeded = true;
+            for (const file of [
+                { id: 'att_demo_image', name: 'Task panel.png', mediaType: 'image/png', size: 153600 },
+                { id: 'att_demo_pdf', name: 'Product brief.pdf', mediaType: 'application/pdf', size: 3072 },
+            ])
+                this.#taskFiles.set(file.id, { ...file, taskId, createdAt: 1, createdBy: { kind: 'user' } });
+        }
+        return structuredClone({
+            taskId,
+            task,
+            attachments: [...this.#taskFiles.values()].filter(file => file.taskId === taskId),
+            chatIds: data.chatTaskLinks.filter(link => link.taskId === taskId).map(link => link.chatId),
+            runIds: data.runTaskLinks.filter(link => link.taskId === taskId).map(link => link.runId),
+            artifacts: data.artifacts.filter(artifact => artifact.taskId === taskId),
+        });
+    }
+
+    async getTaskDetailByKey(projectId: ProjectId, key: string): Promise<TaskDetail> {
+        const project = this.#project(projectId);
+        const match = /^(.+)-(\d+)$/.exec(key);
+        // As the daemon reads a key: the project's own prefix in any case and a number it has, the archived tasks included; anything else is a 404.
+        const task =
+            match && match[1].toUpperCase() === project.taskPrefix.toUpperCase()
+                ? this.#data.tasks.find(
+                      candidate => candidate.projectId === projectId && candidate.number === Number(match[2])
+                  )
+                : undefined;
+
+        if (!task) throw new TransportError(`No such task: ${key}`, 404);
+
+        return this.getTaskDetail(task.id);
+    }
+
+    async getTaskComments(taskId: TaskId, page?: PageQuery): Promise<TaskCommentsPage> {
+        return this.#tasks.commentsPage(taskId, page);
+    }
+
+    async getArchivedTasks(projectId: ProjectId, page?: PageQuery): Promise<TaskArchivePage> {
+        return this.#tasks.archivedPage(projectId, page);
+    }
+
+    async getDocsTree(projectId: ProjectId, workspaceId?: WorkspaceId): Promise<DocsTree> {
+        const project = this.#project(projectId);
+        const workspace = workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId);
+
+        // Every fixture folder exists; one with no source has none, and reading does not make one. The worktree's folder lists the worktree's documents.
+        return project.folders.map(folder => {
+            const root = this.#rootOf(folder, workspace);
+
+            return {
+                folderId: folder.id,
+                sources: docsSources({
+                    briefback: this.#data.briefback[root] ?? this.#data.briefback[folder.path],
+                    documents: this.#data.docs[root] ?? this.#data.docs[folder.path],
+                }),
+            };
+        });
+    }
+
+    async getProjectFiles(
+        projectId: ProjectId,
+        query: string,
+        limit = 40,
+        workspaceId?: WorkspaceId
+    ): Promise<ProjectFileMatch[]> {
+        const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const project = this.#data.projects.find(candidate => candidate.id === projectId);
+
+        if (!project) return [];
+
+        const workspace = workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId);
+
+        // Like the daemon: every folder's files (the worktree's in place of its folder's), the folder's name counting as part of the path when there are several.
+        const names = folderNames(project.folders);
+        const several = project.folders.length > 1;
+        const found = project.folders.flatMap((folder, index) => {
+            const root = this.#rootOf(folder, workspace);
+
+            return (this.#data.files[root] ?? this.#data.files[folder.path] ?? []).map(path => ({
+                folderId: folder.id,
+                path,
+                searched: several ? `${names[index]}/${path}` : path,
+            }));
+        });
+
+        return found
+            .filter(file => words.every(word => file.searched.toLowerCase().includes(word)))
+            .slice(0, limit)
+            .map(({ folderId, path }) => ({ folderId, path }));
+    }
+
+    async resolvePath(projectId: ProjectId, place: PlaceRef, path: string): Promise<ResolvedPath> {
+        const project = this.#project(projectId);
+        const folder = project.folders.find(candidate => candidate.id === place.folderId);
+
+        if (!folder) throw new TransportError(`Folder ${place.folderId} does not exist`, 404);
+
+        const workspace =
+            place.workspaceId === undefined ? undefined : this.#workspaceOf(project, place.workspaceId, place.folderId);
+        const root = this.#rootOf(folder, workspace).replace(/\/+$/, '');
+        const written = path === '~' ? '/Users/dev' : path.startsWith('~/') ? `/Users/dev/${path.slice(2)}` : path;
+        const absolute = written.startsWith('/') ? written : `${root}/${written}`;
+        const parts: string[] = [];
+
+        for (const part of absolute.split('/')) {
+            if (part === '..') parts.pop();
+            else if (part && part !== '.') parts.push(part);
+        }
+
+        const resolved = `/${parts.join('/')}`;
+
+        // The fixture models only its project trees, so it cannot decide whether another path exists.
+        if (resolved !== root && !resolved.startsWith(`${root}/`))
+            throw new TransportError('Path is outside the fixture filesystem', 503);
+
+        const relative = resolved === root ? '' : resolved.slice(root.length + 1);
+        if (!relative) return { path: resolved, kind: 'directory', relative };
+
+        const entries = await this.fileSystem(projectId, place.folderId, place.workspaceId).list('');
+        const entry = entries.find(candidate => candidate.path === relative);
+
+        return entry ? { path: resolved, kind: entry.kind, relative } : { path: resolved, kind: null, relative: null };
+    }
+
+    fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
+        const project = this.#project(projectId);
+        const folder = project.folders.find(candidate => candidate.id === folderId);
+
+        if (!folder) throw new TransportError(`Folder ${folderId} does not exist`, 404);
+
+        const workspace = workspaceId === undefined ? undefined : this.#workspaceOf(project, workspaceId, folderId);
+        const key = workspaceId ?? folderId;
+        let fileSystem = this.#fileSystems.get(key);
+
+        if (!fileSystem) {
+            // The folder's documents are files like the others, below the roots of their sources: `.clowdy/docs`, `.briefback`.
+            const below = (root: string, files: Record<string, string> | undefined) =>
+                Object.entries(files ?? {}).map(([path, text]) => [`${root}/${path}`, text] as const);
+            const root = this.#rootOf(folder, workspace);
+            const documents = Object.fromEntries([
+                ...below('.clowdy/docs', this.#data.docs[root] ?? this.#data.docs[folder.path]),
+                ...below('.briefback', this.#data.briefback[root] ?? this.#data.briefback[folder.path]),
+            ]);
+
+            // The folder lists the servers of `fixtureServers.ts` in the launch file a project has; one that lists none has no such file.
+            const launchFile = this.#servers.launchFile(projectId);
+
+            fileSystem = new MemoryFileSystem({
+                ...fixtureFileContents(this.#data.files[root] ?? this.#data.files[folder.path] ?? []),
+                ...documents,
+                ...(launchFile !== undefined && { '.clowdy/launch.json': launchFile }),
+            });
+            this.#fileSystems.set(key, fileSystem);
+        }
+
+        return fileSystem;
+    }
+
+    async uploadAttachment(projectId: ProjectId, file: File): Promise<Attachment> {
+        this.#project(projectId);
+
+        if (file.size > MAX_ATTACHMENT_BYTES) throw new TransportError(`${file.name} is over the size limit`, 413);
+
+        const attachment: Attachment = {
+            id: this.#id('a'),
+            name: file.name,
+            mediaType: file.type || 'application/octet-stream',
+            size: file.size,
+        };
+
+        this.#files.set(attachment.id, { projectId, attachment, blob: file, sent: false });
+
+        return structuredClone(attachment);
+    }
+
+    async getToolImage(_runId: RunId, _itemId: string, imageId: string): Promise<Blob> {
+        if (!imageId.startsWith(FIXTURE_SHOT_PREFIX)) throw new Error('Image not found');
+
+        return fixtureScreenshot(imageId);
+    }
+
+    async getAttachment(projectId: ProjectId, attachmentId: string): Promise<Blob> {
+        const stored = this.#files.get(attachmentId);
+
+        if (stored?.projectId !== projectId) throw new TransportError('No such attachment', 404);
+
+        return stored.blob;
+    }
+
+    async getProjectIcon(projectId: ProjectId): Promise<Blob | undefined> {
+        const project = this.#data.projects.find(candidate => candidate.id === projectId);
+        // Like the daemon: the main folder's icon, and none for the personal space.
+        const svg = project && !project.personal ? this.#data.icons[mainFolder(project).path] : undefined;
+
+        return svg === undefined ? undefined : new Blob([svg], { type: 'image/svg+xml' });
+    }
+
+    async deleteAttachment(projectId: ProjectId, attachmentId: string): Promise<void> {
+        const stored = this.#files.get(attachmentId);
+
+        if (stored?.projectId !== projectId) throw new TransportError('No such attachment', 404);
+
+        if (stored.sent) throw new TransportError('The file was sent already', 409);
+
+        this.#files.delete(attachmentId);
+    }
+
+    readonly #annotationBindings = new Map<string, string>();
+    readonly #annotationDraftStates = new Map<string, import('./transport').AnnotationDraftState>();
+
+    async getAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string
+    ): Promise<import('./transport').AnnotationDraftState> {
+        this.#project(projectId);
+        return structuredClone(
+            this.#annotationDraftStates.get(
+                JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId])
+            ) ?? { revision: 0, annotations: [] }
+        );
+    }
+
+    async replaceAnnotationDraftState(
+        projectId: ProjectId,
+        draftId: string,
+        state: import('./transport').AnnotationDraftState
+    ): Promise<import('./transport').AnnotationDraftState> {
+        this.#project(projectId);
+        const key = JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId]);
+        const current = this.#annotationDraftStates.get(key);
+        if ((current?.revision ?? 0) !== state.revision) throw new TransportError('Draft changed', 409);
+        const next = structuredClone({ ...state, revision: state.revision + 1 });
+        this.#annotationDraftStates.set(key, next);
+        return structuredClone(next);
+    }
+
+    async deleteAnnotationDraft(projectId: ProjectId, draftId: string): Promise<void> {
+        this.#project(projectId);
+        if ((await this.getAnnotationDraftState(projectId, draftId)).annotations.length)
+            throw new TransportError('This draft has browser comments', 409);
+        const prefix = `${projectId}\0${draftId}\0`;
+        if ([...this.#annotationPins].some(([key, state]) => key.startsWith(prefix) && state === 'active'))
+            throw new TransportError('A capture is still in progress', 409);
+        this.#discardedAnnotationDrafts.add(`${projectId}\0${draftId}`);
+    }
+
+    async getAnnotationDraft(projectId: ProjectId, draftId: string): Promise<{ state: 'unbound' | 'discarded' }> {
+        this.#project(projectId);
+        return { state: this.#discardedAnnotationDrafts.has(`${projectId}\0${draftId}`) ? 'discarded' : 'unbound' };
+    }
+
+    async acquireAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        this.#project(projectId);
+        if (this.#discardedAnnotationDrafts.has(`${projectId}\0${draftId}`))
+            throw new TransportError('Draft was discarded', 409);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationPins.get(key) === 'released') throw new TransportError('Capture was released', 409);
+        this.#annotationPins.set(key, 'active');
+    }
+
+    async releaseAnnotationCapture(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string,
+        discard = false
+    ): Promise<void> {
+        this.#project(projectId);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationUploads.has(key)) throw new TransportError('This capture is still uploading', 409);
+        if (discard && this.#annotationPins.get(key) === 'active') {
+            const image = this.#annotationPinImages.get(key);
+            if (image) this.#files.delete(image);
+        }
+        this.#annotationPins.set(key, 'released');
+    }
+
+    async getAnnotationCaptureStatus(
+        projectId: ProjectId,
+        draftId: string,
+        pinId: string
+    ): Promise<'active' | 'inactive' | 'missing'> {
+        this.#project(projectId);
+        const status = this.#annotationPins.get(`${projectId}\0${draftId}\0${pinId}`);
+        return status === 'released' ? 'inactive' : (status ?? 'missing');
+    }
+
+    async getAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<Attachment | null> {
+        this.#project(projectId);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationPins.get(key) !== 'active') throw new TransportError('Capture is not active', 409);
+        const image = this.#annotationPinImages.get(key);
+        return image ? structuredClone(this.#files.get(image)!.attachment) : null;
+    }
+
+    async cancelAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
+        this.#project(projectId);
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationUploads.has(key)) throw new TransportError('This capture is still uploading', 409);
+        if (this.#annotationPinImages.has(key)) throw new TransportError('This capture already has an image', 409);
+        this.#annotationPins.set(key, 'released');
+    }
+
+    async uploadAnnotationImage(projectId: ProjectId, draftId: string, pinId: string, file: File): Promise<Attachment> {
+        const key = `${projectId}\0${draftId}\0${pinId}`;
+        if (this.#annotationPins.get(key) !== 'active') throw new TransportError('Capture is not active', 409);
+        if (file.size > MAX_BROWSER_COMMENT_IMAGE_BYTES) throw new TransportError('Image exceeds the size limit', 413);
+        const verify = async (id: string): Promise<Attachment> => {
+            const stored = this.#files.get(id)!;
+            if (
+                file.name !== stored.attachment.name ||
+                (file.type || 'application/octet-stream') !== stored.attachment.mediaType ||
+                file.size !== stored.attachment.size
+            )
+                throw new TransportError('This capture already has a different image', 409);
+            const current = new Uint8Array(await file.arrayBuffer());
+            const previous = new Uint8Array(await stored.blob.arrayBuffer());
+            if (!current.every((byte, index) => byte === previous[index]))
+                throw new TransportError('This capture already has a different image', 409);
+            return structuredClone(stored.attachment);
+        };
+        const imageId = this.#annotationPinImages.get(key);
+        if (imageId) return verify(imageId);
+        const existing = this.#annotationUploads.get(key);
+        if (existing) return verify((await existing).id);
+        const upload = this.uploadAttachment(projectId, file).then(image => {
+            this.#annotationPinImages.set(key, image.id);
+            this.#annotationImageDraft.set(image.id, `${projectId}\0${draftId}`);
+            return image;
+        });
+        this.#annotationUploads.set(key, upload);
+        try {
+            return await upload;
+        } finally {
+            this.#annotationUploads.delete(key);
+        }
+    }
+
+    async getAnnotationImage(projectId: ProjectId, draftId: string, imageId: string): Promise<Blob> {
+        if (this.#annotationImageDraft.get(imageId) !== `${projectId}\0${draftId}`)
+            throw new TransportError('No such image', 404);
+        return this.getAttachment(projectId, imageId);
+    }
+
+    async getSkills(projectId?: ProjectId): Promise<SkillCatalog> {
+        if (projectId !== undefined) this.#project(projectId);
+
+        const entries = this.#data.skills
+            .filter(skill => skill.projectId === undefined || skill.projectId === projectId)
+            .map(({ projectId: _projectId, ...entry }) => entry);
+
+        const active = this.#systemSkillsEnabled ? entries : entries.filter(entry => entry.source !== 'system');
+
+        return structuredClone({
+            entries,
+            systemEnabled: this.#systemSkillsEnabled,
+            tokens: catalogTokens(active),
+            warnings: this.#data.skillWarnings,
+        });
+    }
+
+    async getMcp(projectId?: ProjectId): Promise<McpCatalog> {
+        const project = projectId !== undefined ? this.#project(projectId) : undefined;
+        const servers = this.#data.mcpServers.filter(entry =>
+            projectId === undefined
+                ? entry.scope === 'global'
+                : entry.scope === 'project' && entry.projectId === projectId
+        );
+        const inheritedCount =
+            projectId === undefined
+                ? 0
+                : this.#data.mcpServers.filter(entry => entry.scope === 'global' && entry.enabled).length;
+        const folderIds = new Set(project?.folders.map(folder => folder.id));
+        const activeAgents = new Set(
+            this.#data.agents.filter(agent => agent.enabled && agent.status !== 'missing').map(agent => agent.id)
+        );
+        const providerConfigs = this.#data.mcpProviderConfigs.filter(
+            config =>
+                activeAgents.has(config.providerId) &&
+                (projectId === undefined
+                    ? config.folderId === undefined
+                    : config.folderId !== undefined && folderIds.has(config.folderId))
+        );
+        return structuredClone({
+            servers,
+            inheritedCount,
+            providerConfigs,
+            warnings: [],
+            configPath: '/Users/dev/.clowdy/.mcp.json',
+        });
+    }
+
+    async createMcpProviderConfig(input: {
+        providerId: string;
+        projectId?: ProjectId;
+        folderId?: string;
+    }): Promise<{ path: string }> {
+        if (input.providerId === 'clowdy') {
+            if (input.projectId !== undefined) {
+                const project = this.#project(input.projectId);
+                const folder =
+                    (input.folderId ? project.folders.find(candidate => candidate.id === input.folderId) : undefined) ??
+                    project.folders[0];
+                if (!folder) throw new TransportError('Folder not found', 404);
+                return { path: `${folder.path}/.clowdy/.mcp.json` };
+            }
+            return { path: '/Users/dev/.clowdy/.mcp.json' };
+        }
+        const project = input.projectId !== undefined ? this.#project(input.projectId) : undefined;
+        const folderIds = new Set(project?.folders.map(folder => folder.id));
+        const activeAgents = new Set(
+            this.#data.agents.filter(agent => agent.enabled && agent.status !== 'missing').map(agent => agent.id)
+        );
+        const match = this.#data.mcpProviderConfigs.find(
+            config =>
+                activeAgents.has(config.providerId) &&
+                config.providerId === input.providerId &&
+                (input.projectId === undefined
+                    ? config.folderId === undefined
+                    : config.folderId !== undefined &&
+                      folderIds.has(config.folderId) &&
+                      (input.folderId === undefined || config.folderId === input.folderId))
+        );
+        if (!match) throw new TransportError(`Provider config ${input.providerId} not found`, 404);
+        match.exists = true;
+        return { path: match.path };
+    }
+
+    async probeMcp(input: import('@clowdy/protocol').McpProbeInput): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const entry = this.#data.mcpServers.find(server => server.id === input.id);
+        const auth: import('@clowdy/protocol').McpServerAuthState =
+            entry?.auth ??
+            (entry?.transport === 'http' && entry.url?.includes('oauth')
+                ? { status: 'unauthorized', detail: 'Sign in required', checkedAt: Date.now() }
+                : { status: 'none', checkedAt: Date.now() });
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
+    async startMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthStartInput
+    ): Promise<import('@clowdy/protocol').McpOAuthStartResult> {
+        const state = `fixture-state-${input.id}`;
+        return {
+            authorizeUrl: `https://auth.example.com/authorize?state=${encodeURIComponent(state)}&redirect_uri=${encodeURIComponent(input.redirectUri)}`,
+            state,
+        };
+    }
+
+    async finishMcpOAuth(
+        input: import('@clowdy/protocol').McpOAuthFinishInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const id = input.state.replace(/^fixture-state-/, '');
+        const entry = this.#data.mcpServers.find(server => server.id === id);
+        const auth: import('@clowdy/protocol').McpServerAuthState = { status: 'authorized', checkedAt: Date.now() };
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
+    async signOutMcp(
+        input: import('@clowdy/protocol').McpOAuthSignOutInput
+    ): Promise<import('@clowdy/protocol').McpAuthResult> {
+        const entry = this.#data.mcpServers.find(server => server.id === input.id);
+        const auth: import('@clowdy/protocol').McpServerAuthState = {
+            status: 'unauthorized',
+            detail: 'Sign in required',
+            checkedAt: Date.now(),
+        };
+        if (entry) entry.auth = auth;
+        return { auth };
+    }
+
+    #briefbackInstalled = false;
+
+    async getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {
+        return {
+            copies: [0, 1].map(() => ({ exists: this.#briefbackInstalled, installed: this.#briefbackInstalled })),
+            fingerprint: String(this.#briefbackInstalled),
+            backups: [],
+        };
+    }
+
+    async checkBriefbackUpdate(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackUpdateStatus> {
+        return fingerprint === String(this.#briefbackInstalled) && this.#briefbackInstalled ? 'up-to-date' : 'unknown';
+    }
+
+    async installBriefback(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackStatus> {
+        if (fingerprint !== String(this.#briefbackInstalled)) throw new TransportError('Installation changed', 409);
+        this.#briefbackInstalled = true;
+        return this.getBriefbackStatus();
+    }
+
+    #globalPermission: GlobalPermissionPresetId = DEFAULT_GLOBAL_PERMISSION;
+    #sleepMode: SleepMode = DEFAULT_SLEEP_MODE;
+    #browserSiteAccess: BrowserSiteAccess = 'ask';
+    #browserEnabled = true;
+    #browserRevision = crypto.randomUUID();
+
+    async getBrowserSettings(): Promise<BrowserSettings> {
+        this.#browserRevision = crypto.randomUUID();
+        return { siteAccess: this.#browserSiteAccess, enabled: this.#browserEnabled, revision: this.#browserRevision };
+    }
+    async setBrowserSiteAccess(siteAccess: BrowserSiteAccess, revision: string): Promise<BrowserSettings> {
+        if (revision !== this.#browserRevision) throw new Error('Browser settings changed, reload and try again');
+        this.#browserSiteAccess = siteAccess;
+        this.#browserRevision = crypto.randomUUID();
+        return { siteAccess, enabled: this.#browserEnabled, revision: this.#browserRevision };
+    }
+    async setBrowserEnabled(enabled: boolean, revision: string): Promise<BrowserSettings> {
+        if (revision !== this.#browserRevision) throw new Error('Browser settings changed, reload and try again');
+        this.#browserEnabled = enabled;
+        this.#browserRevision = crypto.randomUUID();
+        return { siteAccess: this.#browserSiteAccess, enabled, revision: this.#browserRevision };
+    }
+    #gitAutoSync: boolean | undefined;
+    #pullRequestAttribution: boolean | undefined;
+    #pullRequestAttributionConflict = false;
+
+    async getGitAutoSync(): Promise<{ enabled: boolean }> {
+        return { enabled: this.#gitAutoSync ?? true };
+    }
+
+    async setGitAutoSync(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        if (!migrate || this.#gitAutoSync === undefined) this.#gitAutoSync = enabled;
+        return this.getGitAutoSync();
+    }
+
+    async getPullRequestAttribution(): Promise<{ enabled: boolean }> {
+        if (this.#pullRequestAttributionConflict) {
+            throw new TransportError(
+                'PR attribution preferences conflict; resolve this in Source Control settings',
+                409
+            );
+        }
+        return { enabled: this.#pullRequestAttribution ?? true };
+    }
+
+    async setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
+        if (migrate && !enabled && this.#pullRequestAttribution === true) {
+            this.#pullRequestAttributionConflict = true;
+            throw new TransportError(
+                'PR attribution preferences conflict; resolve this in Source Control settings',
+                409
+            );
+        }
+        if (!migrate) this.#pullRequestAttributionConflict = false;
+        if (!migrate || this.#pullRequestAttribution === undefined) this.#pullRequestAttribution = enabled;
+        return this.getPullRequestAttribution();
+    }
+
+    async getPowerSettings(): Promise<PowerSettings> {
+        return { sleepMode: this.#sleepMode };
+    }
+
+    async setSleepMode(sleepMode: SleepMode): Promise<PowerSettings> {
+        this.#sleepMode = sleepMode;
+        return this.getPowerSettings();
+    }
+
+    /** A database the way the real one is before it is compacted: mostly free pages, which a compaction returns. */
+    #database: DatabaseInfo = {
+        fileBytes: 3_500_000_000,
+        walBytes: 3_000_000,
+        freeBytes: 2_100_000_000,
+        usedBytes: 1_400_000_000,
+        reclaims: false,
+        activeRuns: 0,
+        diskFreeBytes: 80_000_000_000,
+        compactNeedsBytes: 3_214_000_000,
+    };
+
+    async getDatabaseInfo(): Promise<DatabaseInfo> {
+        return {
+            ...this.#database,
+            activeRuns: this.#data.runs.filter(run => ACTIVE_RUN_STATUSES.includes(run.status)).length,
+        };
+    }
+
+    /** Like the daemon: refused while a run is at work, else the free pages are gone and the file is what is in use. */
+    async compactDatabase(): Promise<DatabaseCompactResult> {
+        const before = await this.getDatabaseInfo();
+
+        if (before.activeRuns > 0) {
+            throw new TransportError("Agents are still at work, so the database can't be compacted yet", 409);
+        }
+
+        const sizeOf = ({ fileBytes, walBytes, freeBytes, usedBytes }: DatabaseInfo) => ({
+            fileBytes,
+            walBytes,
+            freeBytes,
+            usedBytes,
+        });
+
+        this.#database = {
+            ...this.#database,
+            fileBytes: this.#database.usedBytes,
+            walBytes: 0,
+            freeBytes: 0,
+            reclaims: true,
+        };
+
+        return { before: sizeOf(before), after: sizeOf(await this.getDatabaseInfo()), durationMs: 7_000 };
+    }
+
+    #backendWorker: WorkerBackendState = { memberships: [], links: [] };
+
+    async getBackendWorker(): Promise<WorkerBackendState> {
+        return structuredClone(this.#backendWorker);
+    }
+
+    async pairBackendWorker(request: WorkerBackendPairRequest): Promise<WorkerBackendPairResult> {
+        const backendId = `backend_${request.url}`;
+        const machineId = `machine_fixture_${this.#backendWorker.memberships.length + 1}`;
+
+        this.#backendWorker.memberships = [
+            ...this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
+            { backendId, url: request.url, machineId, pinnedCa: request.ca !== undefined },
+        ];
+
+        return {
+            backendId,
+            machine: {
+                id: machineId,
+                name: request.name ?? 'This computer',
+                ownerUserId: 'user_fixture',
+                platform: 'darwin',
+                arch: 'arm64',
+            },
+        };
+    }
+
+    async leaveBackendWorker(backendId: string): Promise<void> {
+        this.#backendWorker = {
+            memberships: this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
+            links: this.#backendWorker.links.filter(link => link.backendId !== backendId),
+        };
+    }
+
+    async linkProjectToBackend(projectId: string, request: WorkerBackendLinkRequest): Promise<WorkerBackendLink> {
+        const link = { projectId, ...request };
+
+        this.#backendWorker.links = [...this.#backendWorker.links.filter(item => item.projectId !== projectId), link];
+
+        return link;
+    }
+
+    #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;
+
+    async getArchiveRetention(): Promise<ArchiveRetentionSettings> {
+        return { value: this.#archiveRetention };
+    }
+
+    async setArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionSettings> {
+        this.#archiveRetention = value;
+        return this.getArchiveRetention();
+    }
+
+    /** Like the daemon: a chat counts with its threads when the whole branch of the tree has been archived for longer than `value` days. Nothing is deleted. */
+    async previewArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionPreview> {
+        if (value === 'never') return { value, chats: 0 };
+
+        const cutoff = Date.now() - value * DAY_MS;
+        const old = (chat: Chat) => chat.archivedAt !== undefined && chat.archivedAt < cutoff;
+        const chats = this.#data.chats
+            .filter(chat => chat.parentChatId === undefined)
+            .map(root => [root, ...this.#threadsBelow(root)])
+            .filter(subtree => subtree.every(old))
+            .reduce((total, subtree) => total + subtree.length, 0);
+
+        return { value, chats };
+    }
+
+    async getHealth(): Promise<Health> {
+        return {
+            ok: true,
+            protocol: PROTOCOL_VERSION,
+            version: FIXTURE_DAEMON_VERSION,
+            pid: 0,
+            startedAt: this.#startedAt,
+        };
+    }
+
+    async getAgents(): Promise<AgentInfo[]> {
+        return structuredClone(this.#data.agents);
+    }
+
+    async getAgentModels(agentId: string): Promise<AgentModels> {
+        return structuredClone(
+            this.#data.agentModels[agentId] ?? {
+                state: 'unavailable',
+                models: [],
+                detail: `Clowdy cannot list the models of ${agentId}`,
+            }
+        );
+    }
+
+    async listTerminals(projectId?: ProjectId): Promise<TerminalInfo[]> {
+        return this.#terminals.list(projectId);
+    }
+
+    async createTerminal(request: TerminalCreate): Promise<TerminalInfo> {
+        try {
+            const project = this.#project(request.projectId);
+
+            return this.#terminals.create(
+                project,
+                request,
+                request.workspaceId === undefined
+                    ? undefined
+                    : this.#workspaceOf(project, request.workspaceId, request.folderId)
+            );
+        } catch (error) {
+            throw error instanceof TransportError ? error : new TransportError((error as Error).message, 404);
+        }
+    }
+
+    /** A shell in the personal space; the fixture runs nothing, so the sign-in command is not typed. */
+    async createSignInTerminal(agentId: string, size: { cols: number; rows: number }): Promise<TerminalInfo> {
+        const agent = this.#agent(agentId);
+
+        if (!agent) throw new TransportError(`There is no agent called "${agentId}"`, 404);
+
+        if (!agent.canSignInInTerminal)
+            throw new TransportError(`${agent.name} has no sign-in to run in a terminal`, 400);
+
+        const project = this.#project(FIXTURE_PERSONAL_PROJECT_ID);
+
+        return this.#terminals.create(project, { projectId: project.id, folderId: project.folders[0].id, ...size });
+    }
+
+    async closeTerminal(terminalId: TerminalId): Promise<void> {
+        this.#terminals.close(terminalId);
+    }
+
+    openTerminal(terminalId: TerminalId, handlers: TerminalStreamHandlers): TerminalStream {
+        return this.#terminals.open(terminalId, handlers);
+    }
+
+    async listServers(projectId: ProjectId, place: PlaceRef): Promise<ServerList> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.list(projectId, place));
+    }
+
+    async startServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.start(projectId, place, name));
+    }
+
+    async stopServer(projectId: ProjectId, place: PlaceRef, name: string): Promise<ServerInfo> {
+        this.#serverPlace(projectId, place);
+
+        return structuredClone(this.#servers.stop(projectId, place, name));
+    }
+
+    /** The place of a request about servers is the project's: `404` for a folder or a worktree that is not, `503` for a worktree not made yet. */
+    #serverPlace(projectId: ProjectId, { folderId, workspaceId }: PlaceRef): void {
+        const project = this.#project(projectId);
+
+        if (!project.folders.some(candidate => candidate.id === folderId))
+            throw new TransportError(`Folder ${folderId} does not exist`, 404);
+
+        if (workspaceId !== undefined) this.#workspaceOf(project, workspaceId, folderId);
+    }
+
+    /* --------------------------------- Events --------------------------------- */
+
+    #emit(projectId: ProjectId, data: EventData): void {
+        const event: ClowdyEvent = structuredClone({ cursor: ++this.#cursor, at: Date.now(), projectId, data });
+
+        this.#log.push(event);
+        this.#subscribers.forEach(deliver => deliver(event));
+    }
+
+    /** What an agent runs on: its own choice, else the global one, else Full access where it has no such preset, as the daemon works it out. */
+    #settlePermissions(agent: AgentInfo): void {
+        const { permissions } = agent;
+
+        if (!permissions) return;
+
+        permissions.global = this.#globalPermission;
+        permissions.effective =
+            permissions.value ??
+            followedPreset(
+                permissions.presets.map(preset => preset.id),
+                this.#globalPermission
+            );
+    }
+
+    /** Tells every project's clients to refetch the agents, as the daemon does. */
+    #agentsChanged(): void {
+        this.#data.projects.forEach(project => this.#emit(project.id, { type: 'agents.changed' }));
+    }
+
+    #later(ms: number, action: () => void): void {
+        setTimeout(action, ms);
+    }
+
+    #id(prefix: string): string {
+        return `${prefix}-${++this.#idCounter}`;
+    }
+
+    #project(projectId: ProjectId): Project {
+        const project = this.#data.projects.find(candidate => candidate.id === projectId);
+
+        if (!project) throw new TransportError(`No such space: ${projectId}`, 404);
+
+        return project;
+    }
+
+    /**
+     * The worktree a request names, as the daemon judges it: one the project's chats work in or `workspace.open` answered, a checkout of a folder of the project (and of
+     * `folderId` when the request names one), and made. `not_found` for the first two, `unavailable` while the chat's first turn has not made it yet.
+     */
+    #workspaceOf(project: Project, workspaceId: WorkspaceId, folderId?: FolderId): ChatWorkspace {
+        const opened = this.#opened.get(workspaceId);
+        const workspace =
+            this.#data.chats.find(chat => chat.projectId === project.id && chat.workspace?.id === workspaceId)
+                ?.workspace ?? (opened?.projectId === project.id ? opened.workspace : undefined);
+
+        if (
+            !workspace ||
+            !project.folders.some(folder => folder.id === workspace.folderId) ||
+            (folderId !== undefined && workspace.folderId !== folderId)
+        )
+            throw new TransportError(`No such workspace: ${workspaceId}`, 404);
+
+        if (!workspace.ready) throw new TransportError('The worktree is not made yet', 503);
+
+        return workspace;
+    }
+
+    /** Where a folder's files are read: the worktree's path when the request is for a worktree of that folder, else the folder's own. */
+    #rootOf(folder: { id: FolderId; path: string }, workspace: ChatWorkspace | undefined): string {
+        return workspace?.folderId === folder.id ? workspace.path : folder.path;
+    }
+
+    /** The daemon refuses an agent it does not know when a chat is made or changed; one that is switched off waits for the first message. */
+    #refuseEngine(engine: string | undefined): Outcome | undefined {
+        return engine && !this.#data.agents.some(agent => agent.id === engine)
+            ? fail('unavailable', `The ${engine} engine is not available in this daemon`)
+            : undefined;
+    }
+
+    #saveRun(run: Run): void {
+        if (run.status === 'running') run.activeSince ??= Date.now();
+
+        this.#emit(run.projectId, { type: 'run.upserted', run });
+    }
+
+    /** Adds or replaces a stream item (by id) and announces it. */
+    #saveItem(run: Run, item: StreamItem): void {
+        const items = (this.#data.items[run.id] ??= []);
+        const index = items.findIndex(candidate => candidate.id === item.id);
+
+        if (index === -1) items.push(item);
+        else items[index] = item;
+
+        this.#emit(run.projectId, { type: 'stream.item', item });
+    }
+
+    /**
+     * Appends an item, as the daemon does: a message of the person's own that starts a turn (the first item, or the one after a final answer that holds a
+     * point) offers Edit, for an agent that can fork (`canEdit`).
+     */
+    #appendItem(run: Run, body: StreamItemBody): StreamItem {
+        const items = (this.#data.items[run.id] ??= []);
+        const seq = (items.at(-1)?.seq ?? 0) + 1;
+        const rewrites = this.#rewrites.get(run.id) ?? 0;
+        const previous = items.findLast(candidate => candidate.body.kind !== 'note');
+        const opens =
+            body.kind === 'user' &&
+            body.from === undefined &&
+            FORKABLE_ENGINES.has(run.engine) &&
+            (previous === undefined || previous.canFork === true);
+        const item: StreamItem = {
+            id: `${run.id}-${seq}${rewrites > 0 ? `-r${rewrites}` : ''}`,
+            runId: run.id,
+            seq,
+            at: Date.now(),
+            body,
+            ...(opens && { canEdit: true }),
+        };
+
+        this.#saveItem(run, item);
+
+        return item;
+    }
+
+    /** The turn ended: its final answer holds a rewind point and offers Fork (`canFork`), as the daemon's driver stamps it, when the stream's story ends with it. */
+    #markRewindPoint(run: Run): void {
+        const last = this.#data.items[run.id]?.findLast(item => item.body.kind !== 'note');
+
+        if (last?.body.kind === 'assistant' && FORKABLE_ENGINES.has(run.engine))
+            this.#saveItem(run, { ...last, canFork: true });
+    }
+
+    /** Streams a reply into one item in three steps, the way an engine's text arrives. */
+    #streamReply(run: Run, text: string): void {
+        const words = text.split(' ');
+        const cut = (share: number) => words.slice(0, Math.ceil(words.length * share)).join(' ');
+        const item = this.#appendItem(run, { kind: 'assistant', text: cut(0.3), done: false });
+
+        this.#later(350, () =>
+            this.#saveItem(run, { ...item, body: { kind: 'assistant', text: cut(0.7), done: false } })
+        );
+        this.#later(700, () => this.#saveItem(run, { ...item, body: { kind: 'assistant', text, done: true } }));
+    }
+
+    #agent(id: string): AgentInfo | undefined {
+        return this.#data.agents.find(agent => agent.id === id);
+    }
+
+    #updateAgent({
+        id,
+        enabled,
+        settings,
+        path,
+        env,
+        permission,
+    }: Extract<CommandInput, { type: 'agent.update' }>): Outcome {
+        const agent = this.#agent(id);
+
+        if (!agent) return fail('not_found', `There is no agent called "${id}"`);
+
+        // A preset the agent does not offer is refused before anything changes, as the daemon does.
+        if (permission && !agent.permissions?.presets.some(preset => preset.id === permission))
+            return fail('invalid', `${agent.name} has no preset called "${permission}"`);
+
+        if (enabled !== undefined) {
+            agent.enabled = enabled;
+
+            // A program that is not there stays not there; only a ready agent and a switched-off one trade places.
+            if (agent.status === 'ready' || agent.status === 'disabled') agent.status = enabled ? 'ready' : 'disabled';
+        }
+
+        for (const [settingId, value] of Object.entries(settings ?? {})) {
+            const setting = agent.settings?.find(candidate => candidate.id === settingId);
+
+            if (!setting) return fail('invalid', `${agent.name} has no setting called "${settingId}"`);
+
+            setting.value = value;
+        }
+
+        // `value` is the person's choice only: `null` takes it back, and the agent follows the global choice.
+        if (agent.permissions && permission !== undefined) {
+            if (permission === null) delete agent.permissions.value;
+            else agent.permissions.value = permission;
+
+            this.#settlePermissions(agent);
+        }
+
+        // What the person changed about how the agent starts, kept as the daemon keeps it: a path they chose (`null` goes
+        // back to looking for the program) and the variables, which replace the saved set.
+        if (path === null) {
+            agent.path = FIXTURE_PROGRAMS[id];
+            agent.overrides = withoutEmpty({ ...agent.overrides, path: undefined });
+        } else if (path !== undefined) {
+            agent.path = path;
+            agent.overrides = { ...agent.overrides, path };
+        }
+
+        if (env !== undefined) agent.overrides = withoutEmpty({ ...agent.overrides, env });
+
+        this.#agentsChanged();
+
+        return ok({ id });
+    }
+
+    /** A sign-in that starts, prints its link, and ends a few seconds later with the agent signed in. */
+    #startSignIn(id: string): Outcome {
+        const agent = this.#agent(id);
+
+        if (!agent) return fail('not_found', `There is no agent called "${id}"`);
+
+        if (!agent.canSignIn)
+            return fail(
+                'invalid',
+                `${agent.name} has to be signed in from a terminal: ${agent.login ?? 'see its documentation'}`
+            );
+
+        if (agent.signInSession?.step === 'starting' || agent.signInSession?.step === 'waiting')
+            return fail('conflict', 'A sign-in is already running');
+
+        const startedAt = Date.now();
+        const session = { step: 'starting' as const, startedAt };
+
+        agent.signInSession = session;
+        this.#agentsChanged();
+
+        const running = () =>
+            agent.signInSession?.startedAt === startedAt &&
+            (agent.signInSession.step === 'starting' || agent.signInSession.step === 'waiting');
+
+        this.#later(SIGN_IN_LINK_MS, () => {
+            if (!running()) return;
+
+            agent.signInSession = {
+                step: 'waiting',
+                startedAt,
+                url: FIXTURE_SIGN_IN_LINKS[id] ?? 'https://example.com/sign-in',
+                // Claude Code's login waits for a code on a server; the scripted one still ends by itself.
+                ...(id === 'claude' && { pasteCode: { hint: 'the code the page shows' } }),
+            };
+            this.#agentsChanged();
+        });
+        this.#later(SIGN_IN_DONE_MS, () => {
+            if (!running()) return;
+
+            agent.signInSession = { step: 'done', startedAt };
+            agent.signIn = {
+                status: 'signed-in',
+                account: {
+                    email: 'dev@example.com',
+                    method: 'subscription',
+                    plan: agent.signIn?.account?.plan ?? 'Pro',
+                },
+                checkedAt: Date.now(),
+            };
+            this.#agentsChanged();
+        });
+
+        return ok({ id });
+    }
+
+    /** The fixture takes any code for a sign-in that asked for one, and ends it signed in a moment later; it keeps nothing of what was pasted. */
+    #submitSignInCode(id: string): Outcome {
+        const agent = this.#agent(id);
+        const session = agent?.signInSession;
+
+        if (!agent || !session?.pasteCode || (session.step !== 'waiting' && session.step !== 'starting'))
+            return fail('invalid', `${agent?.name ?? id} is not waiting for a code`);
+
+        agent.signInSession = { ...session, pasteCode: { ...session.pasteCode, sent: true } };
+        this.#agentsChanged();
+        this.#later(SIGN_IN_LINK_MS, () => {
+            if (agent.signInSession?.startedAt !== session.startedAt || agent.signInSession.step !== 'waiting') return;
+
+            agent.signInSession = { step: 'done', startedAt: session.startedAt };
+            agent.signIn = {
+                status: 'signed-in',
+                account: {
+                    email: 'dev@example.com',
+                    method: 'subscription',
+                    plan: agent.signIn?.account?.plan ?? 'Pro',
+                },
+                checkedAt: Date.now(),
+            };
+            this.#agentsChanged();
+        });
+
+        return ok({ id });
+    }
+
+    #cancelSignIn(id: string): Outcome {
+        const agent = this.#agent(id);
+
+        if (!agent) return fail('not_found', `There is no agent called "${id}"`);
+
+        if (agent.signInSession?.step === 'starting' || agent.signInSession?.step === 'waiting') {
+            agent.signInSession = {
+                step: 'cancelled',
+                startedAt: agent.signInSession.startedAt,
+                message: 'Sign-in cancelled',
+            };
+            this.#agentsChanged();
+        }
+
+        return ok({ id });
+    }
+
+    #runTimeline(): void {
+        const run = this.#data.runs.find(candidate => candidate.id === FIXTURE_LIVE_RUN_ID);
+        const items = run && this.#data.items[run.id];
+        const tool = items?.find(item => item.id === FIXTURE_LIVE_TOOL_ID);
+        const text = items?.find(item => item.id === FIXTURE_LIVE_TEXT_ID);
+
+        if (!run || !tool || !text || tool.body.kind !== 'tool') return;
+
+        const toolBody = tool.body;
+        const say = (message: string, done: boolean) =>
+            this.#saveItem(run, { ...text, at: Date.now(), body: { kind: 'assistant', text: message, done } });
+
+        this.#later(2500, () =>
+            this.#saveItem(run, { ...tool, body: { ...toolBody, state: 'done', output: '0 errors, 0 warnings' } })
+        );
+        this.#later(3500, () =>
+            say('Checking confirmation handling. The confirmation view reads the saved booking', false)
+        );
+        this.#later(4500, () =>
+            say(
+                'Checking confirmation handling. The confirmation view reads the saved booking, so a reload keeps it.',
+                true
+            )
+        );
+        this.#later(6000, () => {
+            const parent = this.#data.runs.find(candidate => candidate.id === run.parentRunId);
+            const call =
+                parent &&
+                this.#data.items[parent.id]?.find(
+                    item => item.body.kind === 'tool' && item.body.toolCallId === run.parentToolCallId
+                );
+
+            // The sub-agent is done: its run ends and the call that started it returns its report, as a session reports a sub-agent.
+            if (run.status !== 'running') return;
+
+            run.status = 'succeeded';
+            run.result = 'The form is one view now, and the typecheck passes.';
+            run.finishedAt = Date.now();
+            this.#saveRun(run);
+
+            if (parent && call?.body.kind === 'tool')
+                this.#saveItem(parent, { ...call, body: { ...call.body, state: 'done', output: run.result } });
+        });
+    }
+
+    /* -------------------------------- Commands -------------------------------- */
+
+    #apply(command: CommandInput): Outcome {
+        const data = this.#data;
+
+        switch (command.type) {
+            case 'task.attachment.remove': {
+                const attachment = this.#taskFiles.get(command.attachmentId);
+                const task = data.tasks.find(task => task.id === command.taskId);
+                if (!attachment || attachment.taskId !== command.taskId || !task)
+                    return fail('not_found', 'No such attachment');
+                this.#taskFiles.delete(attachment.id);
+                this.#removedTaskFiles.set(attachment.id, attachment);
+                this.#emit(task.projectId, {
+                    type: 'task.attachment.deleted',
+                    taskId: task.id,
+                    attachmentId: attachment.id,
+                });
+                return ok({ taskId: task.id, attachmentId: attachment.id });
+            }
+            case 'task.attachment.add': {
+                const attachment = this.#removedTaskFiles.get(command.attachmentId);
+                const task = data.tasks.find(task => task.id === command.taskId);
+                if (!attachment || !task) return fail('not_found', 'No such attachment');
+                const restored = { ...attachment, taskId: task.id };
+                this.#taskFiles.set(restored.id, restored);
+                this.#emit(task.projectId, { type: 'task.attachment.upserted', attachment: restored });
+                return ok({ attachment: restored });
+            }
+            case 'project.add': {
+                const paths = command.folders ?? [];
+
+                if (paths.length === 0 && command.name === undefined)
+                    return fail('invalid', 'A space without folders needs a name: its new folder is named after it');
+
+                if (new Set(paths).size !== paths.length) return fail('invalid', 'A folder is listed twice');
+
+                const known =
+                    paths.length > 0 &&
+                    data.projects.find(
+                        project =>
+                            project.folders.length === paths.length &&
+                            project.folders.every(folder => paths.includes(folder.path))
+                    );
+
+                if (known) return ok({ project: structuredClone(known), existing: true });
+
+                const name = command.name ?? paths[0]?.split(/[\\/]/).filter(Boolean).at(-1) ?? (paths[0] || 'Space');
+
+                return this.#addProject(
+                    name,
+                    paths.length > 0 ? paths : [`/Users/dev/Clowdy/projects/${name.toLowerCase().replace(/\W+/g, '-')}`]
+                );
+            }
+            case 'project.update': {
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+
+                if (!project) return fail('not_found', 'No such space');
+
+                if (command.folders?.length === 0) return fail('invalid', 'A space needs at least one folder');
+
+                const expected = command.expectedFolders;
+                if (
+                    command.folders &&
+                    expected &&
+                    (expected.length !== project.folders.length ||
+                        expected.some(
+                            (folder, index) =>
+                                folder.id !== project.folders[index]?.id || folder.path !== project.folders[index]?.path
+                        ))
+                ) {
+                    return fail('conflict', 'The space folders changed. Try again');
+                }
+
+                // `{ id }` keeps a folder, `{ id, path }` keeps it at another place (its chats stay with it), `{ path }` adds one.
+                const folders = command.folders?.map(entry => {
+                    if (!('id' in entry))
+                        return (
+                            project.folders.find(folder => folder.path === entry.path) ?? {
+                                id: this.#id('fld'),
+                                path: entry.path,
+                            }
+                        );
+
+                    const kept = project.folders.find(folder => folder.id === entry.id);
+
+                    return kept && 'path' in entry ? { id: kept.id, path: entry.path } : kept;
+                });
+
+                if (folders?.some(folder => folder === undefined))
+                    return fail('invalid', "A folder is not one of the space's");
+
+                const nextFolders = (folders as Project['folders'] | undefined) ?? project.folders;
+
+                if (new Set(nextFolders.map(folder => folder.path)).size !== nextFolders.length)
+                    return fail('invalid', 'A folder is listed twice');
+
+                const renamed = command.name !== undefined && command.name !== project.name;
+                const refoldered =
+                    nextFolders.map(folder => `${folder.id}:${folder.path}`).join('|') !==
+                    project.folders.map(folder => `${folder.id}:${folder.path}`).join('|');
+
+                if (project.personal && renamed) return fail('conflict', 'The personal space cannot be renamed');
+
+                if (project.personal && command.settings?.icon !== undefined)
+                    return fail('conflict', 'The personal space has no icon of its own');
+
+                if (
+                    (mainFolder({ folders: nextFolders }).id !== mainFolder(project).id ||
+                        mainFolder({ folders: nextFolders }).path !== mainFolder(project).path) &&
+                    this.#activeRuns(project.id) > 0
+                )
+                    return fail('conflict', 'The agents of this space are still working. Stop them first.');
+
+                const kept = new Set(nextFolders.map(folder => folder.id));
+                const removed = new Set(
+                    project.folders.filter(folder => !kept.has(folder.id)).map(folder => folder.id)
+                );
+                const archives = removed.size
+                    ? chatsForRemovedFolders(
+                          data.chats.filter(chat => chat.projectId === project.id),
+                          mainFolder(project).id,
+                          removed
+                      )
+                    : [];
+                const token = command.folderArchiveToken;
+                const preview = this.#folderRemovalTokens.get([...removed][0] ?? '');
+                if (
+                    token === undefined
+                        ? archives.length > 0
+                        : token !== preview?.token ||
+                          preview.key !== fixtureFolderArchiveKey(project.id, removed, archives)
+                ) {
+                    return fail('conflict', 'The chats in the removed folders changed. Reopen the confirmation');
+                }
+                if (archives.some(chat => this.#isChatBusy(chat))) {
+                    return fail('conflict', 'The agents of this chat are still working. Stop the chat first.');
+                }
+
+                const settings: Project['settings'] = { ...project.settings };
+                const choice = command.settings;
+                const engineChanged = choice?.engine !== undefined && (choice.engine ?? undefined) !== settings.engine;
+                const modelChanged = choice?.model !== undefined && (choice.model ?? undefined) !== settings.model;
+
+                if (engineChanged) delete settings.model;
+                if (engineChanged || modelChanged) delete settings.effort;
+
+                for (const [key, value] of Object.entries(command.settings ?? {})) {
+                    if (value === null) delete settings[key as keyof Project['settings']];
+                    else if (value !== undefined) Object.assign(settings, { [key]: value });
+                }
+
+                if (command.aiMember) {
+                    settings.aiMembers = [
+                        ...(settings.aiMembers ?? []).filter(member => member.id !== command.aiMember?.id),
+                        command.aiMember,
+                    ];
+                }
+                Object.assign(project, { name: command.name ?? project.name, folders: nextFolders, settings });
+                this.#emit(project.id, {
+                    type: 'project.upserted',
+                    project,
+                    statuses: data.statuses[project.id] ?? DEFAULT_STATUSES,
+                });
+
+                if (refoldered) {
+                    const now = Date.now();
+                    const archivedIds = new Set(archives.map(chat => chat.id));
+                    for (const chat of data.chats) {
+                        if (
+                            chat.projectId !== project.id ||
+                            (!archivedIds.has(chat.id) && (chat.folderId === undefined || kept.has(chat.folderId)))
+                        )
+                            continue;
+
+                        if (archivedIds.has(chat.id)) chat.archivedAt = now;
+                        if (chat.folderId !== undefined && !kept.has(chat.folderId)) {
+                            delete chat.folderId;
+                            delete chat.workspace;
+                        }
+                        this.#emit(project.id, { type: 'chat.upserted', chat: structuredClone(chat) });
+                    }
+
+                    // Like the daemon: the project's skills come from its folders.
+                    this.#emit(project.id, { type: 'skills.changed' });
+                }
+
+                // Like the daemon: `{ project }`.
+                return ok({ project: structuredClone(project) });
+            }
+            case 'workspace.setComparisonBase': {
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+                if (!project) return fail('not_found', 'No such space');
+                const opened = this.#opened.get(command.workspaceId);
+                const matching = data.chats.filter(
+                    chat => chat.projectId === project.id && chat.workspace?.id === command.workspaceId
+                );
+                if (!matching.length && opened?.projectId !== project.id) return fail('not_found', 'No such worktree');
+                const name = command.baseBranch.trim();
+                if (!name) return fail('invalid', 'The base branch is empty');
+                if (opened?.projectId === project.id) opened.workspace.comparisonBase = name;
+                for (const chat of matching) {
+                    chat.workspace!.comparisonBase = name;
+                    this.#emit(project.id, { type: 'chat.upserted', chat: structuredClone(chat) });
+                }
+                return ok({ baseBranch: name });
+            }
+            case 'project.updateFolder': {
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+                const outcome = applyFolderSettings(project, command.folderId, command.settings);
+
+                if (project && outcome.ok)
+                    this.#emit(project.id, {
+                        type: 'project.upserted',
+                        project,
+                        statuses: data.statuses[project.id] ?? DEFAULT_STATUSES,
+                    });
+
+                return outcome;
+            }
+            case 'project.delete': {
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+
+                if (!project) return fail('not_found', 'No such space');
+
+                const expected = command.expectedFolders;
+                if (
+                    expected &&
+                    (expected.length !== project.folders.length ||
+                        expected.some(
+                            (folder, index) =>
+                                folder.id !== project.folders[index]?.id || folder.path !== project.folders[index]?.path
+                        ))
+                ) {
+                    return fail('conflict', 'The space folders changed. Try again');
+                }
+
+                if (project.personal) return fail('conflict', 'The personal space cannot be removed');
+
+                if (this.#activeRuns(project.id) > 0)
+                    return fail('conflict', 'The agents of this space are still working. Stop them first.');
+
+                const runIds = new Set(data.runs.filter(run => run.projectId === project.id).map(run => run.id));
+
+                data.projects = data.projects.filter(candidate => candidate.id !== project.id);
+                data.chats = data.chats.filter(chat => chat.projectId !== project.id);
+                const taskIds = new Set(data.tasks.filter(task => task.projectId === project.id).map(task => task.id));
+
+                data.tasks = data.tasks.filter(task => task.projectId !== project.id);
+                data.comments = data.comments.filter(comment => !taskIds.has(comment.taskId));
+                data.runs = data.runs.filter(run => run.projectId !== project.id);
+                data.runTaskLinks = data.runTaskLinks.filter(link => !runIds.has(link.runId));
+                data.artifacts = data.artifacts.filter(artifact => artifact.projectId !== project.id);
+                runIds.forEach(runId => delete data.items[runId]);
+                delete data.statuses[project.id];
+                data.labels = data.labels.filter(label => label.projectId !== project.id);
+                // Not the documents and files: as with the daemon, they live in the folders, which stay (and another project may have them).
+                this.#emit(project.id, { type: 'project.deleted' });
+
+                return ok({ projectId: project.id });
+            }
+            case 'project.reorder': {
+                const unknown = command.projectIds.find(id => !data.projects.some(project => project.id === id));
+
+                if (unknown !== undefined) return fail('invalid', `No such space: ${unknown}`);
+
+                const named = [...new Set(command.projectIds)].flatMap(
+                    id => data.projects.find(project => project.id === id && !project.personal) ?? []
+                );
+                const rest = data.projects.filter(project => !project.personal && !named.includes(project));
+                const ordered = [...data.projects.filter(project => project.personal), ...named, ...rest];
+
+                data.projects = ordered;
+                ordered.forEach((project, index) => {
+                    if (project.personal || project.position === index) return;
+
+                    project.position = index;
+                    this.#emit(project.id, {
+                        type: 'project.upserted',
+                        project,
+                        statuses: data.statuses[project.id] ?? DEFAULT_STATUSES,
+                    });
+                });
+
+                return ok({ projects: structuredClone(ordered) });
+            }
+
+            case 'workspace.open': {
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+
+                if (!project) return fail('not_found', `Space ${command.projectId} does not exist`);
+
+                const folder =
+                    project.folders.find(candidate => candidate.id === command.folderId) ??
+                    (command.folderId === undefined ? mainFolder(project) : undefined);
+
+                if (!folder)
+                    return fail('invalid', `Folder ${command.folderId} does not belong to space ${command.projectId}`);
+
+                const known = [
+                    ...data.chats.flatMap(chat => (chat.workspace ? [chat.workspace] : [])),
+                    ...[...this.#opened.values()].map(entry => entry.workspace),
+                ];
+                const made = fixtureChatWorkspace(
+                    { mode: 'existing', path: command.path },
+                    {
+                        projectName: project.name,
+                        folder,
+                        chatId: '',
+                        head: data.git[folder.path],
+                        known,
+                        edits: data.worktreeEdits?.[folder.path],
+                    }
+                );
+
+                if ('error' in made) return fail('invalid', made.error);
+
+                const workspace = structuredClone(made.workspace);
+
+                // The row is the same one `chat.create` finds by the path: the id is the worktree's, with or without a chat.
+                if (!this.#opened.has(workspace.id))
+                    this.#opened.set(workspace.id, { projectId: project.id, workspace });
+
+                // Like the daemon: `{ workspace }`.
+                return ok({ workspace });
+            }
+            case 'workspace.create':
+                return this.#createWorktree(command);
+            case 'workspace.remove':
+                return this.#removeWorktree(command);
+            case 'chat.create': {
+                const refused = this.#refuseEngine(command.engine);
+
+                if (refused) return refused;
+
+                // Like the daemon: a folder the project does not have is refused.
+                if (
+                    command.folderId &&
+                    !data.projects
+                        .find(candidate => candidate.id === command.projectId)
+                        ?.folders.some(folder => folder.id === command.folderId)
+                ) {
+                    return fail('invalid', `Folder ${command.folderId} does not belong to space ${command.projectId}`);
+                }
+
+                const project = data.projects.find(candidate => candidate.id === command.projectId);
+                const task = command.taskId ? data.tasks.find(candidate => candidate.id === command.taskId) : undefined;
+
+                // Like the daemon: a chat for a task is refused when the task is gone, in another space, archived or being worked on.
+                if (command.taskId) {
+                    if (!task) return fail('not_found', `Task ${command.taskId} does not exist`);
+
+                    if (task.projectId !== command.projectId)
+                        return fail('invalid', `Task ${task.key} belongs to another space`);
+
+                    if (task.archivedAt !== undefined)
+                        return fail('invalid', `Task ${task.key} is archived: restore it first`);
+
+                    const assigned = new Set(
+                        data.runTaskLinks
+                            .filter(link => link.taskId === task.id && link.relation === 'assigned')
+                            .map(link => link.runId)
+                    );
+
+                    if (data.runs.some(run => assigned.has(run.id) && !isTerminalRunStatus(run.status)))
+                        return fail('already_running', `${task.key} already has an active run`);
+                }
+
+                const id = this.#id('c');
+                let workspace: Chat['workspace'];
+
+                // Like the daemon: a worktree of the chat's folder (the main one when none is named), refused where the folder is no repository, the base is no ref or the path is no worktree.
+                // The folder's own checkout on a branch has no worktree and is `#createOnBranch`'s.
+                if (command.workspace && command.workspace.mode !== 'main' && project) {
+                    const folder =
+                        project.folders.find(candidate => candidate.id === command.folderId) ?? mainFolder(project);
+                    const made = fixtureChatWorkspace(command.workspace, {
+                        projectName: project.name,
+                        folder,
+                        chatId: id,
+                        head: data.git[folder.path],
+                        known: [
+                            ...data.chats.flatMap(chat => (chat.workspace ? [chat.workspace] : [])),
+                            ...[...this.#opened.values()].map(entry => entry.workspace),
+                        ],
+                        edits: data.worktreeEdits?.[folder.path],
+                    });
+
+                    if ('error' in made) return fail('invalid', made.error);
+
+                    workspace = structuredClone(made.workspace);
+
+                    if (command.workspace.mode === 'new') {
+                        const repository = fixtureFolderGit(
+                            folder.path,
+                            data.git[folder.path],
+                            folder.settings?.baseBranch,
+                            data.worktreeEdits?.[folder.path]
+                        );
+                        const start = repository.isRepository
+                            ? this.#worktreeStart === 'checkout' && !repository.detached
+                                ? (repository.branch ?? repository.defaultBranch)
+                                : repository.defaultBranch
+                            : undefined;
+                        this.#bases.set(workspace.id, command.workspace.base ?? start ?? 'origin/main');
+                    }
+                }
+
+                const now = Date.now();
+                const autopilotPolicy = command.autopilotPolicy
+                    ? (normalizeAutopilotPolicy(command.autopilotPolicy) ?? command.autopilotPolicy)
+                    : undefined;
+                const chat: Chat = {
+                    id,
+                    projectId: command.projectId,
+                    ...(command.sideChat && { sideChat: true }),
+                    title: command.title ?? task?.title ?? 'New chat',
+                    mode: autopilotPolicy
+                        ? chatModeForAutopilotLevel(autopilotPolicy.level)
+                        : (command.mode ?? 'default'),
+                    ...(autopilotPolicy && { autopilotPolicy }),
+                    ...(command.engine && { engine: command.engine }),
+                    ...(command.model && { model: command.model }),
+                    ...(command.effort && { effort: command.effort }),
+                    ...(command.fast && { fast: true }),
+                    ...(command.folderId && { folderId: command.folderId }),
+                    ...(workspace && { workspace }),
+                    createdAt: now,
+                    updatedAt: now,
+                };
+
+                data.chats.push(chat);
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+                if (task) {
+                    const link = { chatId: id, taskId: task.id };
+
+                    data.chatTaskLinks.push(link);
+                    this.#emit(chat.projectId, { type: 'link.chatTask', link, present: true });
+                }
+
+                if (command.annotationDraft) {
+                    const draft = command.annotationDraft.draftId;
+                    const key = JSON.stringify([chat.projectId, draft]);
+                    const state = this.#annotationDraftStates.get(key);
+                    this.#annotationBindings.set(draft, id);
+                    if (state)
+                        this.#annotationDraftStates.set(JSON.stringify([chat.projectId, id]), {
+                            revision: state.revision + 1,
+                            annotations: state.annotations.map(item => ({
+                                ...item,
+                                owner: { ...item.owner, draftId: id },
+                            })),
+                        });
+                }
+                // Like the daemon: `{ chat }`.
+                return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.move':
+            case 'chat.moveToNewWorktree': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                if (chat.parentChatId || chat.sideChat || chat.workflowRunId || chat.archivedAt !== undefined)
+                    return fail('invalid', 'Only a chat in the active root list can be moved');
+                if (chat.folderId !== command.expected.folderId || chat.workspace?.id !== command.expected.workspaceId)
+                    return fail('conflict', 'The chat’s working folder has changed');
+                if (
+                    chat.queue?.length ||
+                    this.#isChatBusy(chat) ||
+                    this.#threadsBelow(chat).some(thread => this.#isChatBusy(thread))
+                )
+                    return fail('conflict', 'Stop the chat and its threads first');
+                const project = data.projects.find(candidate => candidate.id === chat.projectId);
+                if (!project) return fail('not_found', 'No such space');
+                const folderId =
+                    command.type === 'chat.move' ? command.folderId : (chat.folderId ?? mainFolder(project).id);
+                const folder = project.folders.find(folder => folder.id === folderId);
+                if (!folder) return fail('not_found', 'No such folder');
+                let created: { path: string; branch: string } | undefined;
+                if (command.type === 'chat.moveToNewWorktree') {
+                    const result = this.#createWorktree({
+                        ...command,
+                        type: 'workspace.create',
+                        projectId: project.id,
+                        folderId,
+                    });
+                    if (!result.ok) return result;
+                    created = result.data as { path: string; branch: string };
+                }
+                const path = command.type === 'chat.move' ? command.worktreePath : created?.path;
+                if (path) {
+                    const tree = fixtureProjectWorktrees(project, data)
+                        .find(group => group.folderId === folder.id)
+                        ?.worktrees.find(tree => tree.path === path && !tree.main && !tree.missing);
+                    if (!tree) return fail('not_found', 'No such worktree');
+                    const shared =
+                        data.chats.find(
+                            chat => chat.workspace?.folderId === folder.id && chat.workspace.path === tree.path
+                        )?.workspace ??
+                        [...this.#opened.values()].find(
+                            entry =>
+                                entry.projectId === project.id &&
+                                entry.workspace.folderId === folder.id &&
+                                entry.workspace.path === tree.path
+                        )?.workspace;
+                    chat.workspace = shared ?? {
+                        id: this.#id('wks'),
+                        folderId: folder.id,
+                        path: tree.path,
+                        branch: tree.branch,
+                        managed: false,
+                        ready: true,
+                    };
+                } else {
+                    delete chat.workspace;
+                }
+                chat.folderId = folder.id;
+                delete chat.lastRun;
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat: structuredClone(chat) });
+                return ok({ ...created, chat: structuredClone(chat) });
+            }
+            case 'chat.promote': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+                if (!chat) return fail('not_found', 'No such chat');
+                if (!chat.parentChatId) return ok({ chat: structuredClone(chat) });
+                if (chat.queue?.some(item => item.command === 'compact'))
+                    return fail('conflict', 'Remove the queued compact request before moving this chat');
+                if (this.#isChatBusy(chat) || this.#threadsBelow(chat).some(thread => this.#isChatBusy(thread)))
+                    return fail('conflict', 'Stop the chat and its threads first');
+                const parent = data.chats.find(candidate => candidate.id === chat.parentChatId);
+                const parentRun = parent && data.runs.find(candidate => candidate.id === parent.orchestratorRunId);
+                delete chat.parentChatId;
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                if (parent && parentRun) {
+                    const old = parent.queue
+                        ?.flatMap(item => (item.from?.kind === 'threadNotice' ? item.from.threads : []))
+                        .find(item => item.chatId === chat.id);
+                    if (parent.archivedAt !== undefined && !parent.queuePaused) parent.queuePaused = 'stopped';
+                    this.#deliverNotice(parent, parentRun, {
+                        chatId: chat.id,
+                        title: chat.title,
+                        outcome: 'moved',
+                        ...(old?.text && { text: old.text }),
+                    });
+                }
+                return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.rename':
+            case 'chat.setMode': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+
+                if (!chat) return fail('not_found', 'No such chat');
+
+                if (command.type === 'chat.rename') chat.title = command.title;
+                else {
+                    chat.mode = command.mode;
+                    if (chat.autopilotPolicy) {
+                        chat.autopilotPolicy = resolveAutopilotPolicy(chat.autopilotPolicy, command.mode);
+                    }
+                }
+
+                chat.updatedAt = Date.now();
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+                return ok();
+            }
+            case 'chat.setAutopilot': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+
+                if (!chat) return fail('not_found', 'No such chat');
+
+                const normalizedInput = normalizeAutopilotPolicy(command.policy) ?? command.policy;
+                const previousActive =
+                    chat.autopilotPolicy?.level && chat.autopilotPolicy.level !== 'off'
+                        ? chat.autopilotPolicy.level
+                        : (chat.autopilotPolicy?.lastActiveLevel ?? 'safe');
+                const lastActiveLevel =
+                    normalizedInput.level === 'off'
+                        ? (normalizedInput.lastActiveLevel ?? previousActive)
+                        : normalizedInput.level;
+                const normalized = { ...normalizedInput, lastActiveLevel };
+                chat.autopilotPolicy = normalized;
+                chat.mode = chatModeForAutopilotLevel(normalized.level);
+                chat.updatedAt = Date.now();
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+                return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.setModel': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+
+                if (!chat) return fail('not_found', 'No such chat');
+
+                const refused = this.#refuseEngine(command.engine);
+
+                if (refused) return refused;
+
+                // The daemon's rules (`setChatModel`): the provider is fixed by the first message, another provider brings its own models, a new model its own levels.
+                const switched = (command.engine ?? chat.engine) !== chat.engine;
+
+                if (switched && chat.orchestratorRunId)
+                    return fail('conflict', 'The provider of a chat is fixed once its first message was sent');
+
+                const model = named(command.model, switched ? undefined : chat.model);
+                const effort = named(command.effort, switched || model !== chat.model ? undefined : chat.effort);
+
+                const fast = command.fast ?? (!switched && model === chat.model && chat.fast);
+
+                // Nothing changes silently: a call that changes nothing announces nothing and does not move the chat up the list.
+                if (
+                    switched ||
+                    model !== chat.model ||
+                    effort !== chat.effort ||
+                    Boolean(fast) !== Boolean(chat.fast)
+                ) {
+                    delete chat.model;
+                    delete chat.effort;
+                    delete chat.fast;
+
+                    if (command.engine) chat.engine = command.engine;
+                    if (model) chat.model = model;
+                    if (effort) chat.effort = effort;
+                    if (fast) chat.fast = true;
+
+                    chat.updatedAt = Date.now();
+                    this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                }
+
+                // The orchestrator's next turn reads its own row.
+                const run = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+
+                if (run && (run.model !== chat.model || run.effort !== chat.effort || run.fast !== chat.fast)) {
+                    delete run.model;
+                    delete run.effort;
+                    delete run.fast;
+
+                    if (chat.model) run.model = chat.model;
+                    if (chat.effort) run.effort = chat.effort;
+                    if (chat.fast) run.fast = true;
+
+                    this.#saveRun(run);
+                }
+
+                return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.compact': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+
+                if (!chat) return fail('not_found', 'No such chat');
+
+                const run = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+
+                if (!run) return fail('invalid', 'This chat has no conversation to compact yet');
+
+                // Only these agents have a command of their own to compact the conversation.
+                if (run.engine !== 'claude' && run.engine !== 'codex') {
+                    return fail(
+                        'invalid',
+                        `${data.agents.find(agent => agent.id === run.engine)?.name ?? run.engine} has no command to compact its conversation`
+                    );
+                }
+
+                // While the orchestrator works, Compact waits in the queue until it has finished; asking again changes nothing.
+                if (!isTerminalRunStatus(run.status)) {
+                    if (!chat.queue?.some(isCompact)) {
+                        chat.queue = placeQueued(chat.queue ?? [], {
+                            id: this.#id('q'),
+                            mode: 'queue',
+                            command: 'compact',
+                            text: COMPACT_TEXT,
+                            content: '/compact',
+                            createdAt: Date.now(),
+                        });
+                        this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                    }
+
+                    return ok({ chatId: chat.id, runId: run.id });
+                }
+
+                // A compact item that waited in a held queue is this same request.
+                if (chat.queue?.some(isCompact)) {
+                    this.#setQueue(
+                        chat,
+                        chat.queue.filter(item => !isCompact(item))
+                    );
+                    this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                }
+
+                this.#startCompact(chat, run);
+
+                return ok({ chatId: chat.id, runId: run.id });
+            }
+            case 'chat.setArchived': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+
+                if (!chat) return fail('not_found', 'No such chat');
+
+                if (command.archived && chat.archivedAt === undefined) {
+                    const threads = this.#threadsBelow(chat);
+
+                    if (this.#isChatBusy(chat))
+                        return fail('conflict', 'The agents of this chat are still working. Stop the chat first.');
+
+                    if (threads.some(thread => this.#isChatBusy(thread)))
+                        return fail('conflict', 'A thread of this chat is still working. Stop it first.');
+
+                    // Like the daemon: the threads go with it, each before its parent, so no thread is ever listed without its parent.
+                    const now = Date.now();
+
+                    for (const archived of [
+                        ...threads.filter(thread => thread.archivedAt === undefined).reverse(),
+                        chat,
+                    ]) {
+                        archived.archivedAt = now;
+                        this.#emit(archived.projectId, { type: 'chat.upserted', chat: archived });
+                    }
+                } else if (!command.archived && chat.archivedAt !== undefined) {
+                    delete chat.archivedAt;
+                    this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                }
+
+                return ok({ chat: structuredClone(chat) });
+            }
+            case 'chat.delete': {
+                const chat = data.chats.find(candidate => candidate.id === command.chatId);
+
+                if (!chat) return fail('not_found', 'No such chat');
+
+                if (command.removeWorkspace === true && !this.#removal(chat).removable)
+                    return fail('conflict', 'The worktree cannot be removed');
+
+                // Like the daemon: the threads below go with it, archived ones too, once no agent of any of them works.
+                const gone = [...this.#threadsBelow(chat).reverse(), chat];
+
+                if (gone.some(candidate => this.#isChatBusy(candidate)))
+                    return fail(
+                        'conflict',
+                        'The agents of this chat or of its threads are still working. Stop them first.'
+                    );
+
+                this.#deleteChats(gone);
+
+                return ok({ chatId: chat.id });
+            }
+            case 'chat.send':
+                return this.#sendMessage(
+                    command.chatId,
+                    command.text,
+                    command.attachmentIds ?? [],
+                    command.mode === 'handoff' ? 'queue' : (command.mode ?? 'queue'),
+                    command.reply,
+                    command.annotations,
+                    command.annotationRevision,
+                    command.sessionHandoff
+                );
+            case 'chat.removeQueued':
+                return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
+            case 'chat.moveQueued':
+                return this.#changeQueued(command.chatId, command.itemId, (chat, item) =>
+                    placeQueued(chat.queue ?? [], item, command.index)
+                );
+            case 'chat.sendQueued':
+                return this.#sendQueued(command.chatId, command.itemId);
+            case 'chat.fork':
+                return this.#forkChat(command.chatId, command.itemId);
+            case 'chat.edit':
+                return this.#editMessage(
+                    command.chatId,
+                    command.itemId,
+                    command.text,
+                    command.attachmentIds ?? [],
+                    command.reply
+                );
+
+            case 'task.location.add':
+            case 'task.location.update':
+            case 'task.location.remove': {
+                const task = data.tasks.find(item => item.id === command.taskId);
+                if (!task) return fail('not_found', `Task ${command.taskId} does not exist`);
+                const locations = task.locations ?? [];
+                const previous =
+                    command.type === 'task.location.add'
+                        ? undefined
+                        : locations.find(item => item.id === command.locationId);
+                if (command.type !== 'task.location.add' && !previous)
+                    return fail('not_found', `Task location ${command.locationId} does not exist`);
+                if (command.type === 'task.location.remove') {
+                    const remaining = locations.filter(item => item.id !== command.locationId);
+                    if (remaining.length) task.locations = remaining;
+                    else delete task.locations;
+                    this.#emit(task.projectId, { type: 'task.upserted', task });
+                    return ok({ task });
+                }
+                const chatId = command.chatId ?? previous!.chatId;
+                const path = command.path ?? previous!.path;
+                if (command.chatId !== undefined) {
+                    const chat = data.chats.find(item => item.id === chatId);
+                    if (!chat) return fail('not_found', `Chat ${chatId} does not exist`);
+                    if (chat.projectId !== task.projectId) return fail('invalid', 'The chat belongs to another space');
+                }
+                if (
+                    command.path !== undefined &&
+                    (!/^(?:\/|[a-zA-Z]:[\\/])/.test(path) || path.includes('\0') || path.length > 4096)
+                )
+                    return fail('invalid', 'The checkout path must be an absolute path');
+                const prUrl = command.prUrl === null ? undefined : (command.prUrl ?? previous?.prUrl);
+                if (command.prUrl != null) {
+                    try {
+                        const url = new URL(command.prUrl);
+                        if (url.protocol !== 'https:' || !url.hostname || url.username || url.password)
+                            return fail('invalid', 'The PR URL must be HTTPS without credentials');
+                    } catch {
+                        return fail('invalid', 'The PR URL is invalid');
+                    }
+                }
+                const location = {
+                    id: previous?.id ?? this.#id('loc'),
+                    taskId: task.id,
+                    chatId,
+                    path,
+                    ...(prUrl !== undefined && { prUrl }),
+                };
+                task.locations = previous
+                    ? locations.map(item => (item.id === location.id ? location : item))
+                    : [...locations, location];
+                this.#emit(task.projectId, { type: 'task.upserted', task });
+                return ok({ task, location });
+            }
+            case 'task.create':
+                return this.#tasks.create(command);
+            case 'task.update':
+                return this.#tasks.update(command);
+            case 'task.delete':
+                return this.#tasks.delete(command);
+            case 'task.label.create':
+                return this.#tasks.createLabel(command);
+            case 'task.label.update':
+                return this.#tasks.updateLabel(command);
+            case 'task.label.delete':
+                return this.#tasks.deleteLabel(command);
+            case 'task.archive':
+                return this.#tasks.archive(command);
+            case 'task.unarchive':
+                return this.#tasks.unarchive(command);
+            case 'task.start':
+                return this.#startTask(command.taskId, command.force === true);
+            case 'task.comment.add':
+                return this.#tasks.addComment(command);
+            case 'task.comment.edit':
+                return this.#tasks.editComment(command);
+            case 'task.comment.delete':
+                return this.#tasks.deleteComment(command);
+
+            case 'run.cancel':
+                return this.#cancelRun(command.runId);
+            case 'run.cancelQuestion': {
+                const run = this.#data.runs.find(candidate => candidate.id === command.runId);
+                const item = this.#data.items[command.runId]?.find(
+                    candidate => candidate.body.kind === 'question' && candidate.body.questionId === command.questionId
+                );
+                if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
+                if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
+                    return fail('conflict', 'This question is no longer open');
+                const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                this.#saveItem(run, { ...item, body: { ...rest, state: 'dismissed' } });
+                this.#endRun(run);
+                return ok({ runId: command.runId });
+            }
+            case 'run.cancelQuestionTimeout': {
+                const run = this.#data.runs.find(candidate => candidate.id === command.runId);
+                const item = this.#data.items[command.runId]?.find(
+                    candidate => candidate.body.kind === 'question' && candidate.body.questionId === command.questionId
+                );
+                if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
+                if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined) {
+                    return ok({ runId: command.runId });
+                }
+                if (item.body.autoAnswerAt !== undefined) {
+                    const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                    this.#saveItem(run, { ...item, body: rest });
+                }
+                return ok({ runId: command.runId });
+            }
+            case 'run.setArchived':
+                return this.#setRunArchived(command.runId, command.archived);
+            case 'run.stopAgents':
+                return this.#stopAgents(command.runId);
+            case 'run.stopBackground':
+                return this.#stopBackground(command.runId, command.itemId);
+            case 'run.answer':
+            case 'run.answerWithNote':
+                return this.#answerQuestion(command.runId, command.questionId, {
+                    answer: command.answer,
+                    attachmentIds: command.attachmentIds ?? [],
+                    answers: command.answers,
+                    ...(command.type === 'run.answerWithNote' && { note: command.note }),
+                });
+
+            case 'run.decide':
+                return this.#decideApproval(command.runId, command.approvalId, command.decision);
+
+            case 'skills.setEnabled': {
+                if (command.name === 'clowdy:*') {
+                    if (this.#systemSkillsEnabled !== command.enabled) {
+                        this.#systemSkillsEnabled = command.enabled;
+                        data.projects.forEach(project => this.#emit(project.id, { type: 'skills.changed' }));
+                    }
+
+                    return ok({ name: command.name, enabled: command.enabled });
+                }
+
+                const skill = data.skills.find(candidate => candidate.name === command.name);
+
+                if (!skill) return fail('not_found', `Skill ${command.name} does not exist`);
+
+                if (skill.source === 'project') return fail('invalid', 'Project skills cannot be switched off');
+
+                if (skill.enabled !== command.enabled) {
+                    skill.enabled = command.enabled;
+                    data.projects.forEach(project => this.#emit(project.id, { type: 'skills.changed' }));
+                }
+
+                return ok({ name: command.name, enabled: command.enabled });
+            }
+            case 'mcp.upsert': {
+                if (command.projectId !== undefined && !data.projects.some(p => p.id === command.projectId)) {
+                    return fail('not_found', `Space ${command.projectId} does not exist`);
+                }
+                const scope = command.projectId ? 'project' : 'global';
+                const inScope = data.mcpServers.filter(item =>
+                    scope === 'global'
+                        ? item.scope === 'global'
+                        : item.scope === 'project' && item.projectId === command.projectId
+                );
+                const lower = command.server.name.trim().toLowerCase();
+                if (inScope.some(item => item.name.toLowerCase() === lower && item.id !== command.server.id)) {
+                    return fail(
+                        'conflict',
+                        `An MCP server named "${command.server.name.trim()}" already exists in this scope`
+                    );
+                }
+                const existing = command.server.id ? inScope.find(item => item.id === command.server.id) : undefined;
+                if (command.server.id && !existing) {
+                    return fail('not_found', `MCP server ${command.server.id} does not exist`);
+                }
+                const entry: McpServerEntry = {
+                    id: existing?.id ?? `mcp_${crypto.randomUUID()}`,
+                    name: command.server.name.trim(),
+                    transport: command.server.transport,
+                    enabled: command.server.enabled ?? existing?.enabled ?? true,
+                    ...(command.server.transport === 'stdio'
+                        ? {
+                              command: command.server.command?.trim(),
+                              ...(command.server.args?.length && { args: command.server.args }),
+                              ...(command.server.env &&
+                                  Object.keys(command.server.env).length > 0 && { env: command.server.env }),
+                          }
+                        : {
+                              url: command.server.url?.trim(),
+                              ...(command.server.headers &&
+                                  Object.keys(command.server.headers).length > 0 && {
+                                      headers: command.server.headers,
+                                  }),
+                          }),
+                    scope,
+                    ...(command.projectId && { projectId: command.projectId }),
+                };
+                if (existing) {
+                    const index = data.mcpServers.indexOf(existing);
+                    data.mcpServers[index] = entry;
+                } else {
+                    data.mcpServers.push(entry);
+                }
+                const targets = command.projectId
+                    ? data.projects.filter(p => p.id === command.projectId)
+                    : data.projects;
+                targets.forEach(project => this.#emit(project.id, { type: 'mcp.changed' }));
+                return ok({ server: structuredClone(entry) });
+            }
+            case 'mcp.setEnabled': {
+                const entry = data.mcpServers.find(item =>
+                    command.projectId === undefined
+                        ? item.scope === 'global' && item.id === command.id
+                        : item.scope === 'project' && item.projectId === command.projectId && item.id === command.id
+                );
+                if (!entry) return fail('not_found', `MCP server ${command.id} does not exist`);
+                if (entry.enabled !== command.enabled) {
+                    entry.enabled = command.enabled;
+                    const targets = command.projectId
+                        ? data.projects.filter(p => p.id === command.projectId)
+                        : data.projects;
+                    targets.forEach(project => this.#emit(project.id, { type: 'mcp.changed' }));
+                }
+                return ok({ id: command.id, enabled: command.enabled });
+            }
+            case 'mcp.remove': {
+                const index = data.mcpServers.findIndex(item =>
+                    command.projectId === undefined
+                        ? item.scope === 'global' && item.id === command.id
+                        : item.scope === 'project' && item.projectId === command.projectId && item.id === command.id
+                );
+                if (index === -1) return fail('not_found', `MCP server ${command.id} does not exist`);
+                data.mcpServers.splice(index, 1);
+                const targets = command.projectId
+                    ? data.projects.filter(p => p.id === command.projectId)
+                    : data.projects;
+                targets.forEach(project => this.#emit(project.id, { type: 'mcp.changed' }));
+                return ok({ id: command.id });
+            }
+            case 'agent.add':
+            case 'agent.remove':
+                return fail('unavailable', 'The demo data cannot add or remove agents');
+            case 'agent.update':
+                return this.#updateAgent(command);
+            case 'settings.setWorkflowConcurrency':
+                this.#workflowMaxConcurrentAgents = command.value;
+                return ok({ value: command.value });
+            case 'settings.setThreadLimit':
+                this.#threadLimits = { ...this.#threadLimits, [command.key]: command.value };
+                return ok({ value: command.value });
+            case 'settings.setDelegation':
+                this.#delegation = structuredClone(command.settings);
+                return ok({ settings: command.settings });
+            case 'settings.setWorktreeStart':
+                this.#worktreeStart = command.value;
+                data.projects.forEach(project =>
+                    this.#emit(project.id, { type: 'settings.worktreeStart.changed', value: command.value })
+                );
+                return ok({ value: command.value });
+            case 'settings.setAutopilotProfiles':
+                this.#autopilotProfiles = structuredClone(command.profiles);
+                data.projects.forEach(project =>
+                    this.#emit(project.id, {
+                        type: 'settings.autopilotProfiles.changed',
+                        profiles: structuredClone(this.#autopilotProfiles),
+                    })
+                );
+                return ok({ profiles: structuredClone(this.#autopilotProfiles) });
+            case 'settings.setBranchPrefix':
+                return ok({ prefix: branchPrefixOf(command.prefix) });
+            case 'settings.setMemory':
+                this.#memory = {
+                    enabled: command.enabled ?? this.#memory.enabled,
+                    personalBackendId:
+                        command.personalBackendId === undefined
+                            ? this.#memory.personalBackendId
+                            : command.personalBackendId,
+                };
+                return ok({ memory: { ...this.#memory } });
+            case 'agents.setPermission': {
+                this.#globalPermission = command.preset;
+                data.agents.forEach(agent => this.#settlePermissions(agent));
+                this.#agentsChanged();
+
+                return ok({ preset: command.preset });
+            }
+            case 'agents.setSharedSetting': {
+                for (const agent of data.agents) {
+                    const setting = agent.settings?.find(candidate => candidate.id === command.id);
+                    if (setting) setting.value = command.enabled;
+                }
+                data.projects.forEach(project => this.#emit(project.id, { type: 'agents.changed' }));
+                return ok({ id: command.id, enabled: command.enabled });
+            }
+            case 'agents.setCommitMessageProvider': {
+                for (const agent of data.agents) {
+                    const setting = agent.settings?.find(candidate => candidate.id === COMMIT_MESSAGE_SETTING_ID);
+                    if (setting) setting.value = agent.id === command.provider;
+                }
+
+                this.#agentsChanged();
+
+                return ok({ provider: command.provider });
+            }
+            case 'agents.setChatTitleProvider': {
+                const writers = data.agents.filter(agent => agent.chatTitles);
+
+                if (command.provider !== null && !writers.some(agent => agent.id === command.provider))
+                    return fail('invalid', 'The selected agent cannot write chat titles');
+
+                for (const agent of writers) agent.chatTitles = { selected: agent.id === command.provider };
+
+                this.#agentsChanged();
+
+                return ok({ provider: command.provider });
+            }
+            case 'agent.maintain': {
+                const agent = data.agents.find(candidate => candidate.id === command.id);
+                if (command.mode === 'global' && !agent?.canInstallGlobally)
+                    return fail('invalid', 'Global installation is not available');
+                if (
+                    !agent ||
+                    (command.action === 'install'
+                        ? !(command.mode === 'global' ? agent.canInstallGlobally : agent.canInstall)
+                        : !agent.canUpdate)
+                )
+                    return fail('invalid', 'Automatic installation is not available');
+                if (agent.maintenance?.state === 'running')
+                    return fail('conflict', 'An installation is already running');
+                agent.maintenance = { state: 'running', action: command.action };
+                this.#agentsChanged();
+                setTimeout(() => {
+                    if (agent.maintenance?.state !== 'running') return;
+                    const latest = agent.release?.state === 'available' ? agent.release.latestVersion : undefined;
+                    // A copy the person installed is updated by its own CLI, which reports the change.
+                    agent.maintenance = {
+                        state: 'done',
+                        action: command.action,
+                        ...(agent.updateCommand &&
+                            latest && {
+                                message: agent.version
+                                    ? `Updated from ${agent.version} to ${latest}`
+                                    : `Updated to ${latest}`,
+                            }),
+                    };
+                    if (agent.updateCommand && latest) agent.version = latest;
+                    if (command.action === 'install' && agent.installCommand) {
+                        agent.maintenance = { state: 'done', action: 'install', message: 'Installed' };
+                        delete agent.installCommand;
+                    }
+                    if (command.action === 'install') {
+                        agent.status = 'ready';
+                        agent.path = '/fixture/managed-client';
+                        agent.canInstall = false;
+                        agent.canUpdate = true;
+                        delete agent.installGuide;
+                    }
+                    if (agent.release?.state === 'available')
+                        agent.release = { state: 'current', latestVersion: agent.release.latestVersion };
+                    this.#agentsChanged();
+                }, 100);
+                return ok({ id: command.id });
+            }
+            case 'agents.installNode': {
+                const waiting = data.agents.filter(candidate => candidate.node);
+                if (waiting.some(candidate => candidate.node?.job?.state === 'running'))
+                    return fail('invalid', 'Node.js is already being installed');
+                for (const candidate of waiting)
+                    candidate.node = { ...candidate.node!, job: { state: 'running', message: 'Downloading Node.js' } };
+                this.#agentsChanged();
+                setTimeout(() => {
+                    for (const candidate of waiting) {
+                        const { canInstall: _offered, found: _found, ...node } = candidate.node!;
+                        candidate.node = {
+                            ...node,
+                            state: 'ready',
+                            job: { state: 'done', message: 'Installed Node.js 24.12.0' },
+                        };
+                    }
+                    this.#agentsChanged();
+                }, 100);
+                return ok();
+            }
+            case 'agent.signIn':
+                return this.#startSignIn(command.id);
+            case 'agent.cancelSignIn':
+                return this.#cancelSignIn(command.id);
+            case 'agent.submitSignInCode':
+                return this.#submitSignInCode(command.id);
+            case 'agents.refresh': {
+                const now = Date.now();
+
+                for (const agent of data.agents) {
+                    if (agent.signIn) agent.signIn.checkedAt = now;
+
+                    if (agent.usage?.state === 'ok') agent.usage.fetchedAt = now;
+                }
+
+                this.#agentsChanged();
+
+                return ok();
+            }
+        }
+    }
+
+    /** The projects as the daemon lists them: the personal space first, then in the person's order. */
+    #listed(): Project[] {
+        return [...this.#data.projects].sort(
+            (a, b) => Number(b.personal === true) - Number(a.personal === true) || a.position - b.position
+        );
+    }
+
+    /** Runs of the project that have not finished: what stops it from being removed or moved. */
+    #activeRuns(projectId: ProjectId): number {
+        return this.#data.runs.filter(run => run.projectId === projectId && !isTerminalRunStatus(run.status)).length;
+    }
+
+    /** The runs of a chat: its orchestrator and every run of its tree (native sub-agents). A thread's runs are its own chat's, not its parent's. */
+    #runsOfChat(chat: Chat): Run[] {
+        return this.#data.runs.filter(
+            run =>
+                run.chatId === chat.id ||
+                (chat.orchestratorRunId !== undefined && run.rootRunId === chat.orchestratorRunId)
+        );
+    }
+
+    /** Drops the chats with their runs and history, deepest first. */
+    #deleteChats(gone: Chat[]): void {
+        const data = this.#data;
+        for (const deleted of gone) {
+            const runIds = new Set(this.#runsOfChat(deleted).map(run => run.id));
+
+            data.chats = data.chats.filter(candidate => candidate.id !== deleted.id);
+            data.runs = data.runs.filter(run => !runIds.has(run.id));
+            data.chatTaskLinks = data.chatTaskLinks.filter(link => link.chatId !== deleted.id);
+            data.runTaskLinks = data.runTaskLinks.filter(link => !runIds.has(link.runId));
+            runIds.forEach(runId => delete data.items[runId]);
+            this.#emit(deleted.projectId, { type: 'chat.deleted', chatId: deleted.id, runIds: [...runIds] });
+        }
+
+        // Standalone rows outlive the last chat; other rows are opened again when needed.
+        for (const deleted of gone) {
+            const workspace = deleted.workspace;
+
+            if (
+                workspace &&
+                !this.#isStandaloneWorktree(workspace.path) &&
+                !data.chats.some(candidate => candidate.workspace?.id === workspace.id)
+            )
+                this.#opened.delete(workspace.id);
+        }
+    }
+
+    /** An agent of the chat still works: what the daemon refuses an archive or a delete for. */
+    #isChatBusy(chat: Chat): boolean {
+        return this.#runsOfChat(chat).some(run => !isTerminalRunStatus(run.status));
+    }
+
+    /** Every thread below the chat, at any depth and archived ones too, each after its parent. */
+    #threadsBelow(chat: Chat): Chat[] {
+        const found: Chat[] = [];
+        const seen = new Set([chat.id]);
+
+        for (let index = -1; index < found.length; index++) {
+            const parentId = index < 0 ? chat.id : found[index].id;
+
+            for (const thread of this.#data.chats.filter(
+                candidate => candidate.parentChatId === parentId && !seen.has(candidate.id)
+            )) {
+                seen.add(thread.id);
+                found.push(thread);
+            }
+        }
+
+        return found;
+    }
+
+    /**
+     * A thread's turn ended: its parent is told, as the daemon does. A parent at rest (also one that waits for its background work) starts a turn with
+     * the notice at once; a busy one, or one whose queue is held, gets it in its queue, merged with the notices already waiting there (the latest of
+     * a thread wins). Nothing for a turn that said nothing, and nothing for a parent in the archive.
+     */
+    #notifyParent(thread: Chat, run: Run): void {
+        const parent = this.#data.chats.find(candidate => candidate.id === thread.parentChatId);
+        const parentRun = parent && this.#data.runs.find(candidate => candidate.id === parent.orchestratorRunId);
+        const said = this.#data.items[run.id]?.findLast(item => item.body.kind === 'assistant')?.body;
+        const text = said?.kind === 'assistant' ? said.text.trim().slice(0, NOTICE_TEXT_MAX) : '';
+
+        if (!parent || !parentRun || parent.archivedAt !== undefined || text === '') return;
+
+        const open = run.status === 'waiting_background' ? (run.background ?? []).map(item => item.title) : [];
+        const notice: ThreadNotice = {
+            chatId: thread.id,
+            title: thread.title,
+            outcome: 'finished',
+            text,
+            ...(open.length > 0 && { background: open }),
+        };
+
+        this.#deliverNotice(parent, parentRun, notice);
+    }
+
+    #deliverNotice(parent: Chat, parentRun: Run, notice: ThreadNotice): void {
+        if (!parent.queuePaused && (parentRun.status === 'failed' || parentRun.status === 'interrupted'))
+            parent.queuePaused = 'failed';
+        if (!parent.queuePaused && parentRun.status === 'cancelled') parent.queuePaused = 'stopped';
+        if (!isBusyRunStatus(parentRun.status) && !parent.queuePaused && !parent.queue?.length) {
+            this.#startTurn(
+                parent,
+                parentRun,
+                { kind: 'user', text: '', from: { kind: 'threadNotice', threads: [notice] } },
+                NOTICE_REPLY
+            );
+
+            return;
+        }
+
+        const waiting =
+            parent.queue?.find(
+                item =>
+                    item.from?.kind === 'threadNotice' &&
+                    item.from.threads.some(entry => entry.chatId === notice.chatId)
+            ) ?? parent.queue?.find(item => item.from?.kind === 'threadNotice');
+        const earlier = waiting?.from?.kind === 'threadNotice' ? waiting.from.threads : [];
+        const threads = earlier.some(entry => entry.chatId === notice.chatId)
+            ? earlier.map(entry => (entry.chatId === notice.chatId ? notice : entry))
+            : [...earlier, notice];
+        const summary = noticeSummary(threads);
+        const item: QueuedMessage = {
+            id: waiting?.id ?? this.#id('q'),
+            mode: waiting?.mode ?? 'queue',
+            text: summary,
+            content: `${summary}.`,
+            from: { kind: 'threadNotice', threads },
+            createdAt: waiting?.createdAt ?? Date.now(),
+        };
+
+        parent.queue = waiting
+            ? (parent.queue ?? []).map(entry => (entry.id === item.id ? item : entry))
+            : placeQueued(parent.queue ?? [], item);
+        this.#emit(parent.projectId, { type: 'chat.upserted', chat: parent });
+        if (!parent.queuePaused && !isBusyRunStatus(parentRun.status)) this.#later(0, () => this.#settleQueue(parent));
+    }
+
+    #addProject(name: string, paths: readonly string[]): Outcome {
+        const prefix =
+            name
+                .replace(/[^a-z]/gi, '')
+                .slice(0, 3)
+                .toUpperCase() || 'TSK';
+        const position = Math.max(0, ...this.#data.projects.map(candidate => candidate.position)) + 1;
+        const folders = paths.map(path => ({ id: this.#id('fld'), path }));
+        const project: Project = {
+            id: this.#id('p'),
+            name,
+            folders,
+            taskPrefix: prefix,
+            settings: {},
+            createdAt: Date.now(),
+            position,
+        };
+
+        this.#data.projects.push(project);
+        this.#data.statuses[project.id] = DEFAULT_STATUSES;
+        // Like the daemon, a space starts with its `Blocked` label.
+        this.#tasks.ensureBlockedLabel(project.id);
+        this.#emit(project.id, { type: 'project.upserted', project, statuses: DEFAULT_STATUSES });
+
+        // Like the daemon: `{ project }`.
+        return ok({ project: structuredClone(project) });
+    }
+
+    #sendMessage(
+        chatId: string,
+        rawText: string,
+        attachmentIds: string[],
+        mode: QueuedMessageMode,
+        reply?: ReplyReference,
+        annotations: import('@clowdy/protocol').BrowserAnnotation[] = [],
+        annotationRevision?: number,
+        sessionHandoff?: Extract<CommandInput, { type: 'chat.send' }>['sessionHandoff']
+    ): Outcome {
+        const data = this.#data;
+        const chat = data.chats.find(candidate => candidate.id === chatId);
+        const text = rawText.trim();
+
+        if (!chat) return fail('not_found', 'No such chat');
+
+        const existing = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+        const destination = sessionHandoff && data.agents.find(agent => agent.id === sessionHandoff.engine);
+        if (sessionHandoff) {
+            if (chat.workflowRunId !== undefined) return fail('invalid', 'This chat cannot switch providers');
+            if (!existing || !isTerminalRunStatus(existing.status))
+                return fail('conflict', 'Wait for the current turn to finish before switching providers');
+            if (existing.engine === sessionHandoff.engine)
+                return fail('conflict', 'This chat is already using the selected provider');
+            if (!destination?.enabled || destination.status !== 'ready' || destination.signIn?.status === 'signed-out')
+                return fail('unavailable', 'The selected provider is unavailable');
+        }
+
+        if (!text && attachmentIds.length === 0 && !annotations.length) return fail('invalid', 'The message is empty');
+        const annotationKey = JSON.stringify([chat.projectId, chatId]);
+        const annotationState = this.#annotationDraftStates.get(annotationKey) ?? { revision: 0, annotations: [] };
+        if (
+            annotationRevision !== undefined &&
+            (annotationState.revision !== annotationRevision ||
+                JSON.stringify(annotationState.annotations) !== JSON.stringify(annotations))
+        )
+            return fail('conflict', 'Browser comments changed');
+
+        const files: StoredFile[] = [];
+
+        for (const id of new Set(attachmentIds)) {
+            const stored = this.#files.get(id);
+
+            if (stored?.projectId !== chat.projectId) return fail('not_found', `No such attachment: ${id}`);
+
+            if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
+
+            files.push(stored);
+        }
+
+        if (files.reduce((sum, stored) => sum + stored.attachment.size, 0) > MAX_ATTACHMENTS_BYTES_PER_MESSAGE)
+            return fail('invalid', 'The files are over the size limit of one message');
+
+        for (const stored of files) stored.sent = true;
+        if (annotations.length)
+            this.#annotationDraftStates.set(annotationKey, { revision: annotationState.revision + 1, annotations: [] });
+
+        const attachments = files.map(stored => structuredClone(stored.attachment));
+        chat.updatedAt = Date.now();
+
+        // A busy orchestrator gets the message later: it waits in the chat's queue, and a steer is taken a moment later, as an agent would.
+        if (existing && isBusyRunStatus(existing.status)) {
+            const item: QueuedMessage = {
+                id: this.#id('q'),
+                mode,
+                text,
+                ...(reply && { reply }),
+                ...(attachments.length > 0 && { attachments }),
+                ...(annotations.length && { annotations }),
+                content: text,
+                createdAt: Date.now(),
+            };
+
+            chat.queue = placeQueued(chat.queue ?? [], item);
+            this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+            if (mode === 'steer') this.#later(STEER_MS, () => this.#takeSteer(chat.id, item.id));
+
+            return ok({ chatId: chat.id, runId: existing.id });
+        }
+
+        let run = existing;
+
+        if (run && sessionHandoff && destination && run.engine !== destination.id) {
+            const { engine, model, effort, fast } = sessionHandoff;
+            Object.assign(chat, { engine, model, effort, fast });
+            Object.assign(run, { engine, model, effort, fast });
+            delete run.context;
+            delete run.sessionId;
+            for (const item of data.items[run.id] ?? []) {
+                if (item.canEdit || item.canFork)
+                    this.#saveItem(run, { ...item, canEdit: undefined, canFork: undefined });
+            }
+            this.#appendItem(run, {
+                kind: 'session-handoff',
+                reason: 'provider',
+                engine,
+                providerName: destination.name,
+            });
+        }
+
+        if (!run) {
+            const number = data.runs.filter(candidate => candidate.role === 'orchestrator').length + 1;
+            const id = this.#id('r-orch');
+
+            run = {
+                id,
+                projectId: chat.projectId,
+                rootRunId: id,
+                chatId: chat.id,
+                role: 'orchestrator',
+                name: `Orchestrator ${String(number).padStart(2, '0')}`,
+                summary: chat.title,
+                status: 'running',
+                engine: chat.engine ?? 'fake',
+                ...(chat.model && { model: chat.model }),
+                ...(chat.effort && { effort: chat.effort }),
+                ...(chat.fast && { fast: true }),
+                createdAt: Date.now(),
+                startedAt: Date.now(),
+            };
+            data.runs.push(run);
+            this.#saveRun(run);
+            chat.orchestratorRunId = id;
+        }
+
+        if (chat.queuePaused === 'stopped') delete chat.queuePaused;
+        this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+        this.#startTurn(chat, run, {
+            kind: 'user',
+            text,
+            ...(reply && { reply }),
+            ...(attachments.length > 0 && { attachments }),
+            ...(annotations.length && { annotations }),
+        });
+
+        return ok({ chatId: chat.id, runId: run.id });
+    }
+
+    /**
+     * `chat.fork` as the daemon does it, the agent's own part left out: the new chat has the history through the answer (new ids, the same numbers, time and
+     * flags, a file of its own for each file a message carries, a call that still ran shown as stopped), the source's agent, model, level and mode, no queue,
+     * no thread, a run at rest, and `forkedFrom`. Native sub-agents' runs are not copied. The source may be working.
+     */
+    #forkChat(chatId: string, itemId: string): Outcome {
+        const data = this.#data;
+        const chat = data.chats.find(candidate => candidate.id === chatId);
+
+        if (!chat) return fail('not_found', 'No such chat');
+
+        const source = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+
+        if (!source) return fail('invalid', 'This chat has no conversation to fork yet');
+
+        const answer = (data.items[source.id] ?? []).find(item => item.id === itemId);
+
+        if (!answer) return fail('not_found', `Message ${itemId} does not exist`);
+
+        if (!answer.canFork) return fail('invalid', 'This message cannot be forked');
+
+        const now = Date.now();
+        const id = this.#id('c');
+        const runId = this.#id('r-orch');
+        const number =
+            data.runs.filter(candidate => candidate.role === 'orchestrator' && candidate.origin !== 'native').length +
+            1;
+        const title = forkTitle(chat.title);
+        const run: Run = {
+            id: runId,
+            projectId: chat.projectId,
+            rootRunId: runId,
+            chatId: id,
+            role: 'orchestrator',
+            name: `Orchestrator ${String(number).padStart(2, '0')}`,
+            summary: title,
+            status: 'succeeded',
+            engine: source.engine,
+            ...(source.model && { model: source.model }),
+            ...(source.effort && { effort: source.effort }),
+            ...(source.fast && { fast: true }),
+            sessionId: this.#id('fork-session'),
+            ...(answer.body.kind === 'assistant' && { result: answer.body.text }),
+            createdAt: now,
+            startedAt: now,
+            finishedAt: now,
+        };
+        const copiedFiles = new Map<string, Attachment>();
+        const copyFile = (file: Attachment): Attachment => {
+            const existing = copiedFiles.get(file.id);
+            if (existing) return existing;
+
+            const stored = this.#files.get(file.id);
+            if (!stored) return file;
+
+            const own: Attachment = { ...file, id: this.#id('a') };
+            this.#files.set(own.id, { ...stored, attachment: own, sent: true });
+            copiedFiles.set(file.id, own);
+
+            return own;
+        };
+        const copied = (data.items[source.id] ?? [])
+            .filter(item => item.seq <= answer.seq)
+            .map((item): StreamItem => {
+                const copy = structuredClone(item);
+                const body = copy.body;
+
+                if (body.kind === 'user' && body.attachments) {
+                    body.attachments = body.attachments.map(copyFile);
+                } else if (body.kind === 'question') {
+                    if (body.attachments) body.attachments = body.attachments.map(copyFile);
+                    for (const answer of Object.values(body.answers ?? {})) {
+                        if (answer.attachments) answer.attachments = answer.attachments.map(copyFile);
+                    }
+                    if (body.note?.attachments) body.note.attachments = body.note.attachments.map(copyFile);
+                } else if (body.kind === 'tool' && body.state === 'running') {
+                    Object.assign(body, { state: 'error', error: STOPPED_TOOL });
+                }
+
+                return { ...copy, id: `${runId}-${item.seq}`, runId };
+            });
+        const made: Chat = {
+            id,
+            projectId: chat.projectId,
+            title,
+            mode: chat.mode,
+            ...(source.engine && { engine: source.engine }),
+            ...(source.model && { model: source.model }),
+            ...(source.effort && { effort: source.effort }),
+            ...(source.fast && { fast: true }),
+            // The copy works where its source does: the same folder and the same worktree.
+            ...(chat.folderId && { folderId: chat.folderId }),
+            ...(chat.workspace && { workspace: structuredClone(chat.workspace) }),
+            orchestratorRunId: runId,
+            forkedFrom: { chatId: chat.id, atSeq: answer.seq },
+            createdAt: now,
+            updatedAt: now,
+        };
+
+        data.runs.push(run);
+        data.items[runId] = copied;
+        data.chats.push(made);
+        this.#saveRun(run);
+        this.#emit(made.projectId, { type: 'chat.upserted', chat: made });
+
+        return ok({ chat: structuredClone(made) });
+    }
+
+    /**
+     * `chat.edit` as the daemon does it, the agent's own part left out: a chat at rest is rewritten from a message of the person's that starts a turn. The
+     * stream from it on is cut with the sub-agent runs it started and the files of its messages, except the files the new message carries on, the run takes
+     * a new session (none for the first message of the chat) and forgets its context reading, `stream.truncated` is announced, and the new text goes as an
+     * ordinary turn, so the new message takes the freed number under a new id. Everything is checked before anything changes.
+     */
+    #editMessage(
+        chatId: string,
+        itemId: string,
+        rawText: string,
+        attachmentIds: string[],
+        reply?: ReplyReference
+    ): Outcome {
+        const data = this.#data;
+        const chat = data.chats.find(candidate => candidate.id === chatId);
+
+        if (!chat) return fail('not_found', 'No such chat');
+
+        const run = data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+
+        if (!run) return fail('invalid', 'This chat has no conversation to edit yet');
+
+        const items = data.items[run.id] ?? [];
+        const edited = items.find(item => item.id === itemId);
+
+        if (!edited) return fail('not_found', `Message ${itemId} does not exist`);
+
+        if (!edited.canEdit) return fail('invalid', 'This message cannot be edited');
+
+        if (!isTerminalRunStatus(run.status)) return fail('conflict', 'Stop the agent to edit this message');
+
+        if (!rawText.trim() && attachmentIds.length === 0) return fail('invalid', 'The message is empty');
+
+        const dropped = items.filter(item => item.seq >= edited.seq);
+        const droppedFiles = new Set(
+            dropped.flatMap(({ body }) => {
+                if (body.kind === 'user') return (body.attachments ?? []).map(file => file.id);
+                if (body.kind === 'question')
+                    return [...(body.attachments ?? []), ...(body.note?.attachments ?? [])].map(file => file.id);
+                return [];
+            })
+        );
+
+        // What the message carries is checked as a send checks it, except that the files of the dropped messages may go on in it.
+        for (const id of new Set(attachmentIds)) {
+            const stored = this.#files.get(id);
+
+            if (stored?.projectId !== chat.projectId) return fail('not_found', `No such attachment: ${id}`);
+
+            if (stored.sent && !droppedFiles.has(id))
+                return fail('conflict', `${stored.attachment.name} was sent already`);
+        }
+
+        const calls = new Set(dropped.flatMap(item => (item.body.kind === 'tool' ? [item.body.toolCallId] : [])));
+        const started = data.runs.filter(
+            candidate =>
+                candidate.parentRunId === run.id &&
+                (candidate.parentToolCallId !== undefined
+                    ? calls.has(candidate.parentToolCallId)
+                    : candidate.createdAt >= edited.at)
+        );
+        const removed = new Set(started.map(candidate => candidate.id));
+
+        // The sub-agents of those are theirs to go with them.
+        for (const candidate of data.runs) {
+            if (candidate.parentRunId !== undefined && removed.has(candidate.parentRunId)) removed.add(candidate.id);
+        }
+
+        data.items[run.id] = items.filter(item => item.seq < edited.seq);
+        data.runs = data.runs.filter(candidate => !removed.has(candidate.id));
+        data.runTaskLinks = data.runTaskLinks.filter(link => !removed.has(link.runId));
+        removed.forEach(runId => delete data.items[runId]);
+        this.#rewrites.set(run.id, (this.#rewrites.get(run.id) ?? 0) + 1);
+
+        for (const id of droppedFiles) {
+            const stored = this.#files.get(id);
+
+            if (!stored) continue;
+
+            if (attachmentIds.includes(id)) stored.sent = false;
+            else this.#files.delete(id);
+        }
+
+        this.#emit(run.projectId, {
+            type: 'stream.truncated',
+            runId: run.id,
+            fromSeq: edited.seq,
+            removedRunIds: [...removed],
+        });
+
+        delete run.context;
+
+        if (items.some(item => item.seq < edited.seq && item.body.kind !== 'note'))
+            run.sessionId = this.#id('fork-session');
+        else delete run.sessionId;
+
+        this.#saveRun(run);
+
+        // A fork's divider follows the last item it inherited: a cut into that history ends it where the cut begins, as the daemon moves `forkedFrom.atSeq`.
+        if (chat.forkedFrom && chat.forkedFrom.atSeq >= edited.seq)
+            chat.forkedFrom = { ...chat.forkedFrom, atSeq: edited.seq - 1 };
+
+        return this.#sendMessage(chat.id, rawText, attachmentIds, 'queue', reply);
+    }
+
+    /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */
+    #startTurn(chat: Chat, run: Run, body: StreamItemBody, reply = REPLY): void {
+        const turn = (this.#turns.get(run.id) ?? 0) + 1;
+
+        this.#turns.set(run.id, turn);
+
+        if (run.status !== 'running') {
+            if (isTerminalRunStatus(run.status)) delete run.activeSince;
+            run.status = 'running';
+            run.statusReason = undefined;
+            delete run.finishedAt;
+            this.#saveRun(run);
+        }
+
+        this.#appendItem(run, body);
+        this.#prepareWorkspace(chat, run);
+        this.#later(400, () => this.#streamReply(run, reply));
+        this.#later(TURN_MS, () => {
+            if (this.#turns.get(run.id) !== turn || run.status !== 'running') return;
+
+            this.#endTurn(chat, run);
+        });
+    }
+
+    /**
+     * The first turn of a chat that works in a worktree makes it, as the daemon's `Prepare workspace` does: a step of the chat's stream with git's lines as its log, and the
+     * worktree is ready once it is over. At once here: the fixture has no time for a step that takes seconds. Nothing for a worktree that is made, or a chat in the folder itself.
+     */
+    #prepareWorkspace(chat: Chat, run: Run): void {
+        const { workspace } = chat;
+
+        if (!workspace || workspace.ready) return;
+
+        const base = this.#bases.get(workspace.id) ?? 'origin/main';
+
+        this.#appendItem(run, {
+            kind: 'tool',
+            toolCallId: this.#id('tc-workspace'),
+            name: 'workspace',
+            state: 'done',
+            input: { path: workspace.path, ...(workspace.branch && { branch: workspace.branch }), base },
+            output: fixtureWorkspaceLog(workspace, base),
+        });
+        workspace.ready = true;
+        this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+    }
+
+    /**
+     * The turn is over. A session that has background work open stays alive and waits for it, as the daemon's driver does, so a message
+     * sent meanwhile reaches the same orchestrator; otherwise the run is done. The queue gives the next message in both cases, and the parent of a
+     * thread is told when the turn `said` something.
+     */
+    #endTurn(chat: Chat, run: Run, said = true): void {
+        this.#markRewindPoint(run);
+
+        if ((run.background?.length ?? 0) > 0) {
+            run.status = 'waiting_background';
+            run.statusReason = 'Waiting for background work';
+        } else {
+            run.status = 'succeeded';
+            run.finishedAt = Date.now();
+        }
+
+        this.#saveRun(run);
+
+        if (said && chat.parentChatId !== undefined) this.#notifyParent(chat, run);
+
+        this.#settleQueue(chat);
+    }
+
+    /**
+     * A compact turn: the agent's compaction call, running, then done with what it saved and a lower reading (Claude's report), and the end of the turn,
+     * after which the queue gives the next one. No bubble: the person wrote nothing.
+     */
+    #startCompact(chat: Chat, run: Run): void {
+        const turn = (this.#turns.get(run.id) ?? 0) + 1;
+        const before = run.context?.used;
+        const toolCallId = this.#id('tc-compact');
+        const input = { title: 'Compact conversation' };
+
+        this.#turns.set(run.id, turn);
+        if (isTerminalRunStatus(run.status)) delete run.activeSince;
+        run.status = 'running';
+        run.statusReason = undefined;
+        delete run.finishedAt;
+        this.#saveRun(run);
+
+        const item = this.#appendItem(run, { kind: 'tool', toolCallId, name: 'compact', input, state: 'running' });
+
+        this.#later(COMPACT_MS, () => {
+            if (this.#turns.get(run.id) !== turn || run.status !== 'running') return;
+
+            const after = before === undefined ? undefined : Math.round(before / 4);
+            const output = JSON.stringify({
+                trigger: 'manual',
+                ...(before !== undefined && { preTokens: before, postTokens: after }),
+                durationMs: COMPACT_MS,
+            });
+
+            this.#saveItem(run, {
+                ...item,
+                body: { kind: 'tool', toolCallId, name: 'compact', input, state: 'done', output },
+            });
+
+            if (run.context && after !== undefined) run.context = { ...run.context, used: after };
+
+            // A compaction says nothing, so a thread's parent is not told.
+            this.#endTurn(chat, run, false);
+        });
+    }
+
+    /**
+     * The orchestrator rests: steers it did not take go first as next turns, and a queue that is not paused gives it its head. A compact item waits for
+     * an orchestrator that has finished, and the messages behind it go first meanwhile.
+     */
+    #settleQueue(chat: Chat): void {
+        const run = this.#data.runs.find(candidate => candidate.id === chat.orchestratorRunId);
+        const queue = (chat.queue ?? []).map(item =>
+            item.mode === 'steer' ? { ...item, mode: 'queue' as const } : item
+        );
+
+        if (!run || isBusyRunStatus(run.status) || queue.length === 0) return;
+
+        chat.queue = queue;
+
+        const next = chat.queuePaused
+            ? undefined
+            : queue.find(item => !isCompact(item) || isTerminalRunStatus(run.status));
+
+        if (!next) {
+            this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+            return;
+        }
+
+        this.#dispatch(chat, run, next);
+    }
+
+    /** Takes a message out of the queue and makes it the orchestrator's next turn; sending a message from the queue lets a paused one flow again. */
+    #dispatch(chat: Chat, run: Run, item: QueuedMessage): void {
+        this.#setQueue(
+            chat,
+            (chat.queue ?? []).filter(entry => entry.id !== item.id)
+        );
+        delete chat.queuePaused;
+        this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+        if (isCompact(item)) this.#startCompact(chat, run);
+        else this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : REPLY);
+    }
+
+    /** The agent took a steer: it leaves the queue, and its bubble goes where the agent got it. */
+    #takeSteer(chatId: string, itemId: string): void {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId);
+        const run = this.#data.runs.find(candidate => candidate.id === chat?.orchestratorRunId);
+        const item = chat?.queue?.find(entry => entry.id === itemId && entry.mode === 'steer');
+
+        if (!chat || !item || run?.status !== 'running') return;
+
+        this.#setQueue(
+            chat,
+            (chat.queue ?? []).filter(entry => entry.id !== itemId)
+        );
+        this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+        this.#appendItem(run, userBody(item));
+        this.#later(300, () => this.#streamReply(run, 'Noted. I will take that into account.'));
+    }
+
+    #setQueue(chat: Chat, queue: QueuedMessage[]): void {
+        if (queue.length > 0) {
+            chat.queue = queue;
+
+            return;
+        }
+
+        delete chat.queue;
+        delete chat.queuePaused;
+    }
+
+    #changeQueued(
+        chatId: string,
+        itemId: string,
+        change: (chat: Chat, item: QueuedMessage) => QueuedMessage[]
+    ): Outcome {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId);
+        const item = chat?.queue?.find(entry => entry.id === itemId);
+
+        if (!chat || !item) return fail('not_found', `Queued message ${itemId} does not exist`);
+
+        this.#setQueue(chat, change(chat, item));
+        this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+
+        return ok({ chat: structuredClone(chat) });
+    }
+
+    #removeQueued(chatId: string, itemId: string, keepFiles: boolean): Outcome {
+        return this.#changeQueued(chatId, itemId, (chat, item) => {
+            if (keepFiles && item.annotations?.length) {
+                const key = JSON.stringify([chat.projectId, chat.id]);
+                const current = this.#annotationDraftStates.get(key) ?? { revision: 0, annotations: [] };
+                this.#annotationDraftStates.set(key, {
+                    revision: current.revision + 1,
+                    annotations: [...item.annotations, ...current.annotations],
+                });
+            }
+            for (const attachment of item.attachments ?? []) {
+                const stored = this.#files.get(attachment.id);
+
+                if (stored && keepFiles) stored.sent = false;
+                else this.#files.delete(attachment.id);
+            }
+
+            return (chat.queue ?? []).filter(entry => entry.id !== itemId);
+        });
+    }
+
+    #sendQueued(chatId: string, itemId: string): Outcome {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId);
+        const item = chat?.queue?.find(entry => entry.id === itemId);
+        const run = this.#data.runs.find(candidate => candidate.id === chat?.orchestratorRunId);
+
+        if (!chat || !item || !run) return fail('not_found', `Queued message ${itemId} does not exist`);
+
+        // A compact item steers nothing: it keeps its place while the orchestrator works, and goes only once it has finished.
+        if (isCompact(item)) {
+            if (isBusyRunStatus(run.status)) return ok({ chatId: chat.id, runId: run.id });
+
+            if (!isTerminalRunStatus(run.status))
+                return fail(
+                    'conflict',
+                    'The orchestrator is waiting for background work. Compact the chat when it has finished'
+                );
+
+            this.#dispatch(chat, run, item);
+
+            return ok({ chatId: chat.id, runId: run.id });
+        }
+
+        if (isBusyRunStatus(run.status)) {
+            this.#setQueue(chat, placeQueued(chat.queue ?? [], { ...item, mode: 'steer' }));
+            this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+            this.#later(STEER_MS, () => this.#takeSteer(chat.id, item.id));
+        } else {
+            chat.updatedAt = Date.now();
+            this.#dispatch(chat, run, item);
+        }
+
+        return ok({ chatId: chat.id, runId: run.id });
+    }
+
+    #startTask(taskId: TaskId, force: boolean): Outcome {
+        const data = this.#data;
+        const task = data.tasks.find(candidate => candidate.id === taskId);
+
+        if (!task) return fail('not_found', 'No such task');
+
+        // Like the daemon: an archived task takes no new work until it is restored.
+        if (task.archivedAt !== undefined) return fail('invalid', `Task ${task.key} is archived: restore it first`);
+
+        const runIds = new Set(
+            data.runTaskLinks
+                .filter(link => link.taskId === taskId && link.relation === 'assigned')
+                .map(link => link.runId)
+        );
+
+        if (!force && data.runs.some(run => runIds.has(run.id) && !isTerminalRunStatus(run.status)))
+            return fail('already_running', `${task.key} already has an active run`);
+
+        // Like the daemon: the task opens a chat named after it, and the chat's orchestrator is the run assigned to the task.
+        const number = data.runs.filter(candidate => candidate.role === 'orchestrator').length + 1;
+        const id = this.#id('r-orch');
+        const now = Date.now();
+        const chat: Chat = {
+            id: this.#id('c'),
+            projectId: task.projectId,
+            title: task.title,
+            mode: 'autopilot',
+            engine: 'fake',
+            orchestratorRunId: id,
+            createdAt: now,
+            updatedAt: now,
+        };
+        const run: Run = {
+            id,
+            projectId: task.projectId,
+            rootRunId: id,
+            chatId: chat.id,
+            role: 'orchestrator',
+            name: `Orchestrator ${String(number).padStart(2, '0')}`,
+            summary: task.title,
+            status: 'running',
+            engine: 'fake',
+            createdAt: now,
+            startedAt: now,
+        };
+        const link = { runId: id, taskId, relation: 'assigned' as const };
+        const chatLink = { chatId: chat.id, taskId };
+        data.chats.push(chat);
+        data.runs.push(run);
+        data.runTaskLinks.push(link);
+        data.chatTaskLinks.push(chatLink);
+        this.#emit(task.projectId, { type: 'chat.upserted', chat });
+        this.#saveRun(run);
+        this.#emit(task.projectId, { type: 'link.chatTask', link: chatLink, present: true });
+        this.#emit(task.projectId, { type: 'link.runTask', link, present: true });
+
+        this.#appendItem(run, { kind: 'user', text: `Work on ${task.key}: ${task.title}.` });
+        this.#later(500, () => this.#streamReply(run, `I will start on ${task.key} by reading the code around it.`));
+        this.#later(2500, () => {
+            run.status = 'succeeded';
+            run.result = `Finished ${task.key}.`;
+            run.finishedAt = Date.now();
+            this.#saveRun(run);
+        });
+
+        // Like the daemon: `{ runId, chatId }`.
+        return ok({ runId: run.id, chatId: chat.id });
+    }
+
+    #cancelRun(runId: RunId): Outcome {
+        const data = this.#data;
+        const target = data.runs.find(candidate => candidate.id === runId);
+
+        if (!target) return fail('not_found', 'No such run');
+
+        // Like the daemon: a sub-agent of a session is stopped alone when its session can end it, and refused when it cannot.
+        if (target.origin === 'native' && !isTerminalRunStatus(target.status)) {
+            if (!target.canStopAlone)
+                return fail('conflict', 'A sub-agent runs inside its parent run; cancel the parent run instead');
+
+            this.#endRun(target);
+
+            return ok({ cancelled: [runId] });
+        }
+
+        const cancelled = this.#subtree(runId);
+
+        for (const run of data.runs.filter(
+            candidate => cancelled.has(candidate.id) && !isTerminalRunStatus(candidate.status)
+        )) {
+            this.#endRun(run);
+        }
+
+        return ok({ cancelled: [...cancelled] });
+    }
+
+    /**
+     * Like the daemon's `run.setArchived`: only a native sub-agent goes away, and not while it or a sub-agent it started works. Archiving takes the sub-agents it
+     * started along, each before the one that started it; bringing one back brings only that one. What is set already changes nothing and is not announced. A run
+     * that is put away or brought back is no activity: no chat moves.
+     */
+    #setRunArchived(runId: RunId, archived: boolean): Outcome {
+        const { runs } = this.#data;
+        const target = runs.find(candidate => candidate.id === runId);
+
+        if (!target) return fail('not_found', 'No such run');
+
+        if (target.origin !== 'native') return fail('invalid', 'Only a sub-agent can be archived');
+
+        if (archived && target.archivedAt === undefined) {
+            const started = this.#subtree(runId);
+            const subtree = runs.filter(candidate => started.has(candidate.id));
+
+            if (subtree.some(candidate => !isTerminalRunStatus(candidate.status)))
+                return fail('conflict', 'A working sub-agent cannot be archived');
+
+            // The sub-agents it started come first, so no sub-agent is ever listed below one that is away.
+            const now = Date.now();
+
+            for (const away of [...subtree.filter(candidate => candidate !== target).reverse(), target]) {
+                if (away.archivedAt !== undefined) continue;
+
+                away.archivedAt = now;
+                this.#emit(away.projectId, { type: 'run.upserted', run: away });
+            }
+        } else if (!archived && target.archivedAt !== undefined) {
+            delete target.archivedAt;
+            this.#emit(target.projectId, { type: 'run.upserted', run: target });
+        }
+
+        return ok({ run: structuredClone(target) });
+    }
+
+    /** Like the daemon's `run.stopAgents`: the sub-agents of the orchestrator's session that can stop alone stop; the orchestrator itself goes on, and so does its queue. */
+    #stopAgents(runId: RunId): Outcome {
+        const data = this.#data;
+
+        if (!data.runs.some(candidate => candidate.id === runId)) return fail('not_found', 'No such run');
+
+        const stopped: RunId[] = [];
+
+        for (const id of this.#subtree(runId)) {
+            const run = data.runs.find(candidate => candidate.id === id)!;
+
+            if (id !== runId && run.canStopAlone && !isTerminalRunStatus(run.status)) {
+                this.#endRun(run);
+                stopped.push(id);
+            }
+        }
+
+        return ok({ stopped });
+    }
+
+    /**
+     * Like the daemon's `run.stopBackground`: one background command that its agent lets be stopped alone leaves the run's list and the stream says it was
+     * stopped; the run and its other work go on. `stopped: false` for an item that is gone, cannot be stopped alone, or belongs to a run that ended.
+     */
+    #stopBackground(runId: RunId, itemId: string): Outcome {
+        const run = this.#data.runs.find(candidate => candidate.id === runId);
+
+        if (!run) return fail('not_found', 'No such run');
+
+        const item = run.background?.find(candidate => candidate.id === itemId);
+
+        if (!item?.canStopAlone || item.kind === 'subagent' || isTerminalRunStatus(run.status))
+            return ok({ stopped: false });
+
+        const rest = (run.background ?? []).filter(candidate => candidate.id !== itemId);
+
+        if (rest.length > 0) run.background = rest;
+        else delete run.background;
+
+        this.#saveRun(run);
+        this.#appendItem(run, { kind: 'note', text: `Background command stopped: ${item.title}` });
+
+        return ok({ stopped: true });
+    }
+
+    /** The run and every run below it. */
+    #subtree(runId: RunId): Set<RunId> {
+        const { runs } = this.#data;
+        const found = new Set([runId]);
+
+        for (let size = 0; size !== found.size; ) {
+            size = found.size;
+            runs.filter(run => run.parentRunId && found.has(run.parentRunId)).forEach(run => found.add(run.id));
+        }
+
+        return found;
+    }
+
+    /** A run is cancelled: what it had open in the background ends with it, a call it left running is stopped, and a stopped orchestrator holds its chat's queue. */
+    #endRun(run: Run): void {
+        const data = this.#data;
+
+        run.status = 'cancelled';
+        run.statusReason = undefined;
+        // A run that ended has nothing open in the background: stopping it ends that work too.
+        delete run.background;
+        run.finishedAt = Date.now();
+        this.#saveRun(run);
+
+        // A sub-agent that stopped leaves its parent's list of open work.
+        const parent =
+            run.origin === 'native' ? data.runs.find(candidate => candidate.id === run.parentRunId) : undefined;
+
+        if (parent?.background && run.parentToolCallId) {
+            parent.background = parent.background.filter(item => item.id !== run.parentToolCallId);
+            this.#saveRun(parent);
+        }
+
+        for (const item of data.items[run.id] ?? []) {
+            if (item.body.kind === 'tool' && item.body.state === 'running')
+                this.#saveItem(run, { ...item, body: { ...item.body, state: 'error', error: STOPPED_TOOL } });
+        }
+
+        // Stop holds the queue of the chat whose orchestrator it stopped.
+        const chat = data.chats.find(candidate => candidate.orchestratorRunId === run.id);
+
+        if (chat?.queue?.length) {
+            chat.queuePaused = 'stopped';
+            this.#settleQueue(chat);
+        }
+    }
+
+    #answerQuestion(
+        runId: RunId,
+        questionId: string,
+        input: {
+            answer?: string;
+            attachmentIds: string[];
+            answers?: Record<string, { answer: string; attachmentIds?: string[] }>;
+            note?: QuestionNoteInput;
+        }
+    ): Outcome {
+        const run = this.#data.runs.find(candidate => candidate.id === runId);
+        const item = this.#data.items[runId]?.find(
+            candidate => candidate.body.kind === 'question' && candidate.body.questionId === questionId
+        );
+
+        if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
+        if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
+            return fail('conflict', 'This question is no longer open');
+
+        const claimedFiles = new Set<StoredFile>();
+        const claimFiles = (ids: readonly string[]): Attachment[] | Outcome => {
+            const files: StoredFile[] = [];
+            for (const id of new Set(ids)) {
+                const stored = this.#files.get(id);
+                if (stored?.projectId !== run.projectId) return fail('not_found', `No such attachment: ${id}`);
+                if (stored.sent) return fail('conflict', `${stored.attachment.name} was sent already`);
+                if (claimedFiles.has(stored))
+                    return fail('invalid', 'A file cannot be attached to both an answer and the note');
+                files.push(stored);
+            }
+            for (const stored of files) claimedFiles.add(stored);
+            return files.map(stored => structuredClone(stored.attachment));
+        };
+
+        let answer = '';
+        let attachments: Attachment[] = [];
+        let storedAnswers: Record<string, { answer: string; attachments?: Attachment[] }> | undefined;
+
+        if (input.answers) {
+            const questions = item.body.questions;
+            if (!questions?.length) return fail('invalid', 'This question does not take per-question answers');
+            const seenFiles = new Set<string>();
+            storedAnswers = {};
+            const allFiles: Attachment[] = [];
+
+            for (const q of questions) {
+                const entry = input.answers[q.id];
+                if (!entry) return fail('invalid', `Missing answer for question: ${q.id}`);
+                const words = entry.answer.trim();
+                const ids = entry.attachmentIds ?? [];
+                if (!words && ids.length === 0) return fail('invalid', 'The answer is empty');
+                for (const id of ids) {
+                    if (seenFiles.has(id))
+                        return fail('invalid', 'A file cannot be attached to more than one question');
+                    seenFiles.add(id);
+                }
+                const claimed = claimFiles(ids);
+                if (!Array.isArray(claimed)) return claimed;
+                allFiles.push(...claimed);
+                storedAnswers[q.id] = { answer: words, ...(claimed.length > 0 && { attachments: claimed }) };
+            }
+
+            attachments = allFiles;
+            answer =
+                questions.length === 1
+                    ? storedAnswers[questions[0]!.id]!.answer
+                    : questions
+                          .map(q => {
+                              const entry = storedAnswers![q.id]!;
+                              const text = entry.answer || `[files: ${entry.attachments?.map(f => f.name).join(', ')}]`;
+                              return `${q.prompt}: ${text}`;
+                          })
+                          .join('\n');
+        } else {
+            const words = (input.answer ?? '').trim();
+            if (!words && input.attachmentIds.length === 0) return fail('invalid', 'The answer is empty');
+            const claimed = claimFiles(input.attachmentIds);
+            if (!Array.isArray(claimed)) return claimed;
+            attachments = claimed;
+            answer = input.answer ?? '';
+            if (item.body.questions?.length === 1) {
+                storedAnswers = {
+                    [item.body.questions[0]!.id]: {
+                        answer,
+                        ...(attachments.length > 0 && { attachments }),
+                    },
+                };
+            }
+        }
+
+        const noteText = input.note?.text.trim() ?? '';
+        const noteFiles = claimFiles(input.note?.attachmentIds ?? []);
+        if (!Array.isArray(noteFiles)) return noteFiles;
+        const note =
+            noteText || noteFiles.length
+                ? { text: noteText, ...(noteFiles.length > 0 && { attachments: noteFiles }) }
+                : undefined;
+
+        for (const file of claimedFiles) file.sent = true;
+        this.#saveItem(run, {
+            ...item,
+            body: {
+                ...item.body,
+                answer,
+                ...(storedAnswers && { answers: storedAnswers }),
+                ...(attachments.length > 0 && { attachments }),
+                ...(note && { note }),
+            },
+        });
+
+        // The run goes on only when no card is left to answer: a request for permission that still waits keeps it waiting, as it does in the daemon, which counts both.
+        if (!this.#hasOpenCard(runId)) {
+            run.status = 'running';
+            run.statusReason = undefined;
+            this.#saveRun(run);
+            this.#later(500, () =>
+                this.#streamReply(run, `Thanks. I will go with "${answer || 'your files'}" and continue.`)
+            );
+        }
+
+        return ok();
+    }
+
+    /** A question without an answer, or a request for permission that is open: what keeps a run in `waiting_user`. */
+    #hasOpenCard(runId: RunId): boolean {
+        return (this.#data.items[runId] ?? []).some(
+            candidate =>
+                (candidate.body.kind === 'approval' && candidate.body.state === 'open') ||
+                (candidate.body.kind === 'question' && candidate.body.answer === undefined)
+        );
+    }
+
+    #decideApproval(runId: RunId, approvalId: string, decision: ApprovalDecision): Outcome {
+        const run = this.#data.runs.find(candidate => candidate.id === runId);
+        const items = this.#data.items[runId] ?? [];
+        const item = items.find(
+            candidate => candidate.body.kind === 'approval' && candidate.body.approvalId === approvalId
+        );
+
+        if (!run || !item || item.body.kind !== 'approval') return fail('not_found', 'No such approval');
+
+        if (item.body.state !== 'open') return fail('conflict', 'This approval has already been decided or withdrawn');
+
+        if (!item.body.decisions.includes(decision)) return fail('invalid', 'The agent did not offer that answer');
+
+        this.#saveItem(run, { ...item, body: { ...item.body, state: 'decided', decision } });
+
+        // The run goes back to work when no card is left to answer, a question's included.
+        if (run.status === 'waiting_user' && !this.#hasOpenCard(runId)) {
+            run.status = 'running';
+            run.statusReason = undefined;
+            this.#saveRun(run);
+        }
+
+        return ok({ runId });
+    }
+}

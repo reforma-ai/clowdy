@@ -1,4 +1,5 @@
 import { errorMessage } from '../errors';
+import { CLOWDY_TAG_PREFIX } from './tags';
 
 import type {
     AgentEngine,
@@ -83,9 +84,14 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     });
 }
 
+/** The entry line that starts the first message of a run, in its own tag (`firstMessage`) or bare, as before it was tagged. */
+const ENTRY_LINE = new RegExp(
+    `^(?:<${CLOWDY_TAG_PREFIX}instruction>[\\s\\S]*?</${CLOWDY_TAG_PREFIX}instruction>|(?:Follow )?/?clowdy:\\S+)\\s*`
+);
+
 /** The first words of the user's message, as a topic for the scripted prose. */
 function topicOf(prompt: string): string {
-    const message = prompt.replace(/^(?:Follow )?\/?clowdy:\S+\s*/, '').replace(/^(Complete task|Task) \S+: /m, '');
+    const message = prompt.replace(ENTRY_LINE, '').replace(/^(Complete task|Task) \S+: /m, '');
     const words = message
         .split(/\s+/)
         .filter(Boolean)
@@ -173,7 +179,12 @@ class FakeSession implements EngineSession {
                 used: Math.min(CONTEXT_SIZE, CONTEXT_BASE + CONTEXT_PER_TURN * this.turn),
                 size: CONTEXT_SIZE,
             };
-            yield { type: 'usage', inputTokens: this.options.prompt.length, outputTokens: this.words };
+            yield {
+                type: 'usage',
+                inputTokens: this.options.prompt.length,
+                outputTokens: this.words,
+                model: this.options.model,
+            };
             yield { type: 'done', result };
         } catch (error) {
             if (!this.signal.aborted) {

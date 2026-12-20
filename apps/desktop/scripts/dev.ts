@@ -13,9 +13,9 @@
  * Arguments go to Electron.
  */
 
-import { readFileSync, watch } from 'node:fs';
-import { mkdir, rename, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { closeSync, existsSync, openSync, readFileSync, readSync, rmSync, statSync, watch } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { daemonDataDir } from '@clowdy/protocol';
 import { $, type Subprocess } from 'bun';
@@ -24,6 +24,7 @@ import { DEV_BUILD_MARKER } from '../src/shared/dev';
 import { runtimeTargets } from './bun-runtime';
 import { buildMain } from './main-bundle';
 import { buildNativeComputer } from './native-computer';
+import { buildNativeLiveActivity } from './native-live-activity';
 import { buildNativeScroll } from './native-scroll';
 import { fetchSpeechRuntimes } from './speech-runtime';
 
@@ -57,16 +58,35 @@ const viteBin = path.join(path.dirname(Bun.resolveSync('vite/package.json', desk
 const QUIT_TIMEOUT_MS = 3_000;
 // How long the renderer's folder stays unwritten before a build counts as landed.
 const QUIET_MS = 300;
+const DEV_APP_BUNDLE_ID = 'app.clowdy.desktop.dev';
 
 let app: Subprocess | null = null;
+let stopDevLaunch: (() => Promise<void>) | null = null;
+let activeDevRunDir: string | null = null;
+let activeDevPidFile: string | null = null;
 let renderer: Subprocess | null = null;
 let restarts = Promise.resolve();
 
-process.on('SIGINT', () => stop(130));
-process.on('SIGTERM', () => stop(143));
+process.on('SIGINT', () => void stop(130));
+process.on('SIGTERM', () => void stop(143));
 // However this process ends, its children end with it.
 process.on('exit', () => {
     renderer?.kill();
+    if (activeDevPidFile) {
+        try {
+            const pid = Number(readFileSync(activeDevPidFile, 'utf8').trim());
+            if (Number.isInteger(pid) && pid > 0) process.kill(pid, 'SIGTERM');
+        } catch {
+            // PID file may not exist or process may already be gone.
+        }
+    }
+    if (activeDevRunDir) {
+        try {
+            rmSync(activeDevRunDir, { recursive: true, force: true });
+        } catch {
+            // Ignore temp cleanup errors during exit.
+        }
+    }
     app?.kill();
 });
 
@@ -115,7 +135,7 @@ const firstBuild = new Promise<void>(resolve => {
 renderer = build;
 void build.exited.then(code => {
     console.error(`The renderer build stopped with code ${code}.`);
-    stop(1);
+    void stop(1);
 });
 void echoBuilds(build.stdout, async () => {
     await landed();
@@ -155,11 +175,187 @@ for (const folder of ['src/main', 'src/preload', 'src/shared', 'native']) {
     });
 }
 
+async function prepareDevLiveActivityApp(target: 'darwin-arm64' | 'darwin-x64'): Promise<string | undefined> {
+    const runtimeDir = path.join(desktopRoot, 'runtime', target);
+    const appexSrc = path.join(runtimeDir, 'ClowdyLiveActivity.appex');
+    const electronAppSuffix = '/Electron.app/Contents/MacOS/Electron';
+    if (!existsSync(appexSrc) || !electronBinary.endsWith(electronAppSuffix)) return undefined;
+
+    const electronApp = electronBinary.slice(0, -'/Contents/MacOS/Electron'.length);
+    const devApp = path.join(runtimeDir, 'Clowdy Dev.app');
+    const stampFile = path.join(runtimeDir, '.clowdy-dev-stamp');
+    const appexBinary = path.join(appexSrc, 'Contents/MacOS/ClowdyLiveActivity');
+    const stamp = `v3:${electronBinary}:${statSync(appexBinary).mtimeMs}`;
+
+    try {
+        if (existsSync(devApp) && existsSync(stampFile) && readFileSync(stampFile, 'utf8') === stamp) {
+            return devApp;
+        }
+    } catch {
+        // Rebuild the cloned bundle when the stamp cannot be read.
+    }
+
+    await rm(devApp, { recursive: true, force: true });
+    await $`cp -cR ${electronApp} ${devApp}`.quiet();
+
+    const infoPlist = path.join(devApp, 'Contents/Info.plist');
+    await $`/usr/libexec/PlistBuddy -c ${`Set :CFBundleIdentifier ${DEV_APP_BUNDLE_ID}`} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Set :CFBundleName Clowdy Dev'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Delete :NSSupportsLiveActivities'} ${infoPlist}`.nothrow().quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :NSSupportsLiveActivities bool true'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Delete :NSSupportsLiveActivitiesFrequentUpdates'} ${infoPlist}`
+        .nothrow()
+        .quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :NSSupportsLiveActivitiesFrequentUpdates bool true'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Delete :CFBundleURLTypes'} ${infoPlist}`.nothrow().quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes array'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes:0 dict'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${`Add :CFBundleURLTypes:0:CFBundleURLName string ${DEV_APP_BUNDLE_ID}`} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes:0:CFBundleURLSchemes array'} ${infoPlist}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string clowdy-dev'} ${infoPlist}`.quiet();
+
+    const plugInsDir = path.join(devApp, 'Contents/PlugIns');
+    const devAppex = path.join(plugInsDir, 'ClowdyLiveActivity.appex');
+    await mkdir(plugInsDir, { recursive: true });
+    await $`cp -cR ${appexSrc} ${devAppex}`.quiet();
+    await $`/usr/libexec/PlistBuddy -c ${`Set :CFBundleIdentifier ${DEV_APP_BUNDLE_ID}.live-activity`} ${path.join(devAppex, 'Contents/Info.plist')}`.quiet();
+
+    const appexEntitlements = path.join(desktopRoot, 'build/entitlements.mac.appex.plist');
+    const devEntitlements = path.join(desktopRoot, 'build/entitlements.mac.inherit.plist');
+    await $`codesign --force --sign - --entitlements ${appexEntitlements} ${devAppex}`.quiet();
+    await $`codesign --force --sign - --entitlements ${devEntitlements} ${devApp}`.quiet();
+    await $`/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ${devApp}`
+        .nothrow()
+        .quiet();
+    await writeFile(stampFile, stamp, 'utf8');
+    return devApp;
+}
+
+async function startDevAppViaLaunchServices(devApp: string): Promise<{
+    process: Subprocess;
+    cleanup: () => Promise<void>;
+}> {
+    const runDir = await mkdtemp(path.join(tmpdir(), 'clowdy-dev-'));
+    const pidFile = path.join(runDir, 'pid');
+    const logFile = path.join(runDir, 'output.log');
+    await writeFile(logFile, '', 'utf8');
+    activeDevRunDir = runDir;
+    activeDevPidFile = pidFile;
+
+    const envFlags: string[] = [];
+    for (const [key, value] of Object.entries({ ...env, CLOWDY_DEV_PID_FILE: pidFile })) {
+        if (value !== undefined && (key.startsWith('CLOWDY_') || key === 'NODE_ENV' || key === 'PATH')) {
+            envFlags.push('--env', `${key}=${value}`);
+        }
+    }
+
+    let offset = 0;
+    const flushLog = () => {
+        try {
+            const size = statSync(logFile).size;
+            if (size <= offset) return;
+            const fd = openSync(logFile, 'r');
+            try {
+                const buf = Buffer.allocUnsafe(size - offset);
+                const read = readSync(fd, buf, 0, buf.length, offset);
+                offset += read;
+                if (read > 0) process.stdout.write(buf.subarray(0, read));
+            } finally {
+                closeSync(fd);
+            }
+        } catch {
+            // Log file may already be cleaned up during shutdown.
+        }
+    };
+    const tailTimer = setInterval(flushLog, 120);
+
+    const started = Bun.spawn(
+        [
+            'open',
+            '-n',
+            '-W',
+            '-g',
+            '-o',
+            logFile,
+            '--stderr',
+            logFile,
+            ...envFlags,
+            devApp,
+            '--args',
+            desktopRoot,
+            ...process.argv.slice(2),
+        ],
+        { cwd: desktopRoot, stdout: 'ignore', stderr: 'inherit' }
+    );
+
+    const devBinary = path.join(devApp, 'Contents/MacOS/Electron');
+    const cleanup = async () => {
+        clearInterval(tailTimer);
+        flushLog();
+        try {
+            if (started.exitCode === null) {
+                let pid = Number.NaN;
+                for (let attempt = 0; attempt < 20; attempt++) {
+                    if (existsSync(pidFile)) {
+                        const parsed = Number(readFileSync(pidFile, 'utf8').trim());
+                        if (Number.isInteger(parsed) && parsed > 0) {
+                            pid = parsed;
+                            break;
+                        }
+                    }
+                    if (started.exitCode !== null) break;
+                    await Bun.sleep(25);
+                }
+
+                if (Number.isInteger(pid) && pid > 0) {
+                    try {
+                        process.kill(pid, 'SIGTERM');
+                    } catch {
+                        // Process already exited.
+                    }
+                    const forced = setTimeout(() => {
+                        try {
+                            process.kill(pid, 'SIGKILL');
+                        } catch {
+                            // Already gone.
+                        }
+                    }, QUIT_TIMEOUT_MS);
+                    await started.exited;
+                    clearTimeout(forced);
+                } else if (started.exitCode === null) {
+                    await $`pkill -TERM -f ${devBinary}`.nothrow().quiet();
+                    const forced = setTimeout(() => {
+                        void $`pkill -KILL -f ${devBinary}`.nothrow().quiet();
+                        started.kill('SIGKILL');
+                    }, QUIT_TIMEOUT_MS);
+                    await started.exited;
+                    clearTimeout(forced);
+                }
+            } else {
+                await started.exited;
+            }
+        } catch {
+            started.kill('SIGTERM');
+            await started.exited;
+        } finally {
+            if (activeDevRunDir === runDir) activeDevRunDir = null;
+            if (activeDevPidFile === pidFile) activeDevPidFile = null;
+            await rm(runDir, { recursive: true, force: true });
+        }
+    };
+
+    return { process: started, cleanup };
+}
+
 async function startApp(): Promise<void> {
+    let devApp: string | undefined;
     try {
         if (process.platform === 'darwin') {
-            await buildNativeScroll([`darwin-${process.arch}` as 'darwin-arm64' | 'darwin-x64']);
-            await buildNativeComputer([`darwin-${process.arch}` as 'darwin-arm64' | 'darwin-x64']);
+            const macTarget = `darwin-${process.arch}` as 'darwin-arm64' | 'darwin-x64';
+            await buildNativeScroll([macTarget]);
+            await buildNativeComputer([macTarget]);
+            await buildNativeLiveActivity([macTarget]);
+            devApp = await prepareDevLiveActivityApp(macTarget);
         }
         // Dictation loads the recognizer from the checkout; a failed download leaves dictation unsupported, not the app unbuilt.
         await Promise.resolve()
@@ -175,18 +371,29 @@ async function startApp(): Promise<void> {
         return;
     }
 
-    const started = Bun.spawn([electronBinary, '.', ...process.argv.slice(2)], {
-        cwd: desktopRoot,
-        env,
-        stdio: ['inherit', 'inherit', 'inherit'],
-    });
+    let started: Subprocess;
+    if (devApp) {
+        const launched = await startDevAppViaLaunchServices(devApp);
+        started = launched.process;
+        stopDevLaunch = launched.cleanup;
+    } else {
+        stopDevLaunch = null;
+        started = Bun.spawn([electronBinary, '.', ...process.argv.slice(2)], {
+            cwd: desktopRoot,
+            env,
+            stdio: ['inherit', 'inherit', 'inherit'],
+        });
+    }
 
     app = started;
-    void started.exited.then(code => {
+    void started.exited.then(async code => {
         // A restart has already let go of it.
         if (app !== started) return;
 
         app = null;
+        const cleanup = stopDevLaunch;
+        stopDevLaunch = null;
+        await cleanup?.();
 
         // Quitting the app ends the session; a crash waits for a fix.
         if (code === 0) process.exit(0);
@@ -199,9 +406,15 @@ async function startApp(): Promise<void> {
 
 async function quitApp(): Promise<void> {
     const running = app;
+    const cleanup = stopDevLaunch;
 
     app = null;
+    stopDevLaunch = null;
 
+    if (cleanup) {
+        await cleanup();
+        return;
+    }
     if (!running) return;
 
     running.kill('SIGTERM');
@@ -244,8 +457,8 @@ async function landed(): Promise<void> {
     while (Date.now() - lastWrite < QUIET_MS) await Bun.sleep(QUIET_MS / 2);
 }
 
-function stop(code: number): never {
+async function stop(code: number): Promise<never> {
     renderer?.kill();
-    app?.kill();
+    await quitApp();
     process.exit(code);
 }

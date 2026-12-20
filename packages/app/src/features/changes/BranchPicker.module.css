@@ -1,0 +1,144 @@
+@reference '@clowdy/styles/rulesets';
+
+.trigger {
+    --clowdy-button-opacity: 1;
+}
+
+.trigger[data-hovered='true'] .label {
+    text-decoration: underline;
+}
+
+.content {
+    min-width: 0;
+    gap: var(--spacing-xs);
+}
+
+.chevron {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.label {
+    min-width: 0;
+}
+
+/*
+ * The popover of the branches, and its form of a new one: one column, as wide as the popover is. Each reason and form label starts where the
+ * list's rows have theirs, 12px inside the popover's own inset, as the list's group headings do.
+ */
+.body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+/* What the daemon says is the person's to copy: why a switch was refused, git's own line, the hook's. */
+.reason {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    padding: var(--spacing-xs) var(--spacing-lg);
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.status {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-xs) var(--spacing-lg);
+}
+
+.reveal {
+    @ruleset typography-label-sm;
+
+    justify-content: flex-start;
+    padding: var(--spacing-md) var(--spacing-lg);
+}
+
+.revealContent {
+    flex: 1;
+    justify-content: flex-start;
+    gap: var(--spacing-md);
+}
+
+.footer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+/* New branch… is a row of the list's size under it: its mark and words where the rows have theirs. */
+.action[data-size][data-variant] {
+    justify-content: flex-start;
+    padding-inline: var(--spacing-lg);
+}
+
+.actionContent {
+    flex: 1;
+    justify-content: flex-start;
+    gap: var(--spacing-md);
+}
+
+/* The form of a new branch. */
+.form {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.formHeader {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-height: var(--spacing-30);
+    padding: var(--spacing-xxs);
+}
+
+.formTitle {
+    @ruleset typography-heading-6;
+    color: var(--color-text);
+}
+
+.formContent {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+}
+
+.startField {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.choices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+/* The form's own padding is the content's edge: a reason in it has none of its own. */
+.form .reason {
+    padding-inline: 0;
+}
+
+/* The mark of a choice sits at the first line of its name, not in the middle of the sentence under it. */
+.radio[data-size] {
+    align-items: flex-start;
+}
+
+/* A choice is its name and, under it, what it is for. */
+.choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
+.actions {
+    display: flex;
+    justify-content: flex-end;
+}

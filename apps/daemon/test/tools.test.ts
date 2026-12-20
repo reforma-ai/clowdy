@@ -2,9 +2,10 @@ import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
+import { writeAutopilotProfiles } from '../src/db/appSettings';
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
 import { getTask, upsertTask } from '../src/db/tasks';
@@ -56,7 +57,7 @@ function holding(hold = latch()): { script: Script; hold: ReturnType<typeof latc
 async function setup(
     script: Script = holding().script,
     overrides: Parameters<typeof startHarness>[0] = {},
-    mode?: 'default'
+    mode?: 'default' | 'autopilot'
 ) {
     const engine = new ScriptEngine(script);
     const h = await startHarness(overrides, { engines: scriptEngines(engine) });
@@ -146,8 +147,8 @@ describe('the tool vocabulary', () => {
             ['Reading the config', 'idle'],
         ]);
     });
-    test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only in the default mode', async () => {
-        const { orchestrator, toolsOf } = await setup();
+    test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only when Grill is enabled', async () => {
+        const { h, orchestrator, toolsOf } = await setup(undefined, {}, 'autopilot');
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
         const threads = [
             'task_start',
@@ -167,6 +168,10 @@ describe('the tool vocabulary', () => {
             'workflow_list',
             'workflow_stop',
         ];
+
+        // Copilot (safe) has Grill enabled by default, so ask_user is exposed; disabling Grill omits it.
+        expect(names(orchestrator)).toContain('ask_user');
+        setChatAutopilot(h.daemon.services.store, orchestrator.chatId!, defaultAutopilotPolicy('full'));
 
         expect(names(orchestrator)).toEqual([
             'git_pr_attribution',
@@ -238,29 +243,28 @@ describe('the tool vocabulary', () => {
             expect(tool.schema).toBeDefined();
         }
 
-        // Enabling Grill in Safe/Full exposes ask_user to the root chat, while disabling Grill in Off omits it.
+        // Enabling Grill in global Safe/Off profiles controls ask_user exposure, while divergent caller mode stays aligned.
         const chatId = asking.orchestrator.chatId!;
-        setChatAutopilot(asking.h.daemon.services.store, chatId, {
-            ...defaultAutopilotPolicy('safe'),
-            grill: true,
+        writeAutopilotProfiles(asking.h.daemon.services.store.db, {
+            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: true },
+            off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), grill: false },
         });
+        setChatAutopilot(asking.h.daemon.services.store, chatId, defaultAutopilotPolicy('safe'));
         expect(
             toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'autopilot').map(t => t.name)
         ).toContain('ask_user');
 
-        setChatAutopilot(asking.h.daemon.services.store, chatId, {
-            ...defaultAutopilotPolicy('off'),
-            grill: false,
-        });
+        setChatAutopilot(asking.h.daemon.services.store, chatId, defaultAutopilotPolicy('off'));
         expect(
             toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'default').map(t => t.name)
         ).not.toContain('ask_user');
 
         // Divergent caller mode still stays aligned via resolveAutopilotPolicy.
-        setChatAutopilot(asking.h.daemon.services.store, chatId, {
-            ...defaultAutopilotPolicy('off'),
-            grill: true,
+        writeAutopilotProfiles(asking.h.daemon.services.store.db, {
+            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+            off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), grill: true },
         });
+        setChatAutopilot(asking.h.daemon.services.store, chatId, defaultAutopilotPolicy('off'));
         expect(
             toolsFor(toolDeps(asking.h.daemon.services), asking.orchestrator, 'autopilot').map(t => t.name)
         ).not.toContain('ask_user');
@@ -334,7 +338,8 @@ describe('the tool vocabulary', () => {
         expect(tools('mcp').map(tool => tool.name)).toEqual(tools('cli').map(tool => tool.name));
         expect(tools('mcp').find(tool => tool.name === 'task_get')?.cli).toBeUndefined();
 
-        // A bridge lists each door its own tools: in autopilot an agent on the shell route has no MCP server at all.
+        // A bridge lists each door its own tools: when Grill is off, an agent on the shell route has no MCP server at all.
+        setChatAutopilot(h.daemon.services.store, orchestrator.chatId!, defaultAutopilotPolicy('full'));
         const bridge = new ToolBridge();
 
         try {

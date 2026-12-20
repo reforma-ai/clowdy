@@ -30,6 +30,7 @@ import {
 } from '../actor';
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { workerStoreFor } from '../backend/client';
+import { WorkerStore } from '../backend/worker/store';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserSettings,
@@ -56,7 +57,7 @@ import { requireChat } from '../domain/chats';
 import { streamHistoryChanges, streamItemPage, streamItems } from '../domain/items';
 import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
 import { findProjectIcon } from '../domain/projectIcon';
-import { projectsInfo, requireProject } from '../domain/projects';
+import { previewFolderRemoval, projectsInfo, requireProject } from '../domain/projects';
 import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
 import { archivedTasksPage } from '../domain/taskArchive';
 import { uploadTaskAttachment } from '../domain/taskAttachments';
@@ -68,8 +69,10 @@ import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
+import { GitAvatarCache } from '../git/avatar';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
+import { placeHistory } from '../git/history';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
@@ -77,6 +80,7 @@ import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
+import { folderTrashRoutes } from './folderTrash';
 import { commandResponse, failure, json } from './responses';
 import { serverRoutes } from './servers';
 import { eventStream, gitCloneStream, gitSyncStream, resumeRefusal } from './sse';
@@ -336,6 +340,7 @@ function integerParam(raw: string | null, name: string, fallback: number): numbe
 export function createRoutes(context: RouteContext): Route[] {
     const { services } = context;
     const { store, files, skills, mcp, attachments } = services;
+    const gitAvatars = new GitAvatarCache();
     const actorOf = (request: Request) => requestActor(context, request);
     const requireOwner = (request: Request) =>
         assertMachineOwner(actorOf(request), 'Only the machine owner can access this endpoint');
@@ -415,6 +420,7 @@ export function createRoutes(context: RouteContext): Route[] {
     const baseRoutes: Route[] = [
         ...serverRoutes(context),
         ...worktreeRemovalRoutes(context),
+        ...folderTrashRoutes(context),
         ...backendWorkerRoutes(context),
         {
             method: 'GET',
@@ -582,8 +588,26 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/folder-removal$/,
+            handle(request, url, [id]) {
+                assertMachineOwner(actorOf(request), 'Only the machine owner can remove a space folder');
+                const project = requireProject(store, id);
+                const folderId = url.searchParams.get('folderId');
+                if (!folderId || !project.folders.some(folder => folder.id === folderId)) {
+                    throw notFound('Folder', folderId ?? '');
+                }
+                return json(previewFolderRemoval(store, project, folderId));
+            },
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/snapshot$/,
-            handle: (request, _url, [id]) => json(projectSnapshot(store, id, actorOf(request))),
+            handle: (request, url, [id]) => {
+                const { dataDir } = services.config;
+                const worker = WorkerStore.exists(dataDir) ? workerStoreFor(dataDir) : undefined;
+                const omitTasks = url.searchParams.get('omitTasks') === '1';
+                return json(projectSnapshot(store, id, actorOf(request), worker, { omitTasks }));
+            },
         },
         {
             method: 'GET',
@@ -861,6 +885,42 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/history$/,
+            handle: async (request, url, [id]) => {
+                const place = gitPlaceOf(id, url, actorOf(request));
+                const ref = url.searchParams.get('ref') ?? undefined;
+                const offset = url.searchParams.has('offset')
+                    ? integerParam(url.searchParams.get('offset'), 'offset', 0)
+                    : undefined;
+                const limit = url.searchParams.has('limit')
+                    ? integerParam(url.searchParams.get('limit'), 'limit', 50)
+                    : undefined;
+                const query = url.searchParams.get('query') ?? undefined;
+
+                return json(await placeHistory(place, { ref, offset, limit, query }));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/avatar$/,
+            handle: async (_request, url) => {
+                const email = url.searchParams.get('email') ?? '';
+                const avatar = await gitAvatars.get(email);
+
+                if (!avatar) throw notFound('Avatar', 'email');
+
+                return new Response(Buffer.from(avatar.bytes), {
+                    headers: {
+                        'content-type': avatar.contentType,
+                        'x-content-type-options': 'nosniff',
+                        'content-security-policy': 'sandbox',
+                        'cache-control': 'private, max-age=3600',
+                    },
+                });
+            },
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/changes$/,
             handle: async (request, url, [id]) => {
                 const place = gitPlaceOf(id, url, actorOf(request));
@@ -990,7 +1050,8 @@ export function createRoutes(context: RouteContext): Route[] {
                         folderId !== null && path !== null
                             ? { folderId, path, workspaceId: url.searchParams.get('workspaceId') ?? undefined, fresh }
                             : undefined,
-                        actorOf(request)
+                        actorOf(request),
+                        gitBaseOf
                     )
                 );
             },

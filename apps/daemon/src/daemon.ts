@@ -17,6 +17,7 @@ import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
+import { assertWorkspaceAvailable } from './domain/workspaces';
 import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
@@ -425,6 +426,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 projectsDir: config.projectsDir,
                 environment: gitEnvironment,
                 network: gitNetwork,
+                assertAvailable: path => assertWorkspaceAvailable(store, path),
             }),
             gitBranchMerge: new GitBranchMerge({
                 store,

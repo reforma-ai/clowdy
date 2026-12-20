@@ -14,6 +14,28 @@ export async function buildMain(outdir: string, define: Record<string, string> =
     await $`bunx turbo run build --filter=@clowdy/i18n`.cwd(repoRoot);
 
     const src = path.resolve(import.meta.dir, '../src');
+    const presentation = await Bun.build({
+        entrypoints: [path.join(src, 'main/authPresentationEntry.ts')],
+        target: 'browser',
+        format: 'iife',
+        minify: true,
+    });
+    if (!presentation.success) throw new AggregateError(presentation.logs, 'Auth presentation failed to bundle');
+    const script = (await presentation.outputs[0]!.text()).trim();
+    if (/<\/script/i.test(script)) throw new Error('Auth presentation script cannot be embedded in HTML');
+
+    const stylesRoot = path.join(repoRoot, 'packages/styles/src');
+    const [spacing, layout, appearance, lightLogo, darkLogo] = await Promise.all([
+        Bun.file(path.join(stylesRoot, 'tokens/variables/primitives-number.css')).text(),
+        Bun.file(path.join(stylesRoot, 'auth-layout.css')).text(),
+        Bun.file(path.join(src, 'main/authResultPage.css')).text(),
+        Bun.file(path.join(repoRoot, 'assets/icon-light.svg')).arrayBuffer(),
+        Bun.file(path.join(repoRoot, 'assets/icon-dark.svg')).arrayBuffer(),
+    ]);
+    const logos = `:root {
+        --auth-logo-light: url(data:image/svg+xml;base64,${Buffer.from(lightLogo).toString('base64')});
+        --auth-logo-dark: url(data:image/svg+xml;base64,${Buffer.from(darkLogo).toString('base64')});
+    }`;
     const result = await Bun.build({
         entrypoints: [
             path.join(src, 'main/index.ts'),
@@ -24,6 +46,7 @@ export async function buildMain(outdir: string, define: Record<string, string> =
             path.join(src, 'preload/browserPopup.ts'),
             path.join(src, 'preload/browserCapture.ts'),
             path.join(src, 'preload/annotationSurface.ts'),
+            path.join(src, 'preload/spaceFolderRemoval.ts'),
         ],
         root: src,
         outdir,
@@ -32,7 +55,11 @@ export async function buildMain(outdir: string, define: Record<string, string> =
         format: 'cjs',
         external: ['electron'],
         minify: false,
-        define,
+        define: {
+            ...define,
+            __CLOWDY_AUTH_STYLES__: JSON.stringify([spacing, logos, layout, appearance].join('\n')),
+            __CLOWDY_AUTH_SCRIPT__: JSON.stringify(script),
+        },
     });
 
     if (!result.success) throw new AggregateError(result.logs, 'Main or preload failed to bundle');

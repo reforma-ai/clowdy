@@ -1245,3 +1245,113 @@ test('enrolls connected SSH machines into active remote, grants only owner Space
         await new Promise<void>(resolve => directServer.close(() => resolve()));
     }
 });
+
+test('keeps an active remote connection connected when a single request fails with status 0 while /v1/identity still answers', async () => {
+    const store = new ConnectionStore(dir);
+    await store.load();
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    const instance = new BackendService({
+        store,
+        secrets,
+        daemon: async () => fakeDaemon().call,
+        wait: async () => undefined,
+        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
+        call: async (_target, request) => {
+            if (request.path === '/v1/identity') {
+                return {
+                    ok: true,
+                    status: 200,
+                    body: {
+                        backendId: 'b_live',
+                        protocol: 1,
+                        principal: { kind: 'client', userId: 'u1' },
+                        user: { id: 'u1', name: 'Alice' },
+                    },
+                };
+            }
+            if (request.path === '/v1/spaces/s1/folders') {
+                return { ok: false, status: 0, error: 'unknown_outcome', message: 'The connection closed' };
+            }
+            if (request.path === '/v1/spaces/s1/large') {
+                return { ok: false, status: 0, error: 'completed_outcome', message: 'Too large' };
+            }
+            return { ok: true, status: 200, body: {} };
+        },
+    });
+    try {
+        const { id } = await instance.addRemote({ name: 'Live', url: 'https://live.example', token: CLIENT });
+        expect((await instance.list()).find(c => c.id === id)?.status).toBe('connected');
+
+        const failed = await instance.request({ connectionId: id, method: 'POST', path: '/v1/spaces/s1/folders' });
+        expect(failed).toMatchObject({ ok: false, status: 0, error: 'unknown_outcome' });
+        expect((await instance.list()).find(c => c.id === id)?.status).toBe('connected');
+
+        const completed = await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces/s1/large' });
+        expect(completed).toMatchObject({ ok: false, status: 0, error: 'completed_outcome' });
+        expect((await instance.list()).find(c => c.id === id)?.status).toBe('connected');
+    } finally {
+        instance.dispose();
+    }
+});
+
+test('does not trust an in-flight liveness check started before a request fails after the backend goes down', async () => {
+    const store = new ConnectionStore(dir);
+    await store.load();
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    let releaseStaleProbe!: () => void;
+    let offline = false;
+    let identityCalls = 0;
+
+    const instance = new BackendService({
+        store,
+        secrets,
+        daemon: async () => fakeDaemon().call,
+        wait: async () => undefined,
+        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
+        call: async (_target, request) => {
+            if (request.path === '/v1/identity') {
+                identityCalls++;
+                if (identityCalls === 2) {
+                    await new Promise<void>(resolve => {
+                        releaseStaleProbe = resolve;
+                    });
+                }
+                if (offline && identityCalls >= 3) {
+                    return { ok: false, status: 0, error: 'unreachable', message: 'connect ECONNREFUSED' };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    body: {
+                        backendId: 'b_live',
+                        protocol: 1,
+                        principal: { kind: 'client', userId: 'u1' },
+                        user: { id: 'u1', name: 'Alice' },
+                    },
+                };
+            }
+            return offline
+                ? { ok: false, status: 0, error: 'unreachable', message: 'connect ECONNREFUSED' }
+                : { ok: true, status: 200, body: {} };
+        },
+    });
+    try {
+        const { id } = await instance.addRemote({ name: 'Live', url: 'https://live.example', token: CLIENT });
+        expect((await instance.list()).find(c => c.id === id)?.status).toBe('connected');
+
+        offline = true;
+        // Request A fails while connected and starts probe #2 (`releaseStaleProbe`, which resolves with stale `ok`).
+        const requestA = instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces/a' });
+        await vi.waitFor(() => expect(releaseStaleProbe).toBeTypeOf('function'));
+
+        // Request B fails while probe #2 is still in flight; it must not trust probe #2 and must confirm via probe #3.
+        const requestB = instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces/b' });
+        releaseStaleProbe();
+
+        await Promise.all([requestA, requestB]);
+        expect(identityCalls).toBe(3);
+        expect((await instance.list()).find(c => c.id === id)?.status).toBe('unreachable');
+    } finally {
+        instance.dispose();
+    }
+});

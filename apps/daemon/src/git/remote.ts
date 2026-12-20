@@ -35,7 +35,7 @@ import type { BaseOptions } from './status';
  */
 const REMOTE_TIMEOUT_MS = 120_000;
 
-/** The most of what git prints that is kept: only one line of it is ever shown. */
+/** The most of what git prints that is kept for diagnostics. */
 const MAX_PRINTED_CHARS = 256 * 1024;
 
 /** The only remote the app moves commits to and from. */
@@ -95,6 +95,27 @@ export function remoteFailureLine(stderr: string, stdout: string, fallback: stri
     return shownLine(line);
 }
 
+const MERGE_OVERWRITE_HEADER =
+    /^error: (?:Your local changes to the following files would be overwritten by merge|The following untracked working tree files would be (?:overwritten|removed) by merge|Updating the following directories would lose untracked files in them):$/;
+
+/** Git lists the paths on tab-indented lines directly under each overwrite error. */
+function mergeOverwriteFailure(stderr: string): { message: string; files: string[] } | undefined {
+    const files: string[] = [];
+    let header: string | undefined;
+    let message: string | undefined;
+
+    for (const line of stderr.split(/\r?\n/)) {
+        if (header && line.startsWith('\t')) {
+            message ??= header;
+            files.push(line.slice(1));
+        } else {
+            header = MERGE_OVERWRITE_HEADER.test(line) ? line : undefined;
+        }
+    }
+
+    return message === undefined ? undefined : { message, files };
+}
+
 /** Run the user's git with the write environment and give it a chance to clean locks after a timeout. `watch` is what a caller that follows the run (a clone's progress) adds. */
 export function runGitWrite(
     cwd: string,
@@ -131,6 +152,11 @@ export function checkGitWrite(
     if (run.error !== undefined) throw unavailable('git is not installed or not on PATH');
 
     if (run.code === 0) return;
+
+    // A filename in an overwrite error may contain words that look like a signing failure.
+    const overwrite = action === 'merge' ? mergeOverwriteFailure(run.stderr) : undefined;
+    if (overwrite)
+        throw conflict(overwrite.message, { hint, overwrittenFiles: overwrite.files } satisfies GitErrorDetails);
 
     const line = remoteFailureLine(run.stderr, run.stdout, `git could not ${failure}`);
 

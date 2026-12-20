@@ -25,8 +25,8 @@ const REMOVED = ['run_spawn', 'run_inspect', 'run_wait', 'run_cancel', 'report_r
 const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow)_[a-z]+|git_[a-z_]+)\b/g;
 /** A Clowdy shell command as a skill writes it, with the rest of its line or code span, where its options are. */
 const COMMAND = /\bclowdy (task|thread|chat|workflow|git|board|computer|lock) ([a-z][a-z-]*)([^`\n]*)/g;
-/** Lock calls are used by the local with-lock wrapper, not taught as agent commands. */
-const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release']);
+/** Lock calls are used by the local with-lock wrapper and the post-commit sync by the git hook, not taught as agent commands. */
+const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release', 'git post-commit']);
 
 /** The tool names a text mentions, once each, sorted. */
 function toolNamesIn(text: string): string[] {

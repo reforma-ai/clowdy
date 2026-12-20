@@ -1,86 +1,85 @@
+import { LanguageDescription } from '@codemirror/language';
+import { languages } from '@codemirror/language-data';
 import { tagHighlighter, tags } from '@lezer/highlight';
 
 import styles from './codeLanguages.module.css';
 
 import type { LanguageSupport } from '@codemirror/language';
 
-type LanguageId = 'javascript' | 'jsx' | 'typescript' | 'tsx' | 'css' | 'html' | 'json' | 'markdown';
+type CodeLanguageResult = LanguageSupport | Promise<LanguageSupport | null> | null;
 
-/** File extensions and code fence names, lowercase. A map, so names like `constructor` find nothing. */
-const languageByName = new Map<string, LanguageId>([
-    ['js', 'javascript'],
-    ['javascript', 'javascript'],
-    ['mjs', 'javascript'],
-    ['cjs', 'javascript'],
-    ['jsx', 'jsx'],
-    ['ts', 'typescript'],
-    ['typescript', 'typescript'],
-    ['mts', 'typescript'],
-    ['cts', 'typescript'],
-    ['tsx', 'tsx'],
-    ['css', 'css'],
-    ['html', 'html'],
-    ['htm', 'html'],
+// Keep embedded styles and scripts in SVG and XML. "text" is the plain Markdown fence.
+const languageAliases = new Map<string, string | null>([
+    ['jsonc', 'json'],
     ['svg', 'html'],
     ['xml', 'html'],
-    ['json', 'json'],
-    ['jsonc', 'json'],
-    ['md', 'markdown'],
-    ['markdown', 'markdown'],
+    ['text', null],
 ]);
 
-// Each pack is its own chunk, loaded once for every editor.
-const loaders: Record<LanguageId, () => Promise<LanguageSupport>> = {
-    javascript: async () => (await import('@codemirror/lang-javascript')).javascript(),
-    jsx: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true }),
-    typescript: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true }),
-    tsx: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true, typescript: true }),
-    css: async () => (await import('@codemirror/lang-css')).css(),
-    html: async () => (await import('@codemirror/lang-html')).html(),
-    json: async () => (await import('@codemirror/lang-json')).json(),
-    markdown: async () => (await import('@codemirror/lang-markdown')).markdown(),
-};
+const pendingLoads = new WeakMap<LanguageDescription, Promise<LanguageSupport | null>>();
 
-const loaded = new Map<LanguageId, LanguageSupport>();
-const loading = new Map<LanguageId, Promise<LanguageSupport | null>>();
-
-/**
- * CodeMirror support for a file extension or code fence name, in any case: the support once it is
- * loaded, a promise on first use, or `null` for plain text. The promise resolves `null` when the
- * load fails; the next call tries again.
- */
-export function codeLanguage(name: string): LanguageSupport | Promise<LanguageSupport | null> | null {
-    const id = languageByName.get(name.toLowerCase());
-
-    if (!id) {
+/** Share the pending result across callers and allow a later retry after a load failure. */
+function loadLanguage(description: LanguageDescription | null): CodeLanguageResult {
+    if (!description) {
         return null;
     }
 
-    const ready = loaded.get(id);
-
-    if (ready) {
-        return ready;
+    if (description.support) {
+        return description.support;
     }
 
-    let pending = loading.get(id);
+    let pending = pendingLoads.get(description);
 
     if (!pending) {
-        pending = loaders[id]().then(
-            support => {
-                loaded.set(id, support);
-
-                return support;
-            },
-            () => {
-                loading.delete(id);
-
-                return null;
-            }
-        );
-        loading.set(id, pending);
+        pending = description
+            .load()
+            .catch(() => null)
+            .finally(() => pendingLoads.delete(description));
+        pendingLoads.set(description, pending);
     }
 
     return pending;
+}
+
+/** Language for a Markdown fence, including language names, aliases, and extensions. */
+export function codeLanguage(name: string): CodeLanguageResult {
+    const normalized = name.toLowerCase();
+    const alias = languageAliases.get(normalized);
+
+    if (alias === null) {
+        return null;
+    }
+
+    const language = alias ?? normalized;
+
+    return loadLanguage(
+        LanguageDescription.matchLanguageName(languages, language, false) ??
+            languages.find(description => description.extensions.includes(language)) ??
+            null
+    );
+}
+
+/** Language for a basename, including conventional names such as Dockerfile. */
+export function fileCodeLanguage(filename: string): CodeLanguageResult {
+    const extension = /\.([^.]+)$/.exec(filename)?.[1].toLowerCase();
+
+    if (extension && languageAliases.has(extension)) {
+        return codeLanguage(extension);
+    }
+
+    if (/\.zsh$|^\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)$/i.test(filename)) {
+        return codeLanguage('shell');
+    }
+
+    // The catalog's filename matcher only checks the last suffix.
+    if (/(?:^|\.)cmake\.in$/i.test(filename)) {
+        return codeLanguage('cmake');
+    }
+
+    return loadLanguage(
+        LanguageDescription.matchFilename(languages, filename) ??
+            LanguageDescription.matchFilename(languages, filename.toLowerCase())
+    );
 }
 
 /** Syntax colors on Clowdy's semantic text tokens, for the Code view and rich text code blocks. */
@@ -100,7 +99,13 @@ export const codeHighlighter = tagHighlighter([
     { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.unit], class: styles.number },
     { tag: [tags.comment, tags.meta], class: styles.comment },
     {
-        tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.propertyName, tags.macroName],
+        tag: [
+            tags.function(tags.variableName),
+            tags.function(tags.propertyName),
+            tags.propertyName,
+            tags.macroName,
+            tags.special(tags.variableName),
+        ],
         class: styles.function,
     },
     { tag: [tags.typeName, tags.className, tags.namespace, tags.self, tags.attributeName], class: styles.type },

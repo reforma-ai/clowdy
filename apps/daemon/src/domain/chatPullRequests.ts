@@ -9,7 +9,6 @@ import { newId } from '../ids';
 import { requireChat, rootChatOf } from './chats';
 import { resolvePlace } from './places';
 
-import type { GitPullRequestSummary } from '@clowdy/protocol';
 import type { PullRequests } from '../git/pullRequest';
 import type { Store } from '../store';
 
@@ -106,18 +105,6 @@ function placeForLink(store: Store, link: ChatPullRequestLink) {
     }
 }
 
-function fallbackSummary(link: ChatPullRequestLink): GitPullRequestSummary {
-    return {
-        number: link.number,
-        title: link.branch ? `${link.branch} (#${link.number})` : `#${link.number}`,
-        url: link.url,
-        state: 'open',
-        base: '',
-        head: link.branch ?? '',
-        updatedAt: link.createdAt,
-    };
-}
-
 /** Lists all PRs linked to `chatId` (or its root chat) hydrated with cached/live branch PR summaries when reachable. */
 export async function listHydratedChatPullRequests(
     store: Store,
@@ -131,31 +118,39 @@ export async function listHydratedChatPullRequests(
         links.map(async (link): Promise<ChatPullRequestItem> => {
             const place = placeForLink(store, link);
             if (!place) {
-                return { link, pr: fallbackSummary(link), stale: true };
+                return { link, stale: true };
             }
 
             try {
+                const linked = parsePullRequestUrl(link.url);
+                if (!linked) return { link, stale: true };
+                const linkHost = new URL(linked.url).host;
+                const normalizeRepo = (repo: string) => (linked.provider === 'github' ? repo.toLowerCase() : repo);
+                const linkRepo = normalizeRepo(linked.repo);
+                const matchesLink = ({ url }: { url: string }) => {
+                    const candidate = parsePullRequestUrl(url);
+                    return (
+                        candidate?.provider === linked.provider &&
+                        candidate.number === linked.number &&
+                        new URL(candidate.url).host === linkHost &&
+                        normalizeRepo(candidate.repo) === linkRepo
+                    );
+                };
                 const info = await pullRequests.read(place);
-                const placeRepo = info.isRepository && info.repo ? `${info.repo.owner}/${info.repo.name}` : undefined;
-                const matchesRepo = !link.repo || !placeRepo || placeRepo.toLowerCase() === link.repo.toLowerCase();
-                if (
-                    info.isRepository &&
-                    info.access === 'ready' &&
-                    info.pullRequest &&
-                    (info.pullRequest.url === link.url || (matchesRepo && info.pullRequest.number === link.number))
-                ) {
+                if (!info.isRepository || info.access !== 'ready') return { link, stale: true };
+                if (info.pullRequest && matchesLink(info.pullRequest)) {
                     return { link, pr: info.pullRequest };
                 }
 
-                if (link.branch && matchesRepo) {
+                const repo = info.repo;
+                if (
+                    link.branch &&
+                    repo &&
+                    repo.host.toLowerCase() === linkHost &&
+                    normalizeRepo(`${repo.owner}/${repo.name}`) === linkRepo
+                ) {
                     const history = await pullRequests.readHistory(store, place, link.branch, 'badge');
-                    const historyRepo = history.repo ? `${history.repo.owner}/${history.repo.name}` : placeRepo;
-                    const historyMatchesRepo =
-                        !link.repo || !historyRepo || historyRepo.toLowerCase() === link.repo.toLowerCase();
-                    const matched = history.pullRequests.find(
-                        candidate =>
-                            candidate.url === link.url || (historyMatchesRepo && candidate.number === link.number)
-                    );
+                    const matched = history.pullRequests.find(matchesLink);
                     if (matched) {
                         return {
                             link,
@@ -168,7 +163,7 @@ export async function listHydratedChatPullRequests(
                 // Fall back to stored metadata when remote read fails.
             }
 
-            return { link, pr: fallbackSummary(link), stale: true };
+            return { link, stale: true };
         })
     );
 }

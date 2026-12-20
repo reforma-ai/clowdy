@@ -261,3 +261,198 @@ test('queued background deadlines include admission time and do not block anothe
     await Promise.all(active);
     expect(f.requests()).toBe(3);
 });
+
+test('sends large space imports over HTTP instead of the 1 MiB interactive socket limit', async () => {
+    const httpBodies: number[] = [];
+    const server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', chunk => chunks.push(chunk as Buffer));
+        req.on('end', () => {
+            if (req.url === '/v1/spaces/s1/import' && req.method === 'POST') {
+                httpBodies.push(Buffer.concat(chunks).length);
+                res.writeHead(200, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({ imported: 1 }));
+                return;
+            }
+            res.writeHead(404);
+            res.end();
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => {
+        server.closeAllConnections();
+        server.close();
+    });
+    const pool = new InteractiveBackendPool();
+    cleanup.push(() => pool.dispose());
+
+    const largePayload = { tasks: [{ title: 'x'.repeat(1_200_000) }] };
+    const response = await pool.call(
+        { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, token: 'client' },
+        { method: 'POST', path: '/v1/spaces/s1/import', body: largePayload }
+    );
+
+    expect(response).toEqual({ ok: true, status: 200, body: { imported: 1 } });
+    expect(httpBodies[0]).toBeGreaterThan(1_024 * 1024);
+});
+
+test('retries a GET request on a fresh socket when an idle reused socket drops', async () => {
+    let connections = 0;
+    let firstDropped = false;
+    const server = createServer((_req, res) => {
+        res.writeHead(404);
+        res.end();
+    });
+    const ws = new WebSocketServer({ server });
+    ws.on('connection', socket => {
+        const index = ++connections;
+        socket.send(JSON.stringify({ v: 1, type: 'ready', protocol: 1, session: `s_${index}`, limits: {} }));
+        socket.on('message', raw => {
+            const frame = JSON.parse(String(raw));
+            if (frame.type !== 'request') return;
+            if (index === 1 && frame.path === '/v1/spaces' && !firstDropped) {
+                firstDropped = true;
+                socket.terminate();
+                return;
+            }
+            socket.send(JSON.stringify({ v: 1, type: 'response', id: frame.id, status: 200, body: { conn: index } }));
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => {
+        for (const socket of ws.clients) socket.terminate();
+        ws.close();
+        server.close();
+    });
+    const pool = new InteractiveBackendPool();
+    cleanup.push(() => pool.dispose());
+    const target = {
+        url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+        token: 'client',
+        scope: 'retry-get',
+    };
+
+    expect(await pool.call(target, { method: 'GET', path: '/v1/identity' })).toMatchObject({
+        ok: true,
+        body: { conn: 1 },
+    });
+    expect(await pool.call(target, { method: 'GET', path: '/v1/spaces' })).toMatchObject({
+        ok: true,
+        body: { conn: 3 },
+    });
+    expect(connections).toBe(3);
+});
+
+test('falls back to HTTP when a GET answer hits response_too_large on the interactive socket', async () => {
+    const httpCalls: string[] = [];
+    const server = createServer((req, res) => {
+        httpCalls.push(`${req.method} ${req.url}`);
+        if (req.url === '/v1/spaces/s1/tasks') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ tasks: [1, 2, 3] }));
+            return;
+        }
+        res.writeHead(404);
+        res.end();
+    });
+    const ws = new WebSocketServer({ server });
+    ws.on('connection', socket => {
+        socket.send(JSON.stringify({ v: 1, type: 'ready', protocol: 1, session: 's1', limits: {} }));
+        socket.on('message', raw => {
+            const frame = JSON.parse(String(raw));
+            if (frame.type !== 'request') return;
+            socket.send(
+                JSON.stringify({
+                    v: 1,
+                    type: 'error',
+                    id: frame.id,
+                    code: 'response_too_large',
+                    message: 'Too large',
+                    outcome: 'completed',
+                })
+            );
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => {
+        for (const socket of ws.clients) socket.terminate();
+        ws.close();
+        server.close();
+    });
+    const pool = new InteractiveBackendPool();
+    cleanup.push(() => pool.dispose());
+
+    const response = await pool.call(
+        {
+            url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+            token: 'client',
+            scope: 'http-fallback',
+        },
+        { method: 'GET', path: '/v1/spaces/s1/tasks' }
+    );
+    expect(response).toEqual({ ok: true, status: 200, body: { tasks: [1, 2, 3] } });
+    expect(httpCalls).toContain('GET /v1/spaces/s1/tasks');
+});
+
+test('falls back to HTTP when a retried GET hits response_too_large on the fresh socket', async () => {
+    let connections = 0;
+    const httpCalls: string[] = [];
+    const server = createServer((req, res) => {
+        httpCalls.push(`${req.method} ${req.url}`);
+        if (req.url === '/v1/spaces/s1/tasks') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ tasks: [4, 5] }));
+            return;
+        }
+        res.writeHead(404);
+        res.end();
+    });
+    const ws = new WebSocketServer({ server });
+    ws.on('connection', socket => {
+        const index = ++connections;
+        socket.send(JSON.stringify({ v: 1, type: 'ready', protocol: 1, session: `s_${index}`, limits: {} }));
+        socket.on('message', raw => {
+            const frame = JSON.parse(String(raw));
+            if (frame.type !== 'request') return;
+            if (index === 1 && frame.path === '/v1/spaces/s1/tasks') {
+                socket.terminate();
+                return;
+            }
+            if (index === 3 && frame.path === '/v1/spaces/s1/tasks') {
+                socket.send(
+                    JSON.stringify({
+                        v: 1,
+                        type: 'error',
+                        id: frame.id,
+                        code: 'response_too_large',
+                        message: 'Too large',
+                        outcome: 'completed',
+                    })
+                );
+                return;
+            }
+            socket.send(JSON.stringify({ v: 1, type: 'response', id: frame.id, status: 200, body: {} }));
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => {
+        for (const socket of ws.clients) socket.terminate();
+        ws.close();
+        server.close();
+    });
+    const pool = new InteractiveBackendPool();
+    cleanup.push(() => pool.dispose());
+    const target = {
+        url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+        token: 'client',
+        scope: 'retry-http-fallback',
+    };
+
+    expect(await pool.call(target, { method: 'GET', path: '/v1/identity' })).toMatchObject({ ok: true });
+    expect(await pool.call(target, { method: 'GET', path: '/v1/spaces/s1/tasks' })).toEqual({
+        ok: true,
+        status: 200,
+        body: { tasks: [4, 5] },
+    });
+    expect(httpCalls).toContain('GET /v1/spaces/s1/tasks');
+});

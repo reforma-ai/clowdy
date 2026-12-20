@@ -1,0 +1,503 @@
+@import 'streamdown/styles.css';
+
+@reference '@clowdy/styles/rulesets';
+
+@layer utilities {
+    /*
+     * Optional density: set `--streamdown-font-factor` on an ancestor (e.g. tool `.markdownOutput`)
+     * to scale all Streamdown typography. Defaults to `1` when unset.
+     */
+    .streamdown\:root {
+        display: contents;
+    }
+
+    [data-streamdown] {
+        margin-block: var(--spacing-md);
+    }
+
+    [data-streamdown]:first-child {
+        margin-top: 0 !important;
+    }
+
+    [data-streamdown]:last-child {
+        margin-bottom: 0 !important;
+    }
+
+    /* Paragraphs / emphasis */
+    [data-streamdown='p'] {
+        margin-block-start: 0;
+    }
+
+    [data-streamdown='p']:last-child {
+        margin-bottom: 0;
+    }
+
+    [data-streamdown='em'] {
+        font-style: italic;
+    }
+
+    /* Headings */
+    [data-streamdown='heading-1'] {
+        margin: var(--spacing-lg) 0 var(--spacing-md);
+        font-size: calc(22px * var(--streamdown-font-factor, 1));
+        font-weight: 600;
+        line-height: 1.182;
+    }
+
+    [data-streamdown='heading-2'] {
+        margin: var(--spacing-lg) 0 var(--spacing-md);
+        font-size: calc(20px * var(--streamdown-font-factor, 1));
+        font-weight: 600;
+        line-height: 1.2;
+    }
+
+    [data-streamdown='heading-3'] {
+        margin: var(--spacing-lg) 0 var(--spacing-md);
+        font-size: calc(18px * var(--streamdown-font-factor, 1));
+        font-weight: 600;
+        line-height: 1.222;
+    }
+
+    [data-streamdown='heading-4'] {
+        margin: var(--spacing-lg) 0 var(--spacing-md);
+        font-size: calc(16px * var(--streamdown-font-factor, 1));
+        font-weight: 600;
+        line-height: 1.25;
+    }
+
+    [data-streamdown='heading-5'] {
+        margin: var(--spacing-md) 0 var(--spacing-sm);
+        font-size: calc(15px * var(--streamdown-font-factor, 1));
+        font-weight: 600;
+        line-height: 1.333;
+    }
+
+    /* Token `heading-6` is `--text-sm`; keep sixth level at least body size so it still reads as a heading. */
+    [data-streamdown='heading-6'] {
+        margin: var(--spacing-sm) 0 var(--spacing-xs);
+        font-size: calc(14px * var(--streamdown-font-factor, 1));
+        font-weight: 600;
+        line-height: 1.286;
+    }
+
+    /* Text */
+    [data-streamdown='strong'] {
+        font-weight: 600;
+        color: inherit;
+    }
+
+    [data-streamdown='link'] {
+        display: inline;
+        max-width: 100%;
+        min-width: 0;
+        width: auto;
+        height: auto;
+        flex-shrink: 1;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        text-align: start;
+        vertical-align: baseline;
+        font-weight: 500;
+    }
+
+    /* The service mark sits on the text line. A black mark follows the link; a coloured one keeps its own colour. */
+    [data-streamdown='link'] .clowdy-icon {
+        width: 1em;
+        height: 1em;
+        margin-inline-end: 0.28em;
+        vertical-align: -0.125em;
+    }
+
+    /*
+     * Chip chrome, sized from the parent’s font (body `--text-md` = 13px).
+     * `font-size` uses parent `em`; padding / radius use the code’s own `em`.
+     * Stays inline so a long value wraps with the text; each line fragment keeps the chip chrome.
+     */
+    [data-streamdown='inline-code'] {
+        display: inline;
+        margin-block: 0 !important;
+        box-sizing: border-box;
+        padding-inline: calc(var(--spacing-6) / var(--text-xs) * 1em);
+        padding-block: calc(var(--spacing-2) / var(--text-xs) * 1em);
+        border: 0;
+        color: var(--color-secondary-muted-content);
+        background-color: var(--color-secondary-muted-light);
+        font-family: 'Menlo', monospace;
+        font-size: calc(var(--text-xs) / var(--text-md) * 1em);
+        line-height: calc(var(--leading-md) / var(--text-xs) * 1em);
+        white-space: normal;
+        overflow-wrap: anywhere;
+        box-decoration-break: clone;
+        border-radius: calc(var(--radius-sm) / var(--text-xs) * 1em * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+    }
+
+    [data-streamdown='inline-code-chip'] {
+        display: inline;
+        vertical-align: middle;
+        margin-block: 0 !important;
+    }
+
+    /* Keep chip labels in the text selection and on the same line when copied. */
+    [data-streamdown='inline-code-chip'] > *,
+    [data-streamdown='inline-code-chip'] [data-shape],
+    [data-streamdown='code-block-header'] > * {
+        display: inline;
+        /* React Aria disables selection inline while the button is pressed. */
+        user-select: text !important;
+    }
+
+    [data-streamdown='inline-code-chip'] > * > span:first-child:not(:last-child),
+    [data-streamdown='inline-code-chip'] [data-shape] > span:first-child:not(:last-child) {
+        display: inline;
+        margin-inline-end: var(--spacing-xs);
+        vertical-align: middle;
+    }
+
+    [data-streamdown='inline-code-chip'] [data-shape] > span:first-child:not(:last-child) > * {
+        display: inline;
+        vertical-align: middle;
+    }
+
+    [data-streamdown='inline-code-chip'] > * > span:last-child,
+    [data-streamdown='inline-code-chip'] [data-shape] > span:last-child {
+        vertical-align: middle;
+    }
+
+    /* Lists */
+    [data-streamdown='unordered-list'],
+    [data-streamdown='ordered-list'] {
+        padding-inline-start: 3ex;
+    }
+
+    [data-streamdown='unordered-list'] {
+        list-style-type: disc;
+    }
+
+    [data-streamdown='ordered-list'] {
+        list-style-type: decimal;
+    }
+
+    [data-streamdown='list-item'] {
+        margin-block: var(--spacing-xs);
+    }
+
+    /* Blocks */
+    [data-streamdown='blockquote'] {
+        border-inline-start: 3px solid var(--color-secondary-muted-border);
+        padding-inline-start: var(--spacing-md);
+        color: var(--color-secondary-muted-text);
+    }
+
+    [data-streamdown='blockquote']:last-child {
+        margin-bottom: 0;
+    }
+
+    [data-streamdown='blockquote'] p:last-child {
+        margin-bottom: 0;
+    }
+
+    [data-streamdown='horizontal-rule'] {
+        border: none;
+        border-top: 1px solid var(--color-secondary-muted);
+        margin-block: var(--spacing-lg);
+    }
+
+    /* Code fences */
+    [data-streamdown='code-block'] {
+        --code-copy-space: calc(var(--spacing-24) + var(--spacing-xs) * 2);
+
+        position: relative;
+        max-width: 100%;
+        min-width: 0;
+        border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        overflow: hidden;
+        background: var(--color-background);
+        border: 1px solid var(--color-secondary-muted);
+    }
+
+    [data-streamdown='code-block'] + [data-streamdown='code-block'] {
+        margin-top: var(--spacing-md);
+    }
+
+    [data-streamdown='code-block']:last-child {
+        margin-bottom: 0;
+    }
+
+    [data-streamdown='code-block-header'] {
+        display: flex;
+        align-items: center;
+        margin: 0;
+        padding: var(--spacing-sm);
+        padding-inline-end: var(--code-copy-space);
+        border-bottom: 1px solid var(--color-secondary-muted);
+    }
+
+    [data-streamdown='code-block-body'] {
+        margin: 0;
+    }
+
+    /*
+     * The button floats over the corner: it must not narrow the scroll area or move its scrollbars. It lies over the code,
+     * so its fill is the ghost button's translucent tint laid on the block's own background, and the code does not show through.
+     */
+    [data-streamdown='code-block'] > [data-code-copy] {
+        --code-copy-fill: var(--color-secondary-muted-light);
+        --clowdy-button-bg: var(--color-background);
+        --clowdy-button-bg--hover: var(--color-background);
+
+        position: absolute;
+        inset-block-start: var(--spacing-xs);
+        inset-inline-end: var(--spacing-xs);
+        z-index: 1;
+        background-image: linear-gradient(var(--code-copy-fill), var(--code-copy-fill));
+    }
+
+    [data-streamdown='code-block'] > [data-code-copy][data-hovered='true'],
+    [data-streamdown='code-block'] > [data-code-copy][data-pressed='true'] {
+        --code-copy-fill: var(--color-secondary-muted);
+    }
+
+    [data-streamdown='inline-code']:has([data-sd-animate]),
+    [data-streamdown='inline-code-chip']:has([data-sd-animate]) {
+        animation: sd-fadeIn 150ms ease both;
+    }
+
+    [data-streamdown='inline-code']:has([data-sd-animate]) [data-sd-animate],
+    [data-streamdown='inline-code-chip']:has([data-sd-animate]) [data-sd-animate] {
+        animation: none;
+    }
+
+    @media (hover: hover) {
+        [data-streamdown='code-block']:not(:hover, :has(:focus-visible)) > [data-code-copy] {
+            opacity: 0;
+            pointer-events: none;
+        }
+    }
+
+    /* Tables — horizontal scroll */
+    [data-streamdown='table-container'] {
+        position: relative;
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    /* Top-level tables in the stream may expand past the reading column while keeping 28px side clearance from the scroll edge and TurnRail. */
+    [data-streamdown='table-container'][data-breakout='true'] {
+        left: 50%;
+        translate: -50% 0;
+        width: max-content;
+        min-width: 100%;
+        max-width: max(100%, calc(100cqi - var(--spacing-28) * 2));
+    }
+
+    /*
+     * The button floats over the header's end corner, so the table keeps its place and its scrollbars. The header's last cell leaves room for it,
+     * and its fill is the ghost button's tint laid on the header's own background, so a table scrolled under it does not show through.
+     */
+    [data-streamdown='table-container'] > [data-table-wrap] {
+        --table-wrap-fill: var(--color-secondary-muted-light);
+        --clowdy-button-bg: var(--color-background);
+        --clowdy-button-bg--hover: var(--color-background);
+
+        position: absolute;
+        inset-block-start: calc(var(--spacing-xs) + 1px);
+        inset-inline-end: calc(var(--spacing-xs) + 1px);
+        z-index: 1;
+        background-image: linear-gradient(var(--table-wrap-fill), var(--table-wrap-fill));
+    }
+
+    [data-streamdown='table-container'] > [data-table-wrap][data-hovered='true'],
+    [data-streamdown='table-container'] > [data-table-wrap][data-pressed='true'] {
+        --table-wrap-fill: var(--color-secondary-muted);
+    }
+
+    [data-streamdown='table-header-cell']:last-child {
+        padding-inline-end: calc(var(--spacing-24) + var(--spacing-xs) * 2);
+    }
+
+    [data-streamdown='table-wrapper'] {
+        max-width: 100%;
+        min-width: 0;
+        border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        background: var(--color-surface);
+        border: 1px solid var(--color-secondary-muted);
+        overflow: hidden;
+    }
+
+    [data-streamdown='table-wrapper']:last-child {
+        margin-bottom: 0;
+    }
+
+    [data-streamdown='table'] {
+        min-width: 100%;
+        width: max-content;
+        border-collapse: collapse;
+        @ruleset typography-text-md;
+        font-size: calc(var(--text-md) * var(--streamdown-font-factor, 1));
+        line-height: inherit;
+    }
+
+    [data-streamdown='table'][data-wrap='true'] {
+        width: auto;
+        min-width: 100%;
+        table-layout: auto;
+        overflow-wrap: break-word;
+    }
+
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='table-header-cell'],
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='table-cell'] {
+        min-width: 7.5rem;
+    }
+
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='inline-code-chip'] > *,
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='inline-code-chip'] [data-shape] {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        box-decoration-break: clone;
+    }
+
+    /*
+     * Interactive chips render a <button>, which Blink lays out as inline-block rather than inline.
+     * Let wrapped buttons grow with their text, left-align lines, and pin the leading icon beside line 1
+     * so it never orphans above the label or overflows a fixed 20px plate.
+     */
+    [data-streamdown='table'][data-wrap='true'] [data-streamdown='inline-code-chip'] button[data-shape] {
+        position: relative;
+        height: auto;
+        min-height: var(--spacing-20);
+        padding-block: calc((var(--spacing-20) - var(--leading-xs)) / 2);
+        text-align: start;
+    }
+
+    [data-streamdown='table'][data-wrap='true']
+        [data-streamdown='inline-code-chip']
+        button[data-shape]
+        > span:first-child:not(:last-child) {
+        position: absolute;
+        inset-block-start: 0;
+        inset-inline-start: var(--spacing-xs);
+        display: inline-flex;
+        align-items: center;
+        height: var(--spacing-20);
+        margin-inline-end: 0;
+    }
+
+    [data-streamdown='table'][data-wrap='true']
+        [data-streamdown='inline-code-chip']
+        button[data-shape]:has(> span:first-child:not(:last-child)) {
+        padding-inline-start: calc(var(--spacing-xs) * 2 + var(--spacing-16));
+    }
+
+    [data-streamdown='table'][data-wrap='true']
+        [data-streamdown='inline-code-chip']
+        button[data-shape]:has(> span:first-child:not(:last-child) > svg) {
+        padding-inline-start: calc(var(--spacing-xs) * 2 + var(--spacing-12));
+    }
+
+    [data-streamdown='table-header'] {
+        background: var(--color-background);
+    }
+
+    [data-streamdown='table-row'] {
+        border-bottom: 1px solid var(--color-secondary-muted);
+    }
+
+    [data-streamdown='table-body'] [data-streamdown='table-row']:last-child {
+        border-bottom: none;
+    }
+
+    [data-streamdown='table-header-cell'],
+    [data-streamdown='table-cell'] {
+        padding: var(--spacing-sm) var(--spacing-md);
+        text-align: start;
+        vertical-align: top;
+    }
+
+    [data-streamdown='table-header-cell'] {
+        font-weight: 600;
+        color: var(--color-text);
+    }
+
+    [data-streamdown='table-cell'] {
+        color: inherit;
+    }
+
+    [data-streamdown='table-fullscreen'] {
+        border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+    }
+
+    /* Images */
+    [data-streamdown='image-wrapper'] {
+        display: block;
+        margin: 0 0 var(--spacing-sm);
+        max-width: 100%;
+    }
+
+    [data-streamdown='image-wrapper']:last-child {
+        margin-bottom: 0;
+    }
+
+    [data-streamdown='image-wrapper'][role='button'] {
+        padding: 0;
+        border: none;
+        background: none;
+        cursor: pointer;
+    }
+
+    [data-streamdown='image'] {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+    }
+
+    [data-streamdown='image-fallback'] {
+        padding: var(--spacing-sm);
+        border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        background: var(--color-secondary-lighten);
+        color: var(--color-secondary-muted-text);
+        @ruleset typography-text-md;
+        font-size: calc(var(--text-md) * var(--streamdown-font-factor, 1));
+        line-height: inherit;
+    }
+
+    [data-streamdown='section'] {
+        margin: 0 0 var(--spacing-sm);
+        color: inherit;
+        @ruleset typography-text-md;
+        font-size: calc(var(--text-md) * var(--streamdown-font-factor, 1));
+        line-height: inherit;
+    }
+
+    [data-streamdown='section']:last-child {
+        margin-bottom: 0;
+    }
+
+    /* Superscript / subscript */
+    [data-streamdown='superscript'] {
+        font-size: 0.75em;
+        line-height: 0;
+        vertical-align: super;
+    }
+
+    [data-streamdown='subscript'] {
+        font-size: 0.75em;
+        line-height: 0;
+        vertical-align: sub;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        [data-sd-animate],
+        [data-streamdown='inline-code'],
+        [data-streamdown='inline-code-chip'] {
+            animation: none;
+        }
+    }
+}

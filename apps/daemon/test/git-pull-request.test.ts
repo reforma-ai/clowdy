@@ -10,7 +10,7 @@ import { PullRequests } from '../src/git/pullRequest';
 import { rollupChecks } from '../src/git/pullRequestRollup';
 import { Store } from '../src/store';
 import { FAKE_TOKEN, FakeGitHub } from './githubFake';
-import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
+import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir } from './helpers';
 
 import type {
     GitBranchPullRequests,
@@ -346,7 +346,7 @@ async function withGitSilentOnCommits<T>(action: () => Promise<T>): Promise<T> {
 
     writeFileSync(
         join(bin, 'git'),
-        `#!/bin/sh\ncase "$*" in *'^{commit}'*) kill -9 $$ ;; esac\nexec ${Bun.which('git')} "$@"\n`
+        `#!/bin/sh\ncase "$*" in *'^{commit}'*) kill -9 $$ ;; esac\nexec ${REAL_GIT} "$@"\n`
     );
     chmodSync(join(bin, 'git'), 0o755);
     process.env.PATH = `${bin}:${path}`;

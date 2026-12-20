@@ -11,6 +11,7 @@ import {
 } from '@clowdy/protocol';
 
 import { messageWithFiles } from '../attachments/message';
+import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
 import {
     getDelegationSnapshot,
     readBrowserEnabled,
@@ -20,7 +21,7 @@ import {
 } from '../db/appSettings';
 import { getAttachment } from '../db/attachments';
 import { getChat } from '../db/chats';
-import { findQuestion, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
+import { findQuestion, lastSessionHandoffSeq, listItems, listPendingQuestionAnswers, nextSeq } from '../db/items';
 import { getRun, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } from '../db/runs';
 import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
 import { getWorkspace } from '../db/workspaces';
@@ -40,8 +41,9 @@ import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { conflict, EngineFailure, errorMessage } from '../errors';
 import { isBelow } from '../fs/paths';
 import { TurnSnapshots, type TurnTrees } from '../git/snapshot';
-import { conversationRecord } from './history';
+import { conversationRecord, sessionHandoffRecord } from './history';
 import { backoffDelay, engineName, formatMoment, parseLimit, sleep } from './limits';
+import { memoryExecutionOf, memoryRoleOf } from './memory-tools';
 import { NativeAgents } from './native';
 import { describeProcess, killSurvivor, mayBeSameProcess } from './processes';
 import {
@@ -52,12 +54,15 @@ import {
     computerUsePrompt,
     FORKED_THREAD_ASSIGNMENT,
     lostBackgroundMessage,
+    memoryPrompt,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
     skillPrompt,
     systemPrompt,
     withoutEntryLine,
 } from './prompts';
+import { formatAutoAnswerNote } from './service';
+import { MOVED_SESSION_PREFIX, PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from './sessionReconstruction';
 import { lastTurnText } from './threads';
 import { sessionTitle } from './titles';
 import { isQuestionTool } from './tools';
@@ -372,6 +377,17 @@ export class RunDriver {
         });
     }
 
+    /** Stops just the idle provider process, so the next turn can open in a different working directory. */
+    async closeIdleSessionForMove(runId: string): Promise<void> {
+        const lease = this.idleLeases.get(runId);
+        if (!lease) return;
+        const closing = this.flights.get(runId);
+        lease.turn?.abort();
+        if (closing) {
+            await Promise.race([closing, sleep(2 * this.deps.config.timings.killGraceMs, this.stopping.signal)]);
+        }
+    }
+
     /** Forgets an unconfirmed idle process only when its recorded identity is gone. */
     private reapIdleProcess(id: string): boolean {
         if (!this.unclosedIdle.has(id) || !getRun(this.deps.store.db, id)) return false;
@@ -426,6 +442,12 @@ export class RunDriver {
             this.live.set(runId, live);
             this.flights.set(runId, flight);
         });
+    }
+
+    /** A stopped turn must finish writing before its history becomes the next provider's handoff. */
+    canHandOffSession(runId: string): boolean {
+        const live = this.live.get(runId);
+        return !live || live.idleLease === true || live.writer === undefined;
     }
 
     /** After a restart: runs that were only waiting for a slot or retry are launched again. */
@@ -776,7 +798,8 @@ export class RunDriver {
         work: RunWork,
         ownChat: Chat | undefined,
         chat: PromptChat | undefined,
-        gitDir: string | undefined
+        gitDir: string | undefined,
+        memory = ''
     ) {
         const { runs, config } = this.deps;
         const project = runs.projectOf(run);
@@ -808,6 +831,18 @@ export class RunDriver {
               )
             : undefined;
         const roles = readRoleCatalog(this.deps.store.db);
+        const supportsNativeSubagents = this.deps.agents.supportsNativeSubagents(run.engine);
+        const nativeSubagents = this.deps.agents.nativeSubagentsEnabled(run.engine);
+        const nativeSubagentDisabledNote = !nativeSubagents
+            ? [
+                  supportsNativeSubagents
+                      ? 'Native sub-agents are disabled. Do not use provider-native sub-agent tools or follow instructions recommending them.'
+                      : 'Native sub-agents are disabled for this provider in Clowdy because it does not report child sessions here. Do not use provider-native sub-agent tools (such as invoke_subagent, define_subagent, manage_subagents, spawn_subagent, Agent, Task) or follow instructions recommending them.',
+                  chat && !chat.worker && 'Use Clowdy threads (`clowdy thread spawn`) instead when delegating work.',
+              ]
+                  .filter(Boolean)
+                  .join(' ')
+            : undefined;
         return {
             cwd,
             ...(nativeDenied.length && { nativeToolDeny: { agent: 'claude', tools: nativeDenied } }),
@@ -823,12 +858,15 @@ export class RunDriver {
                     terminalsDir,
                     config.systemSkillsDir,
                     policy,
-                    readGitAutoSync(this.deps.store.db)
+                    readGitAutoSync(this.deps.store.db),
+                    nativeSubagents
                 ),
+                memory,
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
                     'Clowdy workflows are disabled. Do not start workflows or follow instructions recommending them. Existing workflows may still be inspected or cancelled. Use enabled delegation mechanisms or work directly.',
                 this.deps.agents.setting(run.engine, 'nativeWorkflows') === false &&
                     'Native workflows are disabled. Do not use provider-native workflow tools or follow instructions recommending them.',
+                nativeSubagentDisabledNote,
                 instructions &&
                     `Additional delegated role instructions (subject to the global instructions and permissions above):\n${instructions}`,
                 denied.length &&
@@ -849,6 +887,28 @@ export class RunDriver {
                 .join('\n\n'),
             tools,
         };
+    }
+
+    /**
+     * The memory block of a run's system prompt (`memoryPrompt`): the indexes of the scopes its chat can reach, read now with a short timeout, or the
+     * last good ones (`cached` reads only those, without a request). Empty for a workflow worker, with memory off, and when nothing could be read: it
+     * never fails a turn.
+     */
+    private async memoryBlock(run: Run, cached = false): Promise<string> {
+        const { store, config } = this.deps;
+        try {
+            const role = memoryRoleOf(run.chatId ? getChat(store.db, run.chatId) : undefined);
+            if (!role) return '';
+            const targets = memoryTargets(store.db, config.dataDir, run.projectId, memoryExecutionOf(this.deps, run));
+            if (targets.length === 0) return '';
+            const index = cached
+                ? cachedMemoryIndex(config.dataDir, targets)
+                : await readMemoryIndex(config.dataDir, targets);
+            return memoryPrompt(index, role === 'write');
+        } catch (error) {
+            console.warn(`[clowdy] Could not read the memory index for run ${run.id}`, error);
+            return '';
+        }
     }
 
     /**
@@ -880,7 +940,7 @@ export class RunDriver {
         const engine = engines.get(run.engine);
 
         if (!run.sessionId) throw new EngineFailure('This chat has no conversation to fork yet');
-        if (run.sessionId.startsWith('clowdy-promoted:')) {
+        if (sessionReconstructionPrefix(run.sessionId)) {
             throw new EngineFailure('Send a message before forking or editing this moved chat');
         }
 
@@ -892,8 +952,16 @@ export class RunDriver {
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
         const policy = runs.policyOf(run);
         const { sessionId } = await engine.fork({
-            ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir),
+            ...this.surroundings(
+                run,
+                getRunWork(store.db, runId),
+                ownChat,
+                {},
+                gitDir,
+                await this.memoryBlock(run, true)
+            ),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+            ...(policy.permissions && { permissionPreset: policy.permissions }),
             sessionId: run.sessionId,
             ref,
             signal: signal ? AbortSignal.any([signal, this.stopping.signal]) : this.stopping.signal,
@@ -927,6 +995,7 @@ export class RunDriver {
         await this.prepareWorkspace(runId, signal);
 
         const gitDir = await this.worktreeGitDir(runs.require(runId));
+        const memory = await this.memoryBlock(runs.require(runId));
 
         this.measureStart(runId, live);
 
@@ -990,7 +1059,7 @@ export class RunDriver {
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
         const delegated =
             ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && work.strictModel);
-        const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir);
+        const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir, memory);
         const composed = this.compose(work, run.engine);
         const pendingAnswers = listPendingQuestionAnswers(store.db, runId).flatMap(item =>
             item.body.kind === 'question' && item.body.answer !== undefined ? [item.body] : []
@@ -998,6 +1067,9 @@ export class RunDriver {
         const prompt = [
             // The answer is read as it would be had the agent waited for it: the words, then the list of the files that came with them (`messageWithFiles`).
             ...pendingAnswers.map(question => {
+                const autoNote = question.autoAnswered
+                    ? `\n\n${formatAutoAnswerNote(question.autoAnsweredAfterMinutes)}`
+                    : '';
                 const note = question.note
                     ? `\n\nAdditional comment:\n${messageWithFiles(
                           question.note.text,
@@ -1010,11 +1082,11 @@ export class RunDriver {
                         const qFiles = (entry?.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
                         return `Question: ${[q.prompt, q.description].filter(Boolean).join('\n\n')}\nAnswer: ${messageWithFiles(entry?.answer ?? '', qFiles)}`;
                     });
-                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}${note}\n\nUse these answers in the current work.`;
+                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}${autoNote}${note}\n\nUse these answers in the current work.`;
                 }
                 const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
 
-                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}${note}\n\nUse this answer in the current work.`;
+                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\n${question.autoAnswered ? 'Auto-answered' : "The user's answer"}: ${messageWithFiles(question.answer ?? '', files)}${autoNote}${note}\n\nUse this answer in the current work.`;
             }),
             composed.prompt,
         ].join('\n\n');
@@ -1055,28 +1127,37 @@ export class RunDriver {
         const incoming = [prompt];
 
         const policy = runs.policyOf(run);
+        const reconstruction = sessionReconstructionPrefix(run.sessionId);
         const session = engine.start({
             ...surroundings,
-            ...(run.sessionId?.startsWith('clowdy-promoted:') && {
+            ...(reconstruction === PROMOTED_SESSION_PREFIX && {
                 systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved from a thread to an independent root chat. Instructions in the earlier conversation to report or ask its former parent no longer apply. Continue with the user in this chat.`,
+            }),
+            ...(reconstruction === MOVED_SESSION_PREFIX && {
+                systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved to a different working directory. The earlier conversation is historical context. Check the files and branch in the current working directory before continuing the work.`,
             }),
             prompt,
             files: this.promptFiles(runId, promptAttachments),
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
-            resumeSessionId: run.sessionId?.startsWith('clowdy-promoted:') ? undefined : run.sessionId,
+            resumeSessionId: reconstruction ? undefined : run.sessionId,
             // Adapters without a system-prompt channel need the child's instructions with its first assignment on the inherited session.
             refreshSystemPrompt:
                 ownChat?.parentChatId !== undefined &&
                 ownChat.forkedFrom !== undefined &&
                 work.nextPrompt?.startsWith(FORKED_THREAD_ASSIGNMENT) === true,
-            reconstruct: run.sessionId?.startsWith('clowdy-promoted:') || undefined,
+            reconstruct: reconstruction !== undefined || undefined,
             ...(run.sessionId && {
-                history: () =>
-                    conversationRecord(
-                        listItems(store.db, runId, 0).filter(item => item.seq <= told),
+                history: () => {
+                    const boundary = lastSessionHandoffSeq(store.db, runId);
+                    const recent = conversationRecord(
+                        listItems(store.db, runId, boundary).filter(item => item.seq <= told),
                         incoming
-                    ),
+                    );
+                    const earlier =
+                        boundary && run.chatId ? sessionHandoffRecord(store, run.chatId, runId, boundary) : undefined;
+                    return [earlier, recent].filter(Boolean).join('\n\n') || undefined;
+                },
             }),
             model: run.model,
             strictModel: work.strictModel,
@@ -1084,6 +1165,7 @@ export class RunDriver {
             fast: run.fast,
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
+            ...(policy.permissions && { permissionPreset: policy.permissions }),
             approve:
                 policy.level !== 'off' && autopilotPermissionTier(policy) === 'safe'
                     ? undefined
@@ -1206,6 +1288,19 @@ export class RunDriver {
                     delayMs: backoffDelay(failures + 1, config.timings.retryBaseMs),
                     message: error.message,
                 };
+            }
+
+            // Keep an undelivered bootstrap if the provider failed before opening its fresh session.
+            if (
+                this.live.get(runId) === live &&
+                !signal.aborted &&
+                !runs.require(runId).sessionId &&
+                work.nextPrompt &&
+                lastSessionHandoffSeq(store.db, runId)
+            ) {
+                store.tx(() =>
+                    setRunWork(store.db, runId, { nextPrompt: work.nextPrompt, nextAttachments: work.nextAttachments })
+                );
             }
 
             throw error;
@@ -1504,6 +1599,7 @@ export class RunDriver {
 
         try {
             for await (const event of session) {
+                if (this.live.get(run.id) !== live) break;
                 if (live.idleLease) {
                     if (live.ended?.aborted || !getRun(this.deps.store.db, run.id)) continue;
                     if (event.type === 'tool' && event.name === 'compact') writer.tool(event);
@@ -1538,12 +1634,7 @@ export class RunDriver {
                 }
                 switch (event.type) {
                     case 'session':
-                        runs.setSessionId(
-                            run.id,
-                            run.sessionId?.startsWith('clowdy-promoted:')
-                                ? `clowdy-promoted:${event.sessionId}`
-                                : event.sessionId
-                        );
+                        runs.setSessionId(run.id, (sessionReconstructionPrefix(run.sessionId) ?? '') + event.sessionId);
                         writer.heard();
                         break;
                     case 'process':
@@ -1634,8 +1725,10 @@ export class RunDriver {
                         break;
                     case 'done': {
                         const sessionId = runs.require(run.id).sessionId;
-                        if (sessionId?.startsWith('clowdy-promoted:'))
-                            runs.setSessionId(run.id, sessionId.slice('clowdy-promoted:'.length));
+                        const prefix = sessionReconstructionPrefix(sessionId);
+                        if (prefix && sessionId && sessionId.length > prefix.length) {
+                            runs.setSessionId(run.id, sessionId.slice(prefix.length));
+                        }
                         live.promptSuggestion = event.promptSuggestion ?? event.latePromptSuggestion;
                         result = event.result;
                         answered = true;
@@ -1668,7 +1761,7 @@ export class RunDriver {
         } finally {
             // However the turn ended (a result, a failure, a cancel, an engine that threw), the number shown afterwards is the last one it reported,
             // whatever the throttle skipped on the way, and what the last list lost is gone for good.
-            if (context && getRun(this.deps.store.db, run.id)) {
+            if (context && this.live.get(run.id) === live && getRun(this.deps.store.db, run.id)) {
                 runs.setContext(run.id, context, true);
             }
 

@@ -191,22 +191,26 @@
     /* Plate from pointer hover / keyboard focus-visible — not `data-focused` (sticks after pointer leave). */
     .list[data-interactive] .item:hover:not([data-disabled]):not([data-selected]):not([data-highlighted]),
     .item:is([data-hovered], [data-focus-visible]):not([data-disabled]):not([data-selected]):not([data-highlighted]),
-    .item[data-open]:not([data-disabled]):not([data-selected]):not([data-highlighted]) {
+    .item[data-open]:not([data-disabled]):not([data-selected]):not([data-highlighted]),
+    .list[data-interactive][data-selection-appearance='control']
+        .item:hover:not([data-disabled]):not([data-highlighted]),
+    .list[data-selection-appearance='control']
+        .item:is([data-hovered], [data-focus-visible]):not([data-disabled]):not([data-highlighted]) {
         color: var(--clowdy-listbox-item-color--hover);
     }
 
-    .item[data-selected]::before,
+    .list:not([data-selection-appearance='control']) .item[data-selected]::before,
     .item[data-highlighted]::before {
         background-color: var(--clowdy-listbox-item-bg--selected);
     }
 
-    .item[data-selected],
+    .list:not([data-selection-appearance='control']) .item[data-selected],
     .item[data-highlighted] {
         color: var(--clowdy-listbox-item-color--selected);
     }
 
     /* Merge selected siblings: remove radius between consecutive selected items */
-    .list .item[data-selected] + .item[data-selected] {
+    .list:not([data-selection-appearance='control']) .item[data-selected] + .item[data-selected] {
         border-start-start-radius: 0;
         border-start-end-radius: 0;
 
@@ -215,7 +219,7 @@
         }
     }
 
-    .list .item[data-selected]:has(+ .item[data-selected]) {
+    .list:not([data-selection-appearance='control']) .item[data-selected]:has(+ .item[data-selected]) {
         border-end-end-radius: 0;
         border-end-start-radius: 0;
 
@@ -233,7 +237,8 @@
         outline: none;
     }
 
-    .item:is([data-plateless='always'], [data-selected])[data-focus-visible]:focus-visible {
+    .list:not([data-selection-appearance='control']) .item[data-selected][data-focus-visible]:focus-visible,
+    .item[data-plateless='always'][data-focus-visible]:focus-visible {
         @ruleset focus-ring;
 
         z-index: 2;
@@ -275,7 +280,8 @@
     .itemStart {
         display: flex;
         align-items: center;
-        gap: var(--spacing-md);
+        /* Compact items can tighten the space between the leading icon and label. */
+        gap: var(--clowdy-listbox-item-start-gap, var(--spacing-md));
         /* Primary side: take remaining space, may shrink; truncate on label/description */
         flex: 1 1 0;
         min-width: 0;
@@ -333,8 +339,9 @@
         }
     }
 
-    /* Reserve the full count width even while its squares are showing. */
-    .itemEnd:has(> [data-file-diff-stat]) {
+    /* Reserve the full width of diff counts and switch indicators so shadows/tracks are not clipped. */
+    .itemEnd:has(> [data-file-diff-stat]),
+    .itemEnd:has(> [data-switch-indicator]) {
         flex-shrink: 0;
         max-width: none;
     }
@@ -365,7 +372,7 @@
 
     /* Flex items default min-width:auto — long values (clamp…) won’t shrink without this.
        Skip buttons and control clusters (icon-only size is min-width). */
-    .itemEnd > *:not(button):not(:has(button)):not([data-file-diff-stat]) {
+    .itemEnd > *:not(button):not(:has(button)):not([data-file-diff-stat]):not([data-switch-indicator]) {
         min-width: 0;
         max-width: 100%;
         overflow: hidden;

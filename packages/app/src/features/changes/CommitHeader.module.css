@@ -1,0 +1,78 @@
+@reference '@clowdy/styles/rulesets';
+
+.header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-6);
+    flex-shrink: 0;
+    padding: var(--spacing-8) var(--spacing-12);
+    border-bottom: 1px solid var(--color-surface-border);
+}
+
+.topRow {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--spacing-8);
+    min-width: 0;
+}
+
+.subject {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nav {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    flex-shrink: 0;
+}
+
+.body {
+    max-height: 8rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.metaRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-8);
+    min-width: 0;
+}
+
+.authorGroup {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.authorText {
+    min-width: 0;
+}
+
+.time {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.shaGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-2);
+    flex-shrink: 0;
+}
+
+.shaButton[data-size][data-variant] {
+    --clowdy-button-color: var(--color-secondary-text);
+    --clowdy-button-color--hover: var(--color-text);
+
+    padding-inline: var(--spacing-4);
+    font-family: var(--font-mono);
+    font-weight: 400;
+}

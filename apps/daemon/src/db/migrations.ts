@@ -1,4 +1,5 @@
 import { newId } from '../ids';
+import { ACTIVITY_JOURNAL_SCHEMA } from './activity';
 
 import type { Database } from 'bun:sqlite';
 
@@ -1180,6 +1181,12 @@ export const MIGRATIONS: Migration[] = [
                 );
                 CREATE INDEX chat_pull_requests_chat ON chat_pull_requests(chat_id, created_at);
             `);
+        },
+    },
+    {
+        version: 70,
+        up(db) {
+            db.run(ACTIVITY_JOURNAL_SCHEMA);
         },
     },
 ];

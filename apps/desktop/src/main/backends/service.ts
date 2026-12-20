@@ -237,7 +237,8 @@ export class BackendService implements BackendsBridge {
     readonly #listeners = new Set<(connections: BackendConnection[]) => void>();
     readonly #entries = new Map<string, Entry>();
     readonly #tokens = new Map<string, string>();
-    readonly #checks = new Map<string, Promise<void>>();
+    readonly #checks = new Map<string, { seq: number; promise: Promise<void> }>();
+    #checkSeq = 0;
     readonly #retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     readonly #openBrowser: NonNullable<BackendServiceDeps['openBrowser']>;
     readonly #wait: BackendServiceDeps['wait'];
@@ -1311,8 +1312,7 @@ export class BackendService implements BackendsBridge {
             ...(isImport && { timeoutMs: IMPORT_TIMEOUT_MS }),
             ...(binary !== undefined && { binary }),
         });
-
-        this.#observe(connectionId, response);
+        await this.#recordOutcome(connectionId, response, this.#checkSeq);
 
         if (
             response.ok &&
@@ -1346,9 +1346,43 @@ export class BackendService implements BackendsBridge {
             path,
         });
         if (!response.ok) {
-            this.#observe(connectionId, response);
+            await this.#recordOutcome(connectionId, response, this.#checkSeq);
         }
         return response;
+    }
+
+    async #recordOutcome(
+        connectionId: string,
+        response: BackendResponse | BackendBinaryResponse,
+        failedSeq: number
+    ): Promise<void> {
+        const stored =
+            connectionId === LOCAL_BACKEND_CONNECTION_ID
+                ? undefined
+                : connectionId === CLOUD_BACKEND_CONNECTION_ID
+                  ? this.#cloudStored()
+                  : this.#store.get(connectionId);
+        const verifyLive =
+            !response.ok &&
+            response.status === 0 &&
+            response.error !== BACKEND_BUSY &&
+            response.error !== 'completed_outcome' &&
+            Boolean(stored && !stored.ssh) &&
+            this.#entry(connectionId).status === 'connected';
+
+        if (!verifyLive) {
+            this.#observe(connectionId, response);
+            return;
+        }
+        // Wait out any pre-failure probe first, then confirm with a fresh probe started after this failure.
+        const inflight = this.#checks.get(connectionId);
+        if (inflight && inflight.seq <= failedSeq) {
+            await inflight.promise;
+        }
+        if (this.#entry(connectionId).status === 'connected') {
+            const current = this.#checks.get(connectionId);
+            await (current && current.seq > failedSeq ? current.promise : this.#check(connectionId));
+        }
     }
 
     // ---- browser sign-in
@@ -1963,11 +1997,11 @@ export class BackendService implements BackendsBridge {
     }
 
     /** What a response says about the connection: an answer connects, a refusal of the credential does not, silence is unreachable. */
-    #observe(id: string, response: BackendResponse): void {
+    #observe(id: string, response: BackendResponse | BackendBinaryResponse): void {
         if (response.ok) this.#set(id, { status: 'connected' });
         else if (response.status === 401)
             this.#set(id, { status: 'unauthorized', detail: 'The backend refused the credential' });
-        else if (response.status === 0 && response.error !== BACKEND_BUSY)
+        else if (response.status === 0 && response.error !== BACKEND_BUSY && response.error !== 'completed_outcome')
             this.#set(id, { status: 'unreachable', detail: describeSilence(response.message) });
     }
 
@@ -2234,14 +2268,16 @@ export class BackendService implements BackendsBridge {
         let running = this.#checks.get(id);
 
         if (!running) {
-            running = this.#checkNow(id).finally(() => {
-                this.#checks.delete(id);
+            const seq = ++this.#checkSeq;
+            const promise = this.#checkNow(id).finally(() => {
+                if (this.#checks.get(id)?.seq === seq) this.#checks.delete(id);
                 this.#syncRetryTimer(id);
             });
+            running = { seq, promise };
             this.#checks.set(id, running);
         }
 
-        return running;
+        return running.promise;
     }
 
     async #checkNow(id: string): Promise<void> {

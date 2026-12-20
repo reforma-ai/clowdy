@@ -136,7 +136,10 @@ export function assertManagedWorkspacePath(
 }
 
 /** A removal reserves its exact path and the stopped chats it will dispose of during Git's asynchronous mutation. */
-const removalReservations = new WeakMap<Store, Set<{ projectId: string; path: string; chats: ReadonlySet<string> }>>();
+const removalReservations = new WeakMap<
+    Store,
+    Set<{ projectId: string; path: string; chats: ReadonlySet<string>; blockAncestors: boolean }>
+>();
 const pendingChatChanges = new WeakMap<Store, Set<{ chatId: string }>>();
 
 /** Whether the reserved folder `root` is the place of `path` or holds it. */
@@ -154,9 +157,13 @@ export function beginChatChange(store: Store, chatId: string): () => void {
 
 /** A structural chat change must not race a session copy. */
 export function assertNoPendingChatChange(store: Store, chatId: string): void {
-    if ([...(pendingChatChanges.get(store) ?? [])].some(change => change.chatId === chatId)) {
+    if (hasPendingChatChange(store, chatId)) {
         throw conflict('The chat is being edited or forked');
     }
+}
+
+export function hasPendingChatChange(store: Store, chatId: string): boolean {
+    return [...(pendingChatChanges.get(store) ?? [])].some(change => change.chatId === chatId);
 }
 
 export function assertProjectChatsAvailable(store: Store, projectId: string): void {
@@ -170,9 +177,15 @@ export function assertProjectChatsAvailable(store: Store, projectId: string): vo
     for (const chat of listChats(store.db, projectId)) assertChatAvailable(store, chat.id);
 }
 
-export function reserveRemoval(store: Store, projectId: string, path: string, chats: ReadonlySet<string>): () => void {
+export function reserveRemoval(
+    store: Store,
+    projectId: string,
+    path: string,
+    chats: ReadonlySet<string>,
+    blockAncestors = false
+): () => void {
     const reservations = removalReservations.get(store) ?? new Set();
-    const reservation = { projectId, path: placeOf(path), chats };
+    const reservation = { projectId, path: placeOf(path), chats, blockAncestors };
     assertWorkspaceAvailable(store, path);
     for (const id of chats) assertChatAvailable(store, id);
     for (const change of pendingChatChanges.get(store) ?? []) {
@@ -204,7 +217,13 @@ export function assertWorkspaceAvailable(store: Store, path: string): void {
     if (durableRemovals(store).some(row => reserves(placeOf(row.path), path))) {
         throw conflict('The worktree has an unfinished removal');
     }
-    if ([...(removalReservations.get(store) ?? [])].some(reservation => reserves(reservation.path, path))) {
+    if (
+        [...(removalReservations.get(store) ?? [])].some(
+            reservation =>
+                reserves(reservation.path, path) ||
+                (reservation.blockAncestors && reserves(placeOf(path), reservation.path))
+        )
+    ) {
         throw conflict('The worktree is being removed');
     }
 }
@@ -518,12 +537,27 @@ export interface WorkspaceRequest {
     owner?: ChatOwner;
 }
 
+async function startAtCheckout(store: Store, root: string, cwd: string) {
+    const source = await gitLine(cwd, ['rev-parse', '--show-toplevel']);
+    if (
+        !source ||
+        (!samePlace(source, root) &&
+            !(await listWorktrees(root)).some(entry => !entry.bare && !entry.prunable && samePlace(entry.path, source)))
+    )
+        throw invalid('The chat is not in a checkout of this repository');
+
+    assertWorkspaceAvailable(store, source);
+    const head = await readHead(source);
+    if (!head) throw invalid('The current checkout has no commit');
+    return { base: head.detached ? head.commit : head.branch, commit: head.commit };
+}
+
 /** Checks out and applies the folder's setup before returning a new standalone worktree. */
 export async function createStandaloneWorktree(
     store: Store,
     config: Pick<Config, 'workspacesDir' | 'timings'>,
     project: Project,
-    request: { folderId: string; branchName: string; branchPrefix?: string },
+    request: { folderId: string; branchName: string; branchPrefix?: string; sourcePath?: string },
     owner?: ChatOwner
 ): Promise<CreatedWorktree> {
     const problem = branchPrefixProblem(request.branchPrefix) ?? branchNameProblem(request.branchName);
@@ -547,8 +581,10 @@ export async function createStandaloneWorktree(
 
     return exclusive(store, pathKey(path), undefined, async () => {
         const gitWarning = await exclusive(store, `repository:${pathKey(root)}`, undefined, async () => {
-            const base = defaultWorktreeBase(store, await readRepository(folder));
-            const start = base && (await resolveBase(root, base));
+            const checkout =
+                request.sourcePath === undefined ? undefined : await startAtCheckout(store, root, request.sourcePath);
+            const base = checkout?.base ?? defaultWorktreeBase(store, await readRepository(folder));
+            const start = checkout ?? (base && (await resolveBase(root, base)));
 
             if (!base || !start) throw invalid('The repository has no commit to start a worktree from');
             if (await isThere(path)) throw conflict(`${path} already exists`);
@@ -575,7 +611,13 @@ export async function createStandaloneWorktree(
             if (branchTaken(store, project, folder, refs, branch)) throw conflict(`The branch name ${branch} is taken`);
 
             // A chat that picks the worktree during setup must share its pending row and wait on the path lock.
-            store.tx(() =>
+            store.tx(() => {
+                const latest = getProject(store.db, project.id)?.folders.find(candidate => candidate.id === folder.id);
+                if (!latest || !samePlace(latest.path, folder.path)) {
+                    throw conflict('The space folders changed. Try again');
+                }
+                assertWorkspaceAvailable(store, root);
+                assertWorkspaceAvailable(store, path);
                 insertWorkspace(store.db, {
                     id,
                     projectId: project.id,
@@ -586,8 +628,8 @@ export async function createStandaloneWorktree(
                     ready: false,
                     createdAt: Date.now(),
                     ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
-                })
-            );
+                });
+            });
 
             try {
                 await mustGit(
@@ -1094,6 +1136,11 @@ function openExistingWorkspace(
         return toChatWorkspace(shared);
     }
 
+    // Git may leave a partial checkout behind if worktree add stops while the entry is locked.
+    if (entry.locked === 'initializing') {
+        throw conflict(`The worktree ${path} is still marked as initializing`);
+    }
+
     const record = {
         id: newId('wks'),
         projectId: project.id,
@@ -1503,6 +1550,11 @@ class StepItem {
 /** The workspaces being prepared, by place: two chats that come to one worktree together wait for each other, so it is made once. */
 const preparing = new WeakMap<Store, Map<string, Promise<unknown>>>();
 
+/** A worktree can have a pending database record before Git creates its directory. */
+export function workspacePreparationInProgress(store: Store, path: string): boolean {
+    return preparing.get(store)?.has(pathKey(placeOf(path))) ?? false;
+}
+
 /** Resolves when the promise does, or rejects with the signal's reason when it aborts first. */
 export function until<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
     if (!signal) {
@@ -1535,7 +1587,11 @@ export async function exclusive<T>(
 ): Promise<T> {
     const queue = preparing.get(store) ?? new Map<string, Promise<unknown>>();
     const before = (queue.get(key) ?? Promise.resolve()).catch(() => undefined);
-    const run = until(before, signal).then(work);
+    let started = false;
+    const run = until(before, signal).then(() => {
+        started = true;
+        return work();
+    });
     const tail = Promise.all([before, run.catch(() => undefined)]).then(() => undefined);
 
     preparing.set(store, queue);
@@ -1544,11 +1600,14 @@ export async function exclusive<T>(
     try {
         return await run;
     } finally {
-        void tail.then(() => {
+        const release = () => {
             if (queue.get(key) === tail) {
                 queue.delete(key);
             }
-        });
+        };
+        // If work ran, its predecessor and its own work have both settled by now.
+        if (started) release();
+        else void tail.then(release);
     }
 }
 

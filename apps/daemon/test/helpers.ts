@@ -58,8 +58,21 @@ export function cleanTempDirs(): void {
 /** The identity every `git` of the tests runs with: a machine with no global one (a CI runner) cannot make a commit or a merge without it. */
 export const GIT_IDENTITY = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
 
+/**
+ * The real `git`, for a test's recording `git` to exec: looked up on the PATH `setup.ts` cleaned, since `Bun.which` without a PATH reads the one the process
+ * started with, where the daemon's git wrapper may stand first and would run the recording `git` again.
+ */
+export const REAL_GIT = Bun.which('git', { PATH: process.env.PATH ?? '' }) ?? '/usr/bin/git';
+
 export function git(cwd: string, ...args: string[]): string {
-    const result = Bun.spawnSync(['git', ...GIT_IDENTITY, ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+    // The environment is passed on purpose: a spawn without one gets the process's first environment, not the one `setup.ts` cleaned.
+    // So this runs the `git` first on `process.env.PATH`: a test's recording `git` too, while it is installed there.
+    const result = Bun.spawnSync(['git', ...GIT_IDENTITY, ...args], {
+        cwd,
+        env: process.env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+    });
 
     if (result.exitCode !== 0) {
         throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString()}`);
