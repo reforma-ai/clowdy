@@ -594,6 +594,8 @@
     "desktop_conversation_sub_agent": "Subagente",
     "desktop_conversation_this_remote_machine_is_offline": "Este equipo remoto está desconectado",
     "desktop_conversation_no_machine_is_available_for_this_space_yet": "Aún no hay equipos disponibles para este espacio",
+    "desktop_first_device_title": "Conecta un dispositivo para empezar a chatear",
+    "desktop_first_device_instructions": "En el equipo que quieras conectar, abre Clowdy Desktop y activa {access} en {settings}. Luego introduce aquí el código de vinculación.",
     "desktop_conversation_remote": "Remoto",
     "desktop_conversation_local": "Local",
     "desktop_conversation_default": "Predeterminado",

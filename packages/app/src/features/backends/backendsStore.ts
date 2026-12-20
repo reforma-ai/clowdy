@@ -19,6 +19,7 @@ import type { Transport } from '../../daemon/transport';
 export interface BackendDirectory {
     machines: BackendMachineView[];
     teams: BackendTeam[];
+    machinesError?: string;
     /** The last read failed: what is shown may be out of date. */
     error?: string;
 }
@@ -245,9 +246,13 @@ export class Backends {
             this.directories.set(connection.id, {
                 machines: machines.status === 'fulfilled' ? machines.value : (known?.machines ?? []),
                 teams: teams.status === 'fulfilled' ? teams.value : (known?.teams ?? []),
-                get error() {
+                get machinesError() {
                     if (machines.status === 'rejected')
                         return m.desktop_connections_couldnt_read_machines({ error: reasonOf(machines.reason) });
+                    return undefined;
+                },
+                get error() {
+                    if (this.machinesError) return this.machinesError;
                     if (teams.status === 'rejected')
                         return m.desktop_connections_couldnt_read_teams({ error: reasonOf(teams.reason) });
                     return undefined;

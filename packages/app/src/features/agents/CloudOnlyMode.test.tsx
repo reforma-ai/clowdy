@@ -24,6 +24,7 @@ import { Shell } from '../../shell/Shell';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { createWebBackendsBridge } from '../backends/webBackends';
+import { buttonNamed, press, settle, type } from '../remote/testing';
 import { SettingsWindow } from '../settings/SettingsWindow';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { spaceSwitcher } from './spaceSwitcherPreference';
@@ -48,13 +49,24 @@ describe('cloudOnly workspace UI', () => {
     let reactRoot: Root;
     let root: RootStore;
     let backends: Backends;
+    let failNextSpaceGrant: boolean;
 
     beforeEach(async () => {
         container = document.createElement('div');
         document.body.append(container);
         reactRoot = createRoot(container);
         backends = new Backends();
+        failNextSpaceGrant = false;
 
+        const firstDevice = {
+            id: 'first_device',
+            name: 'MacBook',
+            ownerUserId: 'usr_1',
+            platform: 'darwin',
+            online: false,
+            spaceIds: [],
+            workspace: { access: 'owner' },
+        };
         const routes: Record<string, unknown> = {
             '/v1/identity': {
                 backendId: 'backend_cloud',
@@ -76,8 +88,24 @@ describe('cloudOnly workspace UI', () => {
             '/v1/spaces/spc_1/assignees': [],
         };
 
-        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = new URL(String(input));
+            if (init?.method === 'POST' && url.pathname === '/v1/controller-pairings/redeem') {
+                routes['/v1/machines'] = [firstDevice];
+                return Response.json({ machine: firstDevice });
+            }
+            if (init?.method === 'POST' && url.pathname === '/v1/machines/first_device/spaces') {
+                expect(JSON.parse(String(init.body))).toEqual({ spaceId: 'spc_1', granted: true });
+                if (failNextSpaceGrant) {
+                    failNextSpaceGrant = false;
+                    return Response.json(
+                        { error: 'unreachable', message: 'Could not add device to Space' },
+                        { status: 503 }
+                    );
+                }
+                routes['/v1/machines'] = [{ ...firstDevice, spaceIds: ['spc_1'] }];
+                return Response.json({ ok: true });
+            }
             const key = `${url.pathname}${url.search}`;
             const body = routes[key] ?? routes[url.pathname];
             if (body !== undefined) return Response.json(body);
@@ -110,7 +138,8 @@ describe('cloudOnly workspace UI', () => {
         backends.start(undefined, undefined);
     });
 
-    it('renders the normal workspace shell with a disabled composer and add-device action when zero machines exist', async () => {
+    it('guides first-device setup without a chat sidebar or composer and connects directly to this Space', async () => {
+        failNextSpaceGrant = true;
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
@@ -120,21 +149,29 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        const connectLabel = m.desktop_connections_connect_machine();
-        const addDevice = Array.from(container.querySelectorAll('button')).find(button =>
-            button.textContent?.includes(connectLabel)
-        );
-        expect(addDevice).toBeDefined();
-        expect(container.textContent).toContain('Add a device to start chats in this Space');
-        expect(
-            container.querySelector('[aria-disabled="true"], textarea[disabled], [contenteditable="false"]')
-        ).not.toBeNull();
+        expect(container.textContent).toContain(m.desktop_first_device_title());
+        expect(container.textContent).toContain('Settings → Cloud & Devices → This device');
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_new_chat()}"]`)).toBeNull();
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
 
-        await act(async () => {
-            addDevice!.click();
-        });
-        expect(root.ui.settingsOpen).toBe(true);
-        expect(root.ui.settingsPage).toBe('machines');
+        await press(buttonNamed(container, m.desktop_connections_connect_machine()));
+        await settle();
+        const code = document.body.querySelector<HTMLInputElement>('input[aria-label="Pairing code"]');
+        expect(code).not.toBeNull();
+        expect(root.ui.settingsOpen).toBe(false);
+
+        await type(code!, 'ABCD2345');
+        await press(buttonNamed(document.body, m.desktop_connections_connect()));
+        await settle();
+        expect(container.querySelector('[role="alert"]')?.textContent).toBe('Could not add device to Space');
+        await press(buttonNamed(container, m.web_try_again()));
+        await settle();
+
+        expect(container.textContent).not.toContain(m.desktop_first_device_title());
+        const device = container.querySelector('[data-device-header="enrolled:cloud:first_device"]');
+        expect(device?.textContent).toContain('MacBook');
+        expect(device?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
     });
 
     it('omits desktop-only Settings pages and This computer section in cloudOnly mode', async () => {
@@ -165,7 +202,7 @@ describe('cloudOnly workspace UI', () => {
         expect(container.textContent).toContain('Add a machine to configure providers, skills, and tools');
     });
 
-    it('shows the disabled composer with machineStatusError instead of daemon unreachable when auto-ensure fails', async () => {
+    it('shows a retryable device error without a composer when auto-ensure fails', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -254,7 +291,7 @@ describe('cloudOnly workspace UI', () => {
         expect(container.textContent).toContain('Machine is busy');
         expect(container.textContent).not.toContain(m.desktop_unreachable());
 
-        // Renders machine error in a dedicated Retry strip outside the composer footer chip line.
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
         const retryBtn = Array.from(container.querySelectorAll('button')).find(btn =>
             btn.textContent?.includes(m.web_try_again())
         );
@@ -588,10 +625,10 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        // Phase 2: Space loaded, machines directory still loading -> shows Connecting to your devices, never "Add a device".
+        // Phase 2: The first-device screen waits for the machine directory.
         expect(root.phase).toBe('ready');
         expect(container.textContent).toContain(m.desktop_connecting_to_devices());
-        expect(container.textContent).not.toContain('Add a device to start chats in this Space');
+        expect(container.textContent).not.toContain(m.desktop_first_device_title());
 
         await act(async () => {
             releaseMachines();
@@ -1113,7 +1150,17 @@ describe('cloudOnly workspace UI', () => {
                 principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
                 user: { id: 'usr_1', name: 'Ada', disabled: false },
             },
-            '/v1/machines': [],
+            '/v1/machines': [
+                {
+                    id: 'mach_1',
+                    name: 'MacBook',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: false,
+                    spaceIds: ['spc_personal', 'spc_1'],
+                    workspace: { access: 'owner' },
+                },
+            ],
             '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
             '/v1/spaces': [
                 { id: 'spc_personal', name: 'Personal', teamId: 'team_1', personal: true, createdAt: 1 },
@@ -1332,14 +1379,14 @@ describe('cloudOnly workspace UI', () => {
             );
         });
 
-        // 1. Offline-only Space shows the known paired device header with platform icon + Offline status in the sidebar,
-        // while keeping the disabled composer state on the right.
+        // 1. An offline device keeps its sidebar entry while the center explains why chats cannot start.
         const macHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]');
         expect(macHeader).not.toBeNull();
         expect(macHeader?.getAttribute('data-device-platform')).toBe('darwin');
         expect(macHeader?.textContent).toContain('MacBook');
         expect(macHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
         expect(container.textContent).toContain(m.desktop_conversation_no_machine_is_available_for_this_space_yet());
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
         // 2. Switching to a Space that has both an online and an offline machine shows both device headers in the sidebar.

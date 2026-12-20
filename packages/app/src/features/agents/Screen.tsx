@@ -1,3 +1,5 @@
+import { Button } from '@clowdy/components/Button';
+import { PanelEmptyState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
 import { folderNames, isBusyRunStatus } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -5,9 +7,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { ScreenLoader, SidebarLayout } from '../../shared';
+import { ProjectSelect } from '../../shell/ProjectSelect';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { connectionName } from '../backends/backendsView';
+import { connectionName, isConnected } from '../backends/backendsView';
 import { portableGitUrl, resolveBackendFolderId } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
 import { refreshFolderGit } from '../openWith/useFolderGit';
@@ -17,9 +20,11 @@ import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatFolder } from './ChatFolder';
 import { DraftChat } from './DraftChat';
+import { FirstDevice } from './FirstDevice';
 import { ProjectSidebar } from './ProjectSidebar';
 import { RunDetail } from './RunDetail';
 import styles from './Screen.module.css';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useSidebarWorktrees } from './useSidebarWorktrees';
 import { useEnrolledBindingsData } from './useSpaceBindingsData';
 
@@ -156,13 +161,14 @@ export function Screen() {
     const isLocalSpace = !space || (Boolean(localBackendId) && space.backendId === localBackendId);
     const remoteTarget = root.backends?.activeRemote;
     const remoteBackendName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
-    const disableRemoteReason = spaceProject.project.personal
-        ? m.desktop_conversation_personal_space_local_only()
-        : isLocalSpace
-          ? m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName })
-          : hasLocal && localProjectInfo !== undefined && !hasAnyGit
-            ? m.desktop_conversation_remote_requires_git_folder()
-            : undefined;
+    const disableRemoteReason =
+        spaceProject.project.personal && !(root.cloudOnly && spaceProject.backendOnly)
+            ? m.desktop_conversation_personal_space_local_only()
+            : isLocalSpace
+              ? m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName })
+              : hasLocal && localProjectInfo !== undefined && !hasAnyGit
+                ? m.desktop_conversation_remote_requires_git_folder()
+                : undefined;
     const worktreesByDaemon = new Map<string, readonly FolderWorktrees[]>(enrolledData.worktreesByDaemon);
     const unsettledByDaemon = new Map<string, ReadonlySet<string>>(enrolledData.unsettledByDaemon);
     const infoByDaemon = new Map<string, ProjectInfo>(enrolledData.infoByDaemon);
@@ -399,6 +405,52 @@ export function Screen() {
         }
     }
 
+    const backendStore = root.backends;
+    if (
+        root.cloudOnly &&
+        spaceProject.backendOnly &&
+        !machineChoices.length &&
+        !unavailableBinding &&
+        !chat &&
+        !run &&
+        space &&
+        backendStore
+    ) {
+        const connection = backendStore.connectionOfBackend(space.backendId);
+        const directory = connection && backendStore.directories.get(connection.id);
+        if (connection && isConnected(connection) && directory && !root.isSpaceDevicesLoading(spaceProject.id)) {
+            return (
+                <section
+                    className={styles.main}
+                    aria-label={m.desktop_first_device_title()}
+                    data-covered={expanded || undefined}
+                >
+                    {spaceSwitcher.mode === 'selector' && (
+                        <div className={styles.setupNavigation}>
+                            <ProjectSelect />
+                        </div>
+                    )}
+                    {directory.machinesError ? (
+                        <PanelEmptyState
+                            className={styles.empty}
+                            title={directory.machinesError}
+                            action={
+                                <Button
+                                    variant="bordered"
+                                    onPress={() => void backendStore.refreshDirectory(connection)}
+                                >
+                                    {m.desktop_retry()}
+                                </Button>
+                            }
+                        />
+                    ) : (
+                        <FirstDevice key={spaceProject.id} store={backendStore} space={space} />
+                    )}
+                </section>
+            );
+        }
+    }
+
     return (
         <SidebarLayout
             screen="agents"
@@ -470,31 +522,22 @@ export function Screen() {
                     )
                 ) : !activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0 ? (
                     root.cloudOnly ? (
-                        wrap(
-                            <DraftChat
-                                key={`${ui.draftId}:${ui.navigationVersion}:no-machine`}
-                                missing={activeMissing}
-                                sidebarWorktrees={activeSidebarWorktrees}
-                                spaceFolders={spaceProject.project.folders}
-                                remoteNoGitIds={remoteNoGitIds}
-                                disableRemoteReason={disableRemoteReason}
-                                machineChoices={machineChoices}
-                                selectedDaemonId={activeDaemonId}
-                                ensuringMachine={ensuringMachine}
-                                machineStatusError={machineError}
-                                onRetryMachine={hasOnlineMachine ? retryMachine : undefined}
-                                noMachineReason={
-                                    ensuringMachine
-                                        ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
-                                        : machineChoices.some(choice => choice.online && choice.status !== 'revoked') &&
-                                            !machineError
-                                          ? m.desktop_conversation_preparing_space_on_the_selected_machine()
-                                          : machineChoices.length === 0
-                                            ? 'Add a device to start chats in this Space'
-                                            : m.desktop_conversation_no_machine_is_available_for_this_space_yet()
-                                }
-                            />
-                        )
+                        <PanelEmptyState
+                            className={styles.empty}
+                            title={m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
+                            description={machineError}
+                            action={
+                                hasOnlineMachine && (
+                                    <Button
+                                        variant="bordered"
+                                        onPress={retryMachine}
+                                        isDisabled={Boolean(ensuringMachine)}
+                                    >
+                                        {m.web_try_again()}
+                                    </Button>
+                                )
+                            }
+                        />
                     ) : (
                         <Unreachable
                             message={

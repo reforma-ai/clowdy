@@ -19,14 +19,11 @@
 }
 
 .empty {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--spacing-lg);
     max-width: 30rem;
-    margin: auto;
-    padding: var(--spacing-xxl);
     text-align: center;
+}
+
+.setupNavigation {
+    align-self: flex-start;
+    padding: var(--spacing-sm);
 }

@@ -33,75 +33,6 @@ import type { DaemonMachineChoice } from '../../stores/RootStore';
 
 /** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
 
-/**
- * The new-chat row's page, a start page: the heading and the message box in the middle. No chat exists yet: the composer
- * makes it when the first message is sent, and then this page gives way to the chat. A hand-off from another chat arrives
- * with its words already in the box's draft and its conversation as a file in `ui.pendingFiles`. A line under the box (drawn by the composer, with the mode at its end) says which folder the chat is for
- * (`ui.draftFolderId`, the main folder's when none): a select in a project of several folders, hidden for a single folder.
- * The workspace control (`WorkspaceChips`) chooses the branch of the folder's checkout, a new worktree, or an existing one, from what git says of the folder (`useFolderRepository`) and what the person
- * chose (`ui.draftWorkspace`); the first message sends what that read bears out (`effectiveChoice`). A branch picked for the folder's own checkout is switched by the daemon as the chat is made
- * (`useMainBranch`): the message goes only once that is done, and a refusal keeps the words in the box and says why in the pill. A worktree that exists, once chosen, is also the place of the window's tabs (`useDraftWorkspaceRow`). `missing` are the folders gone from the disk, which the select lists and does not let be
- * picked. While the first message is on its way the same line keeps the place and will not change it: Send already spins, so the line does not say the message is sending. A message saved and waiting to go again says `Message ready to retry` beside the place.
- * The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
- */
-export function DraftChat({
-    missing,
-    sidebarWorktrees,
-    spaceFolders,
-    remoteNoGitIds,
-    disableRemoteReason,
-    machineChoices,
-    selectedDaemonId,
-    ensuringMachine,
-    machineStatusError,
-    onPickMachine,
-    onEnsureFolder,
-    onRetryMachine,
-    noMachineReason,
-}: {
-    missing: ReadonlySet<FolderId>;
-    sidebarWorktrees?: readonly FolderWorktrees[];
-    spaceFolders?: readonly ProjectFolder[];
-    remoteNoGitIds?: ReadonlySet<FolderId>;
-    disableRemoteReason?: string;
-    machineChoices?: readonly DaemonMachineChoice[];
-    selectedDaemonId?: string;
-    ensuringMachine?: string | null;
-    machineStatusError?: string | null;
-    onPickMachine?: (choice: DaemonMachineChoice) => void;
-    onEnsureFolder?: (folder: ProjectFolder) => void;
-    onRetryMachine?: () => void;
-    noMachineReason?: string;
-}) {
-    const project = useProjectState();
-    if (noMachineReason || project.project.folders.length === 0) {
-        return (
-            <DisabledDraftChat
-                reason={noMachineReason ?? m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
-                ensuringMachine={ensuringMachine}
-                machineStatusError={machineStatusError}
-                onRetryMachine={onRetryMachine}
-            />
-        );
-    }
-    return (
-        <ActiveDraftChat
-            missing={missing}
-            sidebarWorktrees={sidebarWorktrees}
-            spaceFolders={spaceFolders}
-            remoteNoGitIds={remoteNoGitIds}
-            disableRemoteReason={disableRemoteReason}
-            machineChoices={machineChoices}
-            selectedDaemonId={selectedDaemonId}
-            ensuringMachine={ensuringMachine}
-            machineStatusError={machineStatusError}
-            onPickMachine={onPickMachine}
-            onEnsureFolder={onEnsureFolder}
-            onRetryMachine={onRetryMachine}
-        />
-    );
-}
-
 function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; busy?: boolean; onRetry?: () => void }) {
     if (!error) return null;
     return (
@@ -118,55 +49,18 @@ function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; b
     );
 }
 
-function DisabledDraftChat({
-    reason,
-    ensuringMachine,
-    machineStatusError,
-    onRetryMachine,
-}: {
-    reason: string;
-    ensuringMachine?: string | null;
-    machineStatusError?: string | null;
-    onRetryMachine?: () => void;
-}) {
-    const root = useRootStore();
-    const project = useProjectState();
-
-    return (
-        <div className={styles.draft}>
-            <div className={styles.center}>
-                <ChatGreeting />
-
-                <ContentColumn className={styles.composerSlot}>
-                    <Composer
-                        chat={undefined}
-                        run={undefined}
-                        minLines={3}
-                        start={{
-                            projectId: project.id,
-                            disabled: true,
-                            disabledPlaceholder: reason,
-                            disabledAction: {
-                                label: m.desktop_connections_connect_machine(),
-                                onPress: () => root.ui.openSettings('machines'),
-                            },
-                            waiting: reason,
-                            onStarted: () => false,
-                        }}
-                        controls={<Text color="secondary">{reason}</Text>}
-                    />
-                    <MachineErrorBanner
-                        error={machineStatusError}
-                        busy={Boolean(ensuringMachine)}
-                        onRetry={onRetryMachine}
-                    />
-                </ContentColumn>
-            </div>
-        </div>
-    );
-}
-
-function ActiveDraftChat({
+/**
+ * The new-chat row's page, a start page: the heading and the message box in the middle. No chat exists yet: the composer
+ * makes it when the first message is sent, and then this page gives way to the chat. A hand-off from another chat arrives
+ * with its words already in the box's draft and its conversation as a file in `ui.pendingFiles`. A line under the box (drawn by the composer, with the mode at its end) says which folder the chat is for
+ * (`ui.draftFolderId`, the main folder's when none): a select in a project of several folders, hidden for a single folder.
+ * The workspace control (`WorkspaceChips`) chooses the branch of the folder's checkout, a new worktree, or an existing one, from what git says of the folder (`useFolderRepository`) and what the person
+ * chose (`ui.draftWorkspace`); the first message sends what that read bears out (`effectiveChoice`). A branch picked for the folder's own checkout is switched by the daemon as the chat is made
+ * (`useMainBranch`): the message goes only once that is done, and a refusal keeps the words in the box and says why in the pill. A worktree that exists, once chosen, is also the place of the window's tabs (`useDraftWorkspaceRow`). `missing` are the folders gone from the disk, which the select lists and does not let be
+ * picked. While the first message is on its way the same line keeps the place and will not change it: Send already spins, so the line does not say the message is sending. A message saved and waiting to go again says `Message ready to retry` beside the place.
+ * The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
+ */
+export function DraftChat({
     missing,
     sidebarWorktrees,
     spaceFolders,
