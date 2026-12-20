@@ -36,3 +36,9 @@
         calc(var(--titlebar-inset-end) - var(--side-rail-width) + var(--spacing-lg) * sign(var(--titlebar-inset-end)))
     );
 }
+
+@media (max-width: 480px) {
+    .end {
+        display: none;
+    }
+}

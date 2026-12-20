@@ -24,6 +24,7 @@ import {
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
+    type ProjectSnapshotQuery,
     type ResolvedPath,
     type StreamTarget,
     type Transport,
@@ -1173,8 +1174,9 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.chatWorkspace(chatId));
     }
 
-    getProjectSnapshot(projectId: ProjectId): Promise<ProjectSnapshot> {
-        return this.#shared(ROUTES.projectSnapshot(projectId));
+    getProjectSnapshot(projectId: ProjectId, query?: ProjectSnapshotQuery): Promise<ProjectSnapshot> {
+        const suffix = query?.omitTasks ? '?omitTasks=1' : '';
+        return this.#shared(`${ROUTES.projectSnapshot(projectId)}${suffix}`);
     }
 
     getPromptSuggestion(runId: string): Promise<RunPromptSuggestion | null> {

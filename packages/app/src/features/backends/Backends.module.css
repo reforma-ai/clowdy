@@ -359,7 +359,29 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--spacing-xxs);
+    flex: 1;
     min-width: 0;
+}
+
+.connectOptionHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    width: 100%;
+    min-width: 0;
+}
+
+.connectOptionPlatforms {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+.visuallyHidden {
+    @ruleset visually-hidden;
 }
 
 .machinesList {

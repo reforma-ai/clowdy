@@ -602,10 +602,11 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/snapshot$/,
-            handle: (request, _url, [id]) => {
+            handle: (request, url, [id]) => {
                 const { dataDir } = services.config;
                 const worker = WorkerStore.exists(dataDir) ? workerStoreFor(dataDir) : undefined;
-                return json(projectSnapshot(store, id, actorOf(request), worker));
+                const omitTasks = url.searchParams.get('omitTasks') === '1';
+                return json(projectSnapshot(store, id, actorOf(request), worker, { omitTasks }));
             },
         },
         {

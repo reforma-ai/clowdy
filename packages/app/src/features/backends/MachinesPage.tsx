@@ -9,10 +9,10 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import {
+    Cloud,
     Desktop,
     EditPen,
     Laptop,
-    LinkChain,
     More,
     Mug,
     Plug,
@@ -25,7 +25,7 @@ import {
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { useOptionalRootStore } from '../../stores';
@@ -107,6 +107,7 @@ function machineSubtitle(
  */
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
+    const connectOptionsId = useId();
     const [openingPairing, setOpeningPairing] = useState(false);
     const [togglingRemote, setTogglingRemote] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -539,7 +540,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                     {m.desktop_connections_connect_to_a_machine()}
                                 </Text>
                                 <Text variant="xs" color="secondary">
-                                    {m.desktop_connections_work_on_another_computer_or_server_remotely()}
+                                    {m.desktop_connections_run_agents_on_another_computer_or_server()}
                                 </Text>
                             </div>
                             <div className={styles.connectOptions}>
@@ -549,20 +550,38 @@ export const MachinesPage = observer(function MachinesPage() {
                                         color="secondary"
                                         size="unset"
                                         fullWidth
-                                        aria-label={m.desktop_connections_pairing_code()}
+                                        aria-label={m.desktop_connections_clowdy_cloud()}
+                                        aria-describedby={`${connectOptionsId}-cloud-platforms ${connectOptionsId}-cloud-desc`}
                                         className={styles.connectOptionCard}
                                         contentClassName={styles.connectOptionContent}
                                         onPress={() => connectOtherMachine('desktop')}
                                     >
                                         <span className={styles.connectOptionIcon} aria-hidden>
-                                            <LinkChain size={16} />
+                                            <Cloud size={16} />
                                         </span>
                                         <span className={styles.connectOptionBody}>
-                                            <Text variant="sm" weight="medium">
-                                                {m.desktop_connections_pairing_code()}
-                                            </Text>
-                                            <Text variant="xs" color="secondary">
-                                                {m.desktop_connections_connect_to_another_clowdy_installation()}
+                                            <span className={styles.connectOptionHeader}>
+                                                <Text variant="sm" weight="medium">
+                                                    {m.desktop_connections_clowdy_cloud()}
+                                                </Text>
+                                                <span
+                                                    className={styles.connectOptionPlatforms}
+                                                    data-platforms="all"
+                                                    aria-hidden="true"
+                                                >
+                                                    <Apple size={13} aria-hidden />
+                                                    <OsWindows size={13} aria-hidden />
+                                                    <OsLinux size={13} aria-hidden />
+                                                </span>
+                                            </span>
+                                            <span
+                                                id={`${connectOptionsId}-cloud-platforms`}
+                                                className={styles.visuallyHidden}
+                                            >
+                                                {m.desktop_connections_supported_on_macos_windows_and_linux()}
+                                            </span>
+                                            <Text id={`${connectOptionsId}-cloud-desc`} variant="xs" color="secondary">
+                                                {m.desktop_connections_available_from_all_your_devices_through_cloud()}
                                             </Text>
                                         </span>
                                     </Button>
@@ -574,6 +593,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                         size="unset"
                                         fullWidth
                                         aria-label="SSH"
+                                        aria-describedby={`${connectOptionsId}-ssh-platforms ${connectOptionsId}-ssh-desc`}
                                         className={styles.connectOptionCard}
                                         contentClassName={styles.connectOptionContent}
                                         onPress={connectSshMachine}
@@ -582,11 +602,26 @@ export const MachinesPage = observer(function MachinesPage() {
                                             <TerminalSquare size={16} />
                                         </span>
                                         <span className={styles.connectOptionBody}>
-                                            <Text variant="sm" weight="medium">
-                                                SSH
-                                            </Text>
-                                            <Text variant="xs" color="secondary">
-                                                {m.desktop_connections_connect_directly_to_a_remote_server()}
+                                            <span className={styles.connectOptionHeader}>
+                                                <Text variant="sm" weight="medium">
+                                                    SSH
+                                                </Text>
+                                                <span
+                                                    className={styles.connectOptionPlatforms}
+                                                    data-platforms="linux"
+                                                    aria-hidden="true"
+                                                >
+                                                    <OsLinux size={13} aria-hidden />
+                                                </span>
+                                            </span>
+                                            <span
+                                                id={`${connectOptionsId}-ssh-platforms`}
+                                                className={styles.visuallyHidden}
+                                            >
+                                                {m.desktop_connections_supported_on_linux_only()}
+                                            </span>
+                                            <Text id={`${connectOptionsId}-ssh-desc`} variant="xs" color="secondary">
+                                                {m.desktop_connections_faster_direct_connection_only_from_devices_with_keys_and_host_access()}
                                             </Text>
                                         </span>
                                     </Button>

@@ -321,26 +321,32 @@ export class RunStream {
  * stream is fetched again when it is shown again.
  */
 export class StreamStore {
-    readonly #streams = new Map<RunId, RunStream>();
+    readonly #streams = observable.map<RunId, RunStream>([], { deep: false });
     readonly #holds = new Map<RunStream, number>();
     /** The streams nobody holds, the one let go first first. */
     readonly #released = new Set<RunId>();
 
     constructor(private readonly transport: Transport) {}
 
+    /** Returns an existing stream without creating or tracking a new entry (safe inside computed derivations). */
+    peek(runId: RunId): RunStream | undefined {
+        return this.#streams.get(runId);
+    }
+
     /** The stream of a run. Creating it does not fetch: call `load()` (the `useRunStream` hook does). */
     of(runId: RunId): RunStream {
-        let stream = this.#streams.get(runId);
+        const existing = this.#streams.get(runId);
+        if (existing) return existing;
 
-        if (!stream) {
-            stream = new RunStream(runId, this.transport);
-            this.#streams.set(runId, stream);
+        const created = new RunStream(runId, this.transport);
+        runInAction(() => {
             // Counted among the released until a view holds it, but nothing is dropped here: a render that asks for many new streams would drop one it asked
             // for first, and a view of the same run later in that render would get a second stream, while the first view held one the feed no longer updates.
+            this.#streams.set(runId, created);
             this.#released.add(runId);
-        }
+        });
 
-        return stream;
+        return created;
     }
 
     /** Keeps a stream loaded and current while it is shown. Call the function it returns when it is not shown any more. */
@@ -348,7 +354,11 @@ export class StreamStore {
         const { runId } = stream;
 
         // A stream let go between the render that asked for it and this hold comes back.
-        if (!this.#streams.has(runId)) this.#streams.set(runId, stream);
+        if (!this.#streams.has(runId)) {
+            runInAction(() => {
+                this.#streams.set(runId, stream);
+            });
+        }
 
         this.#holds.set(stream, (this.#holds.get(stream) ?? 0) + 1);
         this.#released.delete(runId);
@@ -380,11 +390,14 @@ export class StreamStore {
 
     /** Drops the streams of runs that no longer exist. */
     forget(runIds: readonly RunId[]): void {
-        for (const runId of runIds) {
-            this.#streams.get(runId)?.dispose();
-            this.#streams.delete(runId);
-            this.#released.delete(runId);
-        }
+        if (runIds.length === 0) return;
+        runInAction(() => {
+            for (const runId of runIds) {
+                this.#streams.get(runId)?.dispose();
+                this.#streams.delete(runId);
+                this.#released.delete(runId);
+            }
+        });
     }
 
     /** After a resync: every held stream may have missed items and is fetched again; the rest are dropped. */

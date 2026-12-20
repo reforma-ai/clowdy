@@ -237,4 +237,47 @@ describe('createWebBackendsBridge', () => {
         stopTokens();
         stopStatus();
     });
+
+    it('returns an initial connected snapshot from initialSession immediately while hydrating /v1/identity in background', async () => {
+        let resolveIdentity!: (value: Response) => void;
+        const identityGate = new Promise<Response>(resolve => {
+            resolveIdentity = resolve;
+        });
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            expect(String(input)).toBe('https://cloud.clowdy.app/v1/identity');
+            return identityGate;
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            initialSession: { backendId: 'backend_1', userId: 'usr_1' },
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        const updates: Array<string | undefined> = [];
+        const stop = bridge.onChange(list => updates.push(list[0]?.user?.name));
+
+        const initial = await bridge.list();
+        expect(initial).toHaveLength(1);
+        expect(initial[0]).toMatchObject({
+            id: CLOUD_BACKEND_CONNECTION_ID,
+            backendId: 'backend_1',
+            status: 'connected',
+            user: { id: 'usr_1', name: '' },
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        resolveIdentity(
+            Response.json({
+                backendId: 'backend_1',
+                protocol: 1,
+                principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            })
+        );
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(updates).toContain('Ada');
+        stop();
+    });
 });

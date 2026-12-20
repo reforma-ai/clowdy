@@ -175,7 +175,10 @@ export class ProjectState implements TaskHost {
         if (this.status !== 'ready') this.status = 'loading';
 
         try {
-            const snapshot = await this.transport.getProjectSnapshot(this.id);
+            const snapshot = await this.transport.getProjectSnapshot(
+                this.id,
+                this.source ? { omitTasks: true } : undefined
+            );
 
             // A newer load took over while this one was in flight.
             if (loadId === this.#loadId) this.applySnapshot(snapshot);
@@ -422,7 +425,7 @@ export class ProjectState implements TaskHost {
         // Archived tasks may change without moving any task on the active board.
         this.archiveRevision++;
 
-        if (this.status !== 'ready') this.status = 'ready';
+        if ((this.backendOnly || this.#loadId === 0) && this.status !== 'ready') this.status = 'ready';
     }
 
     /** A task the backend just answered with (a write of this window), taken in before the next board read brings it. */

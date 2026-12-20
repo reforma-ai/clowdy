@@ -1406,9 +1406,12 @@
     "desktop_connections_needed_only_for_a_host_that_is_new_to_this_computer": "Нужно только для нового хоста на этом компьютере",
     "desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled": "Не переходить в спящий режим при включённом удалённом доступе",
     "desktop_connections_connect_to_another_computer_or_server_remotely": "Удалённое подключение к другому компьютеру или серверу",
-    "desktop_connections_work_on_another_computer_or_server_remotely": "Работайте удалённо на другом компьютере или сервере",
-    "desktop_connections_connect_to_another_clowdy_installation": "Подключиться к другому экземпляру Clowdy",
-    "desktop_connections_connect_directly_to_a_remote_server": "Подключиться напрямую к удалённому серверу",
+    "desktop_connections_run_agents_on_another_computer_or_server": "Запускайте агентов на другом компьютере или сервере",
+    "desktop_connections_clowdy_cloud": "Clowdy Cloud",
+    "desktop_connections_available_from_all_your_devices_through_cloud": "Через облако, доступно со всех ваших устройств",
+    "desktop_connections_faster_direct_connection_only_from_devices_with_keys_and_host_access": "Быстрее напрямую, только с устройств с ключами и доступом к хосту",
+    "desktop_connections_supported_on_macos_windows_and_linux": "macOS, Windows и Linux",
+    "desktop_connections_supported_on_linux_only": "Только Linux",
     "desktop_connections_organization_and_space_sharing_allows_scoped_work_and_does_not_grant_full_workspace_access": "Общий доступ для организаций и Space разрешает ограниченную работу без полного доступа к рабочей среде",
     "desktop_connections_this_version_of_clowdy_can_t_connect_to_a_server": "Эта версия Clowdy не поддерживает подключение к серверу",
     "desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel": "Установите Clowdy на машину Linux по SSH и подключитесь через SSH-туннель.",
@@ -4276,5 +4279,11 @@
                 "category=*": "{count} заметок"
             }
         }
-    ]
+    ],
+    "desktop_loading_app": "Загрузка приложения…",
+    "desktop_loading_spaces": "Загрузка пространств…",
+    "desktop_connecting_to_devices": "Подключение к вашим устройствам…",
+    "desktop_loading_chats_from_device": "Загрузка чатов с {machine}…",
+    "desktop_loading_chats": "Загрузка чатов…",
+    "desktop_loading_details": "Загрузка сведений…"
 }

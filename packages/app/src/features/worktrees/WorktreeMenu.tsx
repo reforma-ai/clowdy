@@ -5,18 +5,8 @@ import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
 import { Archive, Follow, NewChat, Trash } from '@clowdy/icons/14';
 
-import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { worktreeLabel } from '../agents/workspaceChoice';
-import {
-    actionIcon,
-    chosenPrograms,
-    LocalProgramsItem,
-    openActions,
-    openEffects,
-    useFolderGit,
-    useOpenApps,
-} from '../openWith';
-import { useRemoteMode } from '../remote/useRemoteMode';
+import { actionIcon, chosenPrograms, openActions, openEffects, useFolderGit, useOpenApps } from '../openWith';
 import { removeHint } from './worktreeView';
 
 import type { FolderWorktrees, ProjectFolder, ProjectId, WorktreeInfo } from '@clowdy/protocol';
@@ -55,9 +45,7 @@ export function WorktreeMenu({
     onOpenArchive,
     onClose,
 }: WorktreeMenuProps) {
-    const transport = useOptionalPlaceTransport();
     const apps = useOpenApps();
-    const { remote } = useRemoteMode(transport);
     const folderGit = useFolderGit(projectId, folder.id);
     const git = folderGit && {
         remoteUrl: folderGit.remoteUrl,
@@ -112,7 +100,6 @@ export function WorktreeMenu({
                         {copy.label}
                     </MenuItem>
                 )}
-                {remote && <LocalProgramsItem />}
                 {outside.length > 0 && (
                     <SubmenuTrigger>
                         <MenuItem

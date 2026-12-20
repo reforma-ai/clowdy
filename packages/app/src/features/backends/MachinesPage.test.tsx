@@ -375,10 +375,29 @@ describe('Machines page', () => {
         });
 
         expect(text(container)).toContain('Connect to a device');
-        expect(text(container)).toContain('Pairing code');
-        expect(text(container)).toContain('SSH');
+        expect(text(container)).toContain('Run agents on another computer or server');
+        const cloudCard = buttonNamed(container, 'Clowdy Cloud')!;
+        const sshCard = buttonNamed(container, 'SSH')!;
+        expect(cloudCard).toBeDefined();
+        expect(sshCard).toBeDefined();
+        expect(cloudCard.querySelector('[data-platforms="all"]')?.querySelectorAll('svg')).toHaveLength(3);
+        expect(sshCard.querySelector('[data-platforms="linux"]')?.querySelectorAll('svg')).toHaveLength(1);
+        expect(text(cloudCard)).toContain('Available from all your devices through Cloud');
+        expect(text(sshCard)).toContain('Faster direct connection, only from devices with keys and host access');
+        const describedText = (el: HTMLElement) =>
+            (el.getAttribute('aria-describedby') ?? '')
+                .split(/\s+/)
+                .map(id => document.getElementById(id)?.textContent?.trim())
+                .filter(Boolean)
+                .join(' ');
+        expect(describedText(cloudCard)).toBe(
+            'macOS, Windows, and Linux Available from all your devices through Cloud'
+        );
+        expect(describedText(sshCard)).toBe(
+            'Linux only Faster direct connection, only from devices with keys and host access'
+        );
 
-        await press(buttonNamed(container, 'Pairing code'));
+        await press(cloudCard);
         await settle();
         expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
 
@@ -445,7 +464,7 @@ describe('Machines page', () => {
             ]
         );
 
-        await press(buttonNamed(container, 'Pairing code'));
+        await press(buttonNamed(container, 'Clowdy Cloud'));
         await settle();
         expect(text(document.body)).toContain('Settings > Cloud & Devices');
         expect(text(document.body)).toContain('Remote access');

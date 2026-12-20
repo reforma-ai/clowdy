@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
             { id: 'one', name: 'Clowdy' },
             { id: 'two', name: 'Reforma' },
         ],
+        navigationProjects: undefined as Array<{ id: string; name: string }> | undefined,
         activity: {
             status: 'ready',
             total: 3,
@@ -66,6 +67,7 @@ beforeEach(() => {
     state.store.activity.unreadTotal = 0;
     state.store.activity.attentionTotal = 0;
     state.store.activity.draftTotal = 0;
+    state.store.navigationProjects = undefined;
     state.openDraftId.mockClear();
     state.store.selectProject.mockClear();
     state.store.activity.runs.clear();
@@ -257,5 +259,38 @@ describe('agent activity in the title band', () => {
             first.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true }));
         });
         expect(document.activeElement?.textContent).toContain('Research');
+    });
+
+    it('lists shared spaces from navigationProjects when local projects is empty', async () => {
+        const originalProjects = state.store.projects;
+        state.store.projects = [];
+        state.store.navigationProjects = originalProjects;
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+            const sections = [...document.body.querySelectorAll<HTMLElement>('section')];
+            expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Clowdy', 'Reforma']);
+            expect(document.body.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
+        } finally {
+            state.store.projects = originalProjects;
+            state.store.navigationProjects = undefined;
+        }
+    });
+
+    it('shows the empty placeholder when counts are nonzero but no visible spaces have entries', async () => {
+        const originalProjects = state.store.projects;
+        state.store.projects = [];
+        state.store.navigationProjects = [];
+        try {
+            await act(async () => root.render(<ActivityStatus />));
+            await act(async () => container.querySelector<HTMLButtonElement>('button')!.click());
+
+            const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+            expect(items.map(item => item.textContent)).toEqual(['No activity']);
+        } finally {
+            state.store.projects = originalProjects;
+            state.store.navigationProjects = undefined;
+        }
     });
 });

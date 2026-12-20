@@ -1,7 +1,8 @@
 import { App as ClowdyWorkspaceApp } from '@clowdy/app/App';
 import { createWebBackendsBridge } from '@clowdy/app/features/backends';
 import { createWebRoot } from '@clowdy/app/root';
-import { Spinner } from '@clowdy/components/Spinner';
+import { ScreenLoader } from '@clowdy/app/shared/ScreenLoader';
+import * as m from '@clowdy/i18n/messages';
 import { reaction } from 'mobx';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -53,6 +54,7 @@ export function WebWorkspace({
 
         const controller = createWebBackendsBridge({
             origin: window.location.origin,
+            initialSession: { backendId: session.backendId, userId: session.userId },
             getToken: () => (isCurrentSession() ? latest.current.getToken() : null),
             refreshToken: () =>
                 isCurrentSession()
@@ -163,11 +165,7 @@ export function WebWorkspace({
     }, [root, location.pathname]);
 
     if (!root) {
-        return (
-            <div style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
-                <Spinner size="xl" />
-            </div>
-        );
+        return <ScreenLoader fullScreen label={m.desktop_loading_spaces()} />;
     }
 
     return <ClowdyWorkspaceApp root={root} />;

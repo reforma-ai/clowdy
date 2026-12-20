@@ -77,6 +77,7 @@ import {
     type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
+    type ProjectSnapshotQuery,
     type ResolvedPath,
     type StreamTarget,
     type Transport,
@@ -2024,20 +2025,23 @@ export class FixtureTransport implements Transport {
         return ok({ path: worktree.path, branchDeleted: deleted });
     }
 
-    async getProjectSnapshot(projectId: ProjectId): Promise<ProjectSnapshot> {
+    async getProjectSnapshot(projectId: ProjectId, query?: ProjectSnapshotQuery): Promise<ProjectSnapshot> {
         const project = this.#project(projectId);
         const data = this.#data;
+        const omitTasks = query?.omitTasks === true;
         const chatIds = new Set(data.chats.filter(chat => chat.projectId === projectId).map(chat => chat.id));
         const runIds = new Set(data.runs.filter(run => run.projectId === projectId).map(run => run.id));
 
         return structuredClone({
             cursor: this.#cursor,
             project,
-            statuses: data.statuses[projectId] ?? DEFAULT_STATUSES,
-            labels: data.labels.filter(label => label.projectId === projectId),
+            statuses: omitTasks ? [] : (data.statuses[projectId] ?? DEFAULT_STATUSES),
+            labels: omitTasks ? [] : data.labels.filter(label => label.projectId === projectId),
             chats: data.chats.filter(chat => chat.projectId === projectId),
             // Like the daemon, which leaves the archive out: `getArchivedTasks` pages it.
-            tasks: data.tasks.filter(task => task.projectId === projectId && task.archivedAt === undefined),
+            tasks: omitTasks
+                ? []
+                : data.tasks.filter(task => task.projectId === projectId && task.archivedAt === undefined),
             runs: data.runs.filter(run => run.projectId === projectId),
             chatTaskLinks: data.chatTaskLinks.filter(link => chatIds.has(link.chatId)),
             runTaskLinks: data.runTaskLinks.filter(link => runIds.has(link.runId)),
