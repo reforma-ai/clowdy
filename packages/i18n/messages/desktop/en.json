@@ -4106,6 +4106,7 @@
     "desktop_memory_about_you": "About you",
     "desktop_memory_about_you_description": "Notes about you for every Space",
     "desktop_memory_loading": "Loading notes",
+    "desktop_memory_loading_note": "Loading the note",
     "desktop_memory_couldnt_read": "Couldn't read the notes: {error}",
     "desktop_memory_couldnt_read_note": "Couldn't read the note: {error}",
     "desktop_memory_unavailable": "Memory isn't available on this backend",

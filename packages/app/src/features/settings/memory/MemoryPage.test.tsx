@@ -209,6 +209,63 @@ describe('the Memory page', () => {
         await vi.waitFor(() => expect(noteRow('release-day')).toBeUndefined());
     });
 
+    it('opens Edit at once and reads the note inside the dialog', async () => {
+        await openSpace();
+
+        const request = bridge.request.bind(bridge);
+        let release = () => {};
+        const held = new Promise<void>(resolve => {
+            release = resolve;
+        });
+
+        vi.spyOn(bridge, 'request').mockImplementation(async options => {
+            if (options.method === 'GET' && /\/memory\/[^/]+$/.test(options.path)) await held;
+            return request(options);
+        });
+
+        await press(labelled('Edit deploy-target'));
+        await settle();
+
+        // The dialog is open while the body is read: what the list knows is shown, held, and Save waits.
+        expect(field('Name').value).toBe('deploy-target');
+        expect(field('Name').disabled).toBe(true);
+        expect(button('Save')?.disabled).toBe(true);
+
+        expect(document.querySelector('[role="status"][aria-label="Loading the note"]')).not.toBeNull();
+
+        release();
+        await vi.waitFor(() => expect(field('Name').disabled).toBe(false));
+        // The body came from the read: the editor replaces the placeholder with it.
+        expect(document.querySelector('[role="status"][aria-label="Loading the note"]')).toBeNull();
+        expect(document.querySelector('[contenteditable]')?.textContent).toContain('publishes the site');
+    });
+
+    it('says in the dialog when the note cannot be read, and reads it again on Try again', async () => {
+        await openSpace();
+
+        const request = bridge.request.bind(bridge);
+        let fail = true;
+
+        vi.spyOn(bridge, 'request').mockImplementation(async options => {
+            if (fail && options.method === 'GET' && /\/memory\/[^/]+$/.test(options.path))
+                return { ok: false, status: 503, error: 'unavailable', message: 'Backend asleep' };
+            return request(options);
+        });
+
+        await press(labelled('Edit deploy-target'));
+        await settle();
+
+        const alert = visible(document.querySelectorAll<HTMLElement>('[role="alert"]')).at(-1);
+
+        expect(alert?.textContent).toContain("Couldn't read");
+        expect(button('Save')?.disabled).toBe(true);
+
+        fail = false;
+        await press(button('Try again'));
+        await vi.waitFor(() => expect(field('Name').disabled).toBe(false));
+        expect(document.querySelector('[contenteditable]')?.textContent).toContain('publishes the site');
+    });
+
     it('says the note changed meanwhile, keeps the edit, and saves it over the latest version only when asked again', async () => {
         await openSpace();
         await press(labelled('Edit deploy-target'));

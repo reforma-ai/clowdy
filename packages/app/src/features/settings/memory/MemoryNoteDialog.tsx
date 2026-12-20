@@ -6,18 +6,21 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
+import { ShimmerBlock } from '@clowdy/components/Shimmer';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionTriangle } from '@clowdy/icons/14';
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { inputOf } from '../../memory/memoryApi';
+import { reasonOf } from '../../remote/remoteActions';
 import { MarkdownPlate } from '../../tasks/MarkdownPlate';
+import { ReadFailed } from '../ReadFailed';
 import styles from './MemoryPage.module.css';
 import { type MemoryNotes, type MemoryScope, typeLabel } from './memoryStore';
 
-import type { MemoryNote, MemoryNoteInput } from '@clowdy/protocol';
+import type { MemoryNote, MemoryNoteInput, MemoryNoteSummary } from '@clowdy/protocol';
 
 const TYPE_OPTIONS = MEMORY_NOTE_TYPES.map(id => ({ id }));
 
@@ -46,15 +49,24 @@ function nameProblem(name: string): string | undefined {
 
 export interface MemoryNoteFormProps {
     store: MemoryNotes;
-    /** The note to edit, read in full; absent for a new note. */
-    note?: MemoryNote;
+    /** The note to edit, as the list has it; absent for a new note. Its body is read when the dialog opens. */
+    summary?: MemoryNoteSummary;
 }
 
-/** Makes or edits one note: its name, line, type and Markdown body, saved with the revision it was read at. */
-export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
+/**
+ * Makes or edits one note: its name, line, type and Markdown body, saved with the revision it was read at. An edit opens at once with what the
+ * list knows, the fields held, and reads the body in the dialog; a read that fails says so there, with a way to read again.
+ */
+export function MemoryNoteForm({ store, summary }: MemoryNoteFormProps) {
     const { modal } = useModalContext();
-    const [note, setNote] = useState(initial);
-    const [draft, setDraft] = useState<MemoryNoteInput>(() => (initial ? inputOf(initial) : blank(store.scope)));
+    const [note, setNote] = useState<MemoryNote>();
+    const [draft, setDraft] = useState<MemoryNoteInput>(() =>
+        summary ? inputOf({ ...summary, body: '' }) : blank(store.scope)
+    );
+    /** Why the body could not be read; it is read again on Try again. */
+    const [readError, setReadError] = useState<string>();
+    const [attempt, setAttempt] = useState(0);
+    const loading = summary !== undefined && note === undefined;
     /** The name the backend refused as taken, until it is changed. */
     const [takenName, setTakenName] = useState<string>();
     /** The version another writer saved while this one was being edited, until it is shown or the edit is saved over it. */
@@ -64,10 +76,32 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
     // A new body from the backend replaces the editor's own: it is made anew for it.
     const [generation, setGeneration] = useState(0);
 
+    useEffect(() => {
+        if (!summary) return;
+        let live = true;
+
+        setReadError(undefined);
+        store.read(summary.id).then(
+            read => {
+                if (!live) return;
+                setNote(read);
+                setDraft(inputOf(read));
+                setGeneration(value => value + 1);
+            },
+            error => {
+                if (live) setReadError(reasonOf(error));
+            }
+        );
+
+        return () => {
+            live = false;
+        };
+    }, [store, summary, attempt]);
+
     const problem = nameProblem(draft.name) ?? (takenName === draft.name ? m.desktop_memory_name_taken() : undefined);
     const changes = note ? changesOf(note, draft) : draft;
     const complete = draft.name !== '' && !problem && draft.description.trim() !== '';
-    const canSave = complete && Object.keys(changes).length > 0;
+    const canSave = !loading && complete && Object.keys(changes).length > 0;
     const set = (patch: Partial<MemoryNoteInput>) => setDraft(current => ({ ...current, ...patch }));
 
     const showLatest = () => {
@@ -80,7 +114,8 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
     };
 
     const save = async () => {
-        if (pending || !canSave) return;
+        // An edit whose note is not read yet has nothing to save over: never a new note in its place.
+        if (pending || !canSave || (summary && !note)) return;
         setPending(true);
         setConflict(false);
         setLatest(undefined);
@@ -118,12 +153,12 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
 
     return (
         <DialogLayout
-            title={note ? m.desktop_memory_edit_note() : m.desktop_memory_new_note()}
-            description={note ? store.writtenLine(note) : store.whereLine}
+            title={summary ? m.desktop_memory_edit_note() : m.desktop_memory_new_note()}
+            description={summary ? store.writtenLine(note ?? summary) : store.whereLine}
             onSubmit={() => void save()}
             actions={
                 <Button type="submit" color="contrast" isDisabled={!canSave} isPending={pending}>
-                    {note ? m.desktop_memory_save() : m.desktop_memory_create()}
+                    {summary ? m.desktop_memory_save() : m.desktop_memory_create()}
                 </Button>
             }
         >
@@ -150,9 +185,9 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
                     aria-label={m.desktop_memory_name()}
                     value={draft.name}
                     maxLength={MEMORY_LIMITS.name}
-                    isDisabled={pending}
+                    isDisabled={pending || loading}
                     isInvalid={Boolean(problem)}
-                    autoFocus={!note}
+                    autoFocus={!summary}
                     onChange={name => set({ name })}
                 />
                 {problem ? (
@@ -169,7 +204,7 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
                     aria-label={m.desktop_memory_description_label()}
                     value={draft.description}
                     maxLength={MEMORY_LIMITS.description}
-                    isDisabled={pending}
+                    isDisabled={pending || loading}
                     onChange={description => set({ description: description.replace(/\s*\n\s*/g, ' ') })}
                 />
                 <FormField.Description>{m.desktop_memory_description_hint()}</FormField.Description>
@@ -181,7 +216,7 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
                     aria-label={m.desktop_memory_type()}
                     items={TYPE_OPTIONS}
                     selectedKey={draft.type}
-                    isDisabled={pending}
+                    isDisabled={pending || loading}
                     onSelectionChange={(key: unknown) => {
                         const type = MEMORY_NOTE_TYPES.find(candidate => candidate === key);
                         if (type) set({ type });
@@ -193,15 +228,26 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
 
             <FormField layout="vertical">
                 <FormField.Label>{m.desktop_memory_body()}</FormField.Label>
-                <MarkdownPlate
-                    key={generation}
-                    isBounded
-                    className={styles.noteBody}
-                    aria-label={m.desktop_memory_body()}
-                    placeholder={m.desktop_memory_body_placeholder()}
-                    value={draft.body}
-                    onChange={body => set({ body })}
-                />
+                {readError ? (
+                    <ReadFailed
+                        message={m.desktop_memory_couldnt_read_note({ error: readError })}
+                        onRetry={() => setAttempt(value => value + 1)}
+                    />
+                ) : loading ? (
+                    <div role="status" aria-label={m.desktop_memory_loading_note()}>
+                        <ShimmerBlock className={styles.noteBodySkeleton} />
+                    </div>
+                ) : (
+                    <MarkdownPlate
+                        key={generation}
+                        isBounded
+                        className={styles.noteBody}
+                        aria-label={m.desktop_memory_body()}
+                        placeholder={m.desktop_memory_body_placeholder()}
+                        value={draft.body}
+                        onChange={body => set({ body })}
+                    />
+                )}
             </FormField>
         </DialogLayout>
     );

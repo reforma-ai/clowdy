@@ -4230,6 +4230,7 @@
     "desktop_memory_about_you": "О вас",
     "desktop_memory_about_you_description": "Заметки о вас для всех Space",
     "desktop_memory_loading": "Загрузка заметок",
+    "desktop_memory_loading_note": "Загружается заметка",
     "desktop_memory_couldnt_read": "Не удалось прочитать заметки: {error}",
     "desktop_memory_couldnt_read_note": "Не удалось прочитать заметку: {error}",
     "desktop_memory_unavailable": "Память недоступна на этом бэкенде",
