@@ -126,6 +126,7 @@ describe('Settings', () => {
             'Providers',
             'Delegation',
             'Skills',
+            'Memory',
             'MCPs',
             'System Access',
             'About',

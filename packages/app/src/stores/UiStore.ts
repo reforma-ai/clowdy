@@ -40,6 +40,7 @@ export const SETTINGS_PAGES = [
     'providers',
     'delegation',
     'skills',
+    'memory',
     'mcp',
     'about',
 ] as const;
