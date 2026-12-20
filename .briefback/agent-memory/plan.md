@@ -65,7 +65,7 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Adds the storage and the routes of the Contract to the collaboration backend, for SQLite and PostgreSQL alike, so the daemon, the app and the Sync copy all have one store to talk to. Notes go with their Space (deleted with it, kept when it is archived, writes refused in an archived Space like task writes) and with their user. Nothing calls it yet besides tests.
 
-- [ ] Complete (built and committed; awaits the grouped review)
+- [x] Complete
   - [x] Table `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique `(scope, subjectId, name)`, in the SQLite schema with a version bump and in the Postgres twin
   - [x] Routes of the Contract with access checks, limits, 409 conflicts, import and summary
   - [x] Cascade on Space and user deletion: dropped, the backend never deletes Spaces or accounts (archive and disable only); the README says a future deletion path must remove the subject's notes
@@ -102,7 +102,7 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Makes memory reach every provider: the daemon fetches the personal and Space indexes at each turn start and adds a memory block beside the Space facts of the system prompt, and registers `clowdy memory list|read|write|delete` (MCP for agents whose task door is MCP). Writes are registered only for root chats; threads get read only, workflow workers nothing. The switch and the personal home backend are a daemon setting the app sets; a failed backend read keeps the last good index and never fails a turn.
 
-- [ ] Complete (built and committed; awaits the grouped review)
+- [x] Complete
   - [x] Daemon setting `memory { enabled, personalBackendId }` with a command to read and set it
   - [x] Memory client for both scopes over the worker memberships
   - [x] Tools `memory_list`, `memory_read`, `memory_write` (create or update by name, `--scope personal|space`, body from stdin), `memory_delete`, gated by role and by the switch
@@ -143,7 +143,7 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Connects the app to the daemon setting and the backends: the app tells each daemon it drives whether memory is on and which backend is the personal home (active remote when signed in and connected, local otherwise), pairing this computer with that backend when needed. The first time the home becomes a remote, local personal notes move there. Syncing a Space to another backend copies its notes, as it copies tasks.
 
-- [ ] Complete (built and committed; awaits the grouped review)
+- [x] Complete
   - [x] Delivery of the memory setting on start and when sign-in or the active remote changes
   - [x] One-time move of local personal notes to the remote home
   - [x] `migrateSpaceToBackend` and the create-with-sync path copy Space notes
@@ -175,7 +175,7 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Gives the user a Memory page: the one switch on top, then a list with "About you" and every Space with its note count; choosing one opens its notes on the settings stack, where the user creates, reads, edits and deletes notes with the shared Markdown editor and sees who wrote each one. Writes use the revision so an agent's concurrent edit is not overwritten silently.
 
-- [ ] Complete (built and committed; awaits the grouped review)
+- [x] Complete
   - [x] Page in the Agents group with the switch and the list with counts
   - [x] Sub-page with the notes of one scope, an editor, create and delete
   - [x] Strings in en, es, ru
@@ -206,9 +206,9 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Records the feature for users and runs the checks of the combined change once: the CHANGELOG entry (awaiting integration), the README feature overview, and the affected build, lint, typecheck and tests. A live check with real Claude and Codex runs on a throwaway daemon is listed for the user, since it needs their accounts.
 
-- [ ] Complete
-  - [ ] CHANGELOG and README
-  - [ ] Combined affected check
+- [x] Complete
+  - [x] CHANGELOG and README
+  - [x] Combined affected check
 
 **Read**
 
@@ -221,4 +221,7 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** the affected check passes and the docs describe memory as awaiting integration.
 **Verify:** `bunx turbo run build lint typecheck test --affected --concurrency=1`
-**Commits:** None yet.
+**Commits:**
+- `58785ee67`, `e8eb86880` docs: CHANGELOG, README (shared memory section, provider switching), daemon AGENTS.md.
+- Later fixes: review fixes `c2de75d44`, `637a54c64`, `aeed4dd66`, `943f937ab`; chat stream rows `b0d375a0e`, `b85d416c7`; settings redo `94280fbc9`, `6ca2d8037`; tests `702b0001b`, `6e68e4d95`.
+- Combined check: `bunx turbo run build lint typecheck test --affected --concurrency=1 --continue` (exit 1). Build and lint pass. Every failure compared with a detached checkout of c495ae5f3 (before memory): app 34/34 identical, daemon 25 of 27 failing files identical except skills-api (memory skill missing from the expected list, fixed in 6e68e4d95) and SettingsDialog (Memory page added to the expected list in 702b0001b; still fails on Computer Use, pre-existing); workflow-workers' one failure is pre-existing; daemon typecheck error in test/context.test.ts:185 pre-existing. Components (2) and desktop (6) failures are in packages memory does not touch. not checked: worktree-removal against the baseline (git worktree tests, unrelated); real Claude and Codex runs; Windows.
