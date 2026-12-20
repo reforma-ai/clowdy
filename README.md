@@ -23,6 +23,7 @@
 Running one coding agent is easy. Running a whole team across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
 - **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work. Enable fast mode in supported chats.
+- **Keep context across agents:** One memory shared by Claude, Codex and every other agent, and a chat that can move to another provider mid-conversation without losing its history (awaiting integration).
 - **Control the process:** Define how agents plan, review and deliver. Decide when they need your input.
 - **Control your code:** Organize repositories and worktrees, review changes and merge them when ready.
 - **Control your workspace:** Make the layout, notifications and behavior your own.
@@ -60,10 +61,18 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 - **Readable shell activity (awaiting integration):** See Git operations, code searches, file reads and project checks in chat. Expand a row for the original command and output, including for calls that run several commands together.
 - **Forked threads (awaiting integration):** With a provider that supports chat forks, an agent can start a thread with the conversation through a selected answer and give it a new assignment.
 - **No provider lock-in:** Hand off a conversation to a different model or provider, even from an earlier answer, without starting from scratch.
-- **Switch providers within a chat (awaiting integration):** Choose another provider in the model picker and continue with the same conversation, worktree and task links.
 - **Refresh context after inactivity (awaiting integration):** Set a token threshold to continue a large idle chat in a fresh session with access to earlier messages.
 
 ![Demo of opening delegated Codex and Claude agent chats and returning to the orchestrator](./assets/readme-orchestration.gif)
+
+### One memory, any agent
+
+Most coding agents keep their own memory, so what you teach Claude stays with Claude and Codex starts from zero. Clowdy keeps one memory for all of them (awaiting integration).
+
+- **Shared across agents:** Your preferences, corrections and project decisions are visible to every agent in every run, whichever provider it uses. Teach one agent once, and the next one already knows.
+- **Personal and per Space:** Notes about you follow you across projects and every computer you sign in to. Notes about a Space are shared by every chat, thread and teammate working in it, and synced Spaces keep them in the cloud.
+- **Yours to review:** See which agent wrote each note, then edit or delete it, or turn memory off, in Settings → Memory. Agents save only what matters later, never secrets.
+- **Switch providers mid-chat:** Choose another provider in the model picker and keep going. The chat keeps its conversation, worktree and task links, and the new agent picks up with the same memory.
 
 ### Task-driven agent orchestration
 
@@ -91,8 +100,6 @@ Turn **Autopilot** on to delegate an entire job, from planning through verificat
 **Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
 
 Built-in system skills teach agents the engineering process and coordination tools. Manage global and project-specific skills in Settings to make your own practices part of the workflow.
-
-**Memory that works with every agent (awaiting integration).** Clowdy keeps its own notes, whichever agent you run: what it learned about you follows you across projects and signed-in computers, and what matters about a Space is shared by everything that works in it. Review, edit or turn it off in Settings → Memory.
 
 ![Demo of answering an interactive agent question and enabling Autopilot](./assets/readme-autopilot.gif)
 
