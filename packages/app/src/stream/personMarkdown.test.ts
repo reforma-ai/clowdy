@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { personMarkdown } from './personMarkdown';
+import { personMarkdown, resolveFileMention } from './personMarkdown';
 
 const tasks = new Map([['CAR-24', { id: 't-24', key: 'CAR-24', title: 'Rebuild the form' }]]);
 const taskOfKey = (key: string) => tasks.get(key);
@@ -105,5 +105,16 @@ describe('personMarkdown', () => {
             `(\`${id}\`) and ${id}-tail and \`${id}\``
         );
         expect(personMarkdown(`See ${id}`, undefined)).toBe(`See ${id}`);
+    });
+
+    it('resolves quoted folders when allowFolderPath is enabled and rejects slash-only paths', () => {
+        expect(resolveFileMention('my docs', undefined)).toBeUndefined();
+        expect(resolveFileMention('my docs', undefined, { allowFolderPath: true })).toEqual({
+            path: 'my docs',
+            trailing: '',
+        });
+        expect(resolveFileMention('/', undefined, { allowFolderPath: true })).toBeUndefined();
+        expect(resolveFileMention('\\\\', undefined, { allowFolderPath: true })).toBeUndefined();
+        expect(resolveFileMention(' / ', undefined, { allowFolderPath: true })).toBeUndefined();
     });
 });

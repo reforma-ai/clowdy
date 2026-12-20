@@ -62,7 +62,11 @@ async function mount(chat: Chat, status: Run['status'] = 'running', result: Comm
         selectedProject: {
             project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] },
             taskList: [],
-            chats: new Map([['c-t', { id: 'c-t', title: 'Fix login', orchestratorRunId: 'r-t' }]]),
+            chats: new Map([
+                ['c-t', { id: 'c-t', title: 'Fix login', orchestratorRunId: 'r-t' }],
+                ['cht_01MA638H34ZEZ9AB4WXR9ZATBY', { id: 'cht_01MA638H34ZEZ9AB4WXR9ZATBY', title: 'Provider icon' }],
+                ['cht_blank', { id: 'cht_blank', title: '   ' }],
+            ]),
             runs: new Map([['r-t', { id: 'r-t', engine: 'codex' }]]),
         },
         ...(await modelStore()),
@@ -92,7 +96,8 @@ function chatWith(queue: QueuedMessage[], fields: Partial<Chat> = {}): Chat {
 }
 
 const previews = () => container.querySelectorAll<HTMLElement>('[aria-label^="Edit: "]');
-const previewOf = (label: string) => container.querySelector<HTMLElement>(`[aria-label="Edit: ${label}"]`)!;
+const previewOf = (label: string) =>
+    [...previews()].find(element => element.getAttribute('aria-label') === `Edit: ${label}`)!;
 /** The row of a message: the preview is pressed to edit, and the row holds it with the status and the actions. */
 const rowOf = (label: string) => previewOf(label).parentElement!;
 const buttonIn = (scope: HTMLElement, name: string) =>
@@ -214,6 +219,81 @@ describe('the queue in the composer', () => {
         expect(previewOf('2 files').firstElementChild?.tagName).toBe('svg');
         expect(rowOf('Use the blue one').hasAttribute('data-first')).toBe(true);
         expect(rowOf('Then the footer').hasAttribute('data-first')).toBe(false);
+    });
+
+    it('normalizes attachments, chats, and file mentions to plain text in queued previews', async () => {
+        const screenshot = {
+            id: 'att_01MAA4RPCB8FP3052WSDP860MF',
+            name: 'Screenshot.png',
+            mediaType: 'image/png',
+            size: 128,
+        };
+        const doc = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+        const blankComment = {
+            version: 1 as const,
+            id: 'blank',
+            owner: { projectId: 'p', draftId: 'c-queue' },
+            comment: '   ',
+            page: { url: 'https://example.com', document: doc, frame: doc },
+            viewport: { width: 800, height: 600 },
+            target: { kind: 'regions' as const, rects: [{ x: 1, y: 2, width: 3, height: 4 }] },
+            screenshotId: 'image',
+        };
+
+        await mount(
+            chatWith([
+                queued(
+                    'q-att',
+                    'Check `attachment:att_01MAA4RPCB8FP3052WSDP860MF:Image 1` and `attachment:a-notes:Attachment 1`',
+                    {
+                        attachments: [screenshot, notes],
+                    }
+                ),
+                queued(
+                    'q-chat',
+                    'Continue `cht_01MA638H34ZEZ9AB4WXR9ZATBY` with cht_01MA638H34ZEZ9AB4WXR9ZATBY, `cht_blank`, cht_blank, and cht_missing'
+                ),
+                queued(
+                    'q-file',
+                    'Read @src/booking/price.ts, @"notes/my plan.md", @"/Users/dev/My Folder", @"my docs", and (@src/components/).'
+                ),
+                queued('q-comment', 'See `browser-comment:blank` and `browser-comment:missing`', {
+                    annotations: [blankComment],
+                }),
+                queued(
+                    'q-raw',
+                    'Leave `attachment:missing:Image 1`, `@src/a.ts`, ``@src/a.ts``, @"/", @" / ", @clowdy/components, a@b.c, and @decorator'
+                ),
+                queued('q-fence', '```\n@src/a.ts `cht_01MA638H34ZEZ9AB4WXR9ZATBY`\n```\nthen @src/b.ts'),
+                queued('q-tilde', '~~~\n@src/a.ts\n~~~\nthen @src/b.ts'),
+                queued('q-quote-fence', '> ```\n> @src/a.ts\n> ```\n\nReply @src/b.ts'),
+            ])
+        );
+
+        expect(previewOf('Check Image 1 and Attachment 1').textContent).toBe('Check Image 1 and Attachment 1');
+        expect(
+            previewOf('Continue Provider icon with Provider icon, `cht_blank`, cht_blank, and cht_missing').textContent
+        ).toBe('Continue Provider icon with Provider icon, `cht_blank`, cht_blank, and cht_missing');
+        expect(previewOf('Read price.ts, my plan.md, My Folder, my docs, and (components).').textContent).toBe(
+            'Read price.ts, my plan.md, My Folder, my docs, and (components).'
+        );
+        expect(previewOf('See Comment 1 and `browser-comment:missing`').textContent).toBe(
+            'See Comment 1 and `browser-comment:missing`'
+        );
+        expect(
+            previewOf(
+                'Leave `attachment:missing:Image 1`, `@src/a.ts`, ``@src/a.ts``, @"/", @" / ", @clowdy/components, a@b.c, and @decorator'
+            ).textContent
+        ).toBe(
+            'Leave `attachment:missing:Image 1`, `@src/a.ts`, ``@src/a.ts``, @"/", @" / ", @clowdy/components, a@b.c, and @decorator'
+        );
+        expect(previewOf('```\n@src/a.ts `cht_01MA638H34ZEZ9AB4WXR9ZATBY`\n```\nthen b.ts').textContent).toBe(
+            '```\n@src/a.ts `cht_01MA638H34ZEZ9AB4WXR9ZATBY`\n```\nthen b.ts'
+        );
+        expect(previewOf('~~~\n@src/a.ts\n~~~\nthen b.ts').textContent).toBe('~~~\n@src/a.ts\n~~~\nthen b.ts');
+        expect(previewOf('> ```\n> @src/a.ts\n> ```\n\nReply b.ts').textContent).toBe(
+            '> ```\n> @src/a.ts\n> ```\n\nReply b.ts'
+        );
     });
 
     it('draws nothing when nothing waits', async () => {

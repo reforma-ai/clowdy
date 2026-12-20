@@ -10,15 +10,34 @@ import { ArrowUp, Clip, Collapse, EditPen, Message, Trash } from '@clowdy/icons/
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { Unavailable } from '../../shared/Unavailable';
-import { useProjectState, useRootStore } from '../../stores';
+import { useOptionalProjectState, useProjectState, useRootStore } from '../../stores';
+import { chipLabelFromPath } from '../../stream/markdown/chipPath';
 import { OutcomeMark } from '../../stream/OutcomeMark';
+import {
+    CHAT_ID_MENTION,
+    FILE_MENTION,
+    INLINE_CODE_SPAN,
+    type QuoteFenceState,
+    resolveFileMention,
+    scanQuotedFenceLine,
+} from '../../stream/personMarkdown';
 import { workflowLine, worstOutcome } from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
+import { ATTACHMENT_REFERENCE, COMMENT_REFERENCE } from './attachmentReferences';
 import styles from './ComposerQueue.module.css';
 import { chatEngine } from './chatProvider';
 import { perform } from './commands';
 
-import type { Chat, MessageSource, QueuedMessage, QueuePause, ThreadOutcome, WorkflowEndState } from '@clowdy/protocol';
+import type {
+    Attachment,
+    BrowserAnnotation,
+    Chat,
+    MessageSource,
+    QueuedMessage,
+    QueuePause,
+    ThreadOutcome,
+    WorkflowEndState,
+} from '@clowdy/protocol';
 
 /** What a thread's row can come from: the daemon's own nudges (`autopilot`) are never queued. */
 type ThreadSource = Exclude<MessageSource, { kind: 'autopilot' }>;
@@ -33,22 +52,103 @@ const WORKFLOW_OUTCOME: Record<WorkflowEndState, ThreadOutcome> = {
 
 const filesLabel = (count: number) => m.common_file_count({ count });
 
+const QUEUED_TOKEN = new RegExp(`${INLINE_CODE_SPAN}|${FILE_MENTION}|${CHAT_ID_MENTION}`, 'g');
+
+export interface QueuedLabelLookups {
+    chatOfId?: (chatId: string) => Pick<Chat, 'id' | 'title'> | undefined;
+}
+
+const chatTitle = (chat: Pick<Chat, 'title'> | undefined) => (chat?.title.trim() ? chat.title : undefined);
+
+function normalizeQueuedLine(
+    line: string,
+    attachments: readonly Attachment[],
+    comments: readonly BrowserAnnotation[],
+    chatOfId?: QueuedLabelLookups['chatOfId']
+): string {
+    return line.replace(
+        QUEUED_TOKEN,
+        (
+            match,
+            multiSpan: string | undefined,
+            singleInner: string | undefined,
+            quoted: string | undefined,
+            bare: string | undefined,
+            chatId: string | undefined
+        ) => {
+            if (multiSpan !== undefined) return match;
+
+            if (singleInner !== undefined) {
+                const commentMatch = COMMENT_REFERENCE.exec(singleInner);
+
+                if (commentMatch) {
+                    const index = comments.findIndex(comment => comment.id === commentMatch[1]);
+
+                    if (index < 0) return match;
+
+                    const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
+
+                    return text
+                        ? m.desktop_queue_comment_with_text({ number: index + 1, text })
+                        : m.desktop_queue_comment_number({ number: index + 1 });
+                }
+
+                const attachmentMatch = ATTACHMENT_REFERENCE.exec(singleInner);
+
+                if (attachmentMatch) {
+                    const file = attachments.find(candidate => candidate.id === attachmentMatch[1]);
+
+                    return file ? attachmentMatch[2]! : match;
+                }
+
+                return chatTitle(chatOfId?.(singleInner.trim())) ?? match;
+            }
+
+            if (match.startsWith('`')) return match;
+
+            if (chatId !== undefined) return chatTitle(chatOfId?.(chatId)) ?? match;
+
+            const file = resolveFileMention(quoted, bare, { allowFolderPath: true });
+            const label = file && chipLabelFromPath(file.path);
+
+            return label ? `${label}${file.trailing}` : match;
+        }
+    );
+}
+
+function normalizeQueuedText(item: QueuedMessage, lookups: QueuedLabelLookups): string {
+    const attachments = item.attachments ?? [];
+    const comments = item.annotations ?? [];
+    let fence: QuoteFenceState | undefined;
+
+    return item.text
+        .trim()
+        .split('\n')
+        .map(line => {
+            const scanned = scanQuotedFenceLine(line, fence);
+            fence = scanned.fence;
+
+            if (scanned.inside) return line;
+            if (scanned.isFence) {
+                fence = { marks: scanned.marks, quoteDepth: scanned.quoteDepth };
+
+                return line;
+            }
+
+            return normalizeQueuedLine(line, attachments, comments, lookups.chatOfId);
+        })
+        .join('\n');
+}
+
 /**
  * What a row says of its message: the words, or the files when there are none. A message another thread wrote starts with that thread's title, so
  * the person can tell the senders apart (a notice's summary names its threads already).
  */
-export function queuedLabel(item: QueuedMessage): string {
+export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {}): string {
     const count = item.attachments?.length ?? 0;
     const comments = item.annotations ?? [];
     const words =
-        item.text.trim().replace(/`browser-comment:([a-zA-Z0-9_-]+)`/g, (reference, id) => {
-            const index = comments.findIndex(comment => comment.id === id);
-            if (index < 0) return reference;
-            const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
-            return text
-                ? m.desktop_queue_comment_with_text({ number: index + 1, text })
-                : m.desktop_queue_comment_number({ number: index + 1 });
-        }) ||
+        normalizeQueuedText(item, lookups) ||
         (comments.length
             ? m.desktop_queue_browser_comment_count({ count: comments.length })
             : count > 0
@@ -93,6 +193,7 @@ export interface ComposerQueueProps {
  */
 export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProps) {
     const root = useRootStore();
+    const project = useOptionalProjectState();
     const [dropped, setDropped] = useState<DroppedOrder>();
     // Rows with an in-flight send read `Steering…` while the daemon responds.
     const [sending, setSending] = useState<ReadonlySet<string>>(() => new Set());
@@ -101,6 +202,10 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
     const items = dropped && dropped.base === queue ? dropped.items : (queue ?? []);
 
     if (items.length === 0) return null;
+
+    const lookups: QueuedLabelLookups = {
+        chatOfId: project?.chats ? chatId => project.chats.get(chatId) : undefined,
+    };
 
     // Compaction can only start once the orchestrator finishes.
     const compactWaits = running
@@ -140,11 +245,12 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
 
     const renderRow = (item: QueuedMessage, isFirst: boolean, isDragging: boolean) => {
         const steering = item.mode === 'steer' || sending.has(item.id);
+        const label = queuedLabel(item, lookups);
 
         if (item.command === 'compact') {
             return (
                 <CompactRow
-                    label={queuedLabel(item)}
+                    label={label}
                     isFirst={isFirst}
                     sending={sending.has(item.id)}
                     waits={compactWaits}
@@ -158,7 +264,7 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
             return (
                 <ThreadItemRow
                     from={item.from}
-                    label={queuedLabel(item)}
+                    label={label}
                     isFirst={isFirst}
                     steering={steering}
                     busy={busy}
@@ -171,6 +277,7 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
         return (
             <QueuedRow
                 item={item}
+                label={label}
                 isFirst={isFirst}
                 isDragging={isDragging}
                 steering={steering}
@@ -200,7 +307,7 @@ export function ComposerQueue({ chat, busy, running, onEdit }: ComposerQueueProp
                 gap="sm"
                 className={styles.list}
                 getKey={item => item.id}
-                getTextValue={queuedLabel}
+                getTextValue={item => queuedLabel(item, lookups)}
                 // Steers and next turns do not mix.
                 canDrop={({ items: [moving], target }) =>
                     moving !== undefined && (!target || target.mode === moving.mode)
@@ -247,6 +354,7 @@ function SendQueuedButton({
 
 interface QueuedRowProps {
     item: QueuedMessage;
+    label: string;
     isFirst: boolean;
     isDragging: boolean;
     /** The message waits for the agent's next step, or its send is in flight. */
@@ -261,6 +369,7 @@ interface QueuedRowProps {
 
 function QueuedRow({
     item,
+    label,
     isFirst,
     isDragging,
     steering,
@@ -270,7 +379,6 @@ function QueuedRow({
     onEdit,
     onRemove,
 }: QueuedRowProps) {
-    const label = queuedLabel(item);
     const files = item.attachments?.length ?? 0;
     const hasText = item.text.trim() !== '';
     const hasComments = !!item.annotations?.length;

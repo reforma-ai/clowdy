@@ -1,13 +1,16 @@
 import { codeBlockFromText, docToPlainText, singleBacktickCode } from '@clowdy/components/RichInput';
 import { isKnownFileExtension } from '@clowdy/lib';
 
-import { isDirectoryPath } from './markdown/chipPath';
+import { chipLabelFromPath, isDirectoryPath } from './markdown/chipPath';
 import { isFilePathLike, normalizeFileReferencePath } from './markdown/codeCitation';
 
 import type { StreamLinks } from './StreamLinks';
 
 /** Where a mention may start: the start of a word, a bracket or a quote, never inside an address (`a@b.c`), a URL (`/@scope/pkg.js`) or a branch name. */
-const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
+export const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
+export const INLINE_CODE_SPAN = `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`+`;
+export const FILE_MENTION = `${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)`;
+export const CHAT_ID_MENTION = `${AT_WORD_START}(cht_[0-9A-Za-z]+)(?![\\w-])`;
 
 /**
  * What changes in a line, or what is left as written, in the order the pattern tries them:
@@ -16,12 +19,49 @@ const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
  * `$review` for Codex; not the start of `/review.md` or `/review/a`, and the dot that ends a sentence is not its own).
  */
 const TOKEN = new RegExp(
-    `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`+|${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${AT_WORD_START}(cht_[0-9A-Za-z]+)(?![\\w-])|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
+    `${INLINE_CODE_SPAN}|${FILE_MENTION}|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${CHAT_ID_MENTION}|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
     'g'
 );
 
 /** A line that opens or closes a fenced block: three or more backticks or tildes. */
 const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
+export const QUOTE_PREFIX = /^(?:[ \t]*>[ \t]?)+/;
+
+export interface QuoteFenceState {
+    marks: string;
+    quoteDepth: number;
+}
+
+/**
+ * Inspect a line (after any leading `>` quote prefixes) for an opening or closing fenced code block.
+ * Tracks `fence` across lines, closing only on the same fence character of at least the opening length at the same quote depth.
+ */
+export function scanQuotedFenceLine(
+    line: string,
+    fence: QuoteFenceState | undefined,
+    prefix = QUOTE_PREFIX.exec(line)?.[0] ?? ''
+) {
+    const quoteDepth = prefix.match(/>/g)?.length ?? 0;
+    const [, marks = '', rest = ''] = FENCE.exec(line.slice(prefix.length)) ?? [];
+    // A backtick fence has no backtick in its info, or the line is a code span (```code```).
+    const isFence = marks !== '' && !(marks[0] === '`' && rest.includes('`'));
+
+    if (fence && quoteDepth < fence.quoteDepth) fence = undefined;
+    if (fence) {
+        if (
+            quoteDepth === fence.quoteDepth &&
+            isFence &&
+            marks[0] === fence.marks[0] &&
+            marks.length >= fence.marks.length &&
+            rest.trim() === ''
+        )
+            fence = undefined;
+
+        return { inside: true as const, fence, prefix, quoteDepth, marks, rest, isFence };
+    }
+
+    return { inside: false as const, fence: undefined, prefix, quoteDepth, marks, rest, isFence };
+}
 
 const JSON_OPEN = /^\s*(?:("(?:[^"\\]|\\.)*"\s*:)\s*)?[{[]\s*$/;
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|[{}[\]]/g;
@@ -54,6 +94,33 @@ function jsonBlockAt(lines: readonly string[], start: number): { code: string; e
 /** What can follow a path in a sentence without being part of it. */
 const TRAILING_PUNCTUATION = /[.,;:!?)\]]+$/;
 
+/** Parse a quoted (`@"my notes.md"`) or bare (`@src/a.ts.`) file mention into its normalized path and trailing punctuation. */
+export function resolveFileMention(
+    quoted: string | undefined,
+    bare: string | undefined,
+    { allowFolderPath = false }: { allowFolderPath?: boolean } = {}
+): { path: string; trailing: string } | undefined {
+    const raw = quoted ?? bare ?? '';
+
+    if (!raw || raw.includes('`')) return undefined;
+
+    // `@src/a.ts.` ends a sentence; the dot is not the path's.
+    const trailing = quoted === undefined ? (TRAILING_PUNCTUATION.exec(raw)?.[0] ?? '') : '';
+    const path = normalizeFileReferencePath(trailing ? raw.slice(0, -trailing.length) : raw);
+
+    if (!path) return undefined;
+
+    // A quoted path may hold spaces, which no chip takes; `allowFolderPath` also accepts folders with spaces as long as a visible label remains.
+    const isPath =
+        quoted === undefined
+            ? isFilePathLike(path)
+            : isKnownFileExtension(path) ||
+              isDirectoryPath(path) ||
+              (allowFolderPath && chipLabelFromPath(path) !== '');
+
+    return isPath ? { path, trailing } : undefined;
+}
+
 type Lookups = Pick<StreamLinks, 'taskOfKey' | 'skillOfName' | 'chatOfId'>;
 
 function chipText(
@@ -81,17 +148,9 @@ function chipText(
     // Both spellings are shown as the person picked the skill: `/review`.
     if (skill !== undefined) return skillOfName?.(skill) ? `\`/${skill}\`` : match;
 
-    const path = quoted ?? bare ?? '';
+    const file = resolveFileMention(quoted, bare);
 
-    if (path.includes('`')) return match;
-
-    // `@src/a.ts.` ends a sentence; the dot is not the path's.
-    const bareTrim = quoted === undefined ? (TRAILING_PUNCTUATION.exec(path)?.[0] ?? '') : '';
-    const clean = normalizeFileReferencePath(bareTrim ? path.slice(0, -bareTrim.length) : path);
-    // A quoted path may hold spaces, which no chip takes; it is still shown as code so Markdown leaves its characters alone.
-    const isPath = quoted === undefined ? isFilePathLike(clean) : isKnownFileExtension(clean) || isDirectoryPath(clean);
-
-    return clean && isPath ? `\`${clean}\`${bareTrim}` : match;
+    return file ? `\`${file.path}\`${file.trailing}` : match;
 }
 
 /**
@@ -100,10 +159,10 @@ function chipText(
  */
 export function personMarkdown(text: string, lookups: Lookups = {}): string {
     // The fence that is open: only the same character, at least as long, closes it.
-    let fence: { marks: string; quoteDepth: number } | undefined;
+    let fence: QuoteFenceState | undefined;
     let jsonEnd = -1;
     const lines = text.split('\n');
-    const quotePrefixes = lines.map(line => /^(?:[ \t]*>[ \t]?)+/.exec(line)?.[0] ?? '');
+    const quotePrefixes = lines.map(line => QUOTE_PREFIX.exec(line)?.[0] ?? '');
     const lastContentLine = lines.findLastIndex(line => line.trim() !== '');
     const longestBacktickCloseAfter: number[] = [];
     let longestBacktickClose = 0;
@@ -116,25 +175,10 @@ export function personMarkdown(text: string, lookups: Lookups = {}): string {
     return lines
         .flatMap((line, index) => {
             if (index <= jsonEnd) return [];
-            const prefix = quotePrefixes[index]!;
-            const quoteDepth = prefix.match(/>/g)?.length ?? 0;
-            const [, marks = '', rest = ''] = FENCE.exec(line.slice(prefix.length)) ?? [];
-            // A backtick fence has no backtick in its info, or the line is a code span (```code```).
-            const isFence = marks !== '' && !(marks[0] === '`' && rest.includes('`'));
-
-            if (fence && quoteDepth < fence.quoteDepth) fence = undefined;
-            if (fence) {
-                if (
-                    quoteDepth === fence.quoteDepth &&
-                    isFence &&
-                    marks[0] === fence.marks[0] &&
-                    marks.length >= fence.marks.length &&
-                    rest.trim() === ''
-                )
-                    fence = undefined;
-
-                return line;
-            }
+            const scanned = scanQuotedFenceLine(line, fence, quotePrefixes[index]!);
+            fence = scanned.fence;
+            if (scanned.inside) return line;
+            const { prefix, quoteDepth, marks, rest, isFence } = scanned;
 
             const trailingBackticks = marks.startsWith('`') && index === lastContentLine;
             if (isFence && trailingBackticks && marks === '```' && rest.trim() && !prefix) {
