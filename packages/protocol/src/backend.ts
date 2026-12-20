@@ -598,7 +598,7 @@ export const MEMORY_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Names no note may take: they are route segments under `/v1/memory` (`GET /v1/memory/summary`). */
 export const MEMORY_RESERVED_NAMES: readonly string[] = ['summary', 'import'];
 
-/** Agent memory on one daemon. `personalBackendId` is the backend holding the user's personal notes: the active remote when signed in, else the local one; null or absent leaves personal memory off. */
+/** Agent memory on one daemon. `personalBackendId` is the backend holding the user's personal notes: the active remote when signed in, else the local one. It is for the machine owner's chats; while it is null, or not a backend this daemon is paired with, they read the notes on their Space's backend (how a remote machine, which no app tells the home, reaches them). A member's chat reads its owner's notes on the owner's own backend. */
 export interface MemorySettings {
     enabled: boolean;
     personalBackendId: string | null;

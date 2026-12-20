@@ -22,7 +22,11 @@ export function memoryRoleOf(chat: Chat | undefined): MemoryRole | undefined {
 /** The execution a run's memory requests name: its chat and run, and the chat's owner, for whom personal notes are read and written. */
 export function memoryExecutionOf(deps: Pick<ToolDeps, 'store'>, run: Run): MemoryExecution {
     const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
-    return { ...(run.chatId && { chatId: run.chatId }), runId: run.id, ...(owner && { ownerUserId: owner.userId }) };
+    return {
+        ...(run.chatId && { chatId: run.chatId }),
+        runId: run.id,
+        ...(owner && { ownerUserId: owner.userId, ownerBackendId: owner.backendId }),
+    };
 }
 
 const scopeField = z

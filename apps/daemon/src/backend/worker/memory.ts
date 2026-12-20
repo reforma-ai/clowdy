@@ -3,12 +3,17 @@ import { BackendMemoryClient, backendLinkOf, workerStoreFor } from '../client';
 
 import type { Database } from 'bun:sqlite';
 import type { MemoryNoteSummary, MemoryScope } from '@clowdy/protocol';
+import type { WorkerMembership } from './store';
 
-/** The execution a memory request names: the chat and run, and the chat's owner, for whom a worker reads and writes personal notes. */
+/**
+ * The execution a memory request names: the chat and run, and the chat's owner, for whom a worker reads and writes personal notes. The
+ * owner is a user of `ownerBackendId`; a chat without one is the machine owner's.
+ */
 export interface MemoryExecution {
     chatId?: string;
     runId?: string;
     ownerUserId?: string;
+    ownerBackendId?: string;
 }
 
 /** A scope this run can reach: its client and the key its last good index is cached under. */
@@ -20,8 +25,10 @@ export interface MemoryTarget {
 
 /**
  * The memory scopes of a run in `projectId`, none when memory is off: the Space's notes when the project is linked to a backend Space, and the
- * user's personal notes when the personal home (`MemorySettings.personalBackendId`) is a membership of this daemon. A store that cannot be read
- * leaves that scope out: memory never fails a turn.
+ * user's personal notes. A member's chat reads its owner's notes on the owner's own backend. The machine owner's chat (no owner recorded)
+ * reads them on the home the app named (`MemorySettings.personalBackendId`) when this daemon is paired with it, else on the backend of the
+ * run's Space, where the backend takes the machine's owner: that is how a remote or enrolled machine, which no app tells the home, reaches
+ * them. A store that cannot be read leaves that scope out: memory never fails a turn.
  */
 export function memoryTargets(
     db: Database,
@@ -32,10 +39,12 @@ export function memoryTargets(
     const settings = readMemorySettings(db);
     if (!settings.enabled) return [];
     const targets: MemoryTarget[] = [];
+    let spaceMembership: WorkerMembership | undefined;
     try {
         const link = backendLinkOf(dataDir, projectId);
         const membership = workerStoreFor(dataDir).linkOf(projectId)?.membership;
         if (link && membership) {
+            spaceMembership = membership;
             targets.push({
                 scope: 'space',
                 client: BackendMemoryClient.space(link, execution),
@@ -45,19 +54,23 @@ export function memoryTargets(
     } catch {
         // No Space memory while the memberships cannot be read.
     }
-    if (settings.personalBackendId) {
-        try {
-            const membership = workerStoreFor(dataDir).membership(settings.personalBackendId);
-            if (membership) {
-                targets.push({
-                    scope: 'personal',
-                    client: BackendMemoryClient.personal(membership, execution),
-                    key: `personal:${membership.backendId}:${execution.ownerUserId ?? ''}`,
-                });
-            }
-        } catch {
-            // No personal memory while the memberships cannot be read.
-        }
+    let home: WorkerMembership | undefined;
+    try {
+        const store = workerStoreFor(dataDir);
+        if (execution.ownerUserId)
+            home = execution.ownerBackendId ? (store.membership(execution.ownerBackendId) ?? undefined) : undefined;
+        else
+            home =
+                (settings.personalBackendId ? store.membership(settings.personalBackendId) : null) ?? spaceMembership;
+    } catch {
+        // No personal memory while the memberships cannot be read.
+    }
+    if (home) {
+        targets.push({
+            scope: 'personal',
+            client: BackendMemoryClient.personal(home, execution),
+            key: `personal:${home.backendId}:${execution.ownerUserId ?? ''}`,
+        });
     }
     return targets;
 }

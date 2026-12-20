@@ -4,7 +4,7 @@ import { BackendMemoryClient, workerStoreFor } from '../src/backend/client';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
-import { readMemoryIndex } from '../src/backend/worker/memory';
+import { memoryTargets, readMemoryIndex } from '../src/backend/worker/memory';
 import { getChat } from '../src/db/chats';
 import { createChat } from '../src/domain/chats';
 import { rootSnapshot } from '../src/domain/snapshots';
@@ -306,9 +306,9 @@ describe('agent memory', () => {
         h.ok('settings.setMemory', { enabled: true, personalBackendId: null });
         expect(rootSnapshot(h.store).memory).toEqual({ enabled: true, personalBackendId: null });
         const on = await turn('Again');
-        // Only the Space is left: the personal home is gone.
+        // Without a named home the machine owner's personal notes are read on the Space's backend.
         expect(engine.turns[on]!.systemPrompt).toContain('This Space');
-        expect(engine.turns[on]!.systemPrompt).not.toContain('About the user');
+        expect(engine.turns[on]!.systemPrompt).toContain('About the user');
     });
 
     test('a project without a link has only personal memory, and writes go there by default', async () => {
@@ -326,6 +326,33 @@ describe('agent memory', () => {
         ).toMatchObject({ created: { scope: 'personal' } });
         await expect(call(toolOf(first, 'memory_list'), { scope: 'space' })).rejects.toThrow('no Space memory');
         expect(await backend.names('personal')).toEqual(['likes-short-answers']);
+    });
+
+    test("personal notes follow the chat's owner, and the machine owner's fall back to the Space's backend", async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const project = h.openRepo();
+        const worker = workerStoreFor(h.config.dataDir);
+        const membership = { url: 'https://cloud.example', machineId: 'm', token: 't', ca: null };
+        worker.saveMembership({ backendId: 'cloud', ...membership });
+        worker.saveMembership({ backendId: 'other', ...membership });
+        worker.link(project.id, 'cloud', 'space-1');
+        const scopes = (execution = {}) =>
+            memoryTargets(h.store.db, h.config.dataDir, project.id, execution).map(target => target.key);
+        const member = { ownerUserId: 'u1', ownerBackendId: 'cloud' };
+
+        // A remote or enrolled machine, which no app tells the home: the machine owner's chat reads on the Space's backend.
+        expect(scopes()).toEqual(['space:cloud:space-1', 'personal:cloud:']);
+        // A home this machine is not paired with falls back the same way.
+        h.ok('settings.setMemory', { personalBackendId: 'missing' });
+        expect(scopes()).toEqual(['space:cloud:space-1', 'personal:cloud:']);
+        // The app's home wins for the machine owner's chat.
+        h.ok('settings.setMemory', { personalBackendId: 'other' });
+        expect(scopes()).toEqual(['space:cloud:space-1', 'personal:other:']);
+        // A member's chat reads on the member's own backend, whatever the home.
+        expect(scopes(member)).toEqual(['space:cloud:space-1', 'personal:cloud:u1']);
+        // A member of a backend this machine is not paired with gets no personal notes.
+        expect(scopes({ ownerUserId: 'u2', ownerBackendId: 'elsewhere' })).toEqual(['space:cloud:space-1']);
     });
 
     test('with no scope reachable there are no tools and no block', async () => {
