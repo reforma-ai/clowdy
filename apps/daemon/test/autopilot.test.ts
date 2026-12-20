@@ -963,7 +963,7 @@ describe('granular Autopilot policies', () => {
         expect(skipTestsPrompt).toContain('Review policy — Code review disabled: skip separate review rounds');
         expect(skipTestsPrompt).not.toContain('verify with tests');
 
-        expect(safePrompt).toContain('push directly to or bypass protection rules on protected remote branches');
+        expect(safePrompt).toContain('push to or bypass protection on protected remote branches');
         expect(safePrompt).not.toContain('merge into protected release branches');
 
         const manualMergePrompt = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
