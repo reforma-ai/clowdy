@@ -142,6 +142,25 @@ test('verified close waits for a process whose spawn is still in flight', async 
     expect(alive(pid)).toBe(false);
 });
 
+test.each([true, false])('uses non-login Codex commands only with the Clowdy CLI attached (%s)', async connected => {
+    const shim = { dir: '/tmp/clowdy-shim', command: '/tmp/clowdy-shim/clowdy' };
+    const runtime = use({ agentEnv: { CODEX_CONFIG: '{"model":"test","allow_login_shell":true}' }, shim });
+    const resolve = runtime.registry.resolve.bind(runtime.registry);
+    runtime.registry.resolve = async id => {
+        const found = await resolve(id);
+        return found.ok ? { ok: true, agent: { ...found.agent, id: 'codex' } } : found;
+    };
+    const cliTool = { ...tool('git_post_commit', async () => 'ok'), cli: {} };
+    const { session } = runtime.start('env CODEX_CONFIG', { tools: connected ? [cliTool] : [] });
+    const events = await collect(session);
+    await session.close();
+
+    expect(JSON.parse(textOf(events).replace(/^CODEX_CONFIG=/, ''))).toEqual({
+        model: 'test',
+        allow_login_shell: !connected,
+    });
+});
+
 eachProtocol('a turn on an ACP agent', protocol => {
     test.each([true, false])('forwards negotiated image capability to its tool bridge: %s', async capable => {
         const runtime = use({ agentEnv: { FAKE_ACP_IMAGES: capable ? '1' : '0' } });

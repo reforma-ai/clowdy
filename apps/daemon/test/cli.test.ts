@@ -2,7 +2,12 @@ import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { BLOCKED_LABEL_COLOR, defaultAutopilotPolicy, TASK_LABEL_COLORS } from '@clowdy/protocol';
+import {
+    BLOCKED_LABEL_COLOR,
+    defaultAutopilotPolicy,
+    preferencesFromAutopilotPolicy,
+    TASK_LABEL_COLORS,
+} from '@clowdy/protocol';
 
 import { flagsOf } from '../src/cli/args';
 import { EXAMPLES } from '../src/cli/clowdy';
@@ -1656,7 +1661,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
     });
 
     test('git wrapper triggers post-commit sync in project repo when enabled and skips when disabled, merge-checkout, or outside project', async () => {
-        const { h, chat, parent } = await setup();
+        const { h, parent } = await setup();
         const bare = tempDir();
         const repoDir = h.daemon.services.runs.projectOf(parent).folders[0]!.path;
         git(bare, 'init', '--bare');
@@ -1719,15 +1724,9 @@ describe("clowdy in an agent's shell, against a daemon", () => {
 
         // Re-enable gitAutoSync, but set delivery to merge-checkout: commit stays local.
         writeGitAutoSync(h.daemon.services.store.db, true);
-        h.ok('chat.setAutopilot', {
-            chatId: chat.id,
-            policy: {
-                ...defaultAutopilotPolicy('safe'),
-                delivery: {
-                    mode: 'merge-checkout',
-                    triage: { enabled: false, comments: 'bots', autoReply: false, mergeWhenReady: false },
-                },
-            },
+        const profile = preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off'));
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { off: { ...profile, delivery: { ...profile.delivery, mode: 'merge-checkout' } } },
         });
         writeFileSync(join(repoDir, 'merge.txt'), 'three\n');
         git(repoDir, 'add', 'merge.txt');

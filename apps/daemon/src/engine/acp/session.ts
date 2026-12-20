@@ -550,7 +550,8 @@ export class AcpSession implements EngineSession {
         const env = withCli(
             buildAgentEnv({ daemonEnv: this.deps.env, path, set: agent.env }),
             this.access?.cli,
-            this.deps.shim
+            this.deps.shim,
+            agent.id
         );
 
         return (this.deps.spawn ?? spawnInOwnGroup)({
