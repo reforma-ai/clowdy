@@ -1,4 +1,4 @@
-import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES } from '@clowdy/protocol';
+import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
@@ -6,7 +6,7 @@ import { memoryTargets, rememberMemoryIndex } from '../backend/worker/memory';
 import { CommandError, invalid } from '../errors';
 import { defineTool } from './tool-kit';
 
-import type { Chat, MemoryNote, MemoryNoteSummary, MemoryScope, Run } from '@clowdy/protocol';
+import type { Chat, MemoryNoteSummary, MemoryScope, Run } from '@clowdy/protocol';
 import type { MemoryExecution, MemoryTarget } from '../backend/worker/memory';
 import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
@@ -35,6 +35,9 @@ const nameField = z
     .min(1)
     .max(MEMORY_LIMITS.name)
     .regex(MEMORY_NAME_PATTERN, 'A note name is kebab-case: lowercase letters, digits and single hyphens')
+    .refine(name => !MEMORY_RESERVED_NAMES.includes(name), {
+        message: `A note cannot be named ${MEMORY_RESERVED_NAMES.join(' or ')}; pick another name`,
+    })
     .describe('The note name: kebab-case, unique within its scope');
 
 const summaryOf = (scope: MemoryScope, note: MemoryNoteSummary) => ({
@@ -81,15 +84,9 @@ export function memoryTools(deps: ToolDeps, run: Run, role: MemoryRole): ToolDef
         rememberMemoryIndex(deps.config.dataDir, target, notes);
         return notes;
     };
-    /** The note of that name in one scope (the routes take a name as well as an id), or none. */
-    const byName = async (target: MemoryTarget, name: string): Promise<MemoryNote | undefined> => {
-        try {
-            return await target.client.read(name);
-        } catch (error) {
-            if (error instanceof CommandError && error.code === 'not_found') return undefined;
-            throw error;
-        }
-    };
+    /** The note of that name in one scope, resolved through the scope's list (never the note route, where a name could read as another route), or none. */
+    const byName = async (target: MemoryTarget, name: string): Promise<MemoryNoteSummary | undefined> =>
+        (await listOf(target)).find(note => note.name === name);
     /** The note named `name`: in `scope` when given, else in the one scope that has it. */
     const find = async (name: string, scope: MemoryScope | undefined) => {
         const targets = scope ? [targetOf(scope)] : reachable();
@@ -132,8 +129,9 @@ export function memoryTools(deps: ToolDeps, run: Run, role: MemoryRole): ToolDef
             'Reads a memory note in full: its description, type and Markdown body. Verify what it says before relying on it.',
             z.strictObject({ name: nameField, scope: scopeField.optional() }),
             async input => {
-                const { target, note } = await find(input.name, input.scope);
-                return { note: { ...summaryOf(target.scope, note), body: note.body } };
+                const found = await find(input.name, input.scope);
+                const note = await found.target.client.read(found.note.id);
+                return { note: { ...summaryOf(found.target.scope, note), body: note.body } };
             },
             { cli: { positional: ['name'] } }
         ),

@@ -173,6 +173,22 @@ describe('agent memory', () => {
         expect(await call(toolOf(first, 'memory_read'), { name: 'payments-freeze' })).toMatchObject({
             note: { scope: 'space', body: 'Frozen until the audit ends.', description: 'The freeze ends 2027-02-01' },
         });
+        // Names that are route segments are refused before any request; a missing name is not_found in every scope.
+        for (const name of ['summary', 'import']) {
+            await expect(
+                call(toolOf(first, 'memory_write'), {
+                    name,
+                    scope: 'personal',
+                    type: 'user',
+                    description: 'x',
+                    body: 'x',
+                })
+            ).rejects.toThrow(`A note cannot be named summary or import`);
+            await expect(call(toolOf(first, 'memory_read'), { name })).rejects.toThrow('cannot be named');
+        }
+        await expect(call(toolOf(first, 'memory_read'), { name: 'missing-note' })).rejects.toThrow(
+            'No memory note named missing-note'
+        );
 
         const second = await turn('And now?');
         const prompt = engine.turns[second]!.systemPrompt ?? '';
@@ -337,28 +353,44 @@ describe('agent memory', () => {
         expect(engine.turns[third]!.systemPrompt).toContain('- deploy-window [project]: Deploys only on Tuesdays');
     });
 
-    test('a slow backend does not hold the turn past the index timeout', async () => {
-        const slow = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Promise<Response>(() => undefined) });
+    test('a slow backend does not hold the turn past the index timeout, and a failed scope rests before it is asked again', async () => {
+        let requests = 0;
+        const slow = Bun.serve({
+            port: 0,
+            hostname: '127.0.0.1',
+            fetch: () => {
+                requests++;
+                return new Promise<Response>(() => undefined);
+            },
+        });
         servers.push(slow);
+        const targets = [
+            {
+                scope: 'space' as const,
+                key: 'space:slow',
+                client: BackendMemoryClient.space({
+                    projectId: 'p',
+                    url: `http://127.0.0.1:${slow.port}`,
+                    token: 't',
+                    spaceId: 's',
+                }),
+            },
+        ];
+        const dataDir = tempDir();
         const started = Date.now();
-        const index = await readMemoryIndex(
-            '/nonexistent-cache',
-            [
-                {
-                    scope: 'space',
-                    key: 'space:slow',
-                    client: BackendMemoryClient.space({
-                        projectId: 'p',
-                        url: `http://127.0.0.1:${slow.port}`,
-                        token: 't',
-                        spaceId: 's',
-                    }),
-                },
-            ],
-            200
-        );
-        expect(index).toEqual({});
+        expect(await readMemoryIndex(dataDir, targets, 200)).toEqual({});
         expect(Date.now() - started).toBeLessThan(1500);
+        expect(requests).toBe(1);
+
+        // Within the rest window: no request and no wait.
+        const again = Date.now();
+        expect(await readMemoryIndex(dataDir, targets, 200, 60_000)).toEqual({});
+        expect(Date.now() - again).toBeLessThan(100);
+        expect(requests).toBe(1);
+
+        // After it: asked again.
+        expect(await readMemoryIndex(dataDir, targets, 200, 0)).toEqual({});
+        expect(requests).toBe(2);
     });
 });
 

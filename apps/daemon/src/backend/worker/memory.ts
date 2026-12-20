@@ -68,7 +68,21 @@ export type MemoryIndex = Partial<Record<MemoryScope, MemoryNoteSummary[]>>;
 /** How long a turn start waits for an index before it takes the last good one. */
 export const MEMORY_INDEX_TIMEOUT_MS = 1500;
 
+/** How long a scope whose read failed is left alone: turn starts in that window take the last good index without a request. */
+export const MEMORY_RETRY_AFTER_MS = 30_000;
+
 const lastGood = new Map<string, Map<string, MemoryNoteSummary[]>>();
+/** When each scope's last read failed, by data folder and target key. */
+const failedAt = new Map<string, Map<string, number>>();
+
+function failuresOf(dataDir: string): Map<string, number> {
+    let failures = failedAt.get(dataDir);
+    if (!failures) {
+        failures = new Map();
+        failedAt.set(dataDir, failures);
+    }
+    return failures;
+}
 
 function cacheOf(dataDir: string): Map<string, MemoryNoteSummary[]> {
     let cache = lastGood.get(dataDir);
@@ -82,26 +96,35 @@ function cacheOf(dataDir: string): Map<string, MemoryNoteSummary[]> {
 /** Keeps `notes` as the last good index of a scope, so a later turn whose read fails still lists them. */
 export function rememberMemoryIndex(dataDir: string, target: MemoryTarget, notes: MemoryNoteSummary[]): void {
     cacheOf(dataDir).set(target.key, notes);
+    failuresOf(dataDir).delete(target.key);
 }
 
 /**
  * The index of every reachable scope, read at a turn start with a short timeout. A failed read (a backend down, slow, or without the memory
- * routes) takes the last good index of that scope, or leaves the scope out: it never fails or noticeably delays the turn.
+ * routes) takes the last good index of that scope, or leaves the scope out: it never fails or noticeably delays the turn. A scope whose read
+ * failed is not asked again for `retryAfterMs`, so a backend that is down costs one timeout, not one per turn.
  */
 export async function readMemoryIndex(
     dataDir: string,
     targets: readonly MemoryTarget[],
-    timeoutMs = MEMORY_INDEX_TIMEOUT_MS
+    timeoutMs = MEMORY_INDEX_TIMEOUT_MS,
+    retryAfterMs = MEMORY_RETRY_AFTER_MS
 ): Promise<MemoryIndex> {
     const cache = cacheOf(dataDir);
+    const failures = failuresOf(dataDir);
     const entries = await Promise.all(
         targets.map(async target => {
+            const failed = failures.get(target.key);
+            const resting = failed !== undefined && Date.now() - failed < retryAfterMs;
             try {
+                if (resting) throw new Error('The scope failed recently');
                 const { notes } = await target.client.list(timeoutMs);
                 if (!Array.isArray(notes)) throw new Error('No notes in the answer');
                 cache.set(target.key, notes);
+                failures.delete(target.key);
                 return [target.scope, notes] as const;
             } catch {
+                if (!resting) failures.set(target.key, Date.now());
                 const cached = cache.get(target.key);
                 return cached ? ([target.scope, cached] as const) : undefined;
             }
