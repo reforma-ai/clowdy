@@ -1,4 +1,5 @@
 import { UserAvatar } from '@clowdy/app/features/backends/UserAvatar';
+import { ScreenLoader } from '@clowdy/app/shared/ScreenLoader';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -367,12 +368,7 @@ export function AppContent() {
             )}
         </>
     );
-    if (!loaded)
-        return (
-            <div style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
-                <Spinner size="xl" />
-            </div>
-        );
+    if (!loaded) return <ScreenLoader fullScreen label={m.desktop_loading_app()} />;
     if (capabilities?.mode === 'token')
         return (
             <AuthCard title={m.web_this_backend_uses_token_access()}>

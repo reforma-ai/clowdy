@@ -4153,5 +4153,10 @@
                 "category=*": "{count} notas"
             }
         }
-    ]
+    ],
+    "desktop_loading_app": "Cargando la aplicación…",
+    "desktop_loading_spaces": "Cargando espacios…",
+    "desktop_connecting_to_devices": "Conectando con tus dispositivos…",
+    "desktop_loading_chats_from_device": "Cargando chats de {machine}…",
+    "desktop_loading_chats": "Cargando chats…"
 }

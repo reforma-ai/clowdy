@@ -4152,5 +4152,10 @@
                 "category=*": "{count} notes"
             }
         }
-    ]
+    ],
+    "desktop_loading_app": "Loading app…",
+    "desktop_loading_spaces": "Loading spaces…",
+    "desktop_connecting_to_devices": "Connecting to your devices…",
+    "desktop_loading_chats_from_device": "Loading chats from {machine}…",
+    "desktop_loading_chats": "Loading chats…"
 }

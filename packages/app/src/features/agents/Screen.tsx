@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { SidebarLayout } from '../../shared';
+import { ScreenLoader, SidebarLayout } from '../../shared';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { connectionName } from '../backends/backendsView';
@@ -201,7 +201,7 @@ export function Screen() {
     });
 
     const handlePickMachine = useCallback(
-        async (choice: DaemonMachineChoice, overrideFolderId?: FolderId) => {
+        async (choice: DaemonMachineChoice, overrideFolderId?: FolderId, options?: { auto?: boolean }) => {
             if (!choice.isLocal && disableRemoteReason) return;
             const attempt = ++pickAttemptRef.current;
             setMachineError(null);
@@ -234,7 +234,7 @@ export function Screen() {
                 if (ui.draft) {
                     ui.setDraftDaemon(choice.isLocal ? null : choice.daemonId);
                     if (!choice.isLocal) ui.setDraftFolder(peerFolderId);
-                } else if (!ui.chatId && !ui.runId) {
+                } else if (!options?.auto && !ui.chatId && !ui.runId) {
                     ui.openDraft([], peerFolderId, null, null, choice.isLocal ? null : choice.daemonId);
                 }
                 return;
@@ -256,7 +256,7 @@ export function Screen() {
                 if (ui.draft) {
                     ui.setDraftDaemon(choice.daemonId);
                     ui.setDraftFolder(peerFolderId);
-                } else if (!ui.chatId && !ui.runId) {
+                } else if (!options?.auto && !ui.chatId && !ui.runId) {
                     ui.openDraft([], peerFolderId, null, null, choice.daemonId);
                 }
             } catch (error) {
@@ -296,7 +296,7 @@ export function Screen() {
             const ready = machineChoices.find(choice => choice.online && choice.status !== 'revoked');
             if (ready) {
                 autoEnsureAttemptedRef.current = attemptKey;
-                void handlePickMachine(ready);
+                void handlePickMachine(ready, undefined, { auto: true });
             }
         }
     }, [
@@ -358,6 +358,32 @@ export function Screen() {
                     error: unavailableEntry?.error,
                 } as const)
               : undefined;
+
+    const hasReadyBinding = bindings.some(binding => binding.state?.status === 'ready');
+    if (!machineError) {
+        if (spaceProject.backendOnly && !hasReadyBinding) {
+            const devicesLoading =
+                typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
+            const connectingMachine =
+                ensuringMachine !== null ||
+                activeBinding?.status === 'connecting' ||
+                (!activeBinding && machineChoices.some(choice => choice.online && choice.status !== 'revoked'));
+            if (activeBinding?.state?.status === 'loading') {
+                return (
+                    <ScreenLoader
+                        label={m.desktop_loading_chats_from_device({
+                            machine: root.daemonLabel(activeBinding.daemonId),
+                        })}
+                    />
+                );
+            }
+            if (devicesLoading || connectingMachine) {
+                return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
+            }
+        } else if (!spaceProject.backendOnly && activeProject?.status === 'loading') {
+            return <ScreenLoader label={m.desktop_loading_chats()} />;
+        }
+    }
 
     return (
         <SidebarLayout
