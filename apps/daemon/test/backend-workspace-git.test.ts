@@ -1,14 +1,13 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { BACKEND_WORKSPACE_CONFIRMATION, type GitChangedFile } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { Glab } from '../src/gitlab/glab';
 import { closeFixtures, fixture } from './backend-workspace-fixture';
 import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
-
-import type { GitChangedFile } from '@clowdy/protocol';
 
 /**
  * Local Git and worktree actions of the Changes and worktree views through an enrolled machine session, against
@@ -331,4 +330,101 @@ test('repository writes on a backend-linked project work natively for the machin
     const committed = await remote(`${P}/git/commit`, json({ folderId, paths: ['README.md'], message: 'Linked' }));
     expect(committed.status).toBe(200);
     expect(commits()).toBe(before + 1);
+});
+
+test('github access, pull request reads, and chat pull request links work on worktrees over the tunnel', async () => {
+    const { f, projectId, folderId, P, remote, native } = await setup();
+    const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
+    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
+    expect(
+        (
+            await f.call(f.client.token, `/v1/machines/${f.machine.id}/workspace-grants/${bob.user.id}`, 'PUT', {
+                body: JSON.stringify({ confirmation: BACKEND_WORKSPACE_CONFIRMATION }),
+                headers: { 'content-type': 'application/json' },
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await f.h.fetch(`/v1/backend-worker/links/${projectId}`, {
+                method: 'PUT',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ backendId: f.backendId, spaceId: f.space.id }),
+            })
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
+            })
+        ).status
+    ).toBe(200);
+
+    const created = await remote(
+        'commands',
+        json({ type: 'workspace.create', requestId: 'git-ws-1', projectId, folderId, branchName: 'pr-test' })
+    );
+    expect(created.status).toBe(200);
+    const treePath = created.body.data.path as string;
+    const worktrees = await remote(`${P}/worktrees?fresh=1&folderId=${folderId}&path=${encodeURIComponent(treePath)}`);
+    expect(worktrees.status).toBe(200);
+    const workspaceId = (worktrees.body[0].worktrees as { path: string; workspaceId?: string }[]).find(
+        w => w.path === treePath
+    )!.workspaceId!;
+    const chat = await remote('commands', json({ type: 'chat.create', requestId: 'git-chat-1', projectId, folderId }));
+    expect(chat.status).toBe(200);
+    const chatId = chat.body.data.chat.id as string;
+
+    for (const target of [
+        `${P}/git/github-access?folderId=${folderId}`,
+        `${P}/git/github-access?folderId=${folderId}&workspaceId=${workspaceId}`,
+        `${P}/git/pull-request?folderId=${folderId}&workspaceId=${workspaceId}`,
+        `${P}/git/pull-requests?folderId=${folderId}&branch=main&view=badge`,
+        `${P}/folder-removal?folderId=${folderId}`,
+        'git/github/account',
+        'git/gitlab/account?host=gitlab.com',
+    ]) {
+        const tunneled = await remote(target);
+        expect(tunneled.status).toBe(200);
+        expect(tunneled).toEqual(await native(target));
+    }
+
+    const link = await remote(
+        `${P}/chats/${chatId}/pull-requests`,
+        json({ url: 'https://github.com/acme/app/pull/42', branch: 'main' })
+    );
+    expect(link.status).toBe(200);
+    const listed = await remote(`${P}/chats/${chatId}/pull-requests`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.items).toHaveLength(1);
+    const unlinked = await remote(
+        `${P}/chats/${chatId}/pull-requests?url=${encodeURIComponent('https://github.com/acme/app/pull/42')}`,
+        { method: 'DELETE' }
+    );
+    expect(unlinked).toEqual({ status: 200, body: { removed: true } });
+
+    // Owner MCP probe parses its JSON body cleanly rather than failing with 400 body validation.
+    const ownerMcpProbe = await remote('mcp/probe', json({ id: 'missing-server', projectId }));
+    expect(ownerMcpProbe).toEqual(await native('mcp/probe', json({ id: 'missing-server', projectId })));
+
+    // Granted members are blocked from owner-only endpoints and isolated from the owner's chats.
+    const memberRemote = async (target: string, init?: RequestInit) => {
+        const response = await f.remote(bob.credential.token, target, init?.method ?? 'GET', init);
+        return { status: response.status, body: await response.json() };
+    };
+    for (const ownerOnlyTarget of [
+        `${P}/git/github-access?folderId=${folderId}&workspaceId=${workspaceId}`,
+        `${P}/folder-removal?folderId=${folderId}`,
+        'git/github/account',
+        'git/gitlab/account?host=gitlab.com',
+    ]) {
+        expect((await memberRemote(ownerOnlyTarget)).status).toBe(403);
+    }
+    expect((await memberRemote('mcp/probe', json({ id: 'missing-server', projectId }))).status).toBe(403);
+    expect((await memberRemote(`${P}/git/pull-request?folderId=${folderId}`)).status).toBe(200);
+    expect((await memberRemote(`${P}/git/pull-requests?folderId=${folderId}&branch=main`)).status).toBe(200);
+    expect((await memberRemote(`${P}/chats/${chatId}/pull-requests`)).status).toBe(404);
 });
