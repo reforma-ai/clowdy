@@ -663,6 +663,72 @@ describe('BackendTaskSource writes', () => {
         expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
     });
 
+    it('archives many tasks in one POST /tasks/archive batch without triggering a full-board refresh', async () => {
+        await setup();
+        const beforeBoard = calls('GET', `${SPACE}/tasks`).length;
+        const beforeRevision = state.archiveRevision;
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.method === 'POST' && request.path === `${SPACE}/tasks/archive`
+                ? ok({ archived: ['task_1', 'task_2'], canceled: [], archivedAt: 42 })
+                : answer(request)
+        );
+
+        const result = await source.archiveBatch(['task_1', 'task_2', 'task_1']);
+
+        expect(result).toEqual({ ok: true, archived: ['task_1', 'task_2'], canceled: [], archivedAt: 42 });
+        expect(calls('POST', `${SPACE}/tasks/archive`)).toHaveLength(1);
+        expect(calls('POST', `${SPACE}/tasks/archive`)[0][0].body).toEqual({ taskIds: ['task_1', 'task_2'] });
+        expect(state.tasks.size).toBe(0);
+        expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 42 });
+        expect(state.archivedKnown.get('task_2')).toMatchObject({ archivedAt: 42 });
+        expect(state.archiveRevision).toBeGreaterThan(beforeRevision);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(beforeBoard);
+    });
+
+    it('falls back to individual archive calls on 404/405 from older backends without mid-batch refreshes', async () => {
+        await setup();
+        const beforeBoard = calls('GET', `${SPACE}/tasks`).length;
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request => {
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/archive`) {
+                return refused('not_found', '', 404);
+            }
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/task_2/archive`) {
+                return ok({ task: { ...tasks[1], archivedAt: 10, revision: 4 }, archived: ['task_2'], canceled: [] });
+            }
+            return answer(request);
+        });
+
+        const result = await source.archiveBatch(['task_1', 'task_2']);
+
+        expect(result).toEqual({ ok: true, archived: ['task_1', 'task_2'], canceled: [], archivedAt: 10 });
+        expect(calls('POST', `${SPACE}/tasks/archive`)).toHaveLength(1);
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(1);
+        expect(calls('POST', `${SPACE}/tasks/task_2/archive`)).toHaveLength(1);
+        expect(state.tasks.size).toBe(0);
+        expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 9 });
+        expect(state.archivedKnown.get('task_2')).toMatchObject({ archivedAt: 10 });
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(beforeBoard);
+    });
+
+    it('does not fall back when batch archive fails with a 409 conflict or a specific missing-task 404', async () => {
+        await setup();
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request => {
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/archive`) {
+                return refused('not_found', 'Task WEB-99 not found', 404);
+            }
+            return answer(request);
+        });
+
+        const missing = await source.archiveBatch(['task_1', 'task_99']);
+
+        expect(missing).toMatchObject({ ok: false, archived: [], error: 'Task WEB-99 not found' });
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(0);
+        expect(state.tasks.has('task_1')).toBe(true);
+    });
+
     it('restores a single archived task without full-board refresh, and refreshes only when subtasks also restore', async () => {
         await setup();
         await source.command({ type: 'task.archive', taskId: 'task_1' });

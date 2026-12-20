@@ -1418,3 +1418,119 @@ test('JSON responses >= 1024 bytes gzip when Accept-Encoding includes gzip and s
     expect(fetched.headers.get('vary')).toContain('Accept-Encoding');
     expect(await fetched.json()).toEqual(plainBoard);
 });
+
+test('POST /v1/spaces/:space/tasks/archive archives multiple closed subtrees atomically with one archivedAt', async () => {
+    const { call, alice, space, machine, admin, machines, pin, store } = await fixture();
+    const path = (rest = '') => `spaces/${space.id}/${rest}`;
+    const make = async (title: string, extra = {}) =>
+        (await call(alice.token, 'POST', path('tasks'), { title, ...extra })).body as BackendTask;
+
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
+    pin('cht_a', 'cht_b');
+    const header = (chat: string) => ({ 'x-clowdy-chat': chat });
+
+    const doneRootA = await make('Done A', { status: 'done' });
+    const doneChildA = await make('Done A child', { parent: doneRootA.id, status: 'canceled' });
+    const doneRootB = await make('Done B', { status: 'done' });
+    const alreadyArchived = await make('Already archived', { status: 'done' });
+    const openParent = await make('Open parent');
+    const doneChildOfOpen = await make('Done child of open', { parent: openParent.id, status: 'done' });
+    const claimedTask = await make('Claimed task');
+
+    // Archive one task ahead of time so batch can verify idempotent skipping.
+    const solo = await call(alice.token, 'POST', path(`tasks/${alreadyArchived.id}/archive`), {});
+    expect(solo.status).toBe(200);
+
+    // Input validation.
+    expect((await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [] })).status).toBe(400);
+    expect(
+        (
+            await call(alice.token, 'POST', path('tasks/archive'), {
+                taskIds: Array.from({ length: 1001 }, (_, i) => `tsk_${i}`),
+            })
+        ).status
+    ).toBe(400);
+    expect(
+        (await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [doneRootA.id], cancel: 'yes' })).status
+    ).toBe(400);
+
+    // Unknown task rolls back atomically: nothing is archived.
+    expect(
+        (await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [doneRootA.id, 'tsk_missing'] })).status
+    ).toBe(404);
+    expect(((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks).toHaveLength(6);
+
+    // Open task in the batch without cancel fails atomically: nothing is archived.
+    expect(
+        (await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [doneRootA.id, openParent.id] })).status
+    ).toBe(400);
+    expect(((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks).toHaveLength(6);
+
+    // Live claim refuses atomically (even with cancel: true).
+    await call(machine.credential.token, 'POST', path(`tasks/${claimedTask.id}/claims`), undefined, header('cht_a'));
+    expect(
+        (
+            await call(alice.token, 'POST', path('tasks/archive'), {
+                taskIds: [doneRootA.id, claimedTask.id],
+                cancel: true,
+            })
+        ).status
+    ).toBe(409);
+    expect(((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks).toHaveLength(6);
+
+    // Worker's own claiming chat can archive with cancel: true, releasing its claim.
+    const workerBatch = await call(
+        machine.credential.token,
+        'POST',
+        path('tasks/archive'),
+        { taskIds: [claimedTask.id], cancel: true },
+        header('cht_a')
+    );
+    expect(workerBatch.status).toBe(200);
+    expect(workerBatch.body.archived).toEqual([claimedTask.id]);
+    expect(workerBatch.body.canceled).toEqual([claimedTask.id]);
+    expect(workerBatch.body.archivedAt).toBeGreaterThan(solo.body.task.archivedAt);
+    expect((await call(alice.token, 'GET', path(`tasks/${claimedTask.id}`))).body.task.claim).toBeNull();
+
+    // Atomic batch archive of multiple completed roots (including duplicate/overlapping child & already-archived task).
+    const batch = await call(alice.token, 'POST', path('tasks/archive'), {
+        taskIds: [doneRootA.id, doneChildA.id, doneRootB.key, alreadyArchived.id, doneRootA.id],
+    });
+    expect(batch.status).toBe(200);
+    expect(batch.body.archived).toEqual([doneRootA.id, doneChildA.id, doneRootB.id]);
+    expect(batch.body.canceled).toEqual([]);
+    expect(batch.body.archivedAt).toBeGreaterThan(workerBatch.body.archivedAt);
+
+    // Every task in the batch shares the exact same archivedAt.
+    for (const id of [doneRootA.id, doneChildA.id, doneRootB.id]) {
+        const detail = await call(alice.token, 'GET', path(`tasks/${id}`));
+        expect(detail.body.task.archivedAt).toBe(batch.body.archivedAt);
+    }
+
+    // Open parent and its closed child stay on the board untouched.
+    const board = (await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard;
+    expect(board.tasks.map(t => t.id)).toEqual([openParent.id, doneChildOfOpen.id]);
+
+    // All-already-archived batch is idempotent and returns empty lists.
+    const repeat = await call(alice.token, 'POST', path('tasks/archive'), {
+        taskIds: [doneRootA.id, doneRootB.id],
+    });
+    expect(repeat.status).toBe(200);
+    expect(repeat.body).toEqual({ archived: [], canceled: [], archivedAt: 0 });
+
+    // Archive pagination paginates deterministically across tasks sharing one archivedAt.
+    const page1 = await call(alice.token, 'GET', path('archive?limit=2'));
+    expect(page1.body.tasks.map((t: BackendTask) => t.id)).toEqual([doneRootA.id, doneChildA.id]);
+    expect(page1.body.nextCursor).toBe(`${batch.body.archivedAt}.${doneChildA.number}`);
+
+    const page2 = await call(alice.token, 'GET', path(`archive?limit=2&after=${page1.body.nextCursor}`));
+    expect(page2.body.tasks.map((t: BackendTask) => t.id)).toEqual([doneRootB.id, claimedTask.id]);
+
+    // Unarchiving one root from the batch restores only that root and its child, leaving other batch roots archived.
+    const restoredA = await call(alice.token, 'POST', path(`tasks/${doneRootA.id}/unarchive`));
+    expect(restoredA.status).toBe(200);
+    expect(restoredA.body.restored).toEqual([doneRootA.id, doneChildA.id]);
+    expect((await call(alice.token, 'GET', path(`tasks/${doneRootB.id}`))).body.task.archivedAt).toBe(
+        batch.body.archivedAt
+    );
+});

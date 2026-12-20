@@ -1119,6 +1119,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         [
             'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/archive$/,
+            async ({ tx, actor, params: [space], body, execution }) => {
+                if (body.cancel !== undefined && typeof body.cancel !== 'boolean') throw new BackendError('invalid');
+                return tasks.archiveBatch(tx, actor, space, body, execution);
+            },
+        ],
+        [
+            'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/archive$/,
             async ({ tx, actor, params: [space, task], body, execution }) => {
                 if (body.cancel !== undefined && typeof body.cancel !== 'boolean') throw new BackendError('invalid');

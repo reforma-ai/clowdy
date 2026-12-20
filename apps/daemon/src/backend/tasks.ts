@@ -75,6 +75,8 @@ const DEFAULT_STATUSES: Omit<BackendTaskStatus, 'id'>[] = [
 const MAX_TITLE = 500;
 const MAX_TEXT = 100000;
 const MAX_LIST = 100;
+const MAX_ARCHIVE_BATCH = 1000;
+const ARCHIVE_INSERT_CHUNK_SIZE = 200;
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 const invalid = (detail: string) => new BackendError('invalid', detail);
 export interface TaskRow {
@@ -1327,6 +1329,209 @@ export class BackendTasks {
             JSON.stringify(data),
         ]);
     }
+    /** Resolves a list of task IDs or Space keys in bulk, preserving input order and failing with `not_found` if any is missing. */
+    private async resolveRows(
+        tx: BackendTransaction,
+        spaceId: string,
+        references: readonly unknown[]
+    ): Promise<TaskRow[]> {
+        const refs = [...new Set(references.map(reference => text(reference, 'A task', 200).trim()))];
+        const prefix = await this.prefix(tx, spaceId);
+        const keyNumbers = new Map<string, number>();
+        const numbers: number[] = [];
+        for (const ref of refs) {
+            const match = /^(.+)-(\d+)$/.exec(ref);
+            if (match && match[1].toUpperCase() === prefix) {
+                const num = Number(match[2]);
+                keyNumbers.set(ref, num);
+                numbers.push(num);
+            }
+        }
+        const byId = new Map<string, TaskRow>();
+        for (let offset = 0; offset < refs.length; offset += HYDRATE_CHUNK_SIZE) {
+            const chunk = refs.slice(offset, offset + HYDRATE_CHUNK_SIZE);
+            const placeholders = chunk.map((_, index) => `$${index + 2}`).join(',');
+            const rows = await appAll<TaskRow>(
+                tx,
+                `SELECT * FROM tasks WHERE "spaceId"=$1 AND id IN (${placeholders})`,
+                [spaceId, ...chunk]
+            );
+            for (const row of rows) byId.set(row.id, row);
+        }
+        const byNumber = new Map<number, TaskRow>();
+        if (numbers.length > 0) {
+            const uniqueNumbers = [...new Set(numbers)];
+            for (let offset = 0; offset < uniqueNumbers.length; offset += HYDRATE_CHUNK_SIZE) {
+                const chunk = uniqueNumbers.slice(offset, offset + HYDRATE_CHUNK_SIZE);
+                const placeholders = chunk.map((_, index) => `$${index + 2}`).join(',');
+                const rows = await appAll<TaskRow>(
+                    tx,
+                    `SELECT * FROM tasks WHERE "spaceId"=$1 AND number IN (${placeholders})`,
+                    [spaceId, ...chunk]
+                );
+                for (const row of rows) byNumber.set(row.number, row);
+            }
+        }
+        const resolved: TaskRow[] = [];
+        const seen = new Set<string>();
+        for (const ref of refs) {
+            const num = keyNumbers.get(ref);
+            const row = byId.get(ref) ?? (num !== undefined ? byNumber.get(num) : undefined);
+            // A task of another Space reads as missing: its existence is not disclosed.
+            if (!row) throw new BackendError('not_found', `Task ${ref} not found`);
+            if (seen.has(row.id)) continue;
+            seen.add(row.id);
+            resolved.push(row);
+        }
+        return resolved;
+    }
+    /**
+     * Shared atomic archive engine used by both `archive()` and `archiveBatch()`. Expands unarchived descendants in bulk, validates live
+     * claims and open statuses, assigns one shared `archivedAt`, cancels open tasks when requested, and releases own claims.
+     */
+    private async archiveTargets(
+        tx: BackendTransaction,
+        spaceId: string,
+        machine: { id: string } | undefined,
+        execution: BackendExecution,
+        roots: readonly TaskRow[],
+        cancel: boolean
+    ): Promise<{
+        archived: string[];
+        canceled: string[];
+        archivedAt: number;
+    }> {
+        if (roots.length === 0) return { archived: [], canceled: [], archivedAt: 0 };
+        const archivedRootRows = await queryByTaskIds<{ taskId: string }>(
+            tx,
+            roots.map(root => root.id),
+            placeholders => `SELECT "taskId" FROM task_archive WHERE "taskId" IN (${placeholders})`
+        );
+        const archivedRootIds = new Set(archivedRootRows.map(entry => entry.taskId));
+        const batch: TaskRow[] = [];
+        const seen = new Set<string>();
+        for (const root of roots) {
+            if (archivedRootIds.has(root.id) || seen.has(root.id)) continue;
+            seen.add(root.id);
+            batch.push(root);
+        }
+        if (batch.length === 0) return { archived: [], canceled: [], archivedAt: 0 };
+        let frontier: TaskRow[] = [...batch];
+        while (frontier.length > 0) {
+            const childRows = await queryByTaskIds<TaskRow>(
+                tx,
+                frontier.map(member => member.id),
+                placeholders =>
+                    `SELECT t.* FROM tasks t WHERE t."parentId" IN (${placeholders}) AND NOT EXISTS (SELECT 1 FROM task_archive a WHERE a."taskId" = t.id) ORDER BY t.number`
+            );
+            const childrenByParent = new Map<string, TaskRow[]>();
+            for (const child of childRows) {
+                if (child.parentId === null) continue;
+                let children = childrenByParent.get(child.parentId);
+                if (!children) {
+                    children = [];
+                    childrenByParent.set(child.parentId, children);
+                }
+                children.push(child);
+            }
+            const nextFrontier: TaskRow[] = [];
+            for (const member of frontier) {
+                for (const child of childrenByParent.get(member.id) ?? []) {
+                    if (seen.has(child.id)) continue;
+                    seen.add(child.id);
+                    batch.push(child);
+                    nextFrontier.push(child);
+                }
+            }
+            frontier = nextFrontier;
+        }
+        const batchIds = batch.map(member => member.id);
+        const liveClaims = await queryByTaskIds<{ taskId: string; machineId: string; chatId: string }>(
+            tx,
+            batchIds,
+            placeholders =>
+                `SELECT "taskId", "machineId", "chatId" FROM task_claims WHERE "taskId" IN (${placeholders}) AND state IN ('pending','accepted')`
+        );
+        const claimsByTask = new Map<string, { machineId: string; chatId: string }>();
+        for (const claim of liveClaims) claimsByTask.set(claim.taskId, claim);
+        const prefix = await this.prefix(tx, spaceId);
+        const key = (row: TaskRow) => `${prefix}-${row.number}`;
+        // The worker's own chat may archive the task it works on: its claim is released with the archive.
+        const claimed = batch.find(member => {
+            const claim = claimsByTask.get(member.id);
+            if (!claim) return false;
+            return !(
+                machine &&
+                execution.chatId &&
+                claim.machineId === machine.id &&
+                claim.chatId === execution.chatId
+            );
+        });
+        if (claimed) throw new BackendError('conflict', `Task ${key(claimed)} is claimed by a chat: release it first`);
+        const spaceStatuses = await this.statuses(tx, spaceId);
+        const categories = new Map(spaceStatuses.map(status => [status.id, status.category]));
+        const open = batch
+            .map(member => ({ member, category: categories.get(member.statusId) }))
+            .filter(entry => entry.category === undefined || !isClosedCategory(entry.category));
+        if (open.length > 0 && !cancel) {
+            const keys = open.slice(0, 5).map(({ member }) => key(member));
+            throw invalid(`${keys.join(', ')} not closed: close them first, or archive with cancel`);
+        }
+        const now = Date.now();
+        const latest = (
+            (await appOne(
+                tx,
+                'SELECT COALESCE(MAX("archivedAt"), 0) AS latest FROM task_archive JOIN tasks ON tasks.id=task_archive."taskId" WHERE tasks."spaceId"=$1',
+                [spaceId]
+            )) as {
+                latest: number;
+            }
+        ).latest;
+        const archivedAt = Math.max(now, latest + 1);
+        if (open.length > 0) {
+            const canceled = await this.status(tx, spaceId, 'canceled');
+            const openIds = open.map(({ member }) => member.id);
+            for (let offset = 0; offset < openIds.length; offset += HYDRATE_CHUNK_SIZE) {
+                const chunk = openIds.slice(offset, offset + HYDRATE_CHUNK_SIZE);
+                const placeholders = chunk.map((_, index) => `$${index + 3}`).join(',');
+                await tx.execute(`UPDATE tasks SET "statusId"=$1, "closedAt"=$2 WHERE id IN (${placeholders})`, [
+                    canceled.id,
+                    now,
+                    ...chunk,
+                ]);
+            }
+            if (this.store.journalActivity && tx.dialect === 'sqlite') {
+                for (const { member, category } of open) {
+                    if (category && category !== canceled.category)
+                        await this.recordActivity(tx, member, now, { from: category, to: canceled.category });
+                }
+            }
+        }
+        for (let offset = 0; offset < batchIds.length; offset += HYDRATE_CHUNK_SIZE) {
+            const chunk = batchIds.slice(offset, offset + HYDRATE_CHUNK_SIZE);
+            const placeholders = chunk.map((_, index) => `$${index + 2}`).join(',');
+            await tx.execute(`UPDATE tasks SET "updatedAt"=$1, revision=revision+1 WHERE id IN (${placeholders})`, [
+                now,
+                ...chunk,
+            ]);
+            await tx.execute(
+                `UPDATE task_claims SET state='released', reason='Archived', "updatedAt"=$1 WHERE "taskId" IN (${placeholders}) AND state IN ('pending','accepted')`,
+                [now, ...chunk]
+            );
+        }
+        for (let offset = 0; offset < batchIds.length; offset += ARCHIVE_INSERT_CHUNK_SIZE) {
+            const chunk = batchIds.slice(offset, offset + ARCHIVE_INSERT_CHUNK_SIZE);
+            const values = chunk.map((_, index) => `($${index * 2 + 1},$${index * 2 + 2})`).join(',');
+            const bindings: DatabaseBinding[] = [];
+            for (const id of chunk) bindings.push(id, archivedAt);
+            await tx.execute(`INSERT INTO task_archive ("taskId","archivedAt") VALUES ${values}`, bindings);
+        }
+        return {
+            archived: batchIds,
+            canceled: open.map(({ member }) => member.id),
+            archivedAt,
+        };
+    }
     /**
      * Archives the task with every task inside it that is not archived yet, all with one `archivedAt`, so a restore brings back exactly
      * this batch. A live claim on any of them refuses it (`conflict`), except one held by the calling worker's own chat, which is
@@ -1346,78 +1551,41 @@ export class BackendTasks {
         canceled: string[];
     }> {
         const { machine } = await this.actorOf(tx, principal, spaceId, execution);
-        // The worker's own chat may archive the task it works on: its claim is released with the archive.
-        const own = async (taskId: string) =>
-            !!machine &&
-            !!execution.chatId &&
-            !!(await appOne(
-                tx,
-                'SELECT 1 FROM task_claims WHERE "taskId"=$1 AND state IN (\'pending\',\'accepted\') AND "machineId"=$2 AND "chatId"=$3',
-                [taskId, machine.id, execution.chatId]
-            ));
         return await this.write(tx, spaceId, async () => {
             const root = await this.row(tx, spaceId, reference);
-            if ((await this.archivedAt(tx, root.id)) !== null)
-                return { task: await this.task(tx, root), archived: [], canceled: [] };
-            const batch = [root];
-            for (const member of batch)
-                batch.push(
-                    ...(await filterAsync(
-                        await this.children(tx, member.id),
-                        async child => (await this.archivedAt(tx, child.id)) === null
-                    ))
-                );
-            const key = async (row: TaskRow) => `${await this.prefix(tx, spaceId)}-${row.number}`;
-            const claimed = await findAsync(
-                batch,
-                async member => (await this.live(tx, member.id)) && !(await own(member.id))
-            );
-            if (claimed)
-                throw new BackendError('conflict', `Task ${await key(claimed)} is claimed by a chat: release it first`);
-            const open = (
-                await mapAsync(batch, async member => ({ member, category: await this.category(tx, member.statusId) }))
-            ).filter(({ category }) => !isClosedCategory(category));
-            if (open.length > 0 && !cancel) {
-                const keys = await mapAsync(open.slice(0, 5), async ({ member }) => await key(member));
-                throw invalid(`${keys.join(', ')} not closed: close them first, or archive with cancel`);
-            }
-            const now = Date.now();
-            const latest = (
-                (await appOne(
-                    tx,
-                    'SELECT COALESCE(MAX("archivedAt"), 0) AS latest FROM task_archive JOIN tasks ON tasks.id=task_archive."taskId" WHERE tasks."spaceId"=$1',
-                    [spaceId]
-                )) as {
-                    latest: number;
-                }
-            ).latest;
-            const archivedAt = Math.max(now, latest + 1);
-            const canceled = await this.status(tx, spaceId, 'canceled');
-            for (const { member, category } of open) {
-                await tx.execute('UPDATE tasks SET "statusId"=$1, "closedAt"=$2 WHERE id=$3', [
-                    canceled.id,
-                    now,
-                    member.id,
-                ]);
-                if (this.store.journalActivity && tx.dialect === 'sqlite' && category !== canceled.category)
-                    await this.recordActivity(tx, member, now, { from: category, to: canceled.category });
-            }
-            for (const member of batch) {
-                await tx.execute('UPDATE tasks SET "updatedAt"=$1, revision=revision+1 WHERE id=$2', [now, member.id]);
-                await tx.execute('INSERT INTO task_archive ("taskId","archivedAt") VALUES ($1,$2)', [
-                    member.id,
-                    archivedAt,
-                ]);
-                await tx.execute(
-                    "UPDATE task_claims SET state='released', reason='Archived', \"updatedAt\"=$1 WHERE \"taskId\"=$2 AND state IN ('pending','accepted')",
-                    [now, member.id]
-                );
-            }
+            const { archived, canceled } = await this.archiveTargets(tx, spaceId, machine, execution, [root], cancel);
             return {
-                task: await this.task(tx, await this.row(tx, spaceId, root.id)),
-                archived: batch.map(member => member.id),
-                canceled: open.map(({ member }) => member.id),
+                task: await this.task(tx, archived.length > 0 ? await this.row(tx, spaceId, root.id) : root),
+                archived,
+                canceled,
             };
+        });
+    }
+    /**
+     * Archives a list of tasks and any unarchived tasks inside them atomically in one write, sharing one `archivedAt`. Live claims,
+     * open tasks, and already-archived tasks follow the exact rules of `archive()`.
+     */
+    async archiveBatch(
+        tx: BackendTransaction,
+        principal: BackendPrincipal,
+        spaceId: string,
+        input: { taskIds?: unknown; cancel?: unknown },
+        execution: BackendExecution = {}
+    ): Promise<{
+        archived: string[];
+        canceled: string[];
+        archivedAt: number;
+    }> {
+        const { machine } = await this.actorOf(tx, principal, spaceId, execution);
+        if (!input || typeof input !== 'object') throw invalid('Expected archive batch input');
+        if (!Array.isArray(input.taskIds) || input.taskIds.length === 0 || input.taskIds.length > MAX_ARCHIVE_BATCH)
+            throw invalid(`taskIds must be a non-empty list of up to ${MAX_ARCHIVE_BATCH}`);
+        if (input.cancel !== undefined && typeof input.cancel !== 'boolean') throw invalid('cancel must be a boolean');
+        const taskIds = input.taskIds;
+        const cancel = input.cancel === true;
+        return await this.write(tx, spaceId, async () => {
+            const roots = await this.resolveRows(tx, spaceId, taskIds);
+            return await this.archiveTargets(tx, spaceId, machine, execution, roots, cancel);
         });
     }
     /**
@@ -2871,13 +3039,6 @@ async function filterAsync<Value>(
     const result: Value[] = [];
     for (const value of values) if (await predicate(value)) result.push(value);
     return result;
-}
-async function findAsync<Value>(
-    values: readonly Value[],
-    predicate: (value: Value) => Promise<boolean>
-): Promise<Value | undefined> {
-    for (const value of values) if (await predicate(value)) return value;
-    return undefined;
 }
 async function flatMapAsync<Value, Result>(
     values: readonly Value[],

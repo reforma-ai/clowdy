@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_STATUSES } from '../../daemon/fixtureData';
-import { archiveReply, archiveWording, cancelDialog, openWork } from './archiveRules';
+import { archivableCompletedTasks, archiveReply, archiveWording, cancelDialog, openWork } from './archiveRules';
 import { TaskTree } from './taskTree';
 
 import type { Task } from '@clowdy/protocol';
@@ -125,6 +125,65 @@ describe('archiveReply', () => {
             archived: ['t-1'],
             canceled: [],
             restored: [],
+        });
+    });
+});
+
+describe('archivableCompletedTasks', () => {
+    it('selects completely closed root subtrees (done and canceled) and counts roots plus descendants', () => {
+        const result = archivableCompletedTasks(TASKS, DEFAULT_STATUSES);
+
+        // Only t-1 (done) with children t-2 (done) and t-3 (canceled) is a fully closed root tree.
+        // t-5 (done) stays because its parent t-4 is active; t-8 (done) stays because its child t-9 is in review.
+        expect(result.roots.map(t => t.id)).toEqual(['t-1']);
+        expect(result.tasks.map(t => t.id)).toEqual(['t-1', 't-2', 't-3']);
+        expect(result.totalCount).toBe(3);
+    });
+
+    it('keeps closed descendants under an open grandparent or partially-open closed parent on the board', () => {
+        const deep = [
+            task(10, 'active'),
+            task(11, 'done', 10),
+            task(12, 'done', 11),
+            task(20, 'done'),
+            task(21, 'done', 20),
+            task(22, 'todo', 20),
+            task(30, 'canceled'),
+        ];
+        const result = archivableCompletedTasks(deep, DEFAULT_STATUSES);
+
+        expect(result.roots.map(t => t.id)).toEqual(['t-30']);
+        expect(result.tasks.map(t => t.id)).toEqual(['t-30']);
+        expect(result.totalCount).toBe(1);
+    });
+
+    it('excludes subtrees where either the root or a descendant has an active run or live claim', () => {
+        const set = [task(1, 'done'), task(2, 'done', 1), task(3, 'done'), task(4, 'canceled', 3), task(5, 'done')];
+
+        // Active run on child t-2 excludes the whole t-1 subtree; active run on root t-5 excludes t-5.
+        const result = archivableCompletedTasks(set, DEFAULT_STATUSES, new Set(['t-2', 't-5']));
+
+        expect(result.roots.map(t => t.id)).toEqual(['t-3']);
+        expect(result.tasks.map(t => t.id)).toEqual(['t-3', 't-4']);
+        expect(result.totalCount).toBe(2);
+    });
+
+    it('includes a closed task whose parent is already off the board (archived)', () => {
+        const orphaned = [task(1, 'done', 999), task(2, 'canceled', 1)];
+        const result = archivableCompletedTasks(orphaned, DEFAULT_STATUSES);
+
+        expect(result.roots.map(t => t.id)).toEqual(['t-1']);
+        expect(result.tasks.map(t => t.id)).toEqual(['t-1', 't-2']);
+        expect(result.totalCount).toBe(2);
+    });
+
+    it('returns empty selection when no completed tasks are eligible', () => {
+        const openOnly = [task(1, 'todo'), task(2, 'done', 1)];
+
+        expect(archivableCompletedTasks(openOnly, DEFAULT_STATUSES)).toEqual({
+            roots: [],
+            tasks: [],
+            totalCount: 0,
         });
     });
 });
