@@ -8,24 +8,11 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import {
-    Cloud,
-    Desktop,
-    EditPen,
-    Laptop,
-    More,
-    Mug,
-    Plug,
-    Plus,
-    Refresh,
-    Sliders,
-    TerminalSquare,
-    Trash,
-} from '@clowdy/icons/14';
+import { Desktop, EditPen, Laptop, More, Mug, Plug, Plus, Refresh, Sliders, Trash } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { useOptionalRootStore } from '../../stores';
@@ -45,7 +32,7 @@ import {
 import { backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
 import { openMachineSharingDialog } from './MachineSharingDialog';
-import { type ConnectTab, openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
+import { openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
 
@@ -107,7 +94,6 @@ function machineSubtitle(
  */
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
-    const connectOptionsId = useId();
     const [openingPairing, setOpeningPairing] = useState(false);
     const [togglingRemote, setTogglingRemote] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -196,11 +182,10 @@ export const MachinesPage = observer(function MachinesPage() {
     const hasSsh = Boolean(sshBridge);
     const hasMachines = remoteMachines.length > 0 || sshEnvironments.length > 0;
 
-    const connectOtherMachine = (initialTab?: ConnectTab) => {
+    const connectOtherMachine = () => {
         openConnectMachineDialog({
             store: backends,
             sshBridge,
-            initialTab,
             onConnected: (targetMachine, connection) => {
                 if (targetMachine.online && root?.openEnrolledDaemon) {
                     void root
@@ -329,8 +314,6 @@ export const MachinesPage = observer(function MachinesPage() {
             setSavingSleep(false);
         }
     };
-
-    const connectSshMachine = () => connectOtherMachine('ssh');
 
     return (
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
@@ -533,100 +516,27 @@ export const MachinesPage = observer(function MachinesPage() {
                         </Text>
                     )}
                     {!hasMachines ? (
-                        <SettingsLayout.Card divided={false} className={styles.remoteEmptyCard}>
-                            <div className={styles.remoteEmptyHeader}>
-                                <Desktop size={20} className={styles.pairEmptyIcon} aria-hidden />
-                                <Text variant="md" weight="medium">
-                                    {m.desktop_connections_connect_to_a_machine()}
-                                </Text>
-                                <Text variant="xs" color="secondary">
-                                    {m.desktop_connections_run_agents_on_another_computer_or_server()}
-                                </Text>
-                            </div>
-                            <div className={styles.connectOptions}>
-                                {hasPairing && (
-                                    <Button
-                                        variant="bordered"
-                                        color="secondary"
-                                        size="unset"
-                                        fullWidth
-                                        aria-label={m.desktop_connections_clowdy_cloud()}
-                                        aria-describedby={`${connectOptionsId}-cloud-platforms ${connectOptionsId}-cloud-desc`}
-                                        className={styles.connectOptionCard}
-                                        contentClassName={styles.connectOptionContent}
-                                        onPress={() => connectOtherMachine('desktop')}
-                                    >
-                                        <span className={styles.connectOptionIcon} aria-hidden>
-                                            <Cloud size={16} />
-                                        </span>
-                                        <span className={styles.connectOptionBody}>
-                                            <span className={styles.connectOptionHeader}>
-                                                <Text variant="sm" weight="medium">
-                                                    {m.desktop_connections_clowdy_cloud()}
-                                                </Text>
-                                                <span
-                                                    className={styles.connectOptionPlatforms}
-                                                    data-platforms="all"
-                                                    aria-hidden="true"
-                                                >
-                                                    <Apple size={13} aria-hidden />
-                                                    <OsWindows size={13} aria-hidden />
-                                                    <OsLinux size={13} aria-hidden />
-                                                </span>
-                                            </span>
-                                            <span
-                                                id={`${connectOptionsId}-cloud-platforms`}
-                                                className={styles.visuallyHidden}
-                                            >
-                                                {m.desktop_connections_supported_on_macos_windows_and_linux()}
-                                            </span>
-                                            <Text id={`${connectOptionsId}-cloud-desc`} variant="xs" color="secondary">
-                                                {m.desktop_connections_available_from_all_your_devices_through_cloud()}
-                                            </Text>
-                                        </span>
-                                    </Button>
-                                )}
-                                {hasSsh && (
-                                    <Button
-                                        variant="bordered"
-                                        color="secondary"
-                                        size="unset"
-                                        fullWidth
-                                        aria-label="SSH"
-                                        aria-describedby={`${connectOptionsId}-ssh-platforms ${connectOptionsId}-ssh-desc`}
-                                        className={styles.connectOptionCard}
-                                        contentClassName={styles.connectOptionContent}
-                                        onPress={connectSshMachine}
-                                    >
-                                        <span className={styles.connectOptionIcon} aria-hidden>
-                                            <TerminalSquare size={16} />
-                                        </span>
-                                        <span className={styles.connectOptionBody}>
-                                            <span className={styles.connectOptionHeader}>
-                                                <Text variant="sm" weight="medium">
-                                                    SSH
-                                                </Text>
-                                                <span
-                                                    className={styles.connectOptionPlatforms}
-                                                    data-platforms="linux"
-                                                    aria-hidden="true"
-                                                >
-                                                    <OsLinux size={13} aria-hidden />
-                                                </span>
-                                            </span>
-                                            <span
-                                                id={`${connectOptionsId}-ssh-platforms`}
-                                                className={styles.visuallyHidden}
-                                            >
-                                                {m.desktop_connections_supported_on_linux_only()}
-                                            </span>
-                                            <Text id={`${connectOptionsId}-ssh-desc`} variant="xs" color="secondary">
-                                                {m.desktop_connections_faster_direct_connection_only_from_devices_with_keys_and_host_access()}
-                                            </Text>
-                                        </span>
-                                    </Button>
-                                )}
-                            </div>
+                        <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
+                            <Desktop size={20} className={styles.pairEmptyIcon} aria-hidden />
+                            <Text variant="md" weight="medium">
+                                {m.desktop_connections_connect_to_a_machine()}
+                            </Text>
+                            <Text variant="xs" color="secondary">
+                                {hasPairing && hasSsh
+                                    ? m.desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud_or_ssh()
+                                    : hasPairing
+                                      ? m.desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud()
+                                      : m.desktop_connections_run_agents_on_another_linux_machine_via_ssh()}
+                            </Text>
+                            <Button
+                                variant="ghost"
+                                color="secondary"
+                                size="sm"
+                                className={styles.pairEmptyAction}
+                                onPress={() => connectOtherMachine()}
+                            >
+                                {m.desktop_connections_connect_machine()}
+                            </Button>
                         </SettingsLayout.Card>
                     ) : (
                         <ul className={styles.machinesList}>
@@ -681,7 +591,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     variant="bordered"
                                                     color="secondary"
                                                     size="sm"
-                                                    onPress={() => connectOtherMachine('desktop')}
+                                                    onPress={() => connectOtherMachine()}
                                                 >
                                                     {m.desktop_connections_enter_code()}
                                                 </Button>

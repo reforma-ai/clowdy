@@ -32,7 +32,7 @@ export const CLOUD_OUT: BackendConnection = {
     kind: 'remote',
     builtin: true,
     name: 'Clowdy Cloud',
-    url: 'https://clowdy.max.reforma.dev',
+    url: 'https://cloud.clowdy.app',
     backendId: null,
     user: null,
     ca: null,

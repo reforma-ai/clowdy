@@ -249,7 +249,7 @@ describe('native activity publisher', () => {
             cloudOnly: true,
             ensureWorkspace: async ({ connectionId, machineId }) => ({
                 daemonId: `enrolled:${connectionId}:${machineId}`,
-                url: 'https://clowdy.max.reforma.dev/v1/machines/mach_1/daemon',
+                url: 'https://cloud.clowdy.app/v1/machines/mach_1/daemon',
                 token: 'tok',
                 status: 'connected',
             }),
