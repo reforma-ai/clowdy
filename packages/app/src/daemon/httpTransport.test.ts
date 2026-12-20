@@ -1175,4 +1175,61 @@ describe('HttpTransport over backend tunnel', () => {
             transport.close();
         }
     });
+
+    it('falls back to plain project snapshot when omitTasks=1 is rejected as unsupported by an older server', async () => {
+        const snapshot = {
+            cursor: 5,
+            project: {
+                id: 'p1',
+                name: 'Clowdy',
+                folders: [],
+                taskPrefix: 'CLO',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+            statuses: [],
+            labels: [],
+            tasks: [],
+            chats: [],
+            runs: [],
+            chatTaskLinks: [],
+            runTaskLinks: [],
+        };
+        const { sockets, open } = scriptedSockets();
+        const transport = new HttpTransport({
+            url: 'https://cloud.clowdy.app/v1/machines/m_1/daemon',
+            token: 'session-token-1',
+            isLocal: false,
+            backendTunnel: true,
+            fetch: vi.fn() as unknown as typeof fetch,
+            openSocket: open,
+        });
+
+        try {
+            const first = transport.getProjectSnapshot('p1', { omitTasks: true });
+            await vi.waitFor(() => expect(sockets).toHaveLength(1));
+            sockets[0]!.ready();
+            expect(sockets[0]!.sent[0]).toMatchObject({ path: '/v1/projects/p1/snapshot?omitTasks=1' });
+            sockets[0]!.reply({
+                type: 'response',
+                id: sockets[0]!.sent[0]!.id,
+                status: 400,
+                body: { error: { code: 'invalid', message: 'This daemon request is not supported' } },
+            });
+
+            await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(2));
+            expect(sockets[0]!.sent[1]).toMatchObject({ path: '/v1/projects/p1/snapshot' });
+            sockets[0]!.reply({ type: 'response', id: sockets[0]!.sent[1]!.id, status: 200, body: snapshot });
+            expect(await first).toEqual(snapshot);
+
+            const second = transport.getProjectSnapshot('p1', { omitTasks: true });
+            await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(3));
+            expect(sockets[0]!.sent[2]).toMatchObject({ path: '/v1/projects/p1/snapshot' });
+            sockets[0]!.reply({ type: 'response', id: sockets[0]!.sent[2]!.id, status: 200, body: snapshot });
+            expect(await second).toEqual(snapshot);
+        } finally {
+            transport.close();
+        }
+    });
 });

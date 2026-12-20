@@ -2762,14 +2762,17 @@ export class RootStore {
 
     async #ensurePeerProjectLoaded(peer: EnrolledDaemonSession, project: Project): Promise<ProjectState> {
         let state = peer.states.get(project.id);
+        const created = !state;
         if (!state) {
             state = new ProjectState(peer.gatedTransport, project);
             this.#syncPeerSource(peer, state);
             runInAction(() => {
                 peer.states.set(project.id, state!);
             });
-            await state.load();
-            this.#indexPeerState(peer, state);
+        }
+        if (created || state.status === 'failed') {
+            const loaded = await state.load();
+            if (loaded) this.#indexPeerState(peer, state);
         }
         return state;
     }

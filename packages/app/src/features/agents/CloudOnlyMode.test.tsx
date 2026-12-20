@@ -868,4 +868,111 @@ describe('cloudOnly workspace UI', () => {
             expect(container.querySelector('button[aria-label*="Claude Code usage 62%"]')).not.toBeNull();
         });
     });
+
+    it('shows Unreachable with Retry instead of false No chats when a connected machine snapshot fails', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        const remoteTransport = new FixtureTransport();
+        const remoteRootSnap = await remoteTransport.getRootSnapshot();
+        const remoteProjectId = remoteRootSnap.projects.find(p => !p.personal)!.id;
+        const remoteProjectSnap = await remoteTransport.getProjectSnapshot(remoteProjectId);
+        vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
+            ...remoteRootSnap,
+            spaceLinks: [{ projectId: remoteProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+        });
+        let failSnapshot = true;
+        vi.spyOn(remoteTransport, 'getProjectSnapshot').mockImplementation(async () => {
+            if (failSnapshot) throw new Error('Snapshot request failed');
+            return remoteProjectSnap;
+        });
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/machines': [
+                {
+                    id: 'mach_1',
+                    name: 'Studio Mac',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [{ id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 1 }],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_1/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_1/spaces/spc_1/ensure': {
+                spaceId: 'spc_1',
+                projectId: remoteProjectId,
+                folders: [],
+            },
+        };
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: () => remoteTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.refreshSharedSpaces(true);
+        await root.selectedProject?.load();
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+        await vi.waitFor(() => {
+            expect(container.textContent).toContain('Snapshot request failed');
+        });
+        expect(container.textContent).not.toContain('No chats');
+
+        failSnapshot = false;
+        const retryButton = [...container.querySelectorAll('button')].find(
+            btn => btn.textContent === m.desktop_retry()
+        );
+        expect(retryButton).toBeDefined();
+        await act(async () => {
+            retryButton!.click();
+        });
+        await vi.waitFor(() => {
+            expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
+        });
+    });
 });
