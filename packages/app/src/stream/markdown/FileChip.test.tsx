@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { installLongPressContextMenu } from '@clowdy/components/Popover';
+import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,6 +23,13 @@ vi.mock('../../features/files/openInFiles', () => ({
 
 // The Car Rental project's only folder: a GitHub repository on `main` in the fixture's git.
 const FOLDER = { id: 'fld_car_rental', path: '/Users/dev/car-rental' };
+const WORKTREE = {
+    id: 'wks_chat',
+    folderId: FOLDER.id,
+    path: '/Users/dev/Clowdy/workspaces/car-rental/checkout',
+    managed: true,
+    ready: true,
+};
 
 let container: HTMLDivElement;
 let root: Root;
@@ -122,6 +130,27 @@ describe('FileChip', () => {
 
         await press();
         expect(resolve).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { folderId: FOLDER.id }, '/elsewhere/db.sql');
+    });
+
+    it.each([
+        [`${WORKTREE.path}/src/booking/price.ts`, 'src/booking/price.ts'],
+        [`${WORKTREE.path}-other/src/booking/price.ts`, `${WORKTREE.path}-other/src/booking/price.ts`],
+        [`${WORKTREE.path}/../other/price.ts`, `${WORKTREE.path}/../other/price.ts`],
+        [`${FOLDER.path}/src/booking/price.ts`, `${FOLDER.path}/src/booking/price.ts`],
+    ])('shows the path %s in the tooltip relative to the chat worktree when possible', async (path, tooltip) => {
+        const project = store.selectedProject!;
+        const chat = project.chats.get('c-1')!;
+        runInAction(() => project.chats.set(chat.id, { ...chat, workspace: WORKTREE }));
+        store.projectUi(project.id).openChat(chat.id);
+
+        await draw(path);
+        await act(async () => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+            chip().focus();
+        });
+
+        expect(chip().textContent).toBe('price.ts');
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(tooltip);
     });
 
     it('opens the file in the Files tab when it is pressed, and shows no menu', async () => {

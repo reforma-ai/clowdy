@@ -44,8 +44,10 @@ describe('Claude tool activity', () => {
 describe('file paths in tool activity', () => {
     it('shortens only paths within the working directory, including Windows paths', () => {
         expect(relativeToolPath('/work/project/src/a.ts', '/work/project')).toBe('src/a.ts');
+        expect(relativeToolPath('/work/project//src/a.ts', '/work/project/')).toBe('src/a.ts');
         expect(relativeToolPath('/work/project-old/a.ts', '/work/project')).toBe('/work/project-old/a.ts');
         expect(relativeToolPath('C:\\Work\\Project\\src\\a.ts', 'c:\\work\\project')).toBe('src/a.ts');
+        expect(relativeToolPath('c:\\src\\a.ts', 'C:\\')).toBe('src/a.ts');
     });
 
     it('recognizes file operations in provider titles without treating a real command as a file read', () => {

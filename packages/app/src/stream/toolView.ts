@@ -202,11 +202,13 @@ function titledFile(name: string, input: unknown): { operation: 'read' | 'edit' 
 export function relativeToolPath(path: string, cwd?: string): string {
     if (!cwd) return path;
     const target = path.replaceAll('\\', '/');
-    const root = cwd.replaceAll('\\', '/').replace(/\/+$/, '');
-    const windows = /^[a-z]:\//i.test(root);
+    const directory = cwd.replaceAll('\\', '/');
+    const root = directory.replace(/\/+$/, '');
+    const windows = /^[a-z]:\//i.test(directory);
     const a = windows ? target.toLowerCase() : target;
     const b = windows ? root.toLowerCase() : root;
-    return a.startsWith(`${b}/`) ? target.slice(root.length + 1) : path;
+    if (!a.startsWith(`${b}/`)) return path;
+    return target.slice(root.length + 1).replace(/^\/+/, '') || path;
 }
 
 const formatMcpTool = (tool: string) =>

@@ -24,9 +24,10 @@ import {
     useFolderGit,
     useOpenApps,
 } from '../../features/openWith';
-import { currentPlace, placeOf } from '../../features/sidePanel/currentPlace';
+import { currentPlace, placeOf, placePath } from '../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { StreamLinksContext } from '../StreamLinks';
+import { relativeToolPath } from '../toolView';
 import { findChipFiles, useFoundFiles } from './chipFind';
 import { chipLabelFromPath, isDirectoryPath, normalizeChipPath } from './chipPath';
 import { useSelectionPress } from './selectionPress';
@@ -224,6 +225,8 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
     const clean = normalizeChipPath(path);
     const written = path.trim();
     const current = currentPlace(project, ui);
+    const relative = relativeToolPath(clean, placePath(current));
+    const tooltip = relative && !relative.split('/').includes('..') ? relative : clean;
     const name = chipLabelFromPath(clean) || written;
     const label = lines ? `${name} (${lines})` : name;
 
@@ -278,7 +281,7 @@ function MachineFileChip({ path, lines, className }: FileChipProps) {
             <Chip
                 className={className}
                 icon={<FileIcon path={clean} kind={isDirectoryPath(path) ? 'directory' : 'file'} />}
-                tooltip={clean}
+                tooltip={tooltip}
                 aria-label={m.desktop_open_name({ name: clean || m.desktop_workspace_file_name() })}
                 onPressStart={onPressStart}
                 onPress={event => void open(event)}
