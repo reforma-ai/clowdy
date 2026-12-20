@@ -15,6 +15,7 @@ let host: HTMLDivElement;
 let reactRoot: ReturnType<typeof createRoot>;
 let store: RootStore;
 let popup: HappyWindow | undefined;
+let stylesheets: HTMLLinkElement[] = [];
 
 beforeEach(() => {
     host = document.createElement('div');
@@ -33,11 +34,19 @@ afterEach(async () => {
     vi.unstubAllGlobals();
     await popup?.happyDOM.close();
     popup = undefined;
+    for (const stylesheet of stylesheets) stylesheet.remove();
+    stylesheets = [];
 });
 
 describe('NativeActivityPopover', () => {
-    it('renders into the popup window, triggers openApp and hidePopover, and cleans up on disable', async () => {
+    it('renders the popup after styles load, handles Escape, and cleans up on disable', async () => {
         popup = new HappyWindow({ url: 'app://clowdy/ask-overlay.html' });
+        stylesheets = Array.from({ length: 2 }, () => {
+            const stylesheet = document.createElement('link');
+            stylesheet.rel = 'stylesheet';
+            document.head.append(stylesheet);
+            return stylesheet;
+        });
         const setPopoverSize = vi.fn().mockResolvedValue(undefined);
         const hidePopover = vi.fn().mockResolvedValue(undefined);
         const openApp = vi.fn().mockResolvedValue(undefined);
@@ -64,8 +73,18 @@ describe('NativeActivityPopover', () => {
         await act(async () => {
             popup!.dispatchEvent(new popup!.Event('load'));
         });
+        expect(popup.document.querySelector('[role="menu"]')).toBeNull();
+        expect(setPopoverSize).not.toHaveBeenCalled();
 
+        const rect = new popup.DOMRect(0, 0, 288, 48);
+        vi.spyOn(popup.HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect);
+        const [mainStylesheet, extraStylesheet] = popup.document.querySelectorAll('link[rel="stylesheet"]');
+        await act(async () => {
+            mainStylesheet!.dispatchEvent(new popup!.Event('load'));
+            extraStylesheet!.dispatchEvent(new popup!.Event('error'));
+        });
         expect(popup.document.querySelector('[role="menu"]')).not.toBeNull();
+        expect(setPopoverSize).toHaveBeenLastCalledWith({ width: 288, height: 48 });
         expect(popup.document.body.textContent).not.toContain('Open');
         expect(openApp).not.toHaveBeenCalled();
 

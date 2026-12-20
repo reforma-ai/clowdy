@@ -17,7 +17,6 @@ const SCREEN_MARGIN = 8;
 const BLUR_REOPEN_GUARD_MS = 200;
 const OPEN_DURATION_MS = 200;
 const FADE_DURATION_MS = 100;
-const DEFAULT_SIZE: NativeActivityPopoverSize = { width: 288, height: 180 };
 
 /** Positions the popover window inside `workArea` below or above `anchor`. */
 export function computePopoverBounds(
@@ -57,7 +56,7 @@ export class ActivityPopoverController {
     #open = false;
     #openingFrame: ReturnType<typeof setTimeout> | undefined;
     #anchor: NativeActivityAnchor | undefined;
-    #size: NativeActivityPopoverSize = DEFAULT_SIZE;
+    #size: NativeActivityPopoverSize | undefined;
     #lastBlurAt = Number.NEGATIVE_INFINITY;
     #lastBlurSource: NativeActivityAnchor['source'] | undefined;
 
@@ -150,14 +149,17 @@ export class ActivityPopoverController {
 
     setContentSize(size: NativeActivityPopoverSize | null): void {
         if (size === null) {
+            this.#size = undefined;
             this.hide();
             return;
         }
+        const child = this.#child;
+        if (!child || child.isDestroyed()) return;
         this.#size = size;
-        if (this.#open && this.#anchor && this.#child && !this.#child.isDestroyed()) {
+        if (this.#open && this.#anchor) {
             this.#stopOpeningAnimation();
-            this.#child.setBounds(computePopoverBounds(this.#anchor, this.#size, this.getWorkArea(this.#anchor)));
-            if (process.platform === 'darwin') this.#child.invalidateShadow?.();
+            child.setBounds(computePopoverBounds(this.#anchor, size, this.getWorkArea(this.#anchor)));
+            if (process.platform === 'darwin') child.invalidateShadow?.();
         }
     }
 
@@ -179,7 +181,7 @@ export class ActivityPopoverController {
 
     show(anchor: NativeActivityAnchor): void {
         const child = this.#child;
-        if (!child || child.isDestroyed()) {
+        if (!child || child.isDestroyed() || !this.#size) {
             this.actions.onFallbackOpen();
             return;
         }
@@ -308,6 +310,7 @@ export class ActivityPopoverController {
         child.once('closed', () => {
             if (this.#child === child) {
                 this.#child = undefined;
+                this.#size = undefined;
                 this.hide();
             }
         });
@@ -317,5 +320,6 @@ export class ActivityPopoverController {
         this.#stopOpeningAnimation();
         if (this.#child && !this.#child.isDestroyed()) this.#child.destroy();
         this.#child = undefined;
+        this.#size = undefined;
     }
 }

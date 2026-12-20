@@ -149,6 +149,7 @@ describe('activity popover', () => {
         (owner.webContents as EventEmitter).emit('did-create-window', child, { frameName: ACTIVITY_POPOVER_NAME });
 
         const trayAnchor = { x: 1400, y: 0, width: 40, height: 32, source: 'tray' as const };
+        controller.setContentSize({ width: 288, height: 180 });
         controller.toggle(trayAnchor);
         expect(controller.isOpen).toBe(true);
         expect(child.show).toHaveBeenCalledOnce();
@@ -189,6 +190,7 @@ describe('activity popover', () => {
             expect(popup).toMatchObject({ overrideBrowserWindowOptions: { vibrancy: 'menu', hasShadow: true } });
             (owner.webContents as EventEmitter).emit('did-create-window', child, { frameName: ACTIVITY_POPOVER_NAME });
 
+            controller.setContentSize({ width: 288, height: 180 });
             controller.show(anchor);
             const opening = child.getBounds();
             expect(opening).toEqual({ x: 843, y: 33, width: 288, height: 180 });
@@ -237,6 +239,7 @@ describe('activity popover', () => {
         expect(controller.ownerOf(child as never)).toBe(owner);
 
         const anchor = { x: 1400, y: 0, width: 40, height: 32, source: 'tray' as const };
+        controller.setContentSize({ width: 288, height: 180 });
         controller.toggle(anchor);
         expect(controller.isOpen).toBe(true);
         // Second click from same anchor closes it.
@@ -257,7 +260,8 @@ describe('activity popover', () => {
 
     it('validates IPC senders/sizes and handles resize, hide, and openApp actions', () => {
         const onOpenApp = vi.fn();
-        const controller = new ActivityPopoverController({ onFallbackOpen: () => {}, onOpenApp }, () => ({
+        const onFallbackOpen = vi.fn();
+        const controller = new ActivityPopoverController({ onFallbackOpen, onOpenApp }, () => ({
             x: 0,
             y: 32,
             width: 1728,
@@ -295,6 +299,17 @@ describe('activity popover', () => {
 
         const anchor = { x: 1400, y: 0, width: 40, height: 32, source: 'tray' as const };
         controller.toggle(anchor);
+        expect(child.show).not.toHaveBeenCalled();
+        expect(onFallbackOpen).toHaveBeenCalledOnce();
+        expect(controller.isOpen).toBe(false);
+
+        handlers.get(IPC_CHANNELS.activityPopoverSize)!(trustedEvent, { width: 288, height: 48 });
+        controller.toggle(anchor);
+        expect(child.show).toHaveBeenCalledOnce();
+        expect(child.getBounds()).toMatchObject({
+            width: 288 + POPOVER_SHADOW_PAD * 2,
+            height: 48 + POPOVER_SHADOW_PAD * 2,
+        });
         handlers.get(IPC_CHANNELS.activityPopoverSize)!(trustedEvent, { width: 360, height: 300 });
         expect(child.getBounds()).toMatchObject({
             width: 360 + POPOVER_SHADOW_PAD * 2,
@@ -308,6 +323,9 @@ describe('activity popover', () => {
         controller.toggle(anchor);
         handlers.get(IPC_CHANNELS.activityPopoverSize)!(trustedEvent, null);
         expect(controller.isOpen).toBe(false);
+        child.show.mockClear();
+        controller.toggle(anchor);
+        expect(child.show).not.toHaveBeenCalled();
         controller.dispose();
     });
 });

@@ -3,6 +3,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { parseNativeActivityPopoverSize } from '../../bridge/nativeActivity';
 import { ActivityMenuBody } from '../../shell/ActivityStatus';
 import { isNativePlacement, notificationPreferences } from '../notifications/notificationPreferences';
 import styles from './ActivityPopover.module.css';
@@ -30,15 +31,29 @@ export const NativeActivityPopover = observer(function NativeActivityPopover() {
             popup.document.documentElement.className = document.documentElement.className;
             popup.document.documentElement.style.colorScheme = document.documentElement.style.colorScheme;
         };
-        const loaded = () => {
-            if (disposed || ready) return;
+        const loaded = async () => {
+            if (disposed || ready || popup.closed) return;
             ready = true;
-            for (const node of document.head.querySelectorAll('link[rel="stylesheet"], style'))
-                popup.document.head.append(node.cloneNode(true));
+            const stylesheets: Promise<void>[] = [];
+            for (const node of document.head.querySelectorAll('link[rel="stylesheet"], style')) {
+                const clone = node.cloneNode(true);
+                if (node.tagName === 'LINK') {
+                    stylesheets.push(
+                        new Promise<void>(resolve => {
+                            const settled = () => resolve();
+                            clone.addEventListener('load', settled, { once: true });
+                            clone.addEventListener('error', settled, { once: true });
+                        })
+                    );
+                }
+                popup.document.head.append(clone);
+            }
             const style = popup.document.createElement('style');
             style.textContent =
                 'html,body{margin:0!important;background:transparent!important;overflow:hidden!important}';
             popup.document.head.append(style);
+            await Promise.all(stylesheets);
+            if (disposed || popup.closed) return;
             syncTheme();
             setChild(popup);
         };
@@ -53,7 +68,7 @@ export const NativeActivityPopover = observer(function NativeActivityPopover() {
         popup.addEventListener('load', loaded, { once: true });
         popup.addEventListener('keydown', onKeyDown);
         popup.addEventListener('unload', onUnload);
-        if (popup.document?.readyState === 'complete' && popup.location?.href === POPOVER_URL) loaded();
+        if (popup.document?.readyState === 'complete' && popup.location?.href === POPOVER_URL) void loaded();
 
         const theme = new MutationObserver(syncTheme);
         theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
@@ -77,13 +92,15 @@ export const NativeActivityPopover = observer(function NativeActivityPopover() {
         const report = () => {
             if (child.closed) return;
             const rect = card.getBoundingClientRect();
-            const width = Math.ceil(rect.width);
-            const height = Math.ceil(rect.height);
-            if (width <= 0 || height <= 0) return;
-            const key = `${width}x${height}`;
+            const size = parseNativeActivityPopoverSize({
+                width: Math.ceil(rect.width),
+                height: Math.ceil(rect.height),
+            });
+            if (!size) return;
+            const key = `${size.width}x${size.height}`;
             if (key === last) return;
             last = key;
-            void bridge.setPopoverSize?.({ width, height }).catch(() => {});
+            void bridge.setPopoverSize?.(size).catch(() => {});
         };
         report();
         const Observer = (child as Window & typeof globalThis).ResizeObserver ?? ResizeObserver;

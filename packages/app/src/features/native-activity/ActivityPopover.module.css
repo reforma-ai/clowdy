@@ -41,6 +41,8 @@
     display: flex;
     flex-direction: column;
     width: 18rem;
+    /* Match the size bridge minimum, including for a single status row. */
+    min-height: 48px;
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background: var(--color-surface-float);
