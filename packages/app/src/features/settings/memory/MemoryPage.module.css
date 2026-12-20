@@ -60,6 +60,6 @@
 }
 
 /* The note is the main field of its dialog: room for a few paragraphs before it scrolls. */
-.noteBody [contenteditable='true'] {
+.noteBody [contenteditable] {
     min-height: 10rem;
 }

@@ -179,7 +179,6 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
                 <FormField.Label>{m.desktop_memory_type()}</FormField.Label>
                 <Select
                     aria-label={m.desktop_memory_type()}
-                    size="sm"
                     items={TYPE_OPTIONS}
                     selectedKey={draft.type}
                     isDisabled={pending}
@@ -201,7 +200,6 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
                     aria-label={m.desktop_memory_body()}
                     placeholder={m.desktop_memory_body_placeholder()}
                     value={draft.body}
-                    editable={!pending}
                     onChange={body => set({ body })}
                 />
             </FormField>

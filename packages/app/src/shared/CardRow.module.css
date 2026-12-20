@@ -78,6 +78,7 @@ button.body:focus-visible {
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: var(--spacing-xs);
+    /* Separates the trailing information from the buttons; the buttons keep their own gap in RowActions. */
+    gap: var(--spacing-md);
     margin-inline-end: var(--card-row-inset-inline);
 }
