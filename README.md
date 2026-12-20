@@ -92,6 +92,8 @@ Turn **Autopilot** on to delegate an entire job, from planning through verificat
 
 Built-in system skills teach agents the engineering process and coordination tools. Manage global and project-specific skills in Settings to make your own practices part of the workflow.
 
+**Memory that works with every agent (awaiting integration).** Clowdy keeps its own notes, whichever agent you run: what it learned about you follows you across projects and signed-in computers, and what matters about a Space is shared by everything that works in it. Review, edit or turn it off in Settings → Memory.
+
 ![Demo of answering an interactive agent question and enabling Autopilot](./assets/readme-autopilot.gif)
 
 ### A workspace built for parallel development

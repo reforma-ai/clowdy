@@ -143,10 +143,10 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Connects the app to the daemon setting and the backends: the app tells each daemon it drives whether memory is on and which backend is the personal home (active remote when signed in and connected, local otherwise), pairing this computer with that backend when needed. The first time the home becomes a remote, local personal notes move there. Syncing a Space to another backend copies its notes, as it copies tasks.
 
-- [ ] Complete
-  - [ ] Delivery of the memory setting on start and when sign-in or the active remote changes
-  - [ ] One-time move of local personal notes to the remote home
-  - [ ] `migrateSpaceToBackend` and the create-with-sync path copy Space notes
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Delivery of the memory setting on start and when sign-in or the active remote changes
+  - [x] One-time move of local personal notes to the remote home
+  - [x] `migrateSpaceToBackend` and the create-with-sync path copy Space notes
 
 **Read**
 
@@ -165,7 +165,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** app tests show the daemon told the right home on sign-in and sign-out, local personal notes moved once, and a synced Space arriving with its notes.
 **Verify:** `bun run --cwd packages/app test -- backendActions memoryDelivery`
-**Commits:** None yet.
+**Commits:**
+- `847d15612` feat(app): keep personal memory with the user and carry notes on sync. checked: app Vitest over memory, backendActions, spaceSync, RootStore, fixtureTransport (part of 187 passing); typecheck and Biome clean. not checked: only the daemon this window runs is told the home (enrolled and remote machines are not); `taskSource.test.ts` has one failure unrelated to this change.
 
 ## Stage 4 — Memory in Settings
 
@@ -174,10 +175,10 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Gives the user a Memory page: the one switch on top, then a list with "About you" and every Space with its note count; choosing one opens its notes on the settings stack, where the user creates, reads, edits and deletes notes with the shared Markdown editor and sees who wrote each one. Writes use the revision so an agent's concurrent edit is not overwritten silently.
 
-- [ ] Complete
-  - [ ] Page in the Agents group with the switch and the list with counts
-  - [ ] Sub-page with the notes of one scope, an editor, create and delete
-  - [ ] Strings in en, es, ru
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Page in the Agents group with the switch and the list with counts
+  - [x] Sub-page with the notes of one scope, an editor, create and delete
+  - [x] Strings in en, es, ru
 
 **Read**
 
@@ -195,7 +196,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** in Vitest with the fixture backend the user switches memory off and on, sees counts, opens a Space, creates, edits and deletes a note, and sees a conflict message when the note changed meanwhile.
 **Verify:** `bun run --cwd packages/app test -- settings/memory` and `bun run --cwd packages/app typecheck`
-**Commits:** None yet.
+**Commits:**
+- `1b475e91f` feat(app): add the memory page to settings. checked: MemoryPage and SettingsWindow Vitest (part of 187 passing), typecheck, Biome. not checked: the page in the running app (visual review off): layout, note rows, two-level stack, Markdown editor in the settings pane.
 
 ## Stage 5 — Docs and the combined check
 
