@@ -523,3 +523,32 @@ describe('the Archive target of the board', () => {
         expect(drawn()).toContain('t-21');
     });
 });
+
+describe('the More task actions menu', () => {
+    it('offers Archive completed tasks when eligible completed tasks exist, confirms, archives them, and hides the item once none remain', async () => {
+        await mountScreen({ transport: daemon });
+        await click(buttonNamed('More task actions'));
+
+        expect(menuLabels()).toEqual(['Archived tasks', 'Archive completed tasks', 'Manage labels']);
+
+        await choose('Archive completed tasks');
+
+        expect(archives()).toEqual([]);
+        expect(asked()).toMatchObject({
+            title: 'Archive 4 completed tasks?',
+            confirmLabel: 'Archive',
+        });
+
+        await agree();
+        await draw();
+
+        expect(archives().map(input => input.taskId)).toEqual(['t-20', 't-21', 't-22', 't-29']);
+        expect(onBoard('t-20', 't-21', 't-22', 't-29')).toEqual([false, false, false, false]);
+        // Closed sub-tasks inside open Payments (t-31) remain on the board.
+        expect(onBoard('t-31', 't-33', 't-37')).toEqual([true, true, true]);
+
+        await click(buttonNamed('More task actions'));
+
+        expect(menuLabels()).toEqual(['Archived tasks', 'Manage labels']);
+    });
+});

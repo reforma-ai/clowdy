@@ -1,4 +1,11 @@
-import type { BackendResolvedSettings, BackendSettingsDocument } from './backendSettings';
+import type {
+    BackendResolvedSettings,
+    BackendSettingsDocument,
+    BackendTaskAttachmentUsage,
+    BackendTaskRetentionPolicy,
+    BackendTaskRetentionPreview,
+    BackendTaskRetentionSettings,
+} from './backendSettings';
 import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority, TaskStatusCategory } from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
@@ -429,6 +436,8 @@ export interface BackendTaskDetail {
 }
 export interface BackendSpaceImport {
     mode?: 'initial' | 'merge';
+    /** Return destination task IDs eligible for idempotent attachment transfer, including tasks from a prior import. */
+    includeAttachmentTaskIds?: boolean;
     prefix: string;
     nextNumber: number;
     statuses: { id: string; name: string; category: TaskStatusCategory; position: number }[];
@@ -469,6 +478,7 @@ export interface BackendSpaceImportResult {
     skipped: boolean;
     merged?: boolean;
     importedTaskIds?: string[];
+    attachmentTaskIds?: string[];
 }
 /**
  * Task fields. `status` is a status id, name or category. Tasks are named by id or key (`CLW-3`). `labels` are names and are
@@ -492,6 +502,10 @@ export interface BackendTaskInput {
  */
 export interface BackendTaskRoutes {
     'GET /v1/spaces': { query?: { archived?: string }; response: BackendSpace[] };
+    'POST /v1/spaces/transfer': {
+        body: { teamId: BackendTeamId; name: string; sourceBackendId: BackendId; sourceSpaceId: BackendSpaceId };
+        response: BackendSpace;
+    };
     'GET /v1/spaces/:id/icon': { response: Uint8Array };
     'PUT /v1/spaces/:id/icon': { response: { iconUpdatedAt: number } };
     'DELETE /v1/spaces/:id/icon': { response: { ok: true } };
@@ -499,6 +513,16 @@ export interface BackendTaskRoutes {
     'GET /v1/spaces/:space/ai-members': { response: AiMember[] };
     'POST /v1/spaces/:space/ai-members': { body: AiMember; response: AiMember };
     'GET /v1/spaces/:space/revision': { response: { revision: number } };
+    'GET /v1/spaces/:space/task-retention': { response: BackendTaskRetentionSettings };
+    'PUT /v1/spaces/:space/task-retention': {
+        body: BackendTaskRetentionPolicy & { revision: number };
+        response: BackendTaskRetentionSettings;
+    };
+    'POST /v1/spaces/:space/task-retention/preview': {
+        body: Pick<BackendTaskRetentionPolicy, 'deleteAfterDays'>;
+        response: BackendTaskRetentionPreview;
+    };
+    'GET /v1/spaces/:space/task-attachment-usage': { response: BackendTaskAttachmentUsage };
     'GET /v1/spaces/:space/tasks': { response: BackendTaskBoard };
     'POST /v1/spaces/:space/tasks': { body: BackendTaskInput & { title: string }; response: BackendTask };
     'GET /v1/spaces/:space/tasks/:task': { response: BackendTaskDetail };
@@ -536,6 +560,15 @@ export interface BackendTaskRoutes {
         body: { cancel?: boolean };
         response: { task: BackendTask; archived: string[]; canceled: string[] };
     };
+    /**
+     * Members and granted workers. Archives the listed tasks and any unarchived tasks inside them atomically as one batch with a shared
+     * `archivedAt`. `conflict` while any is claimed, except by the calling worker's own chat (released with the archive); `invalid` while
+     * any is open unless `cancel` moves the open ones to Canceled. Already-archived tasks are skipped.
+     */
+    'POST /v1/spaces/:space/tasks/archive': {
+        body: { taskIds: string[]; cancel?: boolean };
+        response: { archived: string[]; canceled: string[]; archivedAt: number };
+    };
     /** Members and granted workers. Restores the task's archive batch; `invalid` while its parent is archived. */
     'POST /v1/spaces/:space/tasks/:task/unarchive': { response: { task: BackendTask; restored: string[] } };
     /** Archived tasks, latest batch first; pass `nextCursor` as `after`. `limit` 1 to 100, default 25. */
@@ -564,7 +597,8 @@ export interface BackendTaskRoutes {
     };
     'DELETE /v1/spaces/:space/folders/:folder': { response: { folderId: string } };
     'POST /v1/spaces/:space/tasks/:task/attachments': {
-        query: { name?: string };
+        /** Space admins may identify the source file for an idempotent Space migration upload. */
+        query: { name?: string; sourceAttachmentId?: string };
         response: BackendTaskAttachment;
     };
     'GET /v1/spaces/:space/tasks/:task/attachments/:attachment': { response: ArrayBuffer };

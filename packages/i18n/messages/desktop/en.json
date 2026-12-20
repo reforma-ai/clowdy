@@ -2800,6 +2800,27 @@
     "desktop_settings_archive_setting_load_failed": "Couldn't load this setting",
     "desktop_settings_archive_unreadable_option": "The saved choice could not be read, so no chat is deleted. Pick a choice to replace it.",
     "desktop_settings_archive_retention_desc": "Archived chats and their files are deleted for good, but worktrees and branches stay",
+    "desktop_settings_task_retention_title": "Task retention and storage",
+    "desktop_settings_task_retention_archive": "Archive closed tasks",
+    "desktop_settings_task_retention_archive_detail": "Starts when a task moves to Done or Canceled",
+    "desktop_settings_task_retention_delete": "Delete archived tasks",
+    "desktop_settings_task_retention_delete_detail": "Permanently deletes tasks and their attachments after the selected time in the archive",
+    "desktop_settings_task_retention_confirm_title": "Enable automatic deletion?",
+    "desktop_settings_task_retention_confirm_existing": [
+        {
+            "declarations": ["input count", "input date", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} archived task already meets this age limit. The first automatic deletion can run on {date}. Tasks and their attachments are deleted permanently.",
+                "category=*": "{count} archived tasks already meet this age limit. The first automatic deletion can run on {date}. Tasks and their attachments are deleted permanently."
+            }
+        }
+    ],
+    "desktop_settings_task_retention_confirm_empty": "No archived tasks currently meet this age limit. Tasks and their attachments will be permanently deleted when they reach it.",
+    "desktop_settings_task_retention_confirm_action": "Enable automatic deletion",
+    "desktop_settings_task_storage_title": "Organization attachment storage",
+    "desktop_settings_task_storage_gib": "{amount} GiB",
+    "desktop_settings_task_storage_usage": "{used} of {limit} used across all Spaces",
     "desktop_settings_archive_retention_days": "After {days} days",
     "desktop_settings_archive_retention_title": "Delete archived chats after {days} days?",
     "desktop_settings_archive_delete_count": [
@@ -3856,12 +3877,12 @@
     "desktop_pairing_guide_linux_server": "Linux server",
     "desktop_pairing_guide_linux_intro": "Run these commands on your Linux server",
     "desktop_pairing_guide_linux_step_install": "1. Install Clowdy server",
-    "desktop_pairing_guide_linux_skip_install": "Skip if already installed",
     "desktop_pairing_guide_linux_step_pair": "2. Pair your server",
     "desktop_pairing_guide_linux_step_authorize": "2. Sign in on the server to get a code",
     "desktop_pairing_guide_linux_step_enter_code": "3. Enter the 8-character code below",
     "desktop_pairing_guide_regenerate": "Regenerate",
-    "desktop_pairing_guide_waiting_for_server": "Waiting for connection…",
+    "desktop_pairing_guide_check_connection": "Check connection",
+    "desktop_pairing_guide_not_connected_yet": "Not connected yet — finish step 2 on your server",
     "desktop_pairing_guide_use_code_instead": "Use a pairing code instead",
     "desktop_pairing_guide_use_command_instead": "Back to pairing command",
     "desktop_pairing_guide_desktop_description": "Connect another Mac or Windows computer through Clowdy Cloud. Works through NAT and firewalls without opening ports.",
@@ -4172,5 +4193,27 @@
     "desktop_connecting_to_devices": "Connecting to your devices…",
     "desktop_loading_chats_from_device": "Loading chats from {machine}…",
     "desktop_loading_chats": "Loading chats…",
-    "desktop_loading_details": "Loading details…"
+    "desktop_loading_details": "Loading details…",
+    "desktop_workspace_archive_completed_tasks": "Archive completed tasks",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Archive 1 completed task?",
+                "category=*": "Archive {count} completed tasks?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Completed sub-tasks of open tasks stay on the board. You can restore archived tasks from the archive at any time.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Archived 1 completed task",
+                "category=*": "Archived {count} completed tasks"
+            }
+        }
+    ]
 }

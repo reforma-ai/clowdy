@@ -83,6 +83,8 @@ Task start and chat creation from a task live in the chat routes (Chats below). 
 - **Chat task list.** `POST /v1/spaces/:space/chats/:chat/tasks` links a task (archived and canceled ones are refused) and `GET` lists the chat's tasks, archived ones included. A reader of the chat or the worker of the machine the chat is pinned to uses them.
 - **Statuses** are the five defaults of each Space (To do, In progress, Review, Done, Canceled); there are no status routes, as the app has no status editing.
 - **Attachments.** Backend tasks store file attachments directly via `POST/GET/DELETE /v1/spaces/:space/tasks/:task/attachments` and the `task_attach`/`task_detach` agent tools.
+- **Task retention.** `GET/PUT /v1/spaces/:space/task-retention` reads or changes a Space's two retention periods. A Space administrator can preview changes through `POST /v1/spaces/:space/task-retention/preview`. New Spaces start with 14 days to archive and 30 days to delete. Spaces created before this feature must enable automatic deletion, and a new policy that enables or shortens deletion leaves at least seven days before it can take effect. Archived tasks imported to a Space with the untouched default are preserved until an administrator enables deletion. A backend sweep applies the policies to eligible tasks and deletes their stored files after the database commit.
+- **Attachment storage usage.** `GET /v1/spaces/:space/task-attachment-usage` reports aggregate Organization usage and the ceiling, if configured. Attachment bytes are charged to the Organization that holds the Space, including its detached attachments. Holds for failed physical deletions are retried by the backend.
 
 The agent tools of a linked project cover the same features with their local names: `task_list` (`--mine` reads the chat's backend task list, `--archived` the archive), `task_get`, `task_create` (links the new task to the run's chat and says `linked: false` with the reason when the chat is not a backend chat of this machine), `task_update`, `task_comment`, `task_comments`, `task_link`, `task_archive` and `task_unarchive` (one task after another; an error names the ones already done), `task_claim`, `task_release`, `task_assignees`, `task_attach`, `task_detach`, `task_location_add`, `task_location_update` and `task_location_remove`. Agents do not delete tasks or curate labels, as before.
 
@@ -96,7 +98,7 @@ A machine is an execution daemon paired with a backend. Routes and messages are 
 
 ```sh
 # on the worker host (CLOWDY_DATA_DIR or the daemon's default data folder)
-bun src/backend/worker/cli.ts pair https://backend.example:8443 CODE 'Mac mini' [--ca cert.pem]
+bun src/backend/worker/cli.ts pair --url=https://backend.example:8443 --code=CODE --name='Mac mini' [--ca cert.pem]
 bun src/backend/worker/cli.ts memberships | leave BACKEND_ID
 bun src/backend/worker/cli.ts link PROJECT_ID BACKEND_ID SPACE_ID
 bun src/backend/worker/main.ts   # the machine role alone; the daemon runs the same worker itself

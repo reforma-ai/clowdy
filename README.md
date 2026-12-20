@@ -91,6 +91,8 @@ This is how Clowdy turns a collection of capable agents into a coordinated engin
 
 ![Demo task board with a selected engineering task, its dependency, linked agent chats and results](./assets/readme-task-orchestration.png)
 
+**Task retention (awaiting integration):** Space settings control when closed tasks leave the board and when archived tasks and their attachments are deleted. Clowdy Cloud also shows the Organization's shared task attachment usage.
+
 ### Better decisions, better software
 
 In guided mode, Clowdy encourages agents to work like experienced engineers: investigate the project, ask about important decisions, plan complex work, implement, review and verify. Instead of micromanaging every edit, you decide what matters. Answer an agent’s interactive questions right in chat, including custom answers and attachments.

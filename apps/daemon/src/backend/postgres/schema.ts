@@ -7,13 +7,25 @@ export { SQLITE_SCHEMA, TABLES } from './sqliteSchema';
 /** SQLite rowid ordering retained as private PostgreSQL storage metadata. */
 export const INSERTION_ORDER_TABLES = new Set(['task_deps', 'task_locations', 'task_comments', 'task_attachments']);
 
-/** Explicit PostgreSQL translation of SQLite schema 32, including the GitHub service tables.
+const ATTACHMENT_DELETION_SCHEMA = `
+CREATE TABLE "task_attachment_deletions" (
+    "id" TEXT COLLATE "C" PRIMARY KEY,
+    "teamId" TEXT COLLATE "C" NOT NULL,
+    "size" BIGINT NOT NULL,
+    "retryAt" BIGINT NOT NULL
+);
+CREATE INDEX "task_attachment_deletions_team" ON "task_attachment_deletions"("teamId");
+CREATE INDEX "task_attachment_deletions_retry" ON "task_attachment_deletions"("retryAt", "id");
+`;
+
+/** Explicit PostgreSQL translation of SQLite schema 33, including the GitHub service tables.
  * All SQLite INTEGER values use bigint, including millisecond timestamps and revisions.
  * Callers must construct Bun SQL with bigint: true and deliberately convert safe application numbers.
  * TEXT is bytewise; ASCII NOCASE uniqueness is implemented by a dedicated expression index.
  * PostgreSQL primary keys reject nulls that legacy SQLite rowid tables could admit: the importer rejects those rows.
  */
 export const POSTGRES_BASELINE = `
+${ATTACHMENT_DELETION_SCHEMA}
 CREATE TABLE "account_emails" (
     "userId" TEXT COLLATE "C" PRIMARY KEY,
     "email" TEXT COLLATE "C" UNIQUE NOT NULL,
@@ -762,9 +774,9 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_BASELINE);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (32)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (33)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -845,7 +857,16 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                 `);
                 current = '32';
             }
-            if (current !== '32') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '32') {
+                await tx.unsafe(`
+                    ${ATTACHMENT_DELETION_SCHEMA}
+                    ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29, 30, 31, 32, 33));
+                    UPDATE "clowdy_postgres_schema" SET "version" = 33;
+                `);
+                current = '33';
+            }
+            if (current !== '33') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

@@ -364,6 +364,29 @@ describe('Markdown', () => {
                 expect(out).toContain('href="https://example.com/readme.md"');
             }
         );
+
+        it.each([{ fromPerson: true }, {}, { streaming: true }])(
+            'renders Markdown links to relative files as chips (%j)',
+            props => {
+                const out = html(
+                    'See [Limits](packages/protocol/src/api.ts:497), [notes](./My%20Notes/note.md#L12-L14), ' +
+                        '[Readme](README.md), [build](deploy/Dockerfile:6), [config](@scope/config.ts:8), ' +
+                        '[web](https://example.com/api.ts#L10), ' +
+                        'and [section](#overview).',
+                    {},
+                    props
+                );
+
+                expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(5);
+                expect(out).toContain('aria-label="Open packages/protocol/src/api.ts:497"');
+                expect(out).toContain('aria-label="Open My Notes/note.md:12"');
+                expect(out).toContain('aria-label="Open README.md"');
+                expect(out).toContain('aria-label="Open deploy/Dockerfile:6"');
+                expect(out).toContain('aria-label="Open @scope/config.ts:8"');
+                expect(out).toContain('href="https://example.com/api.ts#L10"');
+                expect(out).not.toContain('aria-label="Open #overview');
+            }
+        );
     });
 
     describe("a person's text", () => {

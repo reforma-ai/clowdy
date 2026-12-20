@@ -2885,6 +2885,28 @@
     "desktop_settings_archive_setting_load_failed": "Не удалось загрузить настройку",
     "desktop_settings_archive_unreadable_option": "Не удалось прочитать сохранённую настройку. Чаты не удаляются. Выберите новый вариант.",
     "desktop_settings_archive_retention_desc": "Архивные чаты и их файлы удаляются безвозвратно. Worktrees и ветки сохраняются.",
+    "desktop_settings_task_retention_title": "Хранение задач и вложений",
+    "desktop_settings_task_retention_archive": "Архивировать закрытые задачи",
+    "desktop_settings_task_retention_archive_detail": "Срок начинается с перехода задачи в статус «Готово» или «Отменено»",
+    "desktop_settings_task_retention_delete": "Удалять архивные задачи",
+    "desktop_settings_task_retention_delete_detail": "Окончательно удаляет задачи и их вложения по истечении срока хранения в архиве",
+    "desktop_settings_task_retention_confirm_title": "Включить автоудаление?",
+    "desktop_settings_task_retention_confirm_existing": [
+        {
+            "declarations": ["input count", "input date", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Срок хранения в архиве уже истёк у {count} задачи. Первое автоудаление возможно {date}. Задачи и вложения удаляются навсегда.",
+                "category=few": "Срок хранения в архиве уже истёк у {count} задач. Первое автоудаление возможно {date}. Задачи и вложения удаляются навсегда.",
+                "category=*": "Срок хранения в архиве уже истёк у {count} задач. Первое автоудаление возможно {date}. Задачи и вложения удаляются навсегда."
+            }
+        }
+    ],
+    "desktop_settings_task_retention_confirm_empty": "Пока ни одна архивная задача не достигла этого срока. Когда срок истечёт, задачи и их вложения будут удалены навсегда.",
+    "desktop_settings_task_retention_confirm_action": "Включить автоудаление",
+    "desktop_settings_task_storage_title": "Хранилище вложений организации",
+    "desktop_settings_task_storage_gib": "{amount} ГиБ",
+    "desktop_settings_task_storage_usage": "Занято {used} из {limit} во всех пространствах",
     "desktop_settings_archive_retention_days": "Через {days} дн.",
     "desktop_settings_archive_retention_title": "Удалять архивные чаты через {days} дн.?",
     "desktop_settings_archive_delete_count": [
@@ -3985,12 +4007,12 @@
     "desktop_pairing_guide_linux_server": "Linux-сервер",
     "desktop_pairing_guide_linux_intro": "Выполните эти команды на вашем Linux-сервере",
     "desktop_pairing_guide_linux_step_install": "1. Установите Clowdy server",
-    "desktop_pairing_guide_linux_skip_install": "Пропустите, если уже установлен",
     "desktop_pairing_guide_linux_step_pair": "2. Подключите сервер",
     "desktop_pairing_guide_linux_step_authorize": "2. Войдите на сервере, чтобы получить код",
     "desktop_pairing_guide_linux_step_enter_code": "3. Введите 8-символьный код ниже",
     "desktop_pairing_guide_regenerate": "Обновить",
-    "desktop_pairing_guide_waiting_for_server": "Ожидание подключения…",
+    "desktop_pairing_guide_check_connection": "Проверить подключение",
+    "desktop_pairing_guide_not_connected_yet": "Пока не подключилось — выполните шаг 2 на сервере",
     "desktop_pairing_guide_use_code_instead": "Использовать код сопряжения",
     "desktop_pairing_guide_use_command_instead": "Вернуться к команде подключения",
     "desktop_pairing_guide_desktop_description": "Подключите другой Mac или Windows через Clowdy Cloud. Работает за NAT и файрволами без проброса портов.",
@@ -4298,5 +4320,29 @@
     "desktop_connecting_to_devices": "Подключение к вашим устройствам…",
     "desktop_loading_chats_from_device": "Загрузка чатов с {machine}…",
     "desktop_loading_chats": "Загрузка чатов…",
-    "desktop_loading_details": "Загрузка сведений…"
+    "desktop_loading_details": "Загрузка сведений…",
+    "desktop_workspace_archive_completed_tasks": "Архивировать завершённые задачи",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Архивировать {count} завершённую задачу?",
+                "category=few": "Архивировать {count} завершённые задачи?",
+                "category=*": "Архивировать {count} завершённых задач?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Завершённые подзадачи открытых задач останутся на доске. Архивированные задачи можно восстановить из архива в любой момент.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Архивирована {count} завершённая задача",
+                "category=few": "Архивированы {count} завершённые задачи",
+                "category=*": "Архивировано {count} завершённых задач"
+            }
+        }
+    ]
 }

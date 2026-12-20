@@ -1,7 +1,7 @@
 # PostgreSQL snapshot baseline
 
-This directory defines the PostgreSQL baseline and the offline schema 29
-importer. The baseline contains the 59 application
+This directory defines the PostgreSQL baseline and the offline schema 33
+importer. The baseline contains the application
 tables initialized by `BackendStore` and `BackendGitHub`, plus a PostgreSQL version
 marker. SQLite integers map to PostgreSQL `bigint`; clients must use Bun SQL with
 `bigint: true` and convert application numbers deliberately.
@@ -37,7 +37,7 @@ Verification reads one table and its row hashes into memory; size the operator
 process for the largest table and the snapshot hash read.
 
 Task attachment payloads are external files under `task-attachments`; SQLite only
-contains their metadata. Copy and verify that directory separately during the
+contains their metadata and the queue of files awaiting deletion. Copy and verify that directory separately during the
 maintenance window. Avatars are text in this schema and are copied exactly.
 There are no SQLite BLOB columns in this baseline.
 

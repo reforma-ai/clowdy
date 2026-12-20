@@ -1,8 +1,9 @@
 import * as m from '@clowdy/i18n/messages';
 import { isClosedCategory } from '@clowdy/protocol';
 
+import { TaskTree } from './taskTree';
+
 import type { Task, TaskId, TaskStatus } from '@clowdy/protocol';
-import type { TaskTree } from './taskTree';
 
 /*
  * What the archive asks of a task, as pure functions over the tasks the board holds: which open work an archive has to cancel, how the actions are worded, and what the
@@ -18,6 +19,45 @@ export function openWork(task: Task, tree: TaskTree, statuses: readonly TaskStat
     const closed = new Set(statuses.filter(status => isClosedCategory(status.category)).map(status => status.id));
 
     return [task, ...tree.descendantsOf(task.id)].filter(candidate => !closed.has(candidate.statusId));
+}
+
+export interface ArchivableCompletedTasks {
+    /** Top-level eligible closed tasks to archive (each takes its closed subtree with it). */
+    roots: Task[];
+    /** Every on-board task that will move to the archive (the roots and all of their closed descendants). */
+    tasks: Task[];
+    /** Total number of tasks moving to the archive (`tasks.length`). */
+    totalCount: number;
+}
+
+/**
+ * Selects completed (`done` or `canceled`) task subtrees that are safe to archive together without breaking any open parent's
+ * progress roll-up or interrupting an active run or live claim. Only on-board root subtrees whose every task (root and all
+ * descendants) is closed and has no active run are eligible; closed sub-tasks inside an open parent stay on the board.
+ */
+export function archivableCompletedTasks(
+    tasks: readonly Task[],
+    statuses: readonly TaskStatus[],
+    activeRunTaskIds?: ReadonlySet<TaskId>
+): ArchivableCompletedTasks {
+    const closed = new Set(statuses.filter(status => isClosedCategory(status.category)).map(status => status.id));
+    const tree = new TaskTree(tasks, statuses);
+    const roots: Task[] = [];
+    const all: Task[] = [];
+
+    for (const root of tree.childrenOf(null)) {
+        if (!closed.has(root.statusId) || activeRunTaskIds?.has(root.id)) continue;
+
+        const descendants = tree.descendantsOf(root.id);
+        const eligible = descendants.every(task => closed.has(task.statusId) && !activeRunTaskIds?.has(task.id));
+
+        if (!eligible) continue;
+
+        roots.push(root);
+        all.push(root, ...descendants);
+    }
+
+    return { roots, tasks: all, totalCount: all.length };
 }
 
 /** What a task is called in a sentence: its key for one task, a count for several. */

@@ -12,6 +12,7 @@ import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { SpaceBackendSection, SpaceSyncRow } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
+import { SpaceTaskStorage } from '../../backends/SpaceTaskStorage';
 import { isRemoteDaemon } from '../../remote/useRemoteMode';
 import { useDraftField } from '../useDraftField';
 import { SpaceAiMembers } from './AiMembersSection';
@@ -57,6 +58,8 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
             <SpaceAiMembers project={project} />
 
             <LinkedPreferences projectId={project.id} />
+
+            <SpaceTaskStorage projectId={project.id} />
 
             {!project.personal && (
                 <SettingsLayout.Section title={m.desktop_settings_copy_danger_zone()}>

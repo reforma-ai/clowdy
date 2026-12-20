@@ -331,6 +331,33 @@ describe('rollUp', () => {
 
         expect(new TaskTree(tasks, statuses).rollUp({ id: 't-1' })).toEqual({ done: 1, total: 2 });
     });
+
+    it('memoizes roll-ups per tree instance and computes multi-level subtrees regardless of lookup order', () => {
+        const topDown = tree();
+        const rootFirst = topDown.rollUp(TASKS[0]);
+
+        expect(topDown.rollUp(TASKS[0])).toBe(rootFirst);
+        expect(rootFirst).toEqual({ done: 2, total: 5 });
+        expect(topDown.rollUp(TASKS[1])).toEqual({ done: 1, total: 2 });
+
+        const bottomUp = tree();
+
+        expect(bottomUp.rollUp(TASKS[1])).toEqual({ done: 1, total: 2 });
+        expect(bottomUp.rollUp(TASKS[0])).toEqual({ done: 2, total: 5 });
+    });
+
+    it('handles cyclic parent links without leaking cached counts across cycle nodes', () => {
+        const cyclic = [task(1, 'todo', 2), task(2, 'done', 1), task(3, 'done', 2)];
+        const forward = tree(cyclic);
+
+        expect(forward.rollUp(cyclic[0])).toEqual({ done: 2, total: 2 });
+        expect(forward.rollUp(cyclic[1])).toEqual({ done: 1, total: 2 });
+
+        const reverse = tree(cyclic);
+
+        expect(reverse.rollUp(cyclic[1])).toEqual({ done: 1, total: 2 });
+        expect(reverse.rollUp(cyclic[0])).toEqual({ done: 2, total: 2 });
+    });
 });
 
 describe('checklistOf', () => {
@@ -345,6 +372,21 @@ describe('checklistOf', () => {
 
     it('ignores items inside a code fence, as the daemon does', () => {
         expect(checklistOf({ description: '```\n- [x] code\n```\n- [ ] real' })).toEqual({ done: 0, total: 1 });
+    });
+
+    it('caches the parsed checklist per task object and updates if the description changes', () => {
+        const draft = { description: '- [x] one\n- [ ] two' };
+        const first = checklistOf(draft);
+
+        expect(first).toEqual({ done: 1, total: 2 });
+        expect(checklistOf(draft)).toBe(first);
+
+        draft.description = '- [x] one\n- [x] two';
+        expect(checklistOf(draft)).toEqual({ done: 2, total: 2 });
+
+        draft.description = 'No checklist anymore';
+        expect(checklistOf(draft)).toBeUndefined();
+        expect(checklistOf(draft)).toBeUndefined();
     });
 });
 

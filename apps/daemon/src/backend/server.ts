@@ -28,7 +28,8 @@ import { BackendPublicAccounts, OWN_ORGANIZATION_LIMIT } from './publicAccounts'
 import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendError, type BackendStore, digest, MAX_SPACE_ICON_BYTES } from './store';
-import { BackendTaskFileEffects, BackendTasks } from './tasks';
+import { BackendTaskRetention, preserveImportedTaskArchive } from './taskRetention';
+import { BackendTaskFileEffects, BackendTasks, NeedsSpaceInitError } from './tasks';
 import { TunnelSocketBridge, type TunnelSocketMode } from './workspace/socket';
 import { BackendDaemonTunnel } from './workspace/tunnel';
 
@@ -60,6 +61,52 @@ const STATUS = {
 type Body = Record<string, unknown>;
 const MAX_JSON_BODY = 256 * 1024;
 const MAX_IMPORT_JSON_BODY = 32 * 1024 * 1024;
+const GZIP_MIN_BYTES = 1024;
+
+function acceptsGzip(request: Request): boolean {
+    const header = request.headers.get('accept-encoding');
+    if (!header) return false;
+    let gzipQ: number | undefined;
+    let starQ: number | undefined;
+    for (const part of header.split(',')) {
+        const [rawCoding, ...params] = part.split(';');
+        const coding = rawCoding?.trim().toLowerCase();
+        if (!coding) continue;
+        let q = 1;
+        for (const param of params) {
+            const [key, value] = param.split('=');
+            if (key?.trim().toLowerCase() === 'q' && value !== undefined) {
+                const parsed = Number(value.trim());
+                if (Number.isFinite(parsed)) q = parsed;
+            }
+        }
+        if (coding === 'gzip' || coding === 'x-gzip') {
+            gzipQ = Math.max(gzipQ ?? 0, q);
+        } else if (coding === '*') {
+            starQ = q;
+        }
+    }
+    return (gzipQ ?? starQ ?? 0) > 0;
+}
+
+function jsonResponse(request: Request, data: unknown, init?: ResponseInit): Response {
+    const json = JSON.stringify(data);
+    if (json === undefined) {
+        return new Response(null, { status: init?.status ?? 200, headers: init?.headers });
+    }
+    const headers = new Headers(init?.headers);
+    headers.set('content-type', 'application/json; charset=utf-8');
+    const raw = Buffer.from(json, 'utf8');
+    if (raw.byteLength >= GZIP_MIN_BYTES) {
+        if (!headers.get('vary')?.toLowerCase().includes('accept-encoding')) headers.append('vary', 'Accept-Encoding');
+        if (acceptsGzip(request)) {
+            const compressed = Bun.gzipSync(raw);
+            headers.set('content-encoding', 'gzip');
+            return new Response(compressed, { status: init?.status ?? 200, headers });
+        }
+    }
+    return new Response(raw, { status: init?.status ?? 200, headers });
+}
 /** Space imports and memory imports (up to `MEMORY_LIMITS.notes` full notes) carry more than an ordinary request. */
 const isSpaceImportRoute = (method: string, pathname: string) =>
     method === 'POST' && /^\/v1\/(?:spaces\/[^/]+\/(?:memory\/)?|memory\/)import$/.test(pathname);
@@ -404,6 +451,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const profiles = new BackendProfiles(store);
     const machines = new BackendMachines(store);
     const tasks = new BackendTasks(store, machines);
+    const retention = new BackendTaskRetention(store, tasks);
     const settings = new BackendSettingsService(store);
     const memory = new BackendMemory(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
@@ -961,7 +1009,55 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 });
             },
         ],
+        [
+            'POST',
+            /^\/v1\/spaces\/transfer$/,
+            ({ tx, actor, body }) => {
+                if (
+                    Object.keys(body).some(key => !['teamId', 'name', 'sourceBackendId', 'sourceSpaceId'].includes(key))
+                )
+                    throw new BackendError('invalid');
+                const { teamId, name, sourceBackendId, sourceSpaceId } = body;
+                const idPattern = /^[A-Za-z0-9_-]{1,200}$/;
+                if (
+                    typeof teamId !== 'string' ||
+                    typeof name !== 'string' ||
+                    !name.trim() ||
+                    typeof sourceBackendId !== 'string' ||
+                    !idPattern.test(sourceBackendId) ||
+                    typeof sourceSpaceId !== 'string' ||
+                    !idPattern.test(sourceSpaceId)
+                )
+                    throw new BackendError('invalid');
+                return store.createSpace(tx, actor, teamId, name, {
+                    transferSource: { backendId: sourceBackendId, spaceId: sourceSpaceId },
+                });
+            },
+        ],
         ['GET', /^\/v1\/spaces\/([^/]+)$/, ({ tx, actor, params: [space] }) => store.space(tx, actor, space)],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/task-attachment-usage$/,
+            async ({ tx, actor, params: [spaceId] }) => {
+                const { space } = await store.spaceFor(tx, actor, spaceId);
+                return store.attachmentQuota.usage(tx, space.teamId);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/task-retention$/,
+            ({ tx, actor, params: [space] }) => retention.get(tx, actor, space),
+        ],
+        [
+            'PUT',
+            /^\/v1\/spaces\/([^/]+)\/task-retention$/,
+            ({ tx, actor, params: [space], body }) => retention.put(tx, actor, space, body),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/task-retention\/preview$/,
+            ({ tx, actor, params: [space], body }) => retention.preview(tx, actor, space, body),
+        ],
         [
             'PATCH',
             /^\/v1\/spaces\/([^/]+)$/,
@@ -988,7 +1084,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             'GET',
             /^\/v1\/spaces\/([^/]+)\/folders$/,
             ({ tx, actor, params: [space] }) => tasks.folders(tx, actor, space),
-            'write',
         ],
         [
             'POST',
@@ -1020,20 +1115,26 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/import$/,
-            ({ tx, actor, params: [space], body }) =>
-                tasks.importSpace(tx, actor, space, body as unknown as BackendSpaceImport),
+            async ({ tx, actor, params: [space], body }) => {
+                const input = body as unknown as BackendSpaceImport;
+                const result = await tasks.importSpace(tx, actor, space, input);
+                if (result.imported > 0) {
+                    const importedIds = result.importedTaskIds && new Set(result.importedTaskIds);
+                    if (input.tasks.some(task => task.archivedAt != null && (!importedIds || importedIds.has(task.id))))
+                        await preserveImportedTaskArchive(tx, space);
+                }
+                return result;
+            },
         ],
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/chats\/([^/]+)\/tasks$/,
-            ({ tx, actor, params: [space, chat] }) => tasks.linkedTasks(tx, actor, space, chat),
-            'write',
+            ({ tx, actor, params: [space, chat] }) => tasks.linkedTasks(tx, actor, space, chat, { readOnly: true }),
         ],
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/chats$/,
-            ({ tx, actor, params: [space, task] }) => tasks.taskActivity(tx, actor, space, task),
-            'write',
+            ({ tx, actor, params: [space, task] }) => tasks.taskActivity(tx, actor, space, task, { readOnly: true }),
         ],
         [
             'POST',
@@ -1051,8 +1152,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             'GET',
             /^\/v1\/spaces\/([^/]+)\/archive$/,
             ({ tx, actor, params: [space], query }) =>
-                tasks.archived(tx, actor, space, { limit: query.get('limit'), after: query.get('after') }),
-            'write',
+                tasks.archived(
+                    tx,
+                    actor,
+                    space,
+                    { limit: query.get('limit'), after: query.get('after') },
+                    { readOnly: true }
+                ),
         ],
         [
             'POST',
@@ -1068,6 +1174,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             'DELETE',
             /^\/v1\/spaces\/([^/]+)\/labels\/([^/]+)$/,
             ({ tx, actor, params: [space, label] }) => tasks.deleteLabel(tx, actor, space, label),
+        ],
+        [
+            'POST',
+            /^\/v1\/spaces\/([^/]+)\/tasks\/archive$/,
+            async ({ tx, actor, params: [space], body, execution }) => {
+                if (body.cancel !== undefined && typeof body.cancel !== 'boolean') throw new BackendError('invalid');
+                return tasks.archiveBatch(tx, actor, space, body, execution);
+            },
         ],
         [
             'POST',
@@ -1104,7 +1218,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             'GET',
             /^\/v1\/spaces\/([^/]+)\/ai-members$/,
             ({ tx, actor, params: [space] }) => tasks.aiMembers(tx, actor, space),
-            'write',
         ],
         [
             'POST',
@@ -1115,19 +1228,16 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             'GET',
             /^\/v1\/spaces\/([^/]+)\/assignees$/,
             ({ tx, actor, params: [space] }) => tasks.assignees(tx, actor, space),
-            'write',
         ],
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/revision$/,
-            ({ tx, actor, params: [space] }) => tasks.revision(tx, actor, space),
-            'write',
+            ({ tx, actor, params: [space] }) => tasks.revision(tx, actor, space, { readOnly: true }),
         ],
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/tasks$/,
-            ({ tx, actor, params: [space] }) => tasks.board(tx, actor, space),
-            'write',
+            ({ tx, actor, params: [space] }) => tasks.board(tx, actor, space, { readOnly: true }),
         ],
         [
             'POST',
@@ -1138,8 +1248,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'GET',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/,
-            ({ tx, actor, params: [space, task] }) => tasks.detail(tx, actor, space, task),
-            'write',
+            ({ tx, actor, params: [space, task] }) => tasks.detail(tx, actor, space, task, { readOnly: true }),
         ],
         [
             'PATCH',
@@ -1207,9 +1316,26 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                 throw error;
             }
         });
-        const failures = files.commit();
-        if (failures.length) console.warn('Could not clean up removed task attachments', failures.length);
+        const { failures, queuedIds } = files.commit();
+        if (failures.length) console.warn('Could not settle task attachment effects', failures.length);
+        if (queuedIds.length) {
+            try {
+                const { failed } = await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, queuedIds));
+                if (failed) console.warn('Could not remove some task attachments', failed);
+            } catch {
+                console.warn('Could not clean up removed task attachments');
+            }
+        }
         return result;
+    };
+
+    const sweepAttachmentDeletions = async () => {
+        try {
+            const { failed } = await store.db.write(tx => store.attachmentQuota.cleanup(tx));
+            if (failed) console.warn('Could not remove some task attachments', failed);
+        } catch {
+            console.warn('Could not check pending task attachment deletions');
+        }
     };
 
     const dispatch = async (request: Request, token: string): Promise<Response> => {
@@ -1251,6 +1377,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         name: url.searchParams.get('name'),
                         mediaType: request.headers.get('content-type'),
                         bytes,
+                        sourceAttachmentId: url.searchParams.get('sourceAttachmentId'),
                     },
                     execution
                 )
@@ -1290,9 +1417,26 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             const spaceId = decode(readAttachmentMatch[1]!);
             const taskRef = decode(readAttachmentMatch[2]!);
             const attachmentId = decode(readAttachmentMatch[3]!);
-            const { record, filePath } = await store.db.write(async tx =>
-                tasks.readAttachment(tx, await store.authenticate(tx, token), spaceId, taskRef, attachmentId)
-            );
+            const readAttachment = () =>
+                store.db.read(async tx =>
+                    tasks.readAttachment(tx, await store.authenticate(tx, token), spaceId, taskRef, attachmentId, {
+                        readOnly: true,
+                    })
+                );
+            let loaded: Awaited<ReturnType<typeof readAttachment>>;
+            try {
+                loaded = await readAttachment();
+            } catch (error) {
+                if (error instanceof NeedsSpaceInitError) {
+                    await store.db.write(async tx =>
+                        tasks.initializeSpaceFor(tx, await store.authenticate(tx, token), error.spaceId)
+                    );
+                    loaded = await readAttachment();
+                } else {
+                    throw error;
+                }
+            }
+            const { record, filePath } = loaded;
             return new Response(Bun.file(filePath), {
                 headers: {
                     'content-type': record.mediaType,
@@ -1315,19 +1459,33 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             }
             const execution = executionHeaders();
             const transaction = method === 'GET' && scope !== 'write' ? 'read' : 'write';
-            const result = await store.db[transaction](async tx =>
-                route({
-                    tx,
-                    token,
-                    actor: await store.authenticate(tx, token),
-                    credentialId: await store.credentialId(tx, token),
-                    params,
-                    body,
-                    query: url.searchParams,
-                    execution,
-                })
-            );
-            return Response.json(result instanceof AfterBackendCommit ? await result.run() : result);
+            const runRoute = () =>
+                store.db[transaction](async tx =>
+                    route({
+                        tx,
+                        token,
+                        actor: await store.authenticate(tx, token),
+                        credentialId: await store.credentialId(tx, token),
+                        params,
+                        body,
+                        query: url.searchParams,
+                        execution,
+                    })
+                );
+            let result: unknown;
+            try {
+                result = await runRoute();
+            } catch (error) {
+                if (transaction === 'read' && error instanceof NeedsSpaceInitError) {
+                    await store.db.write(async tx =>
+                        tasks.initializeSpaceFor(tx, await store.authenticate(tx, token), error.spaceId)
+                    );
+                    result = await runRoute();
+                } else {
+                    throw error;
+                }
+            }
+            return jsonResponse(request, result instanceof AfterBackendCommit ? await result.run() : result);
         }
         return Response.json({ error: 'not_found' }, { status: 404 });
     };
@@ -2045,13 +2203,18 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             throw new Error('An additional network listener requires a plain loopback primary listener');
         const networkServer = network && listen(network.hostname, network.port, network.tls, network.allowedHosts);
         const stop = server.stop.bind(server);
+        retention.start(withTaskFileEffects, sweepAttachmentDeletions);
         return Object.assign(server, {
             workers: hub,
             network: networkServer,
             stop: async (closeActiveConnections?: boolean) => {
                 tunnel.stop();
                 for (const socket of interactiveSockets) socket.data.interactive?.close(1001, 'Backend stopping');
-                await Promise.all([stop(closeActiveConnections), networkServer?.stop(closeActiveConnections)]);
+                await Promise.all([
+                    stop(closeActiveConnections),
+                    networkServer?.stop(closeActiveConnections),
+                    retention.stop(),
+                ]);
             },
         });
     } catch (error) {

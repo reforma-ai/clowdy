@@ -2801,6 +2801,27 @@
     "desktop_settings_archive_setting_load_failed": "No se pudo cargar el ajuste",
     "desktop_settings_archive_unreadable_option": "No se pudo leer la opción guardada. Elige otra opción para activar la eliminación de chats.",
     "desktop_settings_archive_retention_desc": "Los chats archivados y sus archivos se eliminan definitivamente. Se conservan los Worktrees y las ramas.",
+    "desktop_settings_task_retention_title": "Conservación y almacenamiento de tareas",
+    "desktop_settings_task_retention_archive": "Archivar tareas cerradas",
+    "desktop_settings_task_retention_archive_detail": "El plazo empieza cuando una tarea se completa o se cancela",
+    "desktop_settings_task_retention_delete": "Eliminar tareas archivadas",
+    "desktop_settings_task_retention_delete_detail": "Elimina definitivamente las tareas y sus archivos adjuntos tras el plazo en el archivo",
+    "desktop_settings_task_retention_confirm_title": "¿Activar la eliminación automática?",
+    "desktop_settings_task_retention_confirm_existing": [
+        {
+            "declarations": ["input count", "input date", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} tarea archivada ya alcanzó este plazo. La primera eliminación automática podrá realizarse el {date}. Las tareas y sus archivos adjuntos se eliminan definitivamente.",
+                "category=*": "{count} tareas archivadas ya alcanzaron este plazo. La primera eliminación automática podrá realizarse el {date}. Las tareas y sus archivos adjuntos se eliminan definitivamente."
+            }
+        }
+    ],
+    "desktop_settings_task_retention_confirm_empty": "Ninguna tarea archivada ha alcanzado este plazo. Las tareas y sus archivos adjuntos se eliminarán definitivamente al alcanzarlo.",
+    "desktop_settings_task_retention_confirm_action": "Activar la eliminación automática",
+    "desktop_settings_task_storage_title": "Almacenamiento de archivos adjuntos de la organización",
+    "desktop_settings_task_storage_gib": "{amount} GiB",
+    "desktop_settings_task_storage_usage": "{used} de {limit} en uso en todos los espacios",
     "desktop_settings_archive_retention_days": "Después de {days} días",
     "desktop_settings_archive_retention_title": "¿Eliminar los chats archivados después de {days} días?",
     "desktop_settings_archive_delete_count": [
@@ -3857,12 +3878,12 @@
     "desktop_pairing_guide_linux_server": "Servidor Linux",
     "desktop_pairing_guide_linux_intro": "Ejecuta estos comandos en tu servidor Linux",
     "desktop_pairing_guide_linux_step_install": "1. Instala Clowdy server",
-    "desktop_pairing_guide_linux_skip_install": "Omite este paso si ya está instalado",
     "desktop_pairing_guide_linux_step_pair": "2. Vincula tu servidor",
     "desktop_pairing_guide_linux_step_authorize": "2. Inicia sesión en el servidor para obtener un código",
     "desktop_pairing_guide_linux_step_enter_code": "3. Introduce abajo el código de 8 caracteres",
     "desktop_pairing_guide_regenerate": "Regenerar",
-    "desktop_pairing_guide_waiting_for_server": "Esperando conexión…",
+    "desktop_pairing_guide_check_connection": "Comprobar conexión",
+    "desktop_pairing_guide_not_connected_yet": "Aún no está conectado: completa el paso 2 en tu servidor",
     "desktop_pairing_guide_use_code_instead": "Usar un código de vinculación",
     "desktop_pairing_guide_use_command_instead": "Volver al comando de vinculación",
     "desktop_pairing_guide_desktop_description": "Conecta otro equipo Mac o Windows mediante Clowdy Cloud. Funciona detrás de NAT y cortafuegos sin abrir puertos.",
@@ -4173,5 +4194,27 @@
     "desktop_connecting_to_devices": "Conectando con tus dispositivos…",
     "desktop_loading_chats_from_device": "Cargando chats de {machine}…",
     "desktop_loading_chats": "Cargando chats…",
-    "desktop_loading_details": "Cargando detalles…"
+    "desktop_loading_details": "Cargando detalles…",
+    "desktop_workspace_archive_completed_tasks": "Archivar tareas completadas",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Archivar 1 tarea completada?",
+                "category=*": "¿Archivar {count} tareas completadas?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Las subtareas completadas de tareas abiertas permanecen en el tablero. Puedes restaurar las tareas archivadas desde el archivo en cualquier momento.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se archivó 1 tarea completada",
+                "category=*": "Se archivaron {count} tareas completadas"
+            }
+        }
+    ]
 }

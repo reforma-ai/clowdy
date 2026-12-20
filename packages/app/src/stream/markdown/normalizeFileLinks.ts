@@ -1,3 +1,6 @@
+import { isFilePathLike } from './codeCitation';
+import { isSpacedPathCandidate } from './pathCandidate';
+
 interface HastText {
     type: 'text';
     value: string;
@@ -25,6 +28,7 @@ const LINE_HASH = /^#L?(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i;
 const LINE_SUFFIX = /:(\d+)(?:-(\d+))?$/;
 // A scheme-relative web destination (//host/path) is not an absolute file path.
 const ABSOLUTE_PATH = /^(?:\/(?![/\\]|$)|[a-z]:[/\\])/i;
+const NON_RELATIVE_PREFIX = /^(?:[/\\]|[a-z][a-z\d+.-]*:)/i;
 const CHAT_SCHEME = /^(?:chat|conversation):/i;
 const CHAT_URL = /^(?:chat|conversation):(?:\/{0,3})([^/?#\s]+)(?:[/?#].*)?$/i;
 
@@ -68,9 +72,7 @@ export function parseFileUrl(href: string): ParsedFileUrl | undefined {
     return fileReference(path, LINE_HASH.exec(parsed.hash));
 }
 
-function parseAbsoluteFilePath(href: string): ParsedFileUrl | undefined {
-    if (!ABSOLUTE_PATH.test(href)) return undefined;
-
+function parseFilePath(href: string): ParsedFileUrl | undefined {
     const hashAt = href.indexOf('#');
     const rawPath = hashAt < 0 ? href : href.slice(0, hashAt);
     if (rawPath.includes('?')) return undefined;
@@ -79,7 +81,12 @@ function parseAbsoluteFilePath(href: string): ParsedFileUrl | undefined {
     if (hashAt >= 0 && !match) return undefined;
 
     const path = decodePath(hashAt < 0 && match ? rawPath.slice(0, match.index) : rawPath);
-    if (!ABSOLUTE_PATH.test(path) || path.includes('\0') || /[\r\n]/.test(path)) return undefined;
+    if (!path || /[\0\r\n]/.test(path)) return undefined;
+    if (ABSOLUTE_PATH.test(href) && ABSOLUTE_PATH.test(path)) return fileReference(path, match);
+    if (NON_RELATIVE_PREFIX.test(path.trimStart())) return undefined;
+    // A line citation also identifies extensionless files such as LICENSE or deploy/Dockerfile.
+    const pathToCheck = match && /[/\\]/.test(path) ? `./${path}` : path;
+    if (!isFilePathLike(pathToCheck) && !isSpacedPathCandidate(path)) return undefined;
 
     return fileReference(path, match);
 }
@@ -114,14 +121,14 @@ function normalizeChildren(parent: HastParent): void {
                 }
 
                 const isFileUrl = /^file:/i.test(href);
-                const parsed = isFileUrl ? parseFileUrl(href) : parseAbsoluteFilePath(href);
+                const parsed = isFileUrl ? parseFileUrl(href) : parseFilePath(href);
 
                 if (parsed) {
                     next.push({
                         type: 'element',
                         tagName: 'code',
                         properties: {
-                            dataFileLink: 'true',
+                            dataFileLink: isFileUrl || ABSOLUTE_PATH.test(href) ? 'true' : 'relative',
                             ...(parsed.lines && { dataLines: parsed.lines }),
                         },
                         children: [{ type: 'text', value: parsed.path }],
@@ -147,7 +154,7 @@ function normalizeChildren(parent: HastParent): void {
 }
 
 /**
- * Normalize Markdown links to absolute paths, `file:` URLs, and `chat:`/`conversation:` URLs into chips
+ * Normalize Markdown file paths, `file:` URLs, and `chat:`/`conversation:` URLs into chips
  * before rehype-sanitize and rehype-harden apply the web link policy.
  */
 export function rehypeNormalizeFileLinks() {

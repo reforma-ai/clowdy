@@ -237,7 +237,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     return project ? (
                         <ProjectCard
                             project={project}
-                            slot={slotOfProject(root.projects, project)}
+                            slot={slotOfProject(root.navigationProjects, project)}
                             row={cardRow}
                             anchor={rail.current}
                             placement={vertical ? 'right' : 'bottom'}

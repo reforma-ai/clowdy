@@ -44,8 +44,23 @@ export interface Rollup {
     total: number;
 }
 
-/** What `checklistOf` reads: the description of a task. */
-export const checklistOf = (task: Pick<Task, 'description'>): Checklist | undefined => parseChecklist(task.description);
+const checklistCache = new WeakMap<
+    Pick<Task, 'description'>,
+    { description: string; checklist: Checklist | undefined }
+>();
+
+/** What `checklistOf` reads: the description of a task, cached per task object while its description is unchanged. */
+export function checklistOf(task: Pick<Task, 'description'>): Checklist | undefined {
+    const cached = checklistCache.get(task);
+
+    if (cached && cached.description === task.description) return cached.checklist;
+
+    const checklist = parseChecklist(task.description);
+
+    checklistCache.set(task, { description: task.description, checklist });
+
+    return checklist;
+}
 
 /** The parent and child links of a set of tasks, read once and walked in memory. Every walk keeps a set of what it has seen, so a cycle in the data (the daemon never makes one) ends the walk. */
 export class TaskTree {
@@ -54,6 +69,7 @@ export class TaskTree {
     readonly #roots: Task[] = [];
     readonly #categories: Map<string, TaskStatusCategory>;
     readonly #compare: (a: Task, b: Task) => number;
+    readonly #rollUps = new Map<TaskId, Rollup | undefined>();
 
     constructor(tasks: readonly Task[], statuses: readonly TaskStatus[], compare?: (a: Task, b: Task) => number) {
         const rank = new Map(statuses.map((status, index) => [status.id, index]));
@@ -218,28 +234,68 @@ export class TaskTree {
      * (it is in neither number), as the progress of a chat counts. Nothing when nothing counts: a task with no tasks inside it, or only canceled ones.
      */
     rollUp(task: Pick<Task, 'id'>): Rollup | undefined {
-        // Counted on the walk, with no list to sort: a row asks this of every task it draws.
+        if (!this.#children.has(task.id)) return undefined;
+
+        if (this.#rollUps.has(task.id)) return this.#rollUps.get(task.id);
+
+        const visiting = new Set<TaskId>();
+        const { done, total, cyclic } = this.#walkRollUp(task.id, visiting);
+        const result = total === 0 ? undefined : { done, total };
+
+        if (!cyclic) this.#rollUps.set(task.id, result);
+
+        return result;
+    }
+
+    #walkRollUp(id: TaskId, visiting: Set<TaskId>): { done: number; total: number; cyclic: boolean } {
+        const children = this.#children.get(id);
+
+        if (!children) return { done: 0, total: 0, cyclic: false };
+
+        visiting.add(id);
+
         let done = 0;
         let total = 0;
-        const seen = new Set<TaskId>([task.id]);
-        const pending = [...this.childrenOf(task.id)];
+        let cyclic = false;
 
-        for (let below = pending.pop(); below !== undefined; below = pending.pop()) {
-            if (seen.has(below.id)) continue;
+        for (const child of children) {
+            if (visiting.has(child.id)) {
+                cyclic = true;
+                continue;
+            }
 
-            seen.add(below.id);
-            pending.push(...(this.#children.get(below.id) ?? []));
+            const category = this.#categories.get(child.statusId);
 
-            const category = this.#categories.get(below.statusId);
+            if (category !== 'canceled') {
+                total++;
 
-            if (category === 'canceled') continue;
+                if (category === 'done') done++;
+            }
 
-            total++;
+            if (!this.#children.has(child.id)) continue;
 
-            if (category === 'done') done++;
+            if (this.#rollUps.has(child.id)) {
+                const cached = this.#rollUps.get(child.id);
+
+                if (cached) {
+                    done += cached.done;
+                    total += cached.total;
+                }
+                continue;
+            }
+
+            const below = this.#walkRollUp(child.id, visiting);
+
+            done += below.done;
+            total += below.total;
+
+            if (below.cyclic) cyclic = true;
+            else this.#rollUps.set(child.id, below.total === 0 ? undefined : { done: below.done, total: below.total });
         }
 
-        return total === 0 ? undefined : { done, total };
+        visiting.delete(id);
+
+        return { done, total, cyclic };
     }
 }
 

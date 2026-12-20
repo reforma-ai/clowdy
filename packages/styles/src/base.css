@@ -2,6 +2,12 @@
 /* Use `@reference` only: it loads mixin definitions at build time and is stripped — unlike `@import`, it does not emit CSS, so nothing nests under `layer(base)`. */
 @reference '@clowdy/styles/rulesets';
 
+html {
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+}
+
 body {
     @ruleset typography-text-lg;
 
@@ -10,10 +16,16 @@ body {
     background-color: var(--color-background, #ffffff);
     color: var(--color-text, #000000);
     font-smoothing: antialiased;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
     overscroll-behavior: none;
-    height: 100vh;
+    height: 100%;
+}
+
+html:has(.auth-page),
+body:has(.auth-page) {
+    height: auto;
+    min-height: 100%;
+    overflow-y: auto;
 }
 
 :focus-visible {

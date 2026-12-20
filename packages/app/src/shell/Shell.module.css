@@ -6,7 +6,9 @@
     --title-band-height: max(calc(var(--spacing-30) + 2 * var(--plate-inset)), var(--titlebar-trailing-height));
 
     display: flex;
-    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
     color: var(--color-text);
 }
 
@@ -68,10 +70,21 @@
     left: calc(50% + var(--plate-gap) / 2);
 }
 
-/* Before the projects are loaded there is no rail and no plate to draw: the message fills the window. */
+/* Before the projects are loaded there is no rail and no plate to draw; keep the plate's outer insets so loaders do not jump when the rail appears. */
 .bare {
     margin: 0;
     border: 0;
     border-radius: 0;
     background-color: transparent;
+}
+
+.bare[data-reserve-rails] {
+    margin-right: var(--side-rail-width);
+    margin-bottom: var(--plate-inset);
+    margin-left: var(--plate-inset);
+    border: 1px solid transparent;
+}
+
+.bare[data-reserve-rails][data-space-rail-reserved] {
+    margin-left: var(--side-rail-width);
 }

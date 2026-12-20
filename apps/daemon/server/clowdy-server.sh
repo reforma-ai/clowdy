@@ -845,9 +845,11 @@ The backend role (the collaboration backend: accounts, Organizations, Spaces, ta
                                audit [<org>], pairing-create <user>, machines, machine-grant <machine> <space>, ...
 
 The daemon's machine connection (pairs this host with backends, as an execution machine):
+  pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>]
+                               Pair with a code, or authorize via browser and print an XXXX-XXXX pairing code
   remote [--url <url>] [--name <name>] [--ca <pem>]
-                               Authorize this machine via browser and print an XXXX-XXXX pairing code
-  machine remote | pair <url> <code> [name] [--ca <pem>] | memberships | leave <backend> | link <project> <backend> <space> | unlink <project>
+                               Alias for `pair` without --code
+  machine pair | remote | memberships | leave <backend> | link <project> <backend> <space> | unlink <project>
 
 Commands without a role name (start, stop, restart, logs, run, backup) act on the daemon.
 
@@ -1211,11 +1213,16 @@ cmd_backend() {
 # Pairs this host's daemon with backends and links its projects to Spaces (`src/backend/worker/cli.ts`), on the daemon's data folder; the
 # running daemon picks a change up within seconds.
 cmd_machine() {
-    [ $# -gt 0 ] || usage_error 'machine needs a command: remote [--url <url>] [--name <name>] [--ca <pem>], pair <url> <code> [name] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>'
+    [ $# -gt 0 ] || usage_error 'machine needs a command: pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>], remote [--url <url>] [--name <name>] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>'
     need_daemon_role
     CLOWDY_DATA_DIR=$(data_dir)
     export CLOWDY_DATA_DIR
     exec "$BUN" "$RELEASE_DIR/daemon/machine.js" "$@"
+}
+
+# Pairs this host with a backend, either directly with --code or via browser consent.
+cmd_pair() {
+    cmd_machine pair "$@"
 }
 
 # Authorizes this host via the browser consent flow, pairs it with the backend, enables remote control, and prints an XXXX-XXXX code.
@@ -2018,6 +2025,7 @@ main() {
     uninstall) cmd_uninstall "$@" ;;
     roles) cmd_roles "$@" ;;
     backend) cmd_backend "$@" ;;
+    pair) cmd_pair "$@" ;;
     remote) cmd_remote "$@" ;;
     machine) cmd_machine "$@" ;;
     print-unit) cmd_print_unit "$@" ;;

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 
+import { BackendAttachmentQuota } from '../src/backend/attachmentQuota';
 import { PostgresBackendDatabase } from '../src/backend/database';
 import { migratePostgres } from '../src/backend/postgres/schema';
 import { BackendStore } from '../src/backend/store';
@@ -25,7 +26,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
         let databaseName: string;
         beforeEach(async () => {
             directory = mkdtempSync(join(tmpdir(), 'clowdy-store-runtime-'));
-            if (dialect === 'sqlite') store = await BackendStore.openSqlite(directory);
+            const attachmentQuota = { limitBytes: 24_576, reserveBytes: 0 };
+            if (dialect === 'sqlite') store = await BackendStore.openSqlite(directory, { attachmentQuota });
             else {
                 adminSql = new SQL(url!);
                 databaseName = `runtime_${crypto.randomUUID().replaceAll('-', '')}`;
@@ -35,7 +37,10 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 const migration = new SQL(destination.href, { bigint: true, max: 1 });
                 await migratePostgres(migration);
                 await migration.close();
-                store = await BackendStore.open(new PostgresBackendDatabase(destination.href), { directory });
+                store = await BackendStore.open(new PostgresBackendDatabase(destination.href), {
+                    directory,
+                    attachmentQuota,
+                });
             }
             boot = (await store.db.write(tx => store.bootstrap(tx)))!;
             tasks = new BackendTasks(store);
@@ -61,9 +66,18 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     throw error;
                 }
             });
-            effects.commit();
+            const { queuedIds } = effects.commit();
+            if (queuedIds.length) await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, queuedIds));
             return result;
         }
+        const upload = (targetSpace: string, taskId: string, size: number) =>
+            fileWrite((tx, files) =>
+                tasks.uploadAttachment(tx, files, boot.client.principal, targetSpace, taskId, {
+                    name: 'quota.txt',
+                    bytes: new Uint8Array(size),
+                })
+            );
+        const usage = (teamId: string) => store.db.read(tx => store.attachmentQuota.usage(tx, teamId));
         test('allocates unique numbers and rejects a stale concurrent update', async () => {
             const create = (title: string) =>
                 store.db.write(tx => tasks.create(tx, boot.client.principal, spaceId, { title }));
@@ -141,6 +155,107 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(
                 (await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, task.id))).attachments
             ).toEqual([second]);
+            expect(await usage(boot.team.id)).toEqual({ usedBytes: 24_576, limitBytes: 24_576 });
+        });
+        test('shares the quota across Spaces and admits only one concurrent upload at the limit', async () => {
+            const secondSpace = await store.db.write(tx =>
+                store.createSpace(tx, boot.client.principal, boot.team.id, 'Other Space')
+            );
+            const first = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'First' })
+            );
+            const second = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, secondSpace.id, { title: 'Second' })
+            );
+            await upload(spaceId, first.id, 4);
+            const writes = await Promise.allSettled([
+                upload(spaceId, first.id, 2),
+                upload(secondSpace.id, second.id, 2),
+            ]);
+            expect(writes).toContainEqual({
+                status: 'rejected',
+                reason: expect.objectContaining({ code: 'too_large' }),
+            });
+            expect(await usage(boot.team.id)).toEqual({ usedBytes: 24_576, limitBytes: 24_576 });
+        });
+        test('refuses a Space move when detached files would exceed the destination quota', async () => {
+            const destination = await store.db.write(tx =>
+                store.createTeam(tx, boot.admin.principal, 'Second Organization', boot.user.id)
+            );
+            const destinationSpace = await store.db.write(tx =>
+                store.createSpace(tx, boot.client.principal, destination.id, 'Destination')
+            );
+            const source = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Moving' })
+            );
+            const resident = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, destinationSpace.id, { title: 'Resident' })
+            );
+            const detached = await upload(spaceId, source.id, 3);
+            await store.db.write(tx =>
+                tasks.detachAttachment(tx, boot.client.principal, spaceId, source.id, detached.id)
+            );
+            await upload(destinationSpace.id, resident.id, 4097);
+            await expect(
+                store.db.write(tx =>
+                    store.updateSpace(tx, boot.client.principal, boot.team.id, spaceId, {
+                        targetTeamId: destination.id,
+                    })
+                )
+            ).rejects.toMatchObject({ code: 'too_large' });
+            expect(await Promise.all([usage(boot.team.id), usage(destination.id)])).toEqual([
+                { usedBytes: 12_288, limitBytes: 24_576 },
+                { usedBytes: 16_384, limitBytes: 24_576 },
+            ]);
+        });
+        test('holds the deleted attachment charge until physical cleanup can be recorded, then retries after rollback', async () => {
+            const task = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Files' })
+            );
+            const file = await upload(spaceId, task.id, 3);
+            const deletion = new BackendTaskFileEffects();
+            await store.db.write(tx => tasks.remove(tx, deletion, boot.client.principal, spaceId, task.id));
+            const path = join(directory, 'task-attachments', file.id, file.name);
+            expect({ exists: existsSync(path), usage: await usage(boot.team.id) }).toEqual({
+                exists: true,
+                usage: { usedBytes: 12_288, limitBytes: 24_576 },
+            });
+            await expect(
+                store.db.write(async tx => {
+                    await store.attachmentQuota.cleanupRemoved(tx, [file.id]);
+                    throw new Error('cleanup bookkeeping rolled back');
+                })
+            ).rejects.toThrow('cleanup bookkeeping rolled back');
+            expect({ exists: existsSync(path), usage: await usage(boot.team.id) }).toEqual({
+                exists: false,
+                usage: { usedBytes: 12_288, limitBytes: 24_576 },
+            });
+            await store.db.write(tx => store.attachmentQuota.cleanup(tx));
+            expect(await usage(boot.team.id)).toEqual({ usedBytes: 0, limitBytes: 24_576 });
+        });
+        test('leaves the payload alive when an older queued deletion references a live attachment', async () => {
+            const task = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Files' })
+            );
+            const file = await upload(spaceId, task.id, 3);
+            await store.db.write(tx => store.attachmentQuota.enqueueTaskDeletion(tx, spaceId, task.id));
+            const cleanup = await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, [file.id]));
+            const attachment = await store.db.read(tx =>
+                tasks.readAttachment(tx, boot.client.principal, spaceId, task.id, file.id)
+            );
+            expect({ cleanup, attachment: attachment.record }).toEqual({
+                cleanup: { removed: 0, failed: 0 },
+                attachment: file,
+            });
+        });
+        test('refuses new uploads when the attachment volume is below the configured reserve', async () => {
+            const quota = new BackendAttachmentQuota(directory, {
+                limitBytes: null,
+                reserveBytes: Number.MAX_SAFE_INTEGER,
+            });
+            await expect(store.db.write(tx => quota.checkUpload(tx, spaceId, 1))).rejects.toMatchObject({
+                code: 'conflict',
+            });
         });
         test('cleans rolled-back uploads and removes existing payload only after confirmed commit', async () => {
             const task = await store.db.write(tx =>
@@ -179,9 +294,10 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const deletion = new BackendTaskFileEffects();
             await store.db.write(tx => tasks.remove(tx, deletion, boot.client.principal, spaceId, task.id));
             expect(existsSync(path)).toBe(true);
-            deletion.commit();
+            const { queuedIds } = deletion.commit();
+            await store.db.write(tx => store.attachmentQuota.cleanupRemoved(tx, queuedIds));
             expect(existsSync(path)).toBe(false);
-            deletion.commit();
+            expect(deletion.commit().queuedIds).toEqual([]);
             expect(existsSync(path)).toBe(false);
         });
         test('keeps one live claim, retries idempotently, and settles it', async () => {
@@ -323,6 +439,202 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(
                 (await store.db.write(tx => tasks.create(tx, boot.client.principal, spaceId, { title: 'Next' }))).number
             ).toBe(2);
+        });
+        test('bulk hydration matches single-task detail across board, archive, and chatTasks with exact ordering', async () => {
+            const otherSpaceId = (
+                await store.db.write(tx => store.createSpace(tx, boot.client.principal, boot.team.id, 'Other'))
+            ).id;
+            await store.db.write(tx => tasks.prepare(tx, boot.client.principal, otherSpaceId));
+            await store.db.write(async tx => {
+                await tx.execute(
+                    'INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
+                    ['machine_h', 'key_h', 'Laptop', boot.user.id, 'linux', 'x64', 123]
+                );
+                await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
+                    'machine_h',
+                    spaceId,
+                ]);
+            });
+            const worker = { kind: 'worker' as const, backendId: store.backendId, machineId: 'machine_h' };
+            await store.db.write(tx => tasks.registerMachineChat(tx, worker, spaceId, 'chat_h', {}, {}));
+            const ai = await store.db.write(tx =>
+                tasks.saveAiMember(tx, boot.client.principal, spaceId, {
+                    id: `ai_${crypto.randomUUID()}`,
+                    name: 'Ada',
+                    role: 'Reviewer',
+                    instructions: 'Check carefully',
+                })
+            );
+            const depB = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Dep B' })
+            );
+            const depA = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Dep A' })
+            );
+            const live = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, {
+                    title: 'Hydrated live',
+                    description: 'Full relations',
+                    priority: 'high',
+                    estimate: 'm',
+                    assigneeUserId: ai.id,
+                    dependsOn: [depB.id, depA.id],
+                    labels: ['zebra', 'alpha'],
+                    references: [
+                        { folderId: 'fld_2', path: 'b.ts' },
+                        { folderId: 'fld_1', path: 'a.ts' },
+                    ],
+                })
+            );
+            await store.db.write(tx =>
+                tasks.addLocation(
+                    tx,
+                    worker,
+                    spaceId,
+                    live.id,
+                    { path: '/tmp/loc-2', prUrl: 'https://github.com/o/r/pull/2' },
+                    { chatId: 'chat_h', runId: 'run_2' }
+                )
+            );
+            await store.db.write(tx =>
+                tasks.addLocation(tx, worker, spaceId, live.id, { path: '/tmp/loc-1' }, { chatId: 'chat_h' })
+            );
+            const firstClaim = await store.db.write(tx =>
+                tasks.claim(tx, worker, spaceId, live.id, { chatId: 'chat_h', runId: 'run_1' })
+            );
+            await store.db.write(tx =>
+                tasks.settleClaim(tx, worker, spaceId, firstClaim.id, 'released', 'done', { chatId: 'chat_h' })
+            );
+            const activeClaim = await store.db.write(tx =>
+                tasks.claim(tx, worker, spaceId, live.id, { chatId: 'chat_h', runId: 'run_2' })
+            );
+            await store.db.write(tx =>
+                tasks.settleClaim(tx, worker, spaceId, activeClaim.id, 'accepted', undefined, { chatId: 'chat_h' })
+            );
+            const done = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, {
+                    title: 'Hydrated archived',
+                    status: 'done',
+                    assigneeUserId: boot.user.id,
+                    dependsOn: [depA.id],
+                    labels: ['alpha'],
+                    references: [{ folderId: 'fld_3', path: 'c.ts' }],
+                })
+            );
+            await store.db.write(tx =>
+                tasks.recordLocalChat(tx, worker, spaceId, live.id, { chatId: 'chat_h' }, { runStatus: 'running' })
+            );
+            await store.db.write(tx =>
+                tasks.recordLocalChat(tx, worker, spaceId, done.id, { chatId: 'chat_h' }, { runStatus: 'running' })
+            );
+            await store.db.write(tx => tasks.archive(tx, boot.client.principal, spaceId, done.id));
+            // A task in another Space must not leak into this Space's board.
+            await store.db.write(tx => tasks.create(tx, boot.client.principal, otherSpaceId, { title: 'Foreign' }));
+
+            const liveDetail = (await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, live.id)))
+                .task;
+            const doneDetail = (await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, done.id)))
+                .task;
+            const board = await store.db.read(tx =>
+                tasks.board(tx, boot.client.principal, spaceId, { readOnly: true })
+            );
+            expect(board.tasks.map(t => t.id)).toEqual([depB.id, depA.id, live.id]);
+            const boardLive = board.tasks.find(t => t.id === live.id)!;
+            expect(boardLive).toEqual(liveDetail);
+            expect(boardLive.dependsOn).toEqual([depB.id, depA.id]);
+            expect(boardLive.references).toEqual([
+                { folderId: 'fld_2', path: 'b.ts' },
+                { folderId: 'fld_1', path: 'a.ts' },
+            ]);
+            expect(boardLive.locations.map(l => l.path)).toEqual(['/tmp/loc-2', '/tmp/loc-1']);
+            expect(boardLive.assigneeUserId).toBe(ai.id);
+            expect(boardLive.claim).toMatchObject({ id: activeClaim.id, state: 'accepted', runId: 'run_2' });
+            expect(boardLive.archivedAt).toBeNull();
+
+            const archived = await store.db.read(tx =>
+                tasks.archived(tx, boot.client.principal, spaceId, { limit: '10' }, { readOnly: true })
+            );
+            expect(archived.tasks).toEqual([doneDetail]);
+            expect(archived.tasks[0]!.archivedAt).toBeNumber();
+
+            const linked = await store.db.read(tx =>
+                tasks.linkedTasks(tx, boot.client.principal, spaceId, 'chat_h', { readOnly: true })
+            );
+            expect(linked).toEqual([liveDetail, doneDetail]);
+        });
+        test('board uses O(1) SQL queries for 1,100 tasks and chatTasks chunks cleanly over 550 linked tasks', async () => {
+            const statuses = (
+                await store.db.read(tx => tasks.board(tx, boot.client.principal, spaceId, { readOnly: true }))
+            ).statuses;
+            const todoId = statuses.find(s => s.category === 'todo')!.id;
+            const label = await store.db.write(tx =>
+                tasks.createLabel(tx, boot.client.principal, spaceId, { name: 'Scale' })
+            );
+            await store.db.write(async tx => {
+                await tx.execute(
+                    'INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
+                    ['machine_s', 'key_s', 'ScaleBox', boot.user.id, 'linux', 'x64', 100]
+                );
+                await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
+                    'machine_s',
+                    spaceId,
+                ]);
+                await tx.execute(
+                    'INSERT INTO machine_chats (id,"spaceId","machineId","projectId","ownerUserId","createdAt","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
+                    ['chat_scale', spaceId, 'machine_s', '', boot.user.id, 100, 100]
+                );
+                const actorJson = JSON.stringify({ kind: 'user', userId: boot.user.id });
+                for (let n = 1; n <= 1100; n++) {
+                    const id = `tsk_scale_${n}`;
+                    await tx.execute(
+                        'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
+                        [id, spaceId, n, `Task ${n}`, '', todoId, null, null, actorJson, n, n, null, 1]
+                    );
+                    if (n % 2 === 0) {
+                        await tx.execute(
+                            'INSERT INTO task_label_links ("taskId","labelId",position) VALUES ($1,$2,0)',
+                            [id, label.id]
+                        );
+                    }
+                    if (n <= 550) {
+                        await tx.execute('INSERT INTO machine_chat_tasks ("chatId","taskId") VALUES ($1,$2)', [
+                            'chat_scale',
+                            id,
+                        ]);
+                    }
+                }
+                await tx.execute('UPDATE task_spaces SET "nextNumber"=1101, revision=1 WHERE "spaceId"=$1', [spaceId]);
+            });
+
+            let boardQueries = 0;
+            const board = await store.db.read(tx => {
+                const counted: BackendTransaction = {
+                    dialect: tx.dialect,
+                    one: (q, b) => {
+                        boardQueries++;
+                        return tx.one(q, b);
+                    },
+                    all: (q, b) => {
+                        boardQueries++;
+                        return tx.all(q, b);
+                    },
+                    execute: (q, b) => {
+                        boardQueries++;
+                        return tx.execute(q, b);
+                    },
+                };
+                return tasks.board(counted, boot.client.principal, spaceId, { readOnly: true });
+            });
+            expect(board.tasks).toHaveLength(1100);
+            expect(board.tasks[1]!.labelIds).toEqual([label.id]);
+            expect(board.tasks[0]!.labelIds).toEqual([]);
+            expect(boardQueries).toBeLessThanOrEqual(20);
+
+            const linked = await store.db.read(tx =>
+                tasks.linkedTasks(tx, boot.client.principal, spaceId, 'chat_scale', { readOnly: true })
+            );
+            expect(linked).toHaveLength(550);
+            expect(linked[549]!.labelIds).toEqual([label.id]);
         });
     });
 }

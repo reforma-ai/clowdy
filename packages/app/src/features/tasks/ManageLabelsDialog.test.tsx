@@ -35,7 +35,7 @@ async function open(readOnly = false) {
         labels: [{ id: 'label', name: 'Design', color: '#4cb782' }],
         tasks: new Map([['task', { labelIds: ['label'] }]]),
         archivedKnown: new Map(),
-        source: readOnly ? { supports: () => false } : undefined,
+        source: readOnly ? { supports: () => false, ensureLoaded: () => Promise.resolve() } : undefined,
     } as unknown as ProjectState;
     const root = { commandForProject: vi.fn().mockResolvedValue({ ok: true }) } as unknown as RootStore;
     openManageLabels({ root, project });

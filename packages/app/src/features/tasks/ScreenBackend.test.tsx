@@ -81,6 +81,26 @@ describe('Tasks screen of a linked Space', () => {
         expect(itemOf('task_3')?.textContent).toContain('Working on a machine');
     });
 
+    it('eagerly hydrates a deferred backend task board on mount even while the open chat stream has not settled', async () => {
+        backends = new Backends();
+        await backends.start(fixtureBackends()).loaded;
+        backends.worker = {
+            memberships: [],
+            links: [{ projectId: 'p-car', backendId: 'backend_team', spaceId: 'space_site' }],
+        };
+
+        await mountScreen({
+            backends,
+            prepare: window => window.openChat('c-1'),
+        });
+        await wait();
+        await draw();
+
+        expect(page.store.openChatSettled('p-car')).toBe(false);
+        expect(project().source?.loaded).toBe(true);
+        expect(project().taskList.map(task => task.key)).toEqual(['WEB-1', 'WEB-2', 'WEB-3']);
+    });
+
     it('indicates that an optimistic agent status is syncing in the open task', async () => {
         await mountLinked();
         await draw(() => ui().openTask('task_1'));

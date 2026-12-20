@@ -16,6 +16,7 @@ import { slotOfProject } from '../../../shell/projectSwitch';
 import { useRootStore } from '../../../stores';
 import { connectionName } from '../../backends/backendsView';
 import { SharedPreferences } from '../../backends/SharedPreferences';
+import { TaskStorageSettings } from '../../backends/SpaceTaskStorage';
 import { keyOf, type SharedSpace } from '../../backends/sharedSpaceDirectory';
 import { SpaceAdminPane } from '../organization/SpaceAdminPane';
 import { useOrganizationDirectory } from '../organization/useDirectory';
@@ -157,6 +158,13 @@ export const ProjectsPage = observer(function ProjectsPage() {
                             <SharedAiMembers connection={shared.connection} spaceId={shared.space.id} />
                         )}
                         {!shared.space.archivedAt && <SharedPreferences choice={shared} />}
+                        {!shared.space.archivedAt && (
+                            <TaskStorageSettings
+                                key={keyOf(shared)}
+                                connectionId={shared.connection.id}
+                                spaceId={shared.space.id}
+                            />
+                        )}
                     </>
                 )}
                 {selected && (

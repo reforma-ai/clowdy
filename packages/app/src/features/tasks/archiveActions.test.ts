@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
@@ -6,7 +7,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { createUndoStack, type UndoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
-import { archiveTasks, archiveWithUndo, restoreTask } from './archiveActions';
+import { archiveCompletedTasks, archiveTasks, archiveWithUndo, restoreTask } from './archiveActions';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { CommandResult } from '@clowdy/protocol';
@@ -461,5 +462,102 @@ describe('restoring', () => {
 
         expect(await restoreTask(root, project(), { id: 't-38', key: 'CAR-38' }, stack)).toBe(true);
         expect(stack.entries).toEqual([]);
+    });
+});
+
+describe('archiveCompletedTasks', () => {
+    it('confirms the exact completed count, archives eligible roots while keeping open-parent subtasks, closes panel, and supports Undo', async () => {
+        ui().openTask('t-20');
+        archiveCompletedTasks({
+            root,
+            project: project(),
+            ui: ui(),
+            confirm: options => confirms.push(options),
+            stack,
+        });
+
+        expect(confirms).toHaveLength(1);
+        // Fixture has 4 eligible completed roots: CAR-20, 21, 22 (done) and CAR-29 (canceled).
+        // CAR-33 (done) and CAR-37 (canceled) stay because their parent CAR-31 (Payments) is open.
+        expect(confirms[0]).toMatchObject({
+            title: 'Archive 4 completed tasks?',
+            confirmLabel: 'Archive',
+        });
+        expect(confirms[0].message).toBe(
+            'Completed sub-tasks of open tasks stay on the board. You can restore archived tasks from the archive at any time.'
+        );
+        expect(archives()).toEqual([]);
+
+        await agree();
+
+        expect(archives().map(input => input.taskId)).toEqual(['t-20', 't-21', 't-22', 't-29']);
+        expect(board('t-20', 't-21', 't-22', 't-29')).toEqual([false, false, false, false]);
+        expect(board('t-31', 't-32', 't-33', 't-37', 't-24')).toEqual([true, true, true, true, true]);
+        expect(ui().taskId).toBeNull();
+        expect(stack.entries.map(entry => entry.label)).toEqual(['Archived 4 completed tasks']);
+
+        expect(await stack.undoLatest(FIXTURE_PROJECT_ID)).toBe(true);
+        await settle();
+
+        expect(board('t-20', 't-21', 't-22', 't-29')).toEqual([true, true, true, true]);
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Undone: Archived 4 completed tasks' });
+    });
+
+    it('re-evaluates eligibility on confirm so a task reopened while the modal is open is skipped', async () => {
+        archiveCompletedTasks({
+            root,
+            project: project(),
+            ui: ui(),
+            confirm: options => confirms.push(options),
+            stack,
+        });
+
+        expect(confirms[0].title).toBe('Archive 4 completed tasks?');
+        await elsewhere({ type: 'task.update', taskId: 't-21', statusId: 'active' });
+
+        await agree();
+
+        expect(archives().map(input => input.taskId)).toEqual(['t-20', 't-22', 't-29']);
+        expect(board('t-21')).toEqual([true]);
+        expect(stack.entries.map(entry => entry.label)).toEqual(['Archived 3 completed tasks']);
+    });
+
+    it('uses source.archiveBatch on backend Spaces and records one Undo entry', async () => {
+        const archiveBatch = vi.fn().mockResolvedValue({
+            ok: true,
+            archived: ['t-20', 't-21', 't-22', 't-29'],
+            canceled: [],
+            archivedAt: 1234,
+        });
+        const fakeSource = {
+            supports: (capability: string) => capability === 'archive',
+            pendingStatus: () => undefined,
+            archiveBatch,
+        };
+        const proj = project();
+        const prevSource = proj.source;
+        runInAction(() => {
+            proj.source = fakeSource as never;
+        });
+
+        try {
+            archiveCompletedTasks({
+                root,
+                project: proj,
+                ui: ui(),
+                confirm: options => confirms.push(options),
+                stack,
+            });
+
+            expect(confirms).toHaveLength(1);
+            await agree();
+
+            expect(archiveBatch).toHaveBeenCalledWith(['t-20', 't-21', 't-22', 't-29']);
+            expect(stack.entries.map(entry => entry.label)).toEqual(['Archived 4 completed tasks']);
+        } finally {
+            runInAction(() => {
+                proj.source = prevSource;
+            });
+        }
     });
 });

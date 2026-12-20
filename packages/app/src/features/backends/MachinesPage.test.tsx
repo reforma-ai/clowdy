@@ -457,15 +457,73 @@ describe('Machines page', () => {
         await press(buttonNamed(document.body, 'Linux server'));
         await settle();
         expect(text(document.body)).toContain('curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash');
-        expect(text(document.body)).toContain(`~/.local/bin/clowdy-server machine pair ${CLOUD_IN.url} K7QX-92MD`);
-        expect(text(document.body)).toContain('Waiting for connection…');
+        expect(text(document.body)).not.toContain('Skip if already installed');
+        expect(text(document.body)).toContain('~/.local/bin/clowdy-server pair --code=K7QX-92MD');
+        expect(text(document.body)).not.toContain('Waiting for connection…');
+        expect(buttonNamed(document.body, 'Check connection')).toBeDefined();
+
+        await press(buttonNamed(document.body, 'Check connection'));
+        await settle();
+        expect(text(document.body)).toContain('Not connected yet — finish step 2 on your server');
+
+        await press(buttonNamed(document.body, 'Regenerate'));
+        await settle();
+        expect(text(document.body)).not.toContain('Not connected yet — finish step 2 on your server');
 
         await press(buttonNamed(document.body, 'Use a pairing code instead'));
         await settle();
         expect(text(document.body)).toContain('1. Install Clowdy server');
-        expect(text(document.body)).toContain('~/.local/bin/clowdy-server remote');
+        expect(text(document.body)).toContain('~/.local/bin/clowdy-server pair');
+        expect(text(document.body)).not.toContain('~/.local/bin/clowdy-server remote');
         expect(text(document.body)).toContain('3. Enter the 8-character code below');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
+    });
+
+    it('surfaces Check connection errors, closes when the Linux host pairs, and includes --url for non-default backends', async () => {
+        const ssh = mockBridge({ environments: [], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        let failMachines = false;
+        let includeOther = false;
+        const customCloud = { ...CLOUD_IN, url: 'https://self.example' };
+        await draw(
+            [LOCAL, customCloud],
+            [MINE],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: customCloud.url, machineId: 'machine_me', pinnedCa: false },
+            ],
+            {
+                'GET /v1/machines': () => {
+                    if (failMachines)
+                        return { ok: false, status: 503, error: 'unavailable', message: 'Backend offline' };
+                    return ok(includeOther ? [MINE, OTHER] : [MINE]);
+                },
+            }
+        );
+
+        await press(buttonNamed(container, 'Connect device'));
+        await settle();
+        await press(buttonNamed(document.body, 'Linux server'));
+        await settle();
+        expect(text(document.body)).toContain(
+            '~/.local/bin/clowdy-server pair --url=https://self.example --code=K7QX-92MD'
+        );
+
+        failMachines = true;
+        await press(buttonNamed(document.body, 'Check connection'));
+        await settle();
+        expect(text(document.body)).toContain("Couldn't read the machines: Backend offline");
+        expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Backend offline');
+
+        failMachines = false;
+        includeOther = true;
+        await press(buttonNamed(document.body, 'Check connection'));
+        await settle();
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Connected to Build box' });
+        expect(text(container.querySelector('li[aria-label="Build box"]'))).toContain('Build box');
     });
 
     it('shows matching empty-state copy when only Cloud or only SSH is available', async () => {

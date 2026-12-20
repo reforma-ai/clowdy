@@ -4,6 +4,7 @@ import { BACKEND_WORKSPACE_CONFIRMATION, folderNames, NO_PROJECT_ICON } from '@c
 import { copyNotes } from '../memory/memoryApi';
 import { reasonOf } from '../remote/remoteActions';
 import { blobToBinary, dataUrlToBinary } from '../settings/projects/spaceIconCodec';
+import { BackendRequestError } from './backendsStore';
 import { isConnected, membershipOn } from './backendsView';
 import { portableGitUrl } from './spaceSync';
 
@@ -149,12 +150,13 @@ export async function unpairMachine(
 }
 
 /** The steps of linking a Space to a backend, in the order they run. */
-export type LinkStep = 'space' | 'pair' | 'grant' | 'link';
+export type LinkStep = 'space' | 'pair' | 'grant' | 'copy' | 'link';
 
 const STEP_FAILURES: Record<LinkStep, string> = {
     space: "Couldn't create the Space on the backend",
     pair: "Couldn't make this computer a machine of the backend",
     grant: "Couldn't give this computer access to the Space",
+    copy: "Couldn't copy the Space's tasks and files",
     link: "Couldn't link the Space",
 };
 
@@ -593,11 +595,27 @@ export async function migrateSpaceToBackend(
         }
 
         assertCurrentConnection(store, targetConnection);
-        const createdSpace = await store.request<BackendSpace>(targetConnection.id, 'POST', '/v1/spaces', {
-            teamId: chosenTeamId,
-            name: projectName,
-            ...(isPersonal && { personal: true }),
-        });
+        const transferredSpace = isPersonal
+            ? null
+            : await store
+                  .request<BackendSpace>(targetConnection.id, 'POST', '/v1/spaces/transfer', {
+                      teamId: chosenTeamId,
+                      name: projectName,
+                      sourceBackendId: sourceLink.backendId,
+                      sourceSpaceId: sourceLink.spaceId,
+                  })
+                  .catch(error => {
+                      if (error instanceof BackendRequestError && error.status === 404) return null;
+                      throw error;
+                  });
+        const createdSpace =
+            transferredSpace ??
+            (await store.request<BackendSpace>(targetConnection.id, 'POST', '/v1/spaces', {
+                teamId: chosenTeamId,
+                name: projectName,
+                ...(isPersonal && { personal: true }),
+            }));
+        const canResume = isPersonal || transferredSpace !== null;
 
         step = 'pair';
         const machineId = await pairThisComputer(store, targetConnection);
@@ -611,6 +629,7 @@ export async function migrateSpaceToBackend(
         // Best-effort grant other owner machines so connected SSH/paired hosts see the Space immediately.
         await grantSpaceToOwnedMachines(store, targetConnection, createdSpace.id, machineId);
 
+        step = 'copy';
         const localNameById = new Map<string, string>();
         if (localProject) {
             const names = folderNames(localProject.folders);
@@ -629,17 +648,30 @@ export async function migrateSpaceToBackend(
 
         const folderIdMap = new Map<string, string>();
         const targetBase = `/v1/spaces/${encodeURIComponent(createdSpace.id)}`;
-        const existingFolders = isPersonal
-            ? await store.request<BackendFolder[]>(targetConnection.id, 'GET', `${targetBase}/folders`).catch(() => [])
+        const existingFolders = canResume
+            ? await store.request<BackendFolder[]>(targetConnection.id, 'GET', `${targetBase}/folders`).catch(error => {
+                  if (isPersonal) return [];
+                  throw error;
+              })
             : [];
         const existingByName = new Map(existingFolders.map(f => [f.name.trim().toLowerCase(), f]));
+        const matchedFolders = new Set<string>();
         for (const folder of sourceFolders) {
-            const existing = existingByName.get(folder.name.trim().toLowerCase());
+            const gitUrl = folder.git?.url ?? localFolderGitByName.get(folder.name);
+            const name = folder.name.trim().toLowerCase();
+            const existing = isPersonal
+                ? existingByName.get(name)
+                : existingFolders.find(
+                      candidate =>
+                          !matchedFolders.has(candidate.id) &&
+                          candidate.name.trim().toLowerCase() === name &&
+                          (candidate.git?.url ?? undefined) === gitUrl
+                  );
             if (existing) {
+                matchedFolders.add(existing.id);
                 folderIdMap.set(folder.id, existing.id);
                 continue;
             }
-            const gitUrl = folder.git?.url ?? localFolderGitByName.get(folder.name);
             const createdFolder = await store.request<BackendFolder>(
                 targetConnection.id,
                 'POST',
@@ -655,7 +687,7 @@ export async function migrateSpaceToBackend(
         const aiMemberIds = new Set(aiMembers.map(member => member.id));
         const nextNumber = Math.max(1, ...allTasks.map(task => task.number + 1));
         const payload: BackendSpaceImport = {
-            ...(isPersonal && { mode: 'merge' as const }),
+            ...(canResume && { mode: 'merge' as const, includeAttachmentTaskIds: true }),
             prefix: board.prefix,
             nextNumber,
             statuses: board.statuses.map((status, position) => ({
@@ -715,16 +747,23 @@ export async function migrateSpaceToBackend(
             `${targetBase}/import`,
             payload
         );
-        const importedIds = importResult.importedTaskIds ? new Set(importResult.importedTaskIds) : null;
+        const resumableAttachments = Array.isArray(importResult.attachmentTaskIds);
+        const transferredTaskIds = importResult.attachmentTaskIds ?? importResult.importedTaskIds;
+        const importedIds = transferredTaskIds ? new Set(transferredTaskIds) : null;
 
         for (const detail of details) {
-            if (importedIds && !importedIds.has(detail.task.id)) continue;
+            if (importedIds && !importedIds.has(detail.task.id)) {
+                if (resumableAttachments && detail.attachments?.length)
+                    throw new Error('The destination did not import a task with attachments');
+                continue;
+            }
             for (const attachment of detail.attachments ?? []) {
                 const downloaded = await store.readBinary(
                     sourceConnection.id,
                     `${sourceBase}/tasks/${encodeURIComponent(detail.task.id)}/attachments/${encodeURIComponent(attachment.id)}`
                 );
                 const query = new URLSearchParams({ name: attachment.name });
+                if (resumableAttachments) query.set('sourceAttachmentId', attachment.id);
                 await store.uploadBinary(
                     targetConnection.id,
                     'POST',

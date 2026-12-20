@@ -1,4 +1,4 @@
-/** Schema 32 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 33 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'index',
@@ -125,6 +125,18 @@ export const SQLITE_SCHEMA = [
         name: 'social_handoffs_expiry',
         tbl_name: 'social_handoffs',
         sql: 'CREATE INDEX social_handoffs_expiry ON social_handoffs(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'task_attachment_deletions_retry',
+        tbl_name: 'task_attachment_deletions',
+        sql: 'CREATE INDEX task_attachment_deletions_retry ON task_attachment_deletions(retryAt, id)',
+    },
+    {
+        type: 'index',
+        name: 'task_attachment_deletions_team',
+        tbl_name: 'task_attachment_deletions',
+        sql: 'CREATE INDEX task_attachment_deletions_team ON task_attachment_deletions(teamId)',
     },
     {
         type: 'index',
@@ -413,6 +425,12 @@ export const SQLITE_SCHEMA = [
         name: 'task_archive',
         tbl_name: 'task_archive',
         sql: 'CREATE TABLE task_archive (taskId TEXT PRIMARY KEY REFERENCES tasks(id), archivedAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'task_attachment_deletions',
+        tbl_name: 'task_attachment_deletions',
+        sql: 'CREATE TABLE task_attachment_deletions (\n        id TEXT PRIMARY KEY,\n        teamId TEXT NOT NULL,\n        size INTEGER NOT NULL,\n        retryAt INTEGER NOT NULL\n    )',
     },
     {
         type: 'table',
@@ -1880,6 +1898,31 @@ export const TABLES: {
             },
             {
                 name: 'archivedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'task_attachment_deletions',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'size',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'retryAt',
                 type: 'INTEGER',
                 pk: 0,
             },

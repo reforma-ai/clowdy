@@ -1,0 +1,6 @@
+{{ clowdy_public_host }} {
+{% if clowdy_tls_cert is defined %}
+	tls "{{ clowdy_tls_cert }}" "{{ clowdy_tls_key }}"
+{% endif %}
+	reverse_proxy 127.0.0.1:{{ clowdy_backend_port }}
+}

@@ -1,4 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
+import { DEFAULT_CLOUD_BACKEND_URL } from '@clowdy/protocol';
 
 import { i18nDaemon } from '../../shared/i18nDaemon';
 import { formatAgo } from '../tasks/taskView';
@@ -174,17 +175,28 @@ export const isThisComputer = (
 
 /**
  * The command that pairs the machine it is run on: the code lives 10 minutes and works once. `server` is the Linux server package's
- * `clowdy-server machine pair`; `source` is the same pairing from a checkout of the repository, run in `apps/daemon`. Without a name
- * the machine takes its host name. A backend with a pinned certificate authority needs the same PEM on that machine, passed with `--ca`.
+ * `clowdy-server pair`; `source` is the same pairing from a checkout of the repository, run in `apps/daemon`. Omits `--url` for the
+ * default Clowdy Cloud URL; without a name the machine takes its host name. A backend with a pinned certificate authority needs `--ca`.
  */
 export function pairCommand(
     url: string,
     code: string,
     { name, pinnedCa = false, form = 'server' }: { name?: string; pinnedCa?: boolean; form?: 'server' | 'source' } = {}
 ): string {
-    const program = form === 'server' ? 'clowdy-server machine pair' : 'bun src/backend/worker/cli.ts pair';
-    const named = name === undefined ? '' : ` '${name.replaceAll("'", "'\\''")}'`;
-    const command = `${program} ${url} ${code}${named}`;
+    const program = form === 'server' ? 'clowdy-server pair' : 'bun src/backend/worker/cli.ts pair';
+    const normalizedUrl = url.replace(/\/+$/, '');
+    const urlFlag = normalizedUrl === DEFAULT_CLOUD_BACKEND_URL ? '' : ` --url=${normalizedUrl}`;
+    const named = name === undefined ? '' : ` --name='${name.replaceAll("'", "'\\''")}'`;
+    const command = `${program}${urlFlag} --code=${code}${named}`;
+
+    return pinnedCa ? `${command} --ca ca.pem` : command;
+}
+
+/** Interactive `clowdy-server pair` command that authorizes via browser and prints a pairing code. */
+export function remotePairCommand(url: string, { pinnedCa = false }: { pinnedCa?: boolean } = {}): string {
+    const normalizedUrl = url.replace(/\/+$/, '');
+    const urlFlag = normalizedUrl === DEFAULT_CLOUD_BACKEND_URL ? '' : ` --url=${normalizedUrl}`;
+    const command = `clowdy-server pair${urlFlag}`;
 
     return pinnedCa ? `${command} --ca ca.pem` : command;
 }

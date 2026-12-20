@@ -59,3 +59,14 @@ export const TASK_SCHEMA = `
     );
     CREATE INDEX IF NOT EXISTS task_attachments_task ON task_attachments(taskId, detachedAt, createdAt);
 `;
+
+export const ATTACHMENT_DELETION_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS task_attachment_deletions (
+        id TEXT PRIMARY KEY,
+        teamId TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        retryAt INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS task_attachment_deletions_team ON task_attachment_deletions(teamId);
+    CREATE INDEX IF NOT EXISTS task_attachment_deletions_retry ON task_attachment_deletions(retryAt, id);
+`;
