@@ -28,7 +28,7 @@ export interface SidePanelControl {
 export function useSidePanel(): SidePanelControl {
     const root = useRootStore();
     const ui =
-        root.projectScreenReady && !root.backendOnlySelected && root.selectedProjectId
+        root.projectScreenReady && root.hasActivePlace && root.selectedProjectId
             ? root.ui.forProject(root.selectedProjectId)
             : undefined;
     const { activeProject } = ui ? panelPlaceTarget(root, root.selectedProject, ui) : { activeProject: undefined };

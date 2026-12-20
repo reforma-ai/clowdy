@@ -37,7 +37,6 @@ import { FilesPage } from './FilesPage';
 import { McpSection } from './mcp';
 import { NotificationsPage } from './NotificationsPage';
 import { OrganizationPage } from './organization/OrganizationPage';
-import { PeoplePage } from './organization/PeoplePage';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
 import { MACHINE_SCOPED_SETTINGS_PAGES, MachineHeaderSelect, SettingsDaemonScope } from './SettingsDaemonScope';
@@ -189,31 +188,18 @@ const PAGES: readonly PageView[] = [
         render: () => <MachinesPage />,
     },
     {
-        id: 'organization',
-        label: 'Organization',
-        get group() {
-            return m.desktop_workspace();
-        },
-        icon: <Business />,
-        render: () => <OrganizationPage />,
-    },
-    {
-        id: 'people',
-        get label() {
-            return m.web_people();
-        },
-        get group() {
-            return m.desktop_workspace();
-        },
-        icon: <Team />,
-        render: ({ headerTarget }) => <PeoplePage headerTarget={headerTarget} />,
-    },
-    {
         id: 'account',
         label: 'Account',
-        group: 'Clowdy',
+        group: 'Cloud',
         icon: <User />,
         render: () => <AccountPage />,
+    },
+    {
+        id: 'organization',
+        label: 'Organization',
+        group: 'Cloud',
+        icon: <Business />,
+        render: ({ headerTarget }) => <OrganizationPage headerTarget={headerTarget} />,
     },
     {
         id: 'providers',
@@ -313,7 +299,7 @@ const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
     'about',
 ]);
 
-const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization', 'people']);
+const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization']);
 
 /**
  * Global settings, drawn by the shared `SettingsLayout`: a sidebar of the pages in their groups (no title over it), the page chosen in it under its title, and, over Projects, the page of
@@ -341,6 +327,14 @@ export const SettingsWindow = observer(function SettingsWindow() {
         page.id === 'projects' && ui.settingsProjectId
             ? projects.find(candidate => candidate.id === ui.settingsProjectId)
             : undefined;
+    const projectStack =
+        page.id === 'projects'
+            ? project
+                ? [{ id: project.id, label: project.name }]
+                : ui.settingsProjectId && ui.settingsProjectLabel
+                  ? [{ id: ui.settingsProjectId, label: ui.settingsProjectLabel }]
+                  : []
+            : undefined;
 
     return (
         <SettingsLayout
@@ -348,7 +342,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
             edgeFade="var(--modal-background)"
             selectedId={page.id}
             onSelectedChange={id => ui.showSettingsPage(id as SettingsPage)}
-            stack={page.id === 'projects' ? (project ? [{ id: project.id, label: project.name }] : []) : undefined}
+            stack={projectStack}
             onStackChange={page.id === 'projects' ? stack => ui.setSettingsProject(stack[0]?.id ?? null) : undefined}
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
@@ -357,10 +351,13 @@ export const SettingsWindow = observer(function SettingsWindow() {
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content
                 headerRight={
-                    page.id === 'worktrees' || page.id === 'people' ? (
+                    page.id === 'worktrees' || page.id === 'organization' ? (
                         <div ref={setHeaderTarget} />
                     ) : (
-                        headerAction(page.id, !project && (localProjects.length > 0 || sharedSpaces.length > 0))
+                        headerAction(
+                            page.id,
+                            !project && !ui.settingsProjectId && (localProjects.length > 0 || sharedSpaces.length > 0)
+                        )
                     )
                 }
                 footer={page.id === 'worktrees' && <div ref={setFooterTarget} />}

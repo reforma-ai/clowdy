@@ -10,6 +10,11 @@ interface FoundIcon {
     url: string | null;
 }
 
+export interface ExternalProjectIcon {
+    cacheKey: string;
+    read: () => Promise<Blob | undefined>;
+}
+
 /** Whether the project shows a picture the person uploaded (a data URL), which needs no icon from its folder. */
 function uploaded(project: Project): boolean {
     const { icon } = project.settings;
@@ -28,9 +33,14 @@ export class ProjectIconsStore {
     readonly #reading = new Map<ProjectId, string>();
 
     readonly #transportFor: (projectId: ProjectId) => Transport;
+    readonly #externalFor?: (projectId: ProjectId) => ExternalProjectIcon | undefined;
 
-    constructor(transport: Transport | ((projectId: ProjectId) => Transport)) {
+    constructor(
+        transport: Transport | ((projectId: ProjectId) => Transport),
+        externalFor?: (projectId: ProjectId) => ExternalProjectIcon | undefined
+    ) {
         this.#transportFor = typeof transport === 'function' ? transport : () => transport;
+        this.#externalFor = externalFor;
         makeAutoObservable(this);
     }
 
@@ -42,34 +52,49 @@ export class ProjectIconsStore {
         return project.folders.length > 0 && !project.personal && !uploaded(project);
     }
 
+    externalCacheKey(project: Project): string | undefined {
+        if (project.personal || uploaded(project) || project.folders.length > 0) return undefined;
+        return this.#externalFor?.(project.id)?.cacheKey;
+    }
+
+    async loadExternal(projectId: ProjectId, cacheKey: string): Promise<void> {
+        const external = this.#externalFor?.(projectId);
+        if (!external || external.cacheKey !== cacheKey) return;
+        await this.#loadWithKey(projectId, cacheKey, external.read);
+    }
+
     /**
      * Reads the icon of the project's main folder, unless it was read for that folder already or is being read. A read that fails leaves
      * nothing, so the next component that asks tries again.
      */
     async load(projectId: ProjectId, folder: string): Promise<void> {
-        if (this.found.get(projectId)?.folder === folder) {
+        await this.#loadWithKey(projectId, folder, () => this.#transportFor(projectId).getProjectIcon(projectId));
+    }
+
+    async #loadWithKey(projectId: ProjectId, cacheKey: string, read: () => Promise<Blob | undefined>): Promise<void> {
+        if (this.found.get(projectId)?.folder === cacheKey) {
             // The project is back on the folder it had: a read for the folder it had in between is out of date.
             this.#reading.delete(projectId);
 
             return;
         }
 
-        if (this.#reading.get(projectId) === folder) return;
+        if (this.#reading.get(projectId) === cacheKey) return;
 
-        this.#reading.set(projectId, folder);
+        this.#reading.set(projectId, cacheKey);
 
         let url: string | null | undefined;
 
         try {
-            const blob = await this.#transportFor(projectId).getProjectIcon(projectId);
+            const blob = await read();
 
             url = blob ? URL.createObjectURL(blob) : null;
         } catch {
             url = undefined;
         }
 
-        // The main folder changed while this read ran: the newer read keeps the answer.
-        if (this.#reading.get(projectId) !== folder) {
+        // The source changed while this read ran: the newer read keeps the answer.
+        if (this.#reading.get(projectId) !== cacheKey) {
             if (url) URL.revokeObjectURL(url);
 
             return;
@@ -84,15 +109,15 @@ export class ProjectIconsStore {
 
             if (before) URL.revokeObjectURL(before);
 
-            this.found.set(projectId, { folder, url });
+            this.found.set(projectId, { folder: cacheKey, url });
         });
     }
 
-    /** The icon found in the project's main folder: a `blob:` URL, `null` when it has none, `undefined` until the daemon answered for this folder. */
+    /** The icon found in the project's main folder: a `blob:` URL, `null` when it has none, `undefined` until answered. */
     foundIcon(project: Project): string | null | undefined {
         const found = this.found.get(project.id);
-
-        return found && found.folder === project.folders[0]?.path ? found.url : undefined;
+        const key = project.folders[0]?.path ?? this.#externalFor?.(project.id)?.cacheKey;
+        return found && key !== undefined && found.folder === key ? found.url : undefined;
     }
 
     /**

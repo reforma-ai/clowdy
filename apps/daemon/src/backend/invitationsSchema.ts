@@ -3,3 +3,15 @@ CREATE TABLE invitations (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, teamId
 CREATE INDEX invitations_organization ON invitations(teamId);
 CREATE INDEX invitations_expiry ON invitations(state,expiresAt);
 `;
+
+export const INVITATION_TARGET_SCHEMA = `
+CREATE TABLE invitation_targets (invitationId TEXT PRIMARY KEY REFERENCES invitations(id), email TEXT NOT NULL, userId TEXT REFERENCES users(id));
+CREATE INDEX invitation_targets_email ON invitation_targets(email);
+CREATE INDEX invitation_targets_user ON invitation_targets(userId);
+`;
+
+export const INVITATION_TARGET_IF_NOT_EXISTS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS invitation_targets (invitationId TEXT PRIMARY KEY REFERENCES invitations(id), email TEXT NOT NULL, userId TEXT REFERENCES users(id));
+CREATE INDEX IF NOT EXISTS invitation_targets_email ON invitation_targets(email);
+CREATE INDEX IF NOT EXISTS invitation_targets_user ON invitation_targets(userId);
+`;

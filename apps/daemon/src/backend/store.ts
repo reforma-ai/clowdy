@@ -53,6 +53,36 @@ export interface BackendBootstrap {
     user: BackendUser;
     team: BackendTeam;
 }
+export const MAX_SPACE_ICON_BYTES = 512 * 1024;
+const SPACE_ICON_MEDIA_TYPES = new Set([
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'image/svg+xml',
+    'image/x-icon',
+    'image/vnd.microsoft.icon',
+]);
+
+function normalizeIconMediaType(value: string | null | undefined): string {
+    const type = (value ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+    if (!SPACE_ICON_MEDIA_TYPES.has(type)) throw new BackendError('invalid', 'Unsupported icon format');
+    return type === 'image/vnd.microsoft.icon' ? 'image/x-icon' : type;
+}
+
+function formatSpaceRow(
+    row: BackendSpace & { personal?: boolean | number; iconUpdatedAt?: number | bigint | null }
+): BackendSpace {
+    return {
+        id: row.id,
+        teamId: row.teamId,
+        name: row.name,
+        archivedAt: row.archivedAt == null ? null : databaseNumber(row.archivedAt),
+        ...(Boolean(row.personal) && { personal: true }),
+        ...(row.iconUpdatedAt != null && { iconUpdatedAt: databaseNumber(row.iconUpdatedAt) }),
+    };
+}
+
 export const nameOf = (name: string) => {
     if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new BackendError('invalid');
     return name.trim();
@@ -272,13 +302,58 @@ export class BackendStore {
         if (adminUserId !== undefined) await this.setMembership(tx, actor, team.id, adminUserId, { role: 'admin' });
         return team;
     }
+    /** Provisions an Organization created directly by an active client account, assigning it as the first admin. */
+    async createClientOrganization(
+        tx: BackendTransaction,
+        userId: string,
+        name: unknown,
+        options: { requireVerifiedEmail?: boolean; maxOwned?: number } = {}
+    ): Promise<BackendBrowserOrganization> {
+        const display = nameOf(name as string);
+        if (!(await this.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
+        if (
+            options.requireVerifiedEmail &&
+            !(await appOne(tx, 'SELECT 1 FROM account_emails WHERE "userId"=$1', [userId]))
+        ) {
+            throw new BackendError('forbidden', 'Verify your email to create an organization', {
+                key: 'daemon_d4eea2f86f57',
+            });
+        }
+        if (options.maxOwned !== undefined) {
+            const created = (await appOne(tx, 'SELECT count(*) AS n FROM organization_creators WHERE "userId"=$1', [
+                userId,
+            ])) as { n: number };
+            if (created.n >= options.maxOwned) {
+                throw new BackendError('conflict', "You've reached the limit of organizations you can create", {
+                    key: 'daemon_0a1dcc128ffb',
+                });
+            }
+        }
+        const team = { id: id(), name: display };
+        await tx.execute('INSERT INTO teams VALUES ($1,$2)', [team.id, team.name]);
+        await allocateOrganizationRoute(tx, team.id);
+        await tx.execute('INSERT INTO organization_creators VALUES ($1,$2,$3)', [team.id, userId, Date.now()]);
+        await this.audit(
+            tx,
+            { kind: 'client', backendId: this.backendId, userId },
+            'organization.created',
+            team.id,
+            null,
+            {
+                name: team.name,
+            }
+        );
+        await this.setMembership(tx, { kind: 'admin', backendId: this.backendId }, team.id, userId, { role: 'admin' });
+        return await this.browserOrganization(tx, team);
+    }
     /** Enriches an already authorized team for browser routing; never resolves authorization IDs. */
     async browserOrganization(tx: BackendTransaction, team: BackendTeam): Promise<BackendBrowserOrganization> {
         const route = (await appOne(tx, 'SELECT "shortId" FROM organization_routes WHERE "teamId"=$1', [team.id])) as {
             shortId: string;
         } | null;
         if (!route) throw new Error('Organization route is missing');
-        return { ...team, shortId: route.shortId };
+        const personal = Boolean(await appOne(tx, 'SELECT 1 FROM personal_organizations WHERE "teamId"=$1', [team.id]));
+        return { ...team, shortId: route.shortId, ...(personal && { personal: true }) };
     }
     private async userRow(
         tx: BackendTransaction,
@@ -710,15 +785,33 @@ export class BackendStore {
             ownerUserId: string;
         };
     }> {
-        const space = (await appOne(tx, 'SELECT id, "teamId", name, "archivedAt" FROM spaces WHERE id=$1', [
-            spaceId,
-        ])) as BackendSpace | null;
-        if (!space) throw new BackendError('not_found');
         if (actor.backendId !== this.backendId) throw new BackendError('forbidden');
         if (actor.kind === 'client') {
+            const space = (await appOne(
+                tx,
+                `SELECT spaces.id, spaces."teamId", spaces.name, spaces."archivedAt",
+                    (ps."spaceId" IS NOT NULL) AS personal,
+                    si."updatedAt" AS "iconUpdatedAt"
+                 FROM spaces
+                 LEFT JOIN personal_spaces ps ON ps."spaceId"=spaces.id AND ps."userId"=$2
+                 LEFT JOIN space_icons si ON si."spaceId"=spaces.id
+                 WHERE spaces.id=$1`,
+                [spaceId, actor.userId]
+            )) as (BackendSpace & { personal?: boolean | number; iconUpdatedAt?: number | bigint | null }) | null;
+            if (!space) throw new BackendError('not_found');
             if (!(await this.access.canUseSpace(tx, spaceId, actor.userId))) throw new BackendError('forbidden');
-            return { space };
+            return { space: formatSpaceRow(space) };
         }
+        const space = (await appOne(
+            tx,
+            `SELECT spaces.id, spaces."teamId", spaces.name, spaces."archivedAt",
+                si."updatedAt" AS "iconUpdatedAt"
+             FROM spaces
+             LEFT JOIN space_icons si ON si."spaceId"=spaces.id
+             WHERE spaces.id=$1`,
+            [spaceId]
+        )) as (BackendSpace & { iconUpdatedAt?: number | bigint | null }) | null;
+        if (!space) throw new BackendError('not_found');
         if (actor.kind !== 'worker') throw new BackendError('forbidden');
         const machine = (await appOne(
             tx,
@@ -732,7 +825,7 @@ export class BackendStore {
         } | null;
         if (!machine || !(await this.access.canUseSpace(tx, spaceId, machine.ownerUserId)))
             throw new BackendError('forbidden');
-        return { space, machine };
+        return { space: formatSpaceRow(space), machine };
     }
     /** The Spaces the client reaches, in every Organization. */
     async spaces(tx: BackendTransaction, actor: BackendPrincipal, includeArchived = false): Promise<BackendSpace[]> {
@@ -744,13 +837,86 @@ export class BackendStore {
         tx: BackendTransaction,
         actor: BackendPrincipal,
         teamId: string,
-        name: string
+        name: string,
+        options?: { personal?: boolean }
     ): Promise<BackendSpace> {
         if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
         await this.assertTeamAdmin(tx, actor, teamId);
-        const space = { id: id(), teamId, name: nameOf(name), archivedAt: null };
+        if (options?.personal) {
+            const personalOrg = (await appOne(tx, 'SELECT "teamId" FROM personal_organizations WHERE "userId"=$1', [
+                actor.userId,
+            ])) as { teamId: string } | null;
+            if (personalOrg) {
+                if (personalOrg.teamId !== teamId)
+                    throw new BackendError('invalid', 'Personal Space must belong to your Personal organization');
+            } else {
+                const team = (await appOne(tx, 'SELECT id, name FROM teams WHERE id=$1', [teamId])) as {
+                    id: string;
+                    name: string;
+                } | null;
+                const userCreated = Boolean(
+                    await appOne(tx, 'SELECT 1 FROM organization_creators WHERE "teamId"=$1', [teamId])
+                );
+                const ownedByOther = Boolean(
+                    await appOne(tx, 'SELECT 1 FROM personal_organizations WHERE "teamId"=$1', [teamId])
+                );
+                if (!team || team.name !== 'Personal' || userCreated || ownedByOther)
+                    throw new BackendError('invalid', 'Personal Space must belong to your Personal organization');
+                await tx.execute('INSERT INTO personal_organizations VALUES ($1,$2)', [actor.userId, teamId]);
+            }
+            const existingCanonical = (await appOne(tx, 'SELECT "spaceId" FROM personal_spaces WHERE "userId"=$1', [
+                actor.userId,
+            ])) as { spaceId: string } | null;
+            if (existingCanonical) {
+                const existingSpace = (await appOne(tx, 'SELECT id, "archivedAt" FROM spaces WHERE id=$1', [
+                    existingCanonical.spaceId,
+                ])) as { id: string; archivedAt: number | null } | null;
+                if (existingSpace) {
+                    if (existingSpace.archivedAt !== null) {
+                        await tx.execute('UPDATE spaces SET "archivedAt"=NULL WHERE id=$1', [existingSpace.id]);
+                    }
+                    return await this.space(tx, actor, existingSpace.id);
+                }
+            }
+            const legacyPersonal = (await appOne(
+                tx,
+                'SELECT id FROM spaces WHERE "teamId"=$1 AND name=\'Personal\' AND "archivedAt" IS NULL ORDER BY id LIMIT 1',
+                [teamId]
+            )) as { id: string } | null;
+            if (legacyPersonal) {
+                const claimed = (await appOne(tx, 'SELECT "userId" FROM personal_spaces WHERE "spaceId"=$1', [
+                    legacyPersonal.id,
+                ])) as { userId: string } | null;
+                if (!claimed) {
+                    await tx.execute('INSERT INTO personal_spaces ("userId", "spaceId") VALUES ($1,$2)', [
+                        actor.userId,
+                        legacyPersonal.id,
+                    ]);
+                    return await this.space(tx, actor, legacyPersonal.id);
+                }
+                if (claimed.userId === actor.userId) {
+                    return await this.space(tx, actor, legacyPersonal.id);
+                }
+            }
+        }
+        const space: BackendSpace = {
+            id: id(),
+            teamId,
+            name: nameOf(name),
+            archivedAt: null,
+            ...(options?.personal && { personal: true }),
+        };
         await tx.execute('INSERT INTO spaces (id,"teamId",name) VALUES ($1,$2,$3)', [space.id, teamId, space.name]);
-        await this.audit(tx, actor, 'space.created', teamId, null, { spaceId: space.id });
+        if (options?.personal) {
+            await tx.execute('INSERT INTO personal_spaces ("userId","spaceId") VALUES ($1,$2)', [
+                actor.userId,
+                space.id,
+            ]);
+        }
+        await this.audit(tx, actor, 'space.created', teamId, null, {
+            spaceId: space.id,
+            ...(options?.personal && { personal: true }),
+        });
         return space;
     }
     /** Archive freezes new work, retaining records and validated tails of work already dispatched. */
@@ -774,9 +940,24 @@ export class BackendStore {
         await this.assertTeamAdmin(tx, actor, teamId);
         const space = await this.space(tx, actor, spaceId);
         if (space.teamId !== teamId) throw new BackendError('forbidden');
-        if (Object.keys(changes).some(key => !['name', 'archived'].includes(key)) || !Object.keys(changes).length)
+        if (
+            Object.keys(changes).some(key => !['name', 'archived', 'targetTeamId'].includes(key)) ||
+            !Object.keys(changes).length
+        )
             throw new BackendError('invalid');
         if (changes.archived !== undefined && typeof changes.archived !== 'boolean') throw new BackendError('invalid');
+        if (changes.targetTeamId !== undefined && (typeof changes.targetTeamId !== 'string' || !changes.targetTeamId))
+            throw new BackendError('invalid');
+
+        let nextTeamId = space.teamId;
+        if (typeof changes.targetTeamId === 'string' && changes.targetTeamId !== space.teamId) {
+            const isPersonal = Boolean(await appOne(tx, 'SELECT 1 FROM personal_spaces WHERE "spaceId"=$1', [spaceId]));
+            if (isPersonal)
+                throw new BackendError('conflict', 'Your Personal Space stays in your Personal organization');
+            await this.assertTeamAdmin(tx, actor, changes.targetTeamId);
+            nextTeamId = changes.targetTeamId;
+        }
+
         const name = changes.name === undefined ? space.name : nameOf(changes.name as string);
         const archivedAt =
             changes.archived === undefined
@@ -784,9 +965,108 @@ export class BackendStore {
                 : changes.archived
                   ? (space.archivedAt ?? Date.now())
                   : null;
-        await tx.execute('UPDATE spaces SET name=$1, "archivedAt"=$2 WHERE id=$3', [name, archivedAt, spaceId]);
-        await this.audit(tx, actor, 'space.updated', teamId, null, { spaceId, name, archivedAt });
+        await tx.execute('UPDATE spaces SET "teamId"=$1, name=$2, "archivedAt"=$3 WHERE id=$4', [
+            nextTeamId,
+            name,
+            archivedAt,
+            spaceId,
+        ]);
+        if (nextTeamId !== space.teamId) {
+            await tx.execute('DELETE FROM membership_spaces WHERE "spaceId"=$1', [spaceId]);
+            await tx.execute(
+                `DELETE FROM github_authorizations WHERE ${tx.dialect === 'postgres' ? "value::jsonb->>'spaceId'" : "json_extract(value,'$.spaceId')"}=$1`,
+                [spaceId]
+            );
+            await tx.execute('DELETE FROM github_grants WHERE "spaceId"=$1', [spaceId]);
+            const pendingInvites = await appAll<{ id: string; spaceIds: string }>(
+                tx,
+                'SELECT id, "spaceIds" FROM invitations WHERE "teamId"=$1 AND state=\'pending\' AND "spaceAccess"=\'selected\'',
+                [space.teamId]
+            );
+            for (const invite of pendingInvites) {
+                const currentIds = JSON.parse(invite.spaceIds) as string[];
+                if (!currentIds.includes(spaceId)) continue;
+                const filtered = currentIds.filter(candidate => candidate !== spaceId);
+                await tx.execute('UPDATE invitations SET "spaceIds"=$1 WHERE id=$2', [
+                    JSON.stringify(filtered),
+                    invite.id,
+                ]);
+            }
+            const grants = await appAll<{ machineId: string; ownerUserId: string }>(
+                tx,
+                'SELECT mg."machineId", m."ownerUserId" FROM machine_grants mg JOIN machines m ON m.id=mg."machineId" WHERE mg."spaceId"=$1',
+                [spaceId]
+            );
+            const now = Date.now();
+            for (const grant of grants) {
+                if (await this.access.canUseSpace(tx, spaceId, grant.ownerUserId)) continue;
+                await tx.execute('DELETE FROM machine_grants WHERE "machineId"=$1 AND "spaceId"=$2', [
+                    grant.machineId,
+                    spaceId,
+                ]);
+                await tx.execute(
+                    'UPDATE task_claims SET state=\'released\', reason=\'Space moved to another Organization\', "updatedAt"=$1 WHERE "machineId"=$2 AND state IN (\'pending\',\'accepted\') AND "taskId" IN (SELECT id FROM tasks WHERE "spaceId"=$3)',
+                    [now, grant.machineId, spaceId]
+                );
+            }
+            await tx.execute('UPDATE task_spaces SET revision=revision+1 WHERE "spaceId"=$1', [spaceId]);
+            await this.audit(tx, actor, 'space.moved', nextTeamId, null, {
+                spaceId,
+                fromTeamId: space.teamId,
+                toTeamId: nextTeamId,
+            });
+        }
+        if (changes.name !== undefined || changes.archived !== undefined) {
+            await this.audit(tx, actor, 'space.updated', nextTeamId, null, { spaceId, name, archivedAt });
+        }
         return await this.space(tx, actor, spaceId);
+    }
+    async spaceIcon(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string
+    ): Promise<{ bytes: Uint8Array; mediaType: string; updatedAt: number } | null> {
+        await this.spaceFor(tx, actor, spaceId);
+        const row = (await appOne(tx, 'SELECT icon, "updatedAt" FROM space_icons WHERE "spaceId"=$1', [spaceId])) as {
+            icon: string;
+            updatedAt: number | bigint;
+        } | null;
+        if (!row) return null;
+        const match = /^data:([^;]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(row.icon);
+        if (!match) return null;
+        return {
+            mediaType: normalizeIconMediaType(match[1]),
+            bytes: Buffer.from(match[2]!, 'base64'),
+            updatedAt: databaseNumber(row.updatedAt),
+        };
+    }
+    async setSpaceIcon(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string,
+        input: { bytes: Uint8Array; mediaType: string | null | undefined }
+    ): Promise<{ iconUpdatedAt: number }> {
+        const space = await this.space(tx, actor, spaceId);
+        await this.assertTeamAdmin(tx, actor, space.teamId);
+        const isPersonal = Boolean(await appOne(tx, 'SELECT 1 FROM personal_spaces WHERE "spaceId"=$1', [spaceId]));
+        if (isPersonal) throw new BackendError('conflict', 'Personal Space uses the home icon');
+        if (input.bytes.length === 0) throw new BackendError('invalid', 'Space icon cannot be empty');
+        if (input.bytes.length > MAX_SPACE_ICON_BYTES) throw new BackendError('too_large');
+        const mediaType = normalizeIconMediaType(input.mediaType);
+        const dataUrl = `data:${mediaType};base64,${Buffer.from(input.bytes).toString('base64')}`;
+        const updatedAt = Date.now();
+        await tx.execute(
+            'INSERT INTO space_icons ("spaceId", icon, "updatedAt") VALUES ($1,$2,$3) ON CONFLICT("spaceId") DO UPDATE SET icon=excluded.icon, "updatedAt"=excluded."updatedAt"',
+            [spaceId, dataUrl, updatedAt]
+        );
+        return { iconUpdatedAt: updatedAt };
+    }
+    async clearSpaceIcon(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string): Promise<void> {
+        const space = await this.space(tx, actor, spaceId);
+        await this.assertTeamAdmin(tx, actor, space.teamId);
+        const isPersonal = Boolean(await appOne(tx, 'SELECT 1 FROM personal_spaces WHERE "spaceId"=$1', [spaceId]));
+        if (isPersonal) throw new BackendError('conflict', 'Personal Space uses the home icon');
+        await tx.execute('DELETE FROM space_icons WHERE "spaceId"=$1', [spaceId]);
     }
     async space(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string): Promise<BackendSpace> {
         if (actor.kind !== 'client') throw new BackendError('forbidden');

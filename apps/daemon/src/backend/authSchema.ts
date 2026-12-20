@@ -53,3 +53,12 @@ CREATE INDEX pending_signups_expiry ON pending_signups(expiresAt);
 export const PERSONAL_ORGANIZATION_SCHEMA = `
 CREATE TABLE personal_organizations (userId TEXT PRIMARY KEY REFERENCES users(id), teamId TEXT UNIQUE NOT NULL REFERENCES teams(id));
 `;
+
+/** v30: canonical Personal Space per account and Space icon storage. */
+export const PERSONAL_SPACE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS personal_spaces (userId TEXT PRIMARY KEY REFERENCES users(id), spaceId TEXT UNIQUE NOT NULL REFERENCES spaces(id));
+`;
+
+export const SPACE_ICON_SCHEMA = `
+CREATE TABLE IF NOT EXISTS space_icons (spaceId TEXT PRIMARY KEY REFERENCES spaces(id), icon TEXT NOT NULL, updatedAt INTEGER NOT NULL);
+`;

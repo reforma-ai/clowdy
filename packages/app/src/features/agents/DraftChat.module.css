@@ -21,3 +21,7 @@
 .composerSlot {
     padding-inline: var(--spacing-xxl);
 }
+
+.machineError {
+    margin-top: var(--spacing-sm);
+}

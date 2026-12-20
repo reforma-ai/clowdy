@@ -5,6 +5,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 ## 2026-12-20
 
 - Chat identifies common shell commands by what they do, including Git operations, code search, file reads and project checks. Simple command chains stay on one activity row, with their original command and output available on expansion (awaiting integration).
+- Unified Personal Space sync across devices with backend task merging, uploaded Space icons stored on the backend, cross-Organization Space moves, an Organization switcher when belonging to multiple Organizations, Cloud Account and Organization settings parity on Desktop and Web, targeted email invitations surfaced in a sidebar card, and step-specific workspace Git preparation errors with retry (awaiting integration).
 
 ## 2026-12-19
 

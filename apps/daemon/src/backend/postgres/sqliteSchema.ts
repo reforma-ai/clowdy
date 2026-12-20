@@ -1,4 +1,4 @@
-/** Schema 29 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 31 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'index',
@@ -35,6 +35,18 @@ export const SQLITE_SCHEMA = [
         name: 'email_links_expiry',
         tbl_name: 'email_links',
         sql: 'CREATE INDEX email_links_expiry ON email_links(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'invitation_targets_email',
+        tbl_name: 'invitation_targets',
+        sql: 'CREATE INDEX invitation_targets_email ON invitation_targets(email)',
+    },
+    {
+        type: 'index',
+        name: 'invitation_targets_user',
+        tbl_name: 'invitation_targets',
+        sql: 'CREATE INDEX invitation_targets_user ON invitation_targets(userId)',
     },
     {
         type: 'index',
@@ -230,6 +242,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'invitation_targets',
+        tbl_name: 'invitation_targets',
+        sql: 'CREATE TABLE invitation_targets (invitationId TEXT PRIMARY KEY REFERENCES invitations(id), email TEXT NOT NULL, userId TEXT REFERENCES users(id))',
+    },
+    {
+        type: 'table',
         name: 'invitations',
         tbl_name: 'invitations',
         sql: "CREATE TABLE invitations (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, teamId TEXT NOT NULL REFERENCES teams(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), spaceAccess TEXT NOT NULL CHECK(spaceAccess IN ('all','selected')), spaceIds TEXT NOT NULL, expiresAt INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','accepted','revoked','expired')), acceptedUserId TEXT REFERENCES users(id), issuer TEXT)",
@@ -332,6 +350,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'personal_spaces',
+        tbl_name: 'personal_spaces',
+        sql: 'CREATE TABLE personal_spaces (userId TEXT PRIMARY KEY REFERENCES users(id), spaceId TEXT UNIQUE NOT NULL REFERENCES spaces(id))',
+    },
+    {
+        type: 'table',
         name: 'scoped_settings',
         tbl_name: 'scoped_settings',
         sql: 'CREATE TABLE scoped_settings (scope TEXT NOT NULL, subjectId TEXT NOT NULL, value TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(scope, subjectId))',
@@ -359,6 +383,12 @@ export const SQLITE_SCHEMA = [
         name: 'space_folders',
         tbl_name: 'space_folders',
         sql: 'CREATE TABLE space_folders (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, gitUrl TEXT, createdAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'space_icons',
+        tbl_name: 'space_icons',
+        sql: 'CREATE TABLE space_icons (spaceId TEXT PRIMARY KEY REFERENCES spaces(id), icon TEXT NOT NULL, updatedAt INTEGER NOT NULL)',
     },
     {
         type: 'table',
@@ -920,6 +950,26 @@ export const TABLES: {
                 name: 'id',
                 type: 'TEXT',
                 pk: 1,
+            },
+        ],
+    },
+    {
+        name: 'invitation_targets',
+        columns: [
+            {
+                name: 'invitationId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'email',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
             },
         ],
     },
@@ -1495,6 +1545,21 @@ export const TABLES: {
         ],
     },
     {
+        name: 'personal_spaces',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'scoped_settings',
         columns: [
             {
@@ -1669,6 +1734,26 @@ export const TABLES: {
             },
             {
                 name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'space_icons',
+        columns: [
+            {
+                name: 'spaceId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'icon',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
                 type: 'INTEGER',
                 pk: 0,
             },

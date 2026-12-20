@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { Chip } from '@clowdy/components/Chip';
 import { FormField } from '@clowdy/components/FormField';
 import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
@@ -8,115 +7,55 @@ import { Select } from '@clowdy/components/Select';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Sliders } from '@clowdy/icons/14';
-import { OsLinux, OsWindows } from '@clowdy/icons/assets';
-import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
-import { CardRow } from '../../shared/CardRow';
-import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
-import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { shareMachine, unpairMachine } from './backendActions';
-import { machineDescription } from './backendsView';
 import { MachineWorkspaceAccess } from './MachineWorkspaceAccess';
 
-import type { BackendMachineView, BackendTeam } from '@clowdy/protocol';
+import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { Backends } from './backendsStore';
 
 const PERSONAL = 'personal';
-const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 
-export interface MachineRowProps {
+export interface MachineSharingDialogProps {
     store: Backends;
     connection: BackendConnection;
     machine: BackendMachineView;
-    teams: readonly BackendTeam[];
-    /** The machine is this computer's own on that backend. */
     isThisComputer: boolean;
-    now: number;
 }
 
-/** One machine: its name, platform and presence, and for its owner the team it is shared with and Unpair. */
-export function MachineRow({ store, connection, machine, teams, isThisComputer, now }: MachineRowProps) {
-    const root = useOptionalRootStore();
-    const isOwner = connection.user !== null && machine.ownerUserId === connection.user.id;
-    const PlatformIcon = PLATFORM_ICONS[machine.platform];
-
-    return (
-        <CardRow
-            icon={<PlatformIcon size={20} aria-hidden />}
-            title={
-                <Text variant="md" weight="medium" truncate>
-                    {machine.name}
-                </Text>
-            }
-            marks={
-                <>
-                    <Chip size="xs" shape="pill" tone={machine.online ? 'success' : 'neutral'}>
-                        {machine.online ? m.desktop_connections_online() : m.desktop_conversation_offline()}
-                    </Chip>
-                    {isThisComputer && !isRemoteDaemon(root?.transport) && (
-                        <Chip size="xs" shape="pill" tone="accent">
-                            {m.desktop_connections_this_computer()}
-                        </Chip>
-                    )}
-                </>
-            }
-            actions={
-                <>
-                    {isOwner && (
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            iconOnly
-                            aria-label={m.desktop_connections_settings_for_v0({ v0: machine.name })}
-                            tooltip={m.desktop_workspace_settings()}
-                            onPress={() =>
-                                openFormDialog({
-                                    width: 480,
-                                    component: (
-                                        <MachineSettings
-                                            store={store}
-                                            connection={connection}
-                                            machine={machine}
-                                            teams={teams}
-                                            isThisComputer={isThisComputer}
-                                            now={now}
-                                        />
-                                    ),
-                                })
-                            }
-                        >
-                            <Sliders />
-                        </Button>
-                    )}
-                </>
-            }
-        >
-            <Text variant="sm" color="secondary">
-                {machine.teamId === null
-                    ? m.desktop_connections_personal()
-                    : `Organization: ${teams.find(team => team.id === machine.teamId)?.name ?? m.desktop_connections_other_team()}`}
-                {', '}
-                {/* The backend is the heading of the section the row is in: naming it again reads as one more attribute. */}
-                {machineDescription(machine, now)}
-            </Text>
-        </CardRow>
-    );
+export function openMachineSharingDialog(
+    store: Backends,
+    connection: BackendConnection,
+    machine: BackendMachineView,
+    isThisComputer: boolean
+): void {
+    openFormDialog({
+        width: 480,
+        ariaLabel: m.desktop_connections_settings_for_v0({ v0: machine.name }),
+        component: (
+            <MachineSharingDialog
+                store={store}
+                connection={connection}
+                machine={machine}
+                isThisComputer={isThisComputer}
+            />
+        ),
+    });
 }
 
-const MachineSettings = observer(function MachineSettings({
+const MachineSharingDialog = observer(function MachineSharingDialog({
     store,
     connection,
     machine,
-    teams,
     isThisComputer,
-}: MachineRowProps) {
-    const current = store.directories.get(connection.id)?.machines.find(item => item.id === machine.id);
+}: MachineSharingDialogProps) {
+    const directory = store.directories.get(connection.id);
+    const teams = directory?.teams ?? [];
+    const current = directory?.machines.find(item => item.id === machine.id);
     const account = store.connectionOf(connection.id);
     const valid =
         account?.user?.id === connection.user?.id &&

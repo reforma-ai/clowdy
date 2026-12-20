@@ -31,7 +31,7 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
             setRefreshing(true);
             setRevision(value => value + 1);
             if (syncSpaces) {
-                void backends.refresh().then(() => root.refreshSharedSpaces(true));
+                void (root.backends ?? backends).refresh().then(() => root.refreshSharedSpaces(true));
             }
         },
         [root]
@@ -61,6 +61,7 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
                     return;
                 }
                 setData(result);
+                root.recordDirectorySpaces(webAuth.session.backendId, result.spaces);
             })
             .catch(cause => {
                 if (generation !== epoch.current) return;
@@ -76,12 +77,11 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
         return () => {
             ++epoch.current;
         };
-    }, [webAuth, webAuth?.session.userId, revision]);
+    }, [webAuth, webAuth?.session.userId, revision, root]);
 
     const verifiedData = data && webAuth && data.account.id === webAuth.session.userId ? data : undefined;
-    const organization = verifiedData
-        ? resolveOrganization(verifiedData.organizations, root.ui.settingsOrganizationId)
-        : undefined;
+    const requestedOrgId = root.ui.settingsOrganizationId ?? root.activeOrganizationId;
+    const organization = verifiedData ? resolveOrganization(verifiedData.organizations, requestedOrgId) : undefined;
     const requestedMissing =
         Boolean(verifiedData && root.ui.settingsOrganizationId) &&
         !verifiedData?.organizations.some(

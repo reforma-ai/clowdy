@@ -102,6 +102,7 @@ import {
 import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { chatListPreferences } from './chatListPreferences';
+import { InvitationCard } from './InvitationCard';
 import { openNewChat } from './openNewChat';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
@@ -1551,6 +1552,7 @@ export function AgentList({
                 </div>
             </PanelContent>
 
+            <InvitationCard />
             <StarCard />
 
             <Show when={contextMenu.isOpen ? menuChat : null}>

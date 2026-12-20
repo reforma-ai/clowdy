@@ -127,10 +127,12 @@ export function useProjectIcon(project: Project): string | undefined {
     const icons = useRootStore().projectIcons;
     const folder = project.folders[0]?.path;
     const wanted = icons.wantsFound(project);
+    const externalKey = icons.externalCacheKey(project);
 
     useEffect(() => {
         if (wanted && folder !== undefined) void icons.load(project.id, folder);
-    }, [icons, project.id, folder, wanted]);
+        else if (externalKey !== undefined) void icons.loadExternal(project.id, externalKey);
+    }, [icons, project.id, folder, wanted, externalKey]);
 
     return icons.src(project);
 }

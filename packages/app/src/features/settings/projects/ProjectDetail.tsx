@@ -5,6 +5,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
 
 import { ProjectIcon } from '../../../shared/ProjectIcon';
@@ -46,7 +47,7 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
                 <SettingsLayout.Section title="Space">
                     <SettingsLayout.Card divided>
                         <NameRow project={project} />
-                        <SpaceSyncRow projectId={project.id} projectName={project.name} />
+                        <SpaceSyncRow projectId={project.id} projectName={project.name} isPersonal={project.personal} />
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
@@ -100,7 +101,7 @@ const ICON_FILES = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,imag
  * The project's icon, the whole left side of the name field. A press picks a picture. While a picture shows (uploaded, or the main folder's
  * favicon), hovering shows a cross: an uploaded picture clears back to the favicon, and the favicon itself hides for the folder icon.
  */
-function IconField({ project, slot }: { project: Project; slot?: string }) {
+const IconField = observer(function IconField({ project, slot }: { project: Project; slot?: string }) {
     const root = useRootStore();
     const file = useRef<HTMLInputElement>(null);
     const shown = useProjectIcon(project);
@@ -158,7 +159,7 @@ function IconField({ project, slot }: { project: Project; slot?: string }) {
             )}
         </span>
     );
-}
+});
 
 function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | undefined }) {
     const root = useRootStore();

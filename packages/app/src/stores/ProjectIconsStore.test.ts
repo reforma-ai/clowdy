@@ -151,4 +151,34 @@ describe('ProjectIconsStore', () => {
         expect(store.wantsFound(project({ settings: { icon: PNG } }))).toBe(false);
         expect(store.wantsFound(project({ personal: true }))).toBe(false);
     });
+
+    it('loads external backend Space icons keyed by version, skips personal spaces, and refreshes when version changes', async () => {
+        let version = 100;
+        const read = vi.fn(async () => new Blob([`v${version}`], { type: 'image/png' }));
+        const store = new ProjectIconsStore({ getProjectIcon: async () => undefined } as unknown as Transport, id =>
+            id === 'cloud-1' ? { cacheKey: `backend:spc_1:${version}`, read } : undefined
+        );
+        const cloud = project({ id: 'cloud-1', folders: [], personal: false });
+        const cloudPersonal = project({ id: 'cloud-personal', folders: [], personal: true });
+
+        expect(store.externalCacheKey(cloudPersonal)).toBeUndefined();
+        const key1 = store.externalCacheKey(cloud)!;
+        expect(key1).toBe('backend:spc_1:100');
+        await store.loadExternal(cloud.id, key1);
+        expect(store.src(cloud)).toBe('blob:icon-1');
+        expect(read).toHaveBeenCalledTimes(1);
+
+        // Same key does not refetch.
+        await store.loadExternal(cloud.id, key1);
+        expect(read).toHaveBeenCalledTimes(1);
+
+        // Version change invalidates cacheKey and fetches the updated icon.
+        version = 200;
+        const key2 = store.externalCacheKey(cloud)!;
+        expect(key2).toBe('backend:spc_1:200');
+        await store.loadExternal(cloud.id, key2);
+        expect(store.src(cloud)).toBe('blob:icon-2');
+        expect(revoked).toEqual(['blob:icon-1']);
+        expect(read).toHaveBeenCalledTimes(2);
+    });
 });

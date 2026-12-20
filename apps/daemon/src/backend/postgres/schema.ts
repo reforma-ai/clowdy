@@ -7,7 +7,7 @@ export { SQLITE_SCHEMA, TABLES } from './sqliteSchema';
 /** SQLite rowid ordering retained as private PostgreSQL storage metadata. */
 export const INSERTION_ORDER_TABLES = new Set(['task_deps', 'task_locations', 'task_comments', 'task_attachments']);
 
-/** Explicit PostgreSQL translation of SQLite schema 29, including the GitHub service tables.
+/** Explicit PostgreSQL translation of SQLite schema 31, including the GitHub service tables.
  * All SQLite INTEGER values use bigint, including millisecond timestamps and revisions.
  * Callers must construct Bun SQL with bigint: true and deliberately convert safe application numbers.
  * TEXT is bytewise; ASCII NOCASE uniqueness is implemented by a dedicated expression index.
@@ -129,6 +129,12 @@ CREATE TABLE "github_installations" (
 
 CREATE TABLE "identity" (
     "id" TEXT COLLATE "C" PRIMARY KEY
+);
+
+CREATE TABLE "invitation_targets" (
+    "invitationId" TEXT COLLATE "C" PRIMARY KEY,
+    "email" TEXT COLLATE "C" NOT NULL,
+    "userId" TEXT COLLATE "C"
 );
 
 CREATE TABLE "invitations" (
@@ -286,6 +292,11 @@ CREATE TABLE "personal_organizations" (
     "teamId" TEXT COLLATE "C" UNIQUE NOT NULL
 );
 
+CREATE TABLE "personal_spaces" (
+    "userId" TEXT COLLATE "C" PRIMARY KEY,
+    "spaceId" TEXT COLLATE "C" UNIQUE NOT NULL
+);
+
 CREATE TABLE "scoped_settings" (
     "scope" TEXT COLLATE "C" NOT NULL,
     "subjectId" TEXT COLLATE "C" NOT NULL,
@@ -332,6 +343,12 @@ CREATE TABLE "space_folders" (
     "name" TEXT COLLATE "C" NOT NULL,
     "gitUrl" TEXT COLLATE "C",
     "createdAt" BIGINT NOT NULL
+);
+
+CREATE TABLE "space_icons" (
+    "spaceId" TEXT COLLATE "C" PRIMARY KEY,
+    "icon" TEXT COLLATE "C" NOT NULL,
+    "updatedAt" BIGINT NOT NULL
 );
 
 CREATE TABLE "spaces" (
@@ -532,6 +549,10 @@ ALTER TABLE "github_grants" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id"
 
 ALTER TABLE "github_installations" ADD FOREIGN KEY ("teamId") REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
+ALTER TABLE "invitation_targets" ADD FOREIGN KEY ("invitationId") REFERENCES "invitations"("id") DEFERRABLE INITIALLY IMMEDIATE;
+
+ALTER TABLE "invitation_targets" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
+
 ALTER TABLE "invitations" ADD FOREIGN KEY ("teamId") REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "invitations" ADD FOREIGN KEY ("acceptedUserId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
@@ -598,6 +619,10 @@ ALTER TABLE "personal_organizations" ADD FOREIGN KEY ("userId") REFERENCES "user
 
 ALTER TABLE "personal_organizations" ADD FOREIGN KEY ("teamId") REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
+ALTER TABLE "personal_spaces" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
+
+ALTER TABLE "personal_spaces" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
+
 ALTER TABLE "social_flows" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "social_handoffs" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
@@ -605,6 +630,8 @@ ALTER TABLE "social_handoffs" ADD FOREIGN KEY ("userId") REFERENCES "users"("id"
 ALTER TABLE "space_ai_members" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "space_folders" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
+
+ALTER TABLE "space_icons" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
 ALTER TABLE "spaces" ADD FOREIGN KEY ("teamId") REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE;
 
@@ -674,6 +701,10 @@ CREATE INDEX "email_links_address" ON "email_links"("email","purpose");
 
 CREATE INDEX "email_links_expiry" ON "email_links"("expiresAt");
 
+CREATE INDEX "invitation_targets_email" ON "invitation_targets"("email");
+
+CREATE INDEX "invitation_targets_user" ON "invitation_targets"("userId");
+
 CREATE INDEX "invitations_expiry" ON "invitations"("state","expiresAt");
 
 CREATE INDEX "invitations_organization" ON "invitations"("teamId");
@@ -715,11 +746,13 @@ CREATE UNIQUE INDEX "task_labels_space_name_nocase" ON "task_labels"
 export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void> {
     await sql.unsafe(POSTGRES_BASELINE);
     await installPostgresTriggers(sql);
-    await sql.unsafe('CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" = 29))');
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (29)');
+    await sql.unsafe(
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31)))'
+    );
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (31)');
 }
 
-/** Initialize a dedicated empty database or verify an existing backend schema. */
+/** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
 export async function migratePostgres(sql: SQL): Promise<void> {
     await sql.begin(async tx => {
         await tx.unsafe("SET LOCAL search_path TO public, pg_catalog; SET LOCAL lock_timeout='5s'");
@@ -728,9 +761,60 @@ export async function migratePostgres(sql: SQL): Promise<void> {
         const names = new Set(tables.map(table => table.tablename));
         if (names.has('clowdy_postgres_schema')) {
             const versions = await tx<{ version: string }[]>`SELECT version::text FROM public.clowdy_postgres_schema`;
-            if (versions.length !== 1 || versions[0]?.version !== '29')
-                throw new Error('Unsupported Clowdy PostgreSQL schema version');
-            if (TABLES.some(table => !names.has(table.name))) throw new Error('Clowdy PostgreSQL schema is incomplete');
+            if (versions.length !== 1) throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            let current = versions[0]?.version;
+            if (current === '29') {
+                await tx.unsafe(`
+                    CREATE TABLE IF NOT EXISTS "personal_spaces" (
+                        "userId" TEXT COLLATE "C" PRIMARY KEY,
+                        "spaceId" TEXT COLLATE "C" UNIQUE NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS "space_icons" (
+                        "spaceId" TEXT COLLATE "C" PRIMARY KEY,
+                        "icon" TEXT COLLATE "C" NOT NULL,
+                        "updatedAt" BIGINT NOT NULL
+                    );
+                    ALTER TABLE "personal_spaces" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
+                    ALTER TABLE "personal_spaces" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
+                    ALTER TABLE "space_icons" ADD FOREIGN KEY ("spaceId") REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE;
+                    ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29, 30, 31));
+                    UPDATE "clowdy_postgres_schema" SET "version" = 30;
+                `);
+                await tx.unsafe(`
+                    INSERT INTO "personal_spaces" ("userId", "spaceId")
+                    SELECT DISTINCT ON (po."userId") po."userId", s.id
+                    FROM "personal_organizations" po
+                    JOIN "spaces" s ON s."teamId" = po."teamId" AND s.name = 'Personal' AND s."archivedAt" IS NULL
+                    ORDER BY po."userId", s.id
+                    ON CONFLICT DO NOTHING
+                `);
+                current = '30';
+            }
+            if (current === '30') {
+                await tx.unsafe(`
+                    CREATE TABLE IF NOT EXISTS "invitation_targets" (
+                        "invitationId" TEXT COLLATE "C" PRIMARY KEY,
+                        "email" TEXT COLLATE "C" NOT NULL,
+                        "userId" TEXT COLLATE "C"
+                    );
+                    ALTER TABLE "invitation_targets" ADD FOREIGN KEY ("invitationId") REFERENCES "invitations"("id") DEFERRABLE INITIALLY IMMEDIATE;
+                    ALTER TABLE "invitation_targets" ADD FOREIGN KEY ("userId") REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE;
+                    CREATE INDEX IF NOT EXISTS "invitation_targets_email" ON "invitation_targets"("email");
+                    CREATE INDEX IF NOT EXISTS "invitation_targets_user" ON "invitation_targets"("userId");
+                    ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29, 30, 31));
+                    UPDATE "clowdy_postgres_schema" SET "version" = 31;
+                `);
+                current = '31';
+            }
+            if (current !== '31') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            const verifiedTables = await tx<
+                { tablename: string }[]
+            >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;
+            const namesAfter = new Set(verifiedTables.map(table => table.tablename));
+            if (TABLES.some(table => !namesAfter.has(table.name)))
+                throw new Error('Clowdy PostgreSQL schema is incomplete');
             return;
         }
         const sessions = await tx.unsafe(`SELECT 1 FROM pg_stat_activity

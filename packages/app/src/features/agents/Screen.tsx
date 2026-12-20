@@ -42,6 +42,7 @@ export function Screen() {
     const enrolledData = useEnrolledBindingsData(root, bindings, ui.groupByWorktree);
     const [ensuringMachine, setEnsuringMachine] = useState<string | null>(null);
     const [machineError, setMachineError] = useState<string | null>(null);
+    const pickAttemptRef = useRef(0);
 
     const activeBinding: DaemonProjectBinding | undefined = (() => {
         if (ui.draft) {
@@ -202,6 +203,7 @@ export function Screen() {
     const handlePickMachine = useCallback(
         async (choice: DaemonMachineChoice, overrideFolderId?: FolderId) => {
             if (!choice.isLocal && disableRemoteReason) return;
+            const attempt = ++pickAttemptRef.current;
             setMachineError(null);
             const spaceFolders = spaceProject.project.folders;
             const spaceNames = folderNames(spaceFolders);
@@ -247,6 +249,7 @@ export function Screen() {
                     spaceId: choice.spaceId,
                     ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
                 });
+                if (attempt !== pickAttemptRef.current) return;
                 const ensuredNames = folderNames(ensured.project.folders);
                 const ensuredIndex = pickedName ? ensuredNames.indexOf(pickedName) : -1;
                 const peerFolderId = ensuredIndex > 0 ? (ensured.project.folders[ensuredIndex]?.id ?? null) : null;
@@ -257,6 +260,7 @@ export function Screen() {
                     ui.openDraft([], peerFolderId, null, null, choice.daemonId);
                 }
             } catch (error) {
+                if (attempt !== pickAttemptRef.current) return;
                 setMachineError(
                     error instanceof Error ? error.message : m.desktop_conversation_couldn_t_prepare_this_machine()
                 );
@@ -266,6 +270,11 @@ export function Screen() {
         },
         [root, ui, spaceProject.project.folders, sourceFolders, folderGitUrls]
     );
+
+    useEffect(() => {
+        ++pickAttemptRef.current;
+        setMachineError(null);
+    }, [spaceProject.id, activeDaemonId, ui.draftFolderId]);
 
     const autoEnsureAttemptedRef = useRef<string | null>(null);
     useEffect(() => {
@@ -303,6 +312,25 @@ export function Screen() {
         machineChoices,
         handlePickMachine,
     ]);
+
+    const hasOnlineMachine = machineChoices.some(
+        choice =>
+            (choice.online || (Boolean(machineError) && choice.daemonId === activeDaemonId)) &&
+            choice.status !== 'revoked'
+    );
+    const retryMachine = useCallback(() => {
+        const target =
+            machineChoices.find(
+                choice =>
+                    choice.daemonId === activeDaemonId &&
+                    (choice.online || Boolean(machineError)) &&
+                    choice.status !== 'revoked'
+            ) ?? machineChoices.find(choice => choice.online && choice.status !== 'revoked');
+        if (target) {
+            autoEnsureAttemptedRef.current = null;
+            void handlePickMachine(target);
+        }
+    }, [machineChoices, activeDaemonId, machineError, handlePickMachine]);
 
     const wrap = (content: React.ReactNode) => (
         <ProjectUiProvider value={ui}>
@@ -413,6 +441,7 @@ export function Screen() {
                                 selectedDaemonId={activeDaemonId}
                                 ensuringMachine={ensuringMachine}
                                 machineStatusError={machineError}
+                                onRetryMachine={hasOnlineMachine ? retryMachine : undefined}
                                 noMachineReason={
                                     ensuringMachine
                                         ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
@@ -454,6 +483,7 @@ export function Screen() {
                             selectedDaemonId={activeDaemonId}
                             ensuringMachine={ensuringMachine}
                             machineStatusError={machineError}
+                            onRetryMachine={hasOnlineMachine ? retryMachine : undefined}
                             onPickMachine={choice => void handlePickMachine(choice)}
                             onEnsureFolder={folder => {
                                 const selectedChoice = machineChoices.find(
