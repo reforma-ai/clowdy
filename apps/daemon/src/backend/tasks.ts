@@ -43,6 +43,22 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendTransaction, DatabaseBinding } from './database';
 import type { BackendStore } from './store';
+/** Internal sentinel thrown when a read-only task query hits a Space whose `task_spaces` row has not been initialized yet. */
+export class NeedsSpaceInitError extends Error {
+    constructor(readonly spaceId: string) {
+        super(`Space ${spaceId} task metadata is not initialized`);
+        this.name = 'NeedsSpaceInitError';
+    }
+}
+const HYDRATE_CHUNK_SIZE = 500;
+export interface TaskReadOptions {
+    readOnly?: boolean;
+}
+export interface HydrateTasksOptions {
+    nonArchived?: boolean;
+    scopeWide?: boolean;
+    prefix?: string;
+}
 /** The run a worker acts for, from its request headers. */
 export interface BackendExecution {
     chatId?: string;
@@ -230,7 +246,7 @@ export class BackendTasks {
     ): Promise<void> {
         await assertChatOwner(this.store, this.machines, tx, machineId, ownerUserId, spaceId);
     }
-    private async actorOf(
+    private async authenticateActor(
         tx: BackendTransaction,
         principal: BackendPrincipal,
         spaceId: string,
@@ -253,12 +269,26 @@ export class BackendTasks {
                       ...(execution.chatId && { chatId: execution.chatId }),
                       ...(execution.runId && { runId: execution.runId }),
                   };
-        await this.ensureSpace(tx, space);
         return { space, actor, machine };
+    }
+    private async actorOf(
+        tx: BackendTransaction,
+        principal: BackendPrincipal,
+        spaceId: string,
+        execution: BackendExecution = {},
+        options: TaskReadOptions = {}
+    ) {
+        const access = await this.authenticateActor(tx, principal, spaceId, execution);
+        if (options.readOnly) {
+            if (!(await appOne(tx, 'SELECT 1 FROM task_spaces WHERE "spaceId"=$1', [access.space.id])))
+                throw new NeedsSpaceInitError(access.space.id);
+        } else {
+            await this.ensureSpace(tx, access.space);
+        }
+        return access;
     }
     /** Statuses and numbering are made with the first task access of a Space, in the same write. */
     private async ensureSpace(tx: BackendTransaction, space: BackendSpace): Promise<void> {
-        if (await appOne(tx, 'SELECT 1 FROM task_spaces WHERE "spaceId"=$1', [space.id])) return;
         if (await appOne(tx, 'SELECT 1 FROM task_spaces WHERE "spaceId"=$1', [space.id])) return;
         const letters = space.name.toUpperCase().replace(/[^A-Z]/g, '');
         await tx.execute('INSERT INTO task_spaces ("spaceId",prefix,"nextNumber",revision) VALUES ($1,$2,1,0)', [
@@ -339,77 +369,225 @@ export class BackendTasks {
             updatedAt: row.updatedAt,
         };
     }
-    private async task(tx: BackendTransaction, row: TaskRow): Promise<BackendTask> {
-        const ids = async (sql: string, column: string) =>
-            ((await appAll(tx, sql, [row.id])) as Record<string, string>[]).map(item => item[column]);
-        const claim = (await appOne(
-            tx,
-            "SELECT * FROM task_claims WHERE \"taskId\"=$1 AND state IN ('pending','accepted')",
-            [row.id]
-        )) as ClaimRow | null;
-        return {
-            id: row.id,
-            backendId: this.store.backendId,
-            spaceId: row.spaceId,
-            number: row.number,
-            key: `${await this.prefix(tx, row.spaceId)}-${row.number}`,
-            title: row.title,
-            description: row.description,
-            statusId: row.statusId,
-            parentId: row.parentId,
-            dependsOn: await ids(
-                tx.dialect === 'postgres'
-                    ? 'SELECT "dependsOnId" FROM task_deps WHERE "taskId"=$1 ORDER BY "insertionOrder"'
-                    : 'SELECT "dependsOnId" FROM task_deps WHERE "taskId"=$1 ORDER BY rowid',
-                'dependsOnId'
-            ),
-            labelIds: await ids(
-                'SELECT "labelId" FROM task_label_links WHERE "taskId"=$1 ORDER BY position',
-                'labelId'
-            ),
-            references: (await appAll(
+    private async hydrateTasks(
+        tx: BackendTransaction,
+        spaceId: string,
+        rows: readonly TaskRow[],
+        options: HydrateTasksOptions = {}
+    ): Promise<BackendTask[]> {
+        if (rows.length === 0) return [];
+        const prefix = options.prefix ?? (await this.prefix(tx, spaceId));
+        const taskIds = rows.map(row => row.id);
+        const orderCol = tx.dialect === 'postgres' ? '"insertionOrder"' : 'rowid';
+        const archiveFilter = options.nonArchived
+            ? ' AND NOT EXISTS (SELECT 1 FROM task_archive a WHERE a."taskId" = t.id)'
+            : '';
+
+        let claimRows: ClaimRow[];
+        let depRows: { taskId: string; dependsOnId: string }[];
+        let labelRows: { taskId: string; labelId: string }[];
+        let refRows: { taskId: string; folderId: string; path: string }[];
+        let aiAssigneeRows: { taskId: string; memberId: string }[];
+        let locationRows: (Omit<BackendTaskLocation, 'backendId' | 'spaceId'> & {
+            runId: string | null;
+            prUrl: string | null;
+        })[];
+        let archiveRows: { taskId: string; archivedAt: number }[];
+
+        if (options.scopeWide) {
+            claimRows = await appAll<ClaimRow>(
                 tx,
-                'SELECT "folderId", path FROM task_references WHERE "taskId"=$1 ORDER BY position',
-                [row.id]
-            )) as BackendTaskReference[],
-            priority: row.priority ?? undefined,
-            estimate: row.estimate ?? undefined,
-            assigneeUserId:
-                (
-                    (await appOne(tx, 'SELECT "memberId" FROM task_ai_assignees WHERE "taskId"=$1', [row.id])) as {
-                        memberId: string;
-                    } | null
-                )?.memberId ?? row.assigneeUserId,
-            createdBy: JSON.parse(row.createdBy),
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt,
-            closedAt: row.closedAt,
-            archivedAt: await this.archivedAt(tx, row.id),
-            revision: row.revision,
-            claim: claim ? this.claimOf(claim, row.spaceId) : null,
-            locations: (
-                (await appAll(
-                    tx,
-                    tx.dialect === 'postgres'
-                        ? 'SELECT id, "taskId", "machineId", "chatId", "runId", path, "prUrl" FROM task_locations WHERE "taskId"=$1 ORDER BY "insertionOrder"'
-                        : 'SELECT id, "taskId", "machineId", "chatId", "runId", path, "prUrl" FROM task_locations WHERE "taskId"=$1 ORDER BY rowid',
-                    [row.id]
-                )) as (Omit<BackendTaskLocation, 'backendId' | 'spaceId'> & {
-                    runId: string | null;
-                    prUrl: string | null;
-                })[]
-            ).map(location => ({
+                `SELECT c.id, c."taskId", c."machineId", c."chatId", c."runId", c.actor, c.state, c.reason, c."createdAt", c."updatedAt"
+                    FROM task_claims c JOIN tasks t ON t.id = c."taskId"
+                    WHERE t."spaceId"=$1 AND c.state IN ('pending','accepted')${archiveFilter}`,
+                [spaceId]
+            );
+            depRows = await appAll<{ taskId: string; dependsOnId: string }>(
+                tx,
+                `SELECT d."taskId", d."dependsOnId"
+                    FROM task_deps d JOIN tasks t ON t.id = d."taskId"
+                    WHERE t."spaceId"=$1${archiveFilter}
+                    ORDER BY d.${orderCol}`,
+                [spaceId]
+            );
+            labelRows = await appAll<{ taskId: string; labelId: string }>(
+                tx,
+                `SELECT l."taskId", l."labelId"
+                    FROM task_label_links l JOIN tasks t ON t.id = l."taskId"
+                    WHERE t."spaceId"=$1${archiveFilter}
+                    ORDER BY l.position`,
+                [spaceId]
+            );
+            refRows = await appAll<{ taskId: string; folderId: string; path: string }>(
+                tx,
+                `SELECT r."taskId", r."folderId", r.path
+                    FROM task_references r JOIN tasks t ON t.id = r."taskId"
+                    WHERE t."spaceId"=$1${archiveFilter}
+                    ORDER BY r.position`,
+                [spaceId]
+            );
+            aiAssigneeRows = await appAll<{ taskId: string; memberId: string }>(
+                tx,
+                `SELECT a."taskId", a."memberId"
+                    FROM task_ai_assignees a JOIN tasks t ON t.id = a."taskId"
+                    WHERE t."spaceId"=$1${archiveFilter}`,
+                [spaceId]
+            );
+            locationRows = await appAll<
+                Omit<BackendTaskLocation, 'backendId' | 'spaceId'> & { runId: string | null; prUrl: string | null }
+            >(
+                tx,
+                `SELECT loc.id, loc."taskId", loc."machineId", loc."chatId", loc."runId", loc.path, loc."prUrl"
+                    FROM task_locations loc JOIN tasks t ON t.id = loc."taskId"
+                    WHERE t."spaceId"=$1${archiveFilter}
+                    ORDER BY loc.${orderCol}`,
+                [spaceId]
+            );
+            archiveRows = options.nonArchived
+                ? []
+                : await appAll<{ taskId: string; archivedAt: number }>(
+                      tx,
+                      'SELECT a."taskId", a."archivedAt" FROM task_archive a JOIN tasks t ON t.id = a."taskId" WHERE t."spaceId"=$1',
+                      [spaceId]
+                  );
+        } else {
+            claimRows = await queryByTaskIds<ClaimRow>(
+                tx,
+                taskIds,
+                placeholders =>
+                    `SELECT id, "taskId", "machineId", "chatId", "runId", actor, state, reason, "createdAt", "updatedAt" FROM task_claims WHERE "taskId" IN (${placeholders}) AND state IN ('pending','accepted')`
+            );
+            depRows = await queryByTaskIds<{ taskId: string; dependsOnId: string }>(
+                tx,
+                taskIds,
+                placeholders =>
+                    `SELECT "taskId", "dependsOnId" FROM task_deps WHERE "taskId" IN (${placeholders}) ORDER BY ${orderCol}`
+            );
+            labelRows = await queryByTaskIds<{ taskId: string; labelId: string }>(
+                tx,
+                taskIds,
+                placeholders =>
+                    `SELECT "taskId", "labelId" FROM task_label_links WHERE "taskId" IN (${placeholders}) ORDER BY position`
+            );
+            refRows = await queryByTaskIds<{ taskId: string; folderId: string; path: string }>(
+                tx,
+                taskIds,
+                placeholders =>
+                    `SELECT "taskId", "folderId", path FROM task_references WHERE "taskId" IN (${placeholders}) ORDER BY position`
+            );
+            aiAssigneeRows = await queryByTaskIds<{ taskId: string; memberId: string }>(
+                tx,
+                taskIds,
+                placeholders => `SELECT "taskId", "memberId" FROM task_ai_assignees WHERE "taskId" IN (${placeholders})`
+            );
+            locationRows = await queryByTaskIds<
+                Omit<BackendTaskLocation, 'backendId' | 'spaceId'> & { runId: string | null; prUrl: string | null }
+            >(
+                tx,
+                taskIds,
+                placeholders =>
+                    `SELECT id, "taskId", "machineId", "chatId", "runId", path, "prUrl" FROM task_locations WHERE "taskId" IN (${placeholders}) ORDER BY ${orderCol}`
+            );
+            archiveRows = options.nonArchived
+                ? []
+                : await queryByTaskIds<{ taskId: string; archivedAt: number }>(
+                      tx,
+                      taskIds,
+                      placeholders =>
+                          `SELECT "taskId", "archivedAt" FROM task_archive WHERE "taskId" IN (${placeholders})`
+                  );
+        }
+
+        const claimByTask = new Map<string, ClaimRow>();
+        for (const claim of claimRows) claimByTask.set(claim.taskId, claim);
+
+        const depsByTask = new Map<string, string[]>();
+        for (const dep of depRows) {
+            let list = depsByTask.get(dep.taskId);
+            if (!list) {
+                list = [];
+                depsByTask.set(dep.taskId, list);
+            }
+            list.push(dep.dependsOnId);
+        }
+
+        const labelsByTask = new Map<string, string[]>();
+        for (const link of labelRows) {
+            let list = labelsByTask.get(link.taskId);
+            if (!list) {
+                list = [];
+                labelsByTask.set(link.taskId, list);
+            }
+            list.push(link.labelId);
+        }
+
+        const refsByTask = new Map<string, BackendTaskReference[]>();
+        for (const ref of refRows) {
+            let list = refsByTask.get(ref.taskId);
+            if (!list) {
+                list = [];
+                refsByTask.set(ref.taskId, list);
+            }
+            list.push({ folderId: ref.folderId, path: ref.path });
+        }
+
+        const aiAssigneeByTask = new Map<string, string>();
+        for (const assignee of aiAssigneeRows) aiAssigneeByTask.set(assignee.taskId, assignee.memberId);
+
+        const locationsByTask = new Map<string, BackendTaskLocation[]>();
+        for (const location of locationRows) {
+            let list = locationsByTask.get(location.taskId);
+            if (!list) {
+                list = [];
+                locationsByTask.set(location.taskId, list);
+            }
+            list.push({
                 id: location.id,
                 taskId: location.taskId,
                 backendId: this.store.backendId,
-                spaceId: row.spaceId,
+                spaceId,
                 machineId: location.machineId,
                 chatId: location.chatId,
                 ...(location.runId && { runId: location.runId }),
                 path: location.path,
                 ...(location.prUrl && { prUrl: location.prUrl }),
-            })),
-        };
+            });
+        }
+
+        const archivedAtByTask = new Map<string, number>();
+        for (const entry of archiveRows) archivedAtByTask.set(entry.taskId, entry.archivedAt);
+
+        return rows.map(row => {
+            const claim = claimByTask.get(row.id);
+            return {
+                id: row.id,
+                backendId: this.store.backendId,
+                spaceId: row.spaceId,
+                number: row.number,
+                key: `${prefix}-${row.number}`,
+                title: row.title,
+                description: row.description,
+                statusId: row.statusId,
+                parentId: row.parentId,
+                dependsOn: depsByTask.get(row.id) ?? [],
+                labelIds: labelsByTask.get(row.id) ?? [],
+                references: refsByTask.get(row.id) ?? [],
+                priority: row.priority ?? undefined,
+                estimate: row.estimate ?? undefined,
+                assigneeUserId: aiAssigneeByTask.get(row.id) ?? row.assigneeUserId,
+                createdBy: JSON.parse(row.createdBy),
+                createdAt: row.createdAt,
+                updatedAt: row.updatedAt,
+                closedAt: row.closedAt,
+                archivedAt: options.nonArchived ? null : (archivedAtByTask.get(row.id) ?? null),
+                revision: row.revision,
+                claim: claim ? this.claimOf(claim, row.spaceId) : null,
+                locations: locationsByTask.get(row.id) ?? [],
+            };
+        });
+    }
+    private async task(tx: BackendTransaction, row: TaskRow): Promise<BackendTask> {
+        return (await this.hydrateTasks(tx, row.spaceId, [row]))[0]!;
     }
     private async archivedAt(tx: BackendTransaction, taskId: string): Promise<number | null> {
         return (
@@ -650,8 +828,7 @@ export class BackendTasks {
     async spaces(tx: BackendTransaction, principal: BackendPrincipal): Promise<BackendSpace[]> {
         return await this.store.spaces(tx, principal);
     }
-    async aiMembers(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<AiMember[]> {
-        await this.actorOf(tx, principal, spaceId);
+    private async listAiMembers(tx: BackendTransaction, spaceId: string): Promise<AiMember[]> {
         return (
             (await appAll(
                 tx,
@@ -661,6 +838,10 @@ export class BackendTasks {
                 archived: number;
             })[]
         ).map(({ archived, ...member }) => ({ ...member, ...(archived !== 0 && { archived: true }) }));
+    }
+    async aiMembers(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<AiMember[]> {
+        await this.authenticateActor(tx, principal, spaceId);
+        return await this.listAiMembers(tx, spaceId);
     }
     /** Shared AI profiles are managed by the Organization's administrators; members read and assign them. */
     async saveAiMember(
@@ -684,12 +865,12 @@ export class BackendTasks {
         });
     }
     async assignees(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<TaskAssignee[]> {
-        const { space } = await this.actorOf(tx, principal, spaceId);
+        const { space } = await this.authenticateActor(tx, principal, spaceId);
         // Only people who reach this very Space are listed and eligible.
         const humans: TaskAssignee[] = await this.store.access.usersOf(tx, space);
         return [
             ...humans,
-            ...(await this.aiMembers(tx, principal, spaceId)).map(({ id, name, archived }) => ({
+            ...(await this.listAiMembers(tx, spaceId)).map(({ id, name, archived }) => ({
                 id,
                 name,
                 kind: 'ai' as const,
@@ -700,36 +881,48 @@ export class BackendTasks {
     async revision(
         tx: BackendTransaction,
         principal: BackendPrincipal,
-        spaceId: string
+        spaceId: string,
+        options: TaskReadOptions = {}
     ): Promise<{
         revision: number;
     }> {
-        await this.actorOf(tx, principal, spaceId);
+        await this.actorOf(tx, principal, spaceId, {}, options);
         return (await appOne(tx, 'SELECT revision FROM task_spaces WHERE "spaceId"=$1', [spaceId])) as {
             revision: number;
         };
     }
-    async board(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<BackendTaskBoard> {
-        const { space } = await this.actorOf(tx, principal, spaceId);
-        return await (async () => ({
+    async board(
+        tx: BackendTransaction,
+        principal: BackendPrincipal,
+        spaceId: string,
+        options: TaskReadOptions = {}
+    ): Promise<BackendTaskBoard> {
+        const { space } = await this.actorOf(tx, principal, spaceId, {}, options);
+        const spaceMeta = (await appOne(tx, 'SELECT prefix, revision FROM task_spaces WHERE "spaceId"=$1', [
+            spaceId,
+        ])) as {
+            prefix: string;
+            revision: number;
+        };
+        const statuses = await this.statuses(tx, spaceId);
+        const labels = await this.labels(tx, spaceId);
+        const rows = (await appAll(
+            tx,
+            'SELECT * FROM tasks WHERE "spaceId"=$1 AND NOT EXISTS (SELECT 1 FROM task_archive a WHERE a."taskId" = tasks.id) ORDER BY number',
+            [spaceId]
+        )) as TaskRow[];
+        return {
             space,
-            prefix: await this.prefix(tx, spaceId),
-            revision: (
-                (await appOne(tx, 'SELECT revision FROM task_spaces WHERE "spaceId"=$1', [spaceId])) as {
-                    revision: number;
-                }
-            ).revision,
-            statuses: await this.statuses(tx, spaceId),
-            labels: await this.labels(tx, spaceId),
-            tasks: await mapAsync(
-                (await appAll(
-                    tx,
-                    'SELECT * FROM tasks WHERE "spaceId"=$1 AND id NOT IN (SELECT "taskId" FROM task_archive) ORDER BY number',
-                    [spaceId]
-                )) as TaskRow[],
-                async row => await this.task(tx, row)
-            ),
-        }))();
+            prefix: spaceMeta.prefix,
+            revision: spaceMeta.revision,
+            statuses,
+            labels,
+            tasks: await this.hydrateTasks(tx, spaceId, rows, {
+                nonArchived: true,
+                scopeWide: true,
+                prefix: spaceMeta.prefix,
+            }),
+        };
     }
     async create(
         tx: BackendTransaction,
@@ -778,9 +971,10 @@ export class BackendTasks {
         tx: BackendTransaction,
         principal: BackendPrincipal,
         spaceId: string,
-        reference: string
+        reference: string,
+        options: TaskReadOptions = {}
     ): Promise<BackendTaskDetail> {
-        await this.actorOf(tx, principal, spaceId);
+        await this.actorOf(tx, principal, spaceId, {}, options);
         const row = await this.row(tx, spaceId, reference);
         const ids = async (sql: string) =>
             (
@@ -869,9 +1063,10 @@ export class BackendTasks {
         tx: BackendTransaction,
         principal: BackendPrincipal,
         spaceId: string,
-        execution: BackendExecution = {}
+        execution: BackendExecution = {},
+        options: TaskReadOptions = {}
     ) {
-        const access = await this.actorOf(tx, principal, spaceId, execution);
+        const access = await this.actorOf(tx, principal, spaceId, execution, options);
         if (!access.machine) throw new BackendError('forbidden', 'Only a worker machine acts for an execution');
         if (!execution.chatId) throw invalid('The worker names its chat in x-clowdy-chat');
         return { ...access, machine: access.machine, chatId: execution.chatId };
@@ -933,9 +1128,13 @@ export class BackendTasks {
             throw new BackendError('conflict', 'The task is archived; restore it before starting work');
         return { ...row, key: `${await this.prefix(tx, spaceId)}-${row.number}` };
     }
+    /** Initializes `task_spaces` and default `task_statuses` for a Space inside a write transaction after authorizing the principal. */
+    async initializeSpaceFor(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<void> {
+        await this.actorOf(tx, principal, spaceId);
+    }
     /** Initializes statuses/numbering in a write scope before read-only task access or a task start. */
     async prepare(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<void> {
-        await this.actorOf(tx, principal, spaceId);
+        await this.initializeSpaceFor(tx, principal, spaceId);
     }
     /** Inside a write: a pending claim of exactly this execution, or `conflict` while another execution holds the task. */
     async insertClaim(
@@ -1268,12 +1467,13 @@ export class BackendTasks {
         query: {
             limit?: string | null;
             after?: string | null;
-        }
+        },
+        options: TaskReadOptions = {}
     ): Promise<{
         tasks: BackendTask[];
         nextCursor: string | null;
     }> {
-        await this.actorOf(tx, principal, spaceId);
+        await this.actorOf(tx, principal, spaceId, {}, options);
         const limit = query.limit ? Number(query.limit) : 25;
         if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST) throw invalid(`limit is 1 to ${MAX_LIST}`);
         const after = query.after ? /^(\d+)\.(\d+)$/.exec(query.after) : null;
@@ -1294,7 +1494,11 @@ export class BackendTasks {
         const page = rows.slice(0, limit);
         const last = page.at(-1);
         return {
-            tasks: await mapAsync(page, async ({ archivedAtSort: _, ...row }) => await this.task(tx, row)),
+            tasks: await this.hydrateTasks(
+                tx,
+                spaceId,
+                page.map(({ archivedAtSort: _, ...row }) => row)
+            ),
             nextCursor: rows.length > limit && last ? `${last.archivedAtSort}.${last.number}` : null,
         };
     }
@@ -1446,12 +1650,13 @@ export class BackendTasks {
         principal: BackendPrincipal,
         spaceId: string,
         reference: string,
-        attachmentId: string
+        attachmentId: string,
+        options: TaskReadOptions = {}
     ): Promise<{
         record: BackendTaskAttachment;
         filePath: string;
     }> {
-        await this.actorOf(tx, principal, spaceId);
+        await this.actorOf(tx, principal, spaceId, {}, options);
         const taskRow = await this.row(tx, spaceId, reference);
         const row = (await appOne(
             tx,
@@ -1788,9 +1993,10 @@ export class BackendTasks {
         tx: BackendTransaction,
         principal: BackendPrincipal,
         spaceId: string,
-        chatId: string
+        chatId: string,
+        options: TaskReadOptions = {}
     ): Promise<void> {
-        const { machine } = await this.requireWorker(tx, principal, spaceId, { chatId });
+        const { machine } = await this.requireWorker(tx, principal, spaceId, { chatId }, options);
         const owned = await appOne(tx, 'SELECT 1 FROM machine_chats WHERE id=$1 AND "spaceId"=$2 AND "machineId"=$3', [
             chatId,
             spaceId,
@@ -2041,19 +2247,17 @@ export class BackendTasks {
     }
     /** The tasks linked to a chat, archived ones included; the caller checked that the actor reads the chat. */
     async chatTasks(tx: BackendTransaction, spaceId: string, chatId: string): Promise<BackendTask[]> {
-        return await mapAsync(
-            (await appAll(
-                tx,
-                `SELECT tasks.* FROM tasks WHERE tasks."spaceId"=$1 AND EXISTS (
-                        SELECT 1 FROM machine_chat_tasks WHERE machine_chat_tasks."chatId"=$2 AND machine_chat_tasks."taskId"=tasks.id
-                    ) ORDER BY tasks.number`,
-                [spaceId, chatId]
-            )) as TaskRow[],
-            async row => await this.task(tx, row)
-        );
+        const rows = (await appAll(
+            tx,
+            `SELECT tasks.* FROM tasks WHERE tasks."spaceId"=$1 AND EXISTS (
+                    SELECT 1 FROM machine_chat_tasks WHERE machine_chat_tasks."chatId"=$2 AND machine_chat_tasks."taskId"=tasks.id
+                ) ORDER BY tasks.number`,
+            [spaceId, chatId]
+        )) as TaskRow[];
+        return await this.hydrateTasks(tx, spaceId, rows);
     }
     async folders(tx: BackendTransaction, actor: BackendPrincipal, spaceId: string): Promise<BackendFolder[]> {
-        await this.actorOf(tx, actor, spaceId);
+        await this.authenticateActor(tx, actor, spaceId);
         return (
             (await appAll(tx, 'SELECT * FROM space_folders WHERE "spaceId"=$1 ORDER BY "createdAt", id', [
                 spaceId,
@@ -2540,12 +2744,13 @@ export class BackendTasks {
         tx: BackendTransaction,
         actor: BackendPrincipal,
         spaceId: string,
-        chatId: string
+        chatId: string,
+        options: TaskReadOptions = {}
     ): Promise<BackendTask[]> {
         if (actor.kind === 'worker') {
-            await this.requireOwnChat(tx, actor, spaceId, chatId);
+            await this.requireOwnChat(tx, actor, spaceId, chatId, options);
         } else {
-            const { actor: client } = await this.actorOf(tx, actor, spaceId);
+            const { actor: client } = await this.actorOf(tx, actor, spaceId, {}, options);
             const mc = (await appOne(tx, 'SELECT "ownerUserId" FROM machine_chats WHERE id=$1 AND "spaceId"=$2', [
                 chatId,
                 spaceId,
@@ -2562,10 +2767,11 @@ export class BackendTasks {
         tx: BackendTransaction,
         actor: BackendPrincipal,
         spaceId: string,
-        taskRef: string
+        taskRef: string,
+        options: TaskReadOptions = {}
     ): Promise<BackendTaskChatActivity[]> {
         if (actor.backendId !== this.store.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
-        await this.prepare(tx, actor, spaceId);
+        await this.actorOf(tx, actor, spaceId, {}, options);
         const ref = text(taskRef, 'task', 200);
         const { chatIds, claimChatId } = await this.taskChats(tx, spaceId, ref);
         return await flatMapAsync(chatIds, async (chatId): Promise<BackendTaskChatActivity[]> => {
@@ -2623,6 +2829,19 @@ async function appOne<Row = Record<string, unknown>>(
     bindings?: readonly DatabaseBinding[]
 ): Promise<Row | null> {
     return applicationRow(await tx.one<Row>(query, bindings));
+}
+async function queryByTaskIds<Row>(
+    tx: BackendTransaction,
+    taskIds: readonly string[],
+    buildSql: (placeholders: string) => string
+): Promise<Row[]> {
+    const out: Row[] = [];
+    for (let offset = 0; offset < taskIds.length; offset += HYDRATE_CHUNK_SIZE) {
+        const chunk = taskIds.slice(offset, offset + HYDRATE_CHUNK_SIZE);
+        const placeholders = chunk.map((_, index) => `$${index + 1}`).join(',');
+        out.push(...(await appAll<Row>(tx, buildSql(placeholders), chunk)));
+    }
+    return out;
 }
 async function appAll<Row = Record<string, unknown>>(
     tx: BackendTransaction,

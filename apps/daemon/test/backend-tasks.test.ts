@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -1244,4 +1245,176 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
         )
     ).rejects.toThrow('refused');
     expect(listChatPullRequestLinks(harness.store.db, root.id)).toHaveLength(2);
+});
+test('GET task endpoints run in read transactions without write locks and lazily initialize fresh Spaces once', async () => {
+    const { store, admin, alice, eve, team, url, call, machine, machines } = await fixture();
+    const freshSpace = await store.db.write(tx => store.createSpace(tx, alice.principal, team.id, 'Fresh'));
+    await store.db.write(tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, freshSpace.id, true));
+
+    let readCount = 0;
+    let writeCount = 0;
+    const origRead = store.db.read.bind(store.db);
+    const origWrite = store.db.write.bind(store.db);
+    store.db.read = <T>(work: Parameters<typeof origRead<T>>[0]) => {
+        readCount++;
+        return origRead(work);
+    };
+    store.db.write = <T>(work: Parameters<typeof origWrite<T>>[0]) => {
+        writeCount++;
+        return origWrite(work);
+    };
+    const resetCounts = () => {
+        readCount = 0;
+        writeCount = 0;
+    };
+
+    // Unauthorized caller fails before any write transaction or Space initialization.
+    resetCounts();
+    expect((await call(eve.credential.token, 'GET', `spaces/${freshSpace.id}/tasks`)).status).toBe(403);
+    expect(writeCount).toBe(0);
+    expect(readCount).toBeGreaterThan(0);
+
+    // Folders, assignees, and AI members never need task_spaces init even on a brand-new Space.
+    resetCounts();
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/folders`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/assignees`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/ai-members`)).status).toBe(200);
+    expect(writeCount).toBe(0);
+
+    // Concurrent first GET /tasks initializes task_spaces cleanly and both succeed.
+    resetCounts();
+    const [first, second] = await Promise.all([
+        call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`),
+        call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body.prefix).toBe('FRE');
+    expect(writeCount).toBeGreaterThanOrEqual(1);
+
+    // Seed one task, chat link, and attachment to cover all remaining GET task endpoints.
+    const created = (await call(alice.token, 'POST', `spaces/${freshSpace.id}/tasks`, { title: 'Read me' }))
+        .body as BackendTask;
+    await call(
+        machine.credential.token,
+        'POST',
+        `spaces/${freshSpace.id}/tasks/${created.key}/local-chats`,
+        {},
+        { 'x-clowdy-chat': 'cht_ro' }
+    );
+    const uploaded = (await (
+        await fetch(`${url}/v1/spaces/${freshSpace.id}/tasks/${created.key}/attachments?name=hello.txt`, {
+            method: 'POST',
+            headers: {
+                authorization: `Bearer ${alice.token}`,
+                'x-clowdy-backend-protocol': '1',
+                'content-type': 'text/plain',
+            },
+            body: 'hi',
+        })
+    ).json()) as { id: string };
+
+    // Every task GET endpoint now runs exclusively in store.db.read() with zero write transactions.
+    resetCounts();
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/revision`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/archive`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/chats/cht_ro/tasks`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks/${created.key}`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks/${created.key}/chats`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/folders`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/assignees`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/ai-members`)).status).toBe(200);
+    const attRes = await fetch(`${url}/v1/spaces/${freshSpace.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
+        headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
+    });
+    expect(attRes.status).toBe(200);
+    expect(await attRes.text()).toBe('hi');
+    expect(writeCount).toBe(0);
+    expect(readCount).toBeGreaterThanOrEqual(10);
+});
+test('JSON responses >= 1024 bytes gzip when Accept-Encoding includes gzip and stay plain JSON otherwise', async () => {
+    const { call, alice, space, url } = await fixture();
+    for (let i = 1; i <= 12; i++) {
+        await call(alice.token, 'POST', `spaces/${space.id}/tasks`, {
+            title: `Compressible task ${i}`,
+            description: 'Repeated payload content for gzip compression verification. '.repeat(8),
+        });
+    }
+
+    const rawGet = (path: string, acceptEncoding?: string) =>
+        new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>(
+            (resolvePromise, rejectPromise) => {
+                const target = new URL(`${url}/v1/${path}`);
+                const req = httpRequest(
+                    {
+                        hostname: target.hostname,
+                        port: target.port,
+                        path: target.pathname + target.search,
+                        method: 'GET',
+                        headers: {
+                            authorization: `Bearer ${alice.token}`,
+                            'x-clowdy-backend-protocol': '1',
+                            ...(acceptEncoding !== undefined && { 'accept-encoding': acceptEncoding }),
+                        },
+                    },
+                    res => {
+                        const chunks: Buffer[] = [];
+                        res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+                        res.on('end', () =>
+                            resolvePromise({
+                                status: res.statusCode ?? 0,
+                                headers: res.headers,
+                                body: Buffer.concat(chunks),
+                            })
+                        );
+                    }
+                );
+                req.on('error', rejectPromise);
+                req.end();
+            }
+        );
+
+    const plain = await rawGet(`spaces/${space.id}/tasks`);
+    expect(plain.status).toBe(200);
+    expect(plain.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.body.byteLength).toBeGreaterThanOrEqual(1024);
+    const plainBoard = JSON.parse(plain.body.toString('utf8')) as BackendTaskBoard;
+    expect(plainBoard.tasks).toHaveLength(12);
+
+    const gzipped = await rawGet(`spaces/${space.id}/tasks`, 'gzip, deflate');
+    expect(gzipped.status).toBe(200);
+    expect(gzipped.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(gzipped.headers['content-encoding']).toBe('gzip');
+    expect(String(gzipped.headers.vary)).toContain('Accept-Encoding');
+    expect(gzipped.body[0]).toBe(0x1f);
+    expect(gzipped.body[1]).toBe(0x8b);
+    expect(gzipped.body.byteLength).toBeLessThan(plain.body.byteLength);
+    expect(JSON.parse(Buffer.from(Bun.gunzipSync(new Uint8Array(gzipped.body))).toString('utf8'))).toEqual(plainBoard);
+
+    // Explicit q=0 disables gzip.
+    const refusedGzip = await rawGet(`spaces/${space.id}/tasks`, 'gzip;q=0');
+    expect(refusedGzip.status).toBe(200);
+    expect(refusedGzip.headers['content-encoding']).toBeUndefined();
+    expect(JSON.parse(refusedGzip.body.toString('utf8'))).toEqual(plainBoard);
+
+    // Small JSON responses (< 1024 bytes) are not gzipped even when Accept-Encoding includes gzip.
+    const small = await rawGet(`spaces/${space.id}/revision`, 'gzip');
+    expect(small.status).toBe(200);
+    expect(small.headers['content-encoding']).toBeUndefined();
+    expect(JSON.parse(small.body.toString('utf8'))).toEqual({ revision: plainBoard.revision });
+
+    // Standard fetch with Accept-Encoding: gzip decodes cleanly.
+    const fetched = await fetch(`${url}/v1/spaces/${space.id}/tasks`, {
+        headers: {
+            authorization: `Bearer ${alice.token}`,
+            'x-clowdy-backend-protocol': '1',
+            'accept-encoding': 'gzip',
+        },
+    });
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get('content-encoding')).toBe('gzip');
+    expect(fetched.headers.get('vary')).toContain('Accept-Encoding');
+    expect(await fetched.json()).toEqual(plainBoard);
 });
