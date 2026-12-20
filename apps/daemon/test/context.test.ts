@@ -182,7 +182,7 @@ describe('automatic context refresh on send', () => {
             await turnEnded(h, antigravity, runId, 2);
             expect([antigravity.turns[1]?.resumeSessionId, storedStream(h, runId).map(item => item.kind)]).toEqual([
                 sessionId,
-                kinds,
+                [...kinds],
             ]);
         } finally {
             clock.mockRestore();
