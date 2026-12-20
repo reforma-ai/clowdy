@@ -217,6 +217,22 @@ function BoardColumnView({
 
     rangeRef.current = range;
 
+    useLayoutEffect(() => {
+        const element = cardsRef.current;
+
+        if (!virtual || !element || !layout) return;
+
+        const maxScroll = Math.max(0, layout.totalHeight + paddingTopRef.current * 2 - viewportHeight);
+
+        if (scrollTop > maxScroll) {
+            const clamped = Math.min(element.scrollTop, maxScroll);
+
+            if (element.scrollTop > maxScroll) element.scrollTop = clamped;
+
+            setScrollTop(clamped);
+        }
+    }, [virtual, layout, viewportHeight, scrollTop]);
+
     // Track the column viewport size and CSS spacing tokens while virtualized.
     useLayoutEffect(() => {
         const element = cardsRef.current;
@@ -374,9 +390,15 @@ function BoardColumnView({
         if (!element || !virtual || !layout) return;
 
         const nextTop = element.scrollTop;
+        const maxScroll = Math.max(0, layout.totalHeight + paddingTopRef.current * 2 - viewportHeight);
         const nextRange = visibleRange(layout.offsets, layout.heights, nextTop, viewportHeight, paddingTopRef.current);
 
-        if (nextRange.start !== rangeRef.current.start || nextRange.end !== rangeRef.current.end) setScrollTop(nextTop);
+        if (
+            nextRange.start !== rangeRef.current.start ||
+            nextRange.end !== rangeRef.current.end ||
+            scrollTop > maxScroll
+        )
+            setScrollTop(nextTop);
     };
 
     const renderCard = (task: Task) => (

@@ -261,4 +261,35 @@ describe('virtualized board columns', () => {
         expect(mounted).toBeGreaterThanOrEqual(10);
         expect(mounted).toBeLessThanOrEqual(30);
     });
+
+    it('clamps stale scrollTop when a virtualized column shrinks and regrows cleanly', async () => {
+        await mountLargeBoard(1000);
+
+        const scroller = columnCards('Done');
+
+        await act(async () => {
+            scroller.scrollTop = 96_000;
+            scroller.dispatchEvent(new Event('scroll'));
+        });
+
+        expect(itemOf(doneTaskId(999))).not.toBeNull();
+
+        // Filter down to 45 cards (`batch-a`, still >= DRAW_ALL_BELOW=40) and simulate DOM clamping scrollTop.
+        await search('batch-a');
+        await wait(0);
+        await act(async () => {
+            scroller.scrollTop = 3_528;
+            scroller.dispatchEvent(new Event('scroll'));
+        });
+
+        // Clear the filter back to 1,000+ cards: column must stay near 3_528px rather than jumping back to stale 96_000px.
+        await search('');
+        await wait(0);
+
+        const mounted = cardsInColumn('Done');
+
+        expect(mounted.length).toBeGreaterThan(0);
+        expect(mounted).not.toContain(doneTaskId(999));
+        expect(mounted).toContain(doneTaskId(35));
+    });
 });
