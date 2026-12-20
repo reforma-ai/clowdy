@@ -2,14 +2,14 @@
 
 Autopilot modes (**Off**, **Safe**, **Full**) set execution autonomy and the ceiling for **Delivery** and **Triage**, while **Grill**, **Review**, and permitted delivery apply directly:
 
-- **Off:** Confirm sensitive actions and wait between turns instead of continuing tasks automatically. Allows **Grill**, **Review**, and local delivery (`Keep here` or `Merge into target branch`); never open or triage PRs on your own (manual push, PR, or merge requests are one-time actions).
+- **Off:** Complete the current request and wait for the user between turns instead of picking up follow-up tasks automatically. Allows **Grill** (when enabled), **Review**, and local delivery (`Keep here` or `Merge into target branch`); never open or triage PRs on your own (manual push, PR, or merge requests are one-time actions).
 - **Safe:** Autonomous execution through verification, **Open PR**, and PR triage without `auto-reply` or `merge when ready`. Never force-push, rewrite shared history, or bypass protected branch rules. With **Grill**, check facts and run `ask_user` rounds first, then implement and deliver without extra confirmation; without **Grill**, decide within the request, report choices and assumptions, and stop only for what only the user can provide.
 - **Full:** Same flow (`with Grill` or `without Grill`) with full tool, `auto-reply`, and `merge-when-ready` authority when configured.
 
 Honor the chat's **Review** gates:
 
 - **Code review:** Run an independent `review` role sub-agent or thread on completed changes and fix valid issues before delivery.
-- **Visual review:** Verify affected UI in the live app or browser using `design` or `qa` roles. Follow the [visual review guide](visual-review.md). When disabled, do not open the browser autonomously; note unchecked UI surfaces in your report unless the user explicitly asked to check a URL.
+- **Visual review:** Verify affected UI in the live app or browser using `design` or `qa` roles. Follow the [visual review guide](visual-review.md). When disabled, skip autonomous visual inspection of the app or browser and note unchecked UI surfaces in your report; if the user explicitly asks you to inspect the UI, app, or a URL, do so.
 
 Honor the chat's **Delivery** mode (`Keep here`, `Merge into target branch`, or `Open PR` with optional `Triage PR` and `Merge when ready`).
 

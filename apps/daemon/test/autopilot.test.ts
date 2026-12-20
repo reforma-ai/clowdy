@@ -775,6 +775,8 @@ describe('granular Autopilot policies', () => {
         expect(offPrompt).toContain('one-time action');
         expect(offPrompt).toContain('Code review disabled');
         expect(offPrompt).toContain('Visual review disabled');
+        expect(offPrompt).toContain('if the user explicitly asks you to inspect the UI, app, or a URL, do so');
+        expect(offPrompt).not.toContain('asks you to open a URL');
 
         const offWithCustomLocalDelivery = systemPrompt(
             'default',
@@ -831,6 +833,30 @@ describe('granular Autopilot policies', () => {
         expect(safePrompt).toContain('Visual review disabled');
         expect(safePrompt).toContain('Open PR');
         expect(safePrompt).toContain('merge when ready: disabled');
+
+        const safePrNoTriagePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            delivery: {
+                mode: 'pr',
+                triage: defaultAutopilotPolicy('off').delivery.triage,
+            },
+        });
+        expect(safePrNoTriagePrompt).toContain(
+            'do not merge pull requests on your own unless the user explicitly asks'
+        );
+
+        const childVisualDisabledPrompt = systemPrompt(
+            'autopilot',
+            project,
+            '/tmp/demo',
+            { parent: { id: 'cht_parent', title: 'Parent' } },
+            undefined,
+            undefined,
+            defaultAutopilotPolicy('safe')
+        );
+        expect(childVisualDisabledPrompt).toContain(
+            'Parent visual review is disabled: do not autonomously open the browser, external sites, or the live app for UI review unless your brief explicitly asks you to inspect the UI, app, or a URL.'
+        );
 
         const fullPrompt = systemPrompt(
             'autopilot',
@@ -917,6 +943,7 @@ describe('granular Autopilot policies', () => {
             grill: false,
         });
         expect(offWithoutGrill).toContain('Autopilot is Off');
+        expect(offWithoutGrill).toContain('Grill is disabled: settle open decisions internally within the request');
         expect(offWithoutGrill).not.toContain('Use clowdy MCP ask_user');
 
         const noCommitPrompt = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {

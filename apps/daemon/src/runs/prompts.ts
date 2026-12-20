@@ -259,7 +259,7 @@ function reviewPolicyLines(policy: AutopilotPolicy): string[] {
               : 'Review policy — Code review disabled: skip separate review rounds unless asked.',
         policy.review.visual
             ? 'Review policy — Visual review enabled: inspect affected UI in the live app or browser (`design` or `qa` role, reading `DESIGN.md` and `orchestrate/references/visual-review.md` when available) across states and layouts.'
-            : 'Review policy — Visual review disabled: do not autonomously open the browser or external sites to inspect UI; note any unchecked visual behavior in your report unless the user explicitly asks you to open a URL.',
+            : 'Review policy — Visual review disabled: do not open the browser, external sites, or the live app for autonomous UI review, and note any unchecked visual behavior in your report; if the user explicitly asks you to inspect the UI, app, or a URL, do so.',
     ];
 }
 
@@ -307,7 +307,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
                 );
             } else {
                 lines.push(
-                    `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own'}.`
+                    `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own unless the user explicitly asks'}.`
                 );
             }
             return lines;
@@ -331,9 +331,11 @@ function autopilotPolicyLines(
                 ? [
                       'Use clowdy MCP ask_user for significant decisions, even with workflow templates. If deferred, load it via tool search. Use chat only if discovery or the call fails or the user requests text. Never use native CLI question tools. Decide routine matters.',
                   ]
-                : []),
+                : [
+                      'Grill is disabled: settle open decisions internally within the request instead of asking clarifying question rounds; stop only for what only the user can provide, and report consequential choices.',
+                  ]),
             effective
-                ? 'Autopilot is Off: wait for the user instead of continuing tasks automatically, do not open pull requests on your own, and honor the review and local delivery rules below (any manual push, PR, or merge request is a one-time action for that change only).'
+                ? 'Autopilot is Off: complete the current request, then wait for the user instead of picking up follow-up tasks automatically; do not open pull requests on your own, and honor the review and local delivery rules below (any manual push, PR, or merge request is a one-time action for that change only).'
                 : autoSync
                   ? 'Autopilot is Off: do not open pull requests or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
                   : 'Autopilot is Off: do not push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
@@ -406,7 +408,7 @@ export function systemPrompt(
             ? [
                   policy.review.visual
                       ? 'Parent visual review is enabled: browser/UI verification is permitted within your brief.'
-                      : 'Parent visual review is disabled: do not autonomously open the browser or external sites unless your brief explicitly requires checking a URL.',
+                      : 'Parent visual review is disabled: do not autonomously open the browser, external sites, or the live app for UI review unless your brief explicitly asks you to inspect the UI, app, or a URL.',
               ]
             : []),
         projectFacts(project, cwd, chat?.workspace?.folder),
