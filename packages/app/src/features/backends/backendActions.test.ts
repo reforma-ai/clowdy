@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     linkProjectToBackend,
+    migrateSpaceToBackend,
     pairThisComputer,
     prepareLocalSpace,
     prepareRemoteSpace,
@@ -13,6 +14,7 @@ import { Backends } from './backendsStore';
 import {
     type Answer,
     LOCAL,
+    ME,
     type MockBackends,
     type MockDaemon,
     machine,
@@ -406,5 +408,105 @@ describe('renaming a machine', () => {
         });
 
         await expect(renameMachine(store, TEAM_BACKEND, { id: 'machine_other' }, 'Renamed box')).rejects.toThrow();
+    });
+});
+
+describe('syncing a Space to another backend', () => {
+    async function migrate(memoryRoutes: Record<string, Answer>) {
+        const daemon = mockDaemon({
+            memberships: [
+                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
+                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: 'm_mac', pinnedCa: false },
+            ],
+            links: [{ projectId: 'p1', backendId: LOCAL.backendId!, spaceId: 's_local' }],
+        });
+        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'GET /v1/spaces/s_local/tasks': ok({ prefix: 'WEB', statuses: [], labels: [], tasks: [] }),
+            'GET /v1/spaces/s_local/archive?limit=100': ok({ tasks: [], nextCursor: null }),
+            'GET /v1/teams': ok([{ id: 't1', name: 'Design', role: 'owner' }]),
+            'POST /v1/spaces': ok({ id: 's_cloud', teamId: 't1', name: 'Website' }),
+            'GET /v1/machines': ok([]),
+            'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
+            'POST /v1/spaces/s_cloud/import': ok({ imported: 0 }),
+            ...memoryRoutes,
+        });
+        const backends = new Backends();
+        const started = backends.start(bridge, daemon.transport);
+
+        await started.loaded;
+        await backends.refreshWorker();
+
+        const result = await migrateSpaceToBackend(backends, {
+            projectId: 'p1',
+            projectName: 'Website',
+            targetConnection: TEAM_BACKEND,
+            teamId: 't1',
+        });
+
+        started.stop();
+
+        return { result, bridge, daemon };
+    }
+
+    it('arrives with the notes of its agent memory', async () => {
+        const note = {
+            id: 'n1',
+            name: 'deploy-target',
+            description: 'Deploys from main',
+            type: 'project',
+            body: 'Every merge publishes',
+            revision: 3,
+            author: { kind: 'user', userId: ME.id },
+            createdAt: 1,
+            updatedAt: 2,
+        };
+        const imported: unknown[] = [];
+        const { result, daemon } = await migrate({
+            'GET /v1/spaces/s_local/memory': ok({ notes: [{ ...note, body: undefined }] }),
+            'GET /v1/spaces/s_local/memory/n1': ok(note),
+            'POST /v1/spaces/s_cloud/memory/import': request => {
+                imported.push(request.body);
+                return ok({ imported: 1, skipped: [] });
+            },
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(imported).toEqual([
+            {
+                notes: [
+                    {
+                        name: 'deploy-target',
+                        description: 'Deploys from main',
+                        type: 'project',
+                        body: 'Every merge publishes',
+                    },
+                ],
+            },
+        ]);
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: 'backend_team',
+            spaceId: 's_cloud',
+        });
+    });
+
+    it('links the project even when copying its notes fails', async () => {
+        const { result, daemon } = await migrate({
+            'GET /v1/spaces/s_local/memory': refused('unavailable', 'Down', 503),
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: 'backend_team',
+            spaceId: 's_cloud',
+        });
+    });
+
+    it('still syncs from a backend that has no memory', async () => {
+        const { result, bridge } = await migrate({});
+
+        expect(result).toEqual({ ok: true });
+        expect(bridge.request).not.toHaveBeenCalledWith(
+            expect.objectContaining({ path: '/v1/spaces/s_cloud/memory/import' })
+        );
     });
 });

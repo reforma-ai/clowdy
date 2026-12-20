@@ -140,6 +140,24 @@ Model IDs in a delegation pool express preferences; they do not install models, 
 
 `worker/settings.ts` (`settingsForProject(dataDir, projectId)`, `spaceBranchPrefix`, and `SpaceSettingsPolicies`) is the execution integration hook. It resolves a linked project's backend settings using that machine's scoped membership, reads fresh on each call, and fails on denial or outage; only an unlinked project returns `undefined` for existing local behavior. It does not overwrite local `app_settings`. The execution daemon consumes `spaceBranchPrefix` for linked worktrees and `SpaceSettingsPolicies` in `ArchiveRetention`; Stage 7 uses the scoped routes for settings UI, and existing unlinked delegation/provider behavior is unchanged.
 
+## Agent memory (schema 32)
+
+`BackendMemoryRoutes` defines the API (`memory.ts`, `BackendMemory`). Notes live in one table, `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique on `(scope, subjectId, name)`: `scope` is `space` with a Space ID or `personal` with a user ID, so `subjectId` has no foreign key. `author` is the actor who last wrote the note, as JSON (`{ kind: 'user' }` or `{ kind: 'agent', machineId, ownerUserId, chatId?, runId? }`, like task comments). Limits are `MEMORY_LIMITS`: a kebab-case name up to 64 characters other than the route segments in `MEMORY_RESERVED_NAMES` (`summary`, `import`), a one-line description up to 200, a body up to 20000 and 200 notes per scope.
+
+The same routes serve both scopes, under `P` = `/v1/spaces/:space/memory` or `/v1/memory`:
+
+| Route | What |
+| --- | --- |
+| `GET P` | `{ notes }` without bodies, by type in the order `user, feedback, project, reference`, then name |
+| `GET P/:note` | One note with its body; `:note` is the note's ID or its name |
+| `POST P` | Creates a note at revision 1; a taken name is `409`, a scope at the limit `400` |
+| `PATCH P/:note` | Changes some of `name, description, type, body`; a stale `expectedRevision` or a taken name is `409`. The revision grows by one and the writer becomes the author |
+| `DELETE P/:note` | `{ noteId }` |
+| `POST P/import` | `{ notes }` copied in for Space sync or the first move of personal notes: names already present, repeated names and notes past the limit are skipped and listed in `skipped`, never overwritten. The body may be as large as a Space import |
+| `GET /v1/memory/summary` | Client only: the caller's personal count and the count of every Space they reach, archived ones included |
+
+Space notes follow task access: whoever reaches the Space reads them (a granted worker as well), and writes need a writable Space, so an archived Space keeps its notes readable and refuses changes with `409`. Personal notes belong to one user: a client reads and writes its own; a worker acts for the chat owner it names in `x-clowdy-chat-owner` when that user has workspace access to the machine (and reaches the Space, for Space notes), otherwise for the machine's owner while that account is enabled. The server administrator's credential has no memory. Memory writes do not advance the Space task revision, so they never refresh task boards. Neither Spaces nor accounts are deleted on a backend today; a future deletion path removes the notes of its subject (`DELETE FROM memory_notes WHERE scope=… AND "subjectId"=…`).
+
 ## Native chats and Space provisioning
 
 All chats on enrolled machines live in the machine daemon's native SQLite database and flow through `BackendDaemonTunnel` (`/v1/machines/:id/daemon/v1/*`) using the same `Command`, `/v1/events`, `/v1/interactive`, `/v1/projects/:id/*`, `/v1/terminals*`, `/v1/servers*`, and `/v1/worktree-removal*` endpoints as local Desktop workspaces. The backend keeps only `machine_chats` metadata for shared-task attribution, claim binding, and remote chat opening (`BackendTaskRoutes` in `packages/protocol/src/backend.ts`).

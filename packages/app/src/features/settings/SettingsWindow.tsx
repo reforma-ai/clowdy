@@ -2,6 +2,7 @@ import { SettingsLayout, type SettingsNavItem, useSettingsLayout } from '@clowdy
 import * as m from '@clowdy/i18n/messages';
 import {
     Book,
+    Brain,
     Business,
     Desktop,
     Devices,
@@ -35,6 +36,7 @@ import { DelegationPage } from './DelegationPage';
 import { DictationPage } from './DictationPage';
 import { FilesPage } from './FilesPage';
 import { McpSection } from './mcp';
+import { MemoryPage } from './memory/MemoryPage';
 import { NotificationsPage } from './NotificationsPage';
 import { OrganizationPage } from './organization/OrganizationPage';
 import { AddProjectButton, ProjectsPage } from './projects';
@@ -233,6 +235,17 @@ const PAGES: readonly PageView[] = [
         },
         icon: <Book />,
         render: () => <SkillsSection />,
+    },
+    {
+        id: 'memory',
+        get label() {
+            return m.desktop_memory();
+        },
+        get group() {
+            return m.desktop_conversation_agents();
+        },
+        icon: <Brain />,
+        render: () => <MemoryPage />,
     },
     {
         id: 'mcp',

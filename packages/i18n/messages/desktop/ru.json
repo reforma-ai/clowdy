@@ -3612,6 +3612,50 @@
             }
         }
     ],
+    "desktop_tool_group_memory_read": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "прочитал {count} заметку памяти",
+                "category=few": "прочитал {count} заметки памяти",
+                "category=*": "прочитал {count} заметок памяти"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_write": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "сохранил {count} заметку памяти",
+                "category=few": "сохранил {count} заметки памяти",
+                "category=*": "сохранил {count} заметок памяти"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_delete": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "удалил {count} заметку памяти",
+                "category=few": "удалил {count} заметки памяти",
+                "category=*": "удалил {count} заметок памяти"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "обратился к памяти {count} раз",
+                "category=few": "обратился к памяти {count} раза",
+                "category=*": "обратился к памяти {count} раз"
+            }
+        }
+    ],
     "desktop_tool_group_workflow_run": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -4137,5 +4181,60 @@
     "desktop_workspace_comparison_relation_ahead": "на {commits} впереди",
     "desktop_workspace_comparison_relation_behind": "на {commits} позади",
     "desktop_workspace_comparison_relation_diverged": "на {ahead} впереди, {behind} позади",
-    "desktop_workspace_comparison_relation_up_to_date": "совпадает с"
+    "desktop_workspace_comparison_relation_up_to_date": "совпадает с",
+    "desktop_memory": "Память",
+    "desktop_memory_description": "Что агенты помнят о вас и о каждом Space",
+    "desktop_memory_use": "Использовать память",
+    "desktop_memory_use_description": "Агенты читают эти заметки в начале каждого хода и сохраняют то, что узнали. Если выключить, заметки останутся, но агенты не будут их использовать.",
+    "desktop_memory_unsupported": "Демон этого компьютера пока не поддерживает память",
+    "desktop_memory_switch_failed": "Не удалось изменить память",
+    "desktop_memory_notes": "Заметки",
+    "desktop_memory_no_scopes": "Заметки появятся здесь, когда будет подключён бэкенд",
+    "desktop_memory_about_you": "О вас",
+    "desktop_memory_about_you_description": "Заметки о вас для всех Space",
+    "desktop_memory_loading": "Загрузка заметок",
+    "desktop_memory_couldnt_read": "Не удалось прочитать заметки: {error}",
+    "desktop_memory_couldnt_read_note": "Не удалось прочитать заметку: {error}",
+    "desktop_memory_unavailable": "Память недоступна на этом бэкенде",
+    "desktop_memory_no_notes": "Заметок пока нет",
+    "desktop_memory_new_note": "Новая заметка",
+    "desktop_memory_name": "Название",
+    "desktop_memory_name_hint": "Строчные латинские буквы, цифры и дефисы, без повторов среди этих заметок",
+    "desktop_memory_name_invalid": "Используйте строчные латинские буквы, цифры и одиночные дефисы",
+    "desktop_memory_description_label": "Описание",
+    "desktop_memory_description_hint": "Одна строка, которую агенты видят в списке заметок",
+    "desktop_memory_type": "Тип",
+    "desktop_memory_type_user": "О пользователе",
+    "desktop_memory_type_feedback": "Указания",
+    "desktop_memory_type_project": "Проект",
+    "desktop_memory_type_reference": "Ссылка",
+    "desktop_memory_body": "Заметка",
+    "desktop_memory_body_placeholder": "Что агентам нужно знать",
+    "desktop_memory_save": "Сохранить",
+    "desktop_memory_create": "Создать заметку",
+    "desktop_memory_delete": "Удалить заметку",
+    "desktop_memory_saved": "Заметка сохранена",
+    "desktop_memory_deleted": "Заметка удалена",
+    "desktop_memory_couldnt_save": "Не удалось сохранить заметку: {error}",
+    "desktop_memory_couldnt_delete": "Не удалось удалить заметку: {error}",
+    "desktop_memory_conflict": "Эта заметка изменилась, пока вы её редактировали. Ваши правки на месте, и повторное сохранение заменит последнюю версию.",
+    "desktop_memory_show_latest": "Показать последнюю версию",
+    "desktop_memory_name_reserved": "Это название зарезервировано",
+    "desktop_memory_name_taken": "Здесь уже есть заметка с таким названием",
+    "desktop_memory_written_by": "{who}, {when}",
+    "desktop_memory_you": "Вы",
+    "desktop_memory_member": "Участник",
+    "desktop_memory_agent": "Агент",
+    "desktop_memory_kept_on": "Хранятся: {backend}",
+    "desktop_memory_note_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} заметка",
+                "category=few": "{count} заметки",
+                "category=*": "{count} заметок"
+            }
+        }
+    ]
 }

@@ -78,6 +78,15 @@ const CLOWDY_TOPICS: Record<string, { fallback: ClowdyClause; operations: Record
             read: m.desktop_tool_group_chat_read,
         },
     },
+    memory: {
+        fallback: m.desktop_tool_group_memory_fallback,
+        operations: {
+            read: m.desktop_tool_group_memory_read,
+            list: m.desktop_tool_group_memory_read,
+            write: m.desktop_tool_group_memory_write,
+            delete: m.desktop_tool_group_memory_delete,
+        },
+    },
     workflow: {
         fallback: m.desktop_tool_group_workflow_fallback,
         operations: {

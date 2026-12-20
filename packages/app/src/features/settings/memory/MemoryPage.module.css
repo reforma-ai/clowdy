@@ -1,0 +1,28 @@
+.list {
+    padding: var(--spacing-xxs);
+}
+
+.end {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-lg);
+}
+
+.actions {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+}
+
+.notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+}

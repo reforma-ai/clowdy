@@ -7,7 +7,7 @@ export { SQLITE_SCHEMA, TABLES } from './sqliteSchema';
 /** SQLite rowid ordering retained as private PostgreSQL storage metadata. */
 export const INSERTION_ORDER_TABLES = new Set(['task_deps', 'task_locations', 'task_comments', 'task_attachments']);
 
-/** Explicit PostgreSQL translation of SQLite schema 31, including the GitHub service tables.
+/** Explicit PostgreSQL translation of SQLite schema 32, including the GitHub service tables.
  * All SQLite INTEGER values use bigint, including millisecond timestamps and revisions.
  * Callers must construct Bun SQL with bigint: true and deliberately convert safe application numbers.
  * TEXT is bytewise; ASCII NOCASE uniqueness is implemented by a dedicated expression index.
@@ -255,6 +255,21 @@ CREATE TABLE "memberships" (
     "role" TEXT COLLATE "C" NOT NULL CHECK("role" IN ('admin','member')),
     "spaceAccess" TEXT COLLATE "C" NOT NULL DEFAULT 'all' CHECK("spaceAccess" IN ('all','selected')),
     PRIMARY KEY("teamId","userId")
+);
+
+CREATE TABLE "memory_notes" (
+    "id" TEXT COLLATE "C" PRIMARY KEY,
+    "scope" TEXT COLLATE "C" NOT NULL CHECK("scope" IN ('personal','space')),
+    "subjectId" TEXT COLLATE "C" NOT NULL,
+    "name" TEXT COLLATE "C" NOT NULL,
+    "description" TEXT COLLATE "C" NOT NULL,
+    "type" TEXT COLLATE "C" NOT NULL CHECK("type" IN ('user','feedback','project','reference')),
+    "body" TEXT COLLATE "C" NOT NULL,
+    "revision" BIGINT NOT NULL,
+    "author" TEXT COLLATE "C" NOT NULL,
+    "createdAt" BIGINT NOT NULL,
+    "updatedAt" BIGINT NOT NULL,
+    UNIQUE("scope","subjectId","name")
 );
 
 CREATE TABLE "organization_creators" (
@@ -747,9 +762,9 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_BASELINE);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (31)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (32)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -808,7 +823,29 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                 `);
                 current = '31';
             }
-            if (current !== '31') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '31') {
+                await tx.unsafe(`
+                    CREATE TABLE IF NOT EXISTS "memory_notes" (
+                        "id" TEXT COLLATE "C" PRIMARY KEY,
+                        "scope" TEXT COLLATE "C" NOT NULL CHECK("scope" IN ('personal','space')),
+                        "subjectId" TEXT COLLATE "C" NOT NULL,
+                        "name" TEXT COLLATE "C" NOT NULL,
+                        "description" TEXT COLLATE "C" NOT NULL,
+                        "type" TEXT COLLATE "C" NOT NULL CHECK("type" IN ('user','feedback','project','reference')),
+                        "body" TEXT COLLATE "C" NOT NULL,
+                        "revision" BIGINT NOT NULL,
+                        "author" TEXT COLLATE "C" NOT NULL,
+                        "createdAt" BIGINT NOT NULL,
+                        "updatedAt" BIGINT NOT NULL,
+                        UNIQUE("scope","subjectId","name")
+                    );
+                    ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29, 30, 31, 32));
+                    UPDATE "clowdy_postgres_schema" SET "version" = 32;
+                `);
+                current = '32';
+            }
+            if (current !== '32') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

@@ -1,4 +1,5 @@
 import { formatChat } from './clowdyActivity/chat';
+import { formatMemory } from './clowdyActivity/memory';
 import { formatOther } from './clowdyActivity/other';
 import { parseOutput } from './clowdyActivity/output';
 import { commandArgv } from './clowdyActivity/shell';
@@ -54,6 +55,8 @@ export function clowdyActivity(
                 return formatChat(context);
             case 'workflow':
                 return formatWorkflow(context);
+            case 'memory':
+                return formatMemory(context);
             default:
                 return formatOther(group, context);
         }

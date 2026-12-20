@@ -17,6 +17,7 @@ import {
     Autopilot,
     Block,
     Book,
+    Brain,
     Broom,
     Cloud,
     Commit,
@@ -130,6 +131,8 @@ export function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElemen
             return Message;
         case 'workflow':
             return Autopilot;
+        case 'memory':
+            return Brain;
         default:
             return Cloud;
     }

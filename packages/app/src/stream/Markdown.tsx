@@ -10,26 +10,26 @@ import styles from './Markdown.module.css';
 import { useCopyMessageSelection } from './markdown/ClipboardChip';
 import { TableBreakoutContext } from './markdown/components/Table';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
-import { extractRecap, recapSteps } from './markdown/recap';
+import { extractRecap, type RecapStatus, recapBlocks } from './markdown/recap';
 import './markdown/markdown.css';
 
 /** Fade each arriving chunk together without per-character delays that leave inline code pills blank. */
 const STREAM_FADE = { animation: 'fadeIn', sep: 'word', duration: 150, stagger: 0 } as const satisfies AnimateOptions;
 
-const RECAP_STATUS = {
-    x: {
+const RECAP_STATUS: Record<RecapStatus, { Icon: typeof Completed; label: string }> = {
+    done: {
         Icon: Completed,
         get label() {
             return m.desktop_conversation_done();
         },
     },
-    '~': {
+    progress: {
         Icon: TaskPlaned,
         get label() {
             return m.desktop_conversation_in_progress();
         },
     },
-    ' ': {
+    todo: {
         Icon: TaskPlaned2,
         get label() {
             return m.desktop_conversation_pending();
@@ -97,27 +97,34 @@ function MarkdownText({ text, streaming, fromPerson = false, breakoutTables = fa
 }
 
 function Recap({ text, streaming }: { text: string; streaming: boolean }) {
-    const steps = recapSteps(text, streaming);
-    if (steps?.length === 0) return null;
+    const blocks = recapBlocks(text, streaming);
+    if (blocks.length === 0) return null;
 
     return (
         <Card variant="filled" paddingX="lg" paddingY="md" className={styles.recap} data-message-recap="">
-            {steps ? (
-                <ul className={styles.steps}>
-                    {steps.map(({ status, text }, index) => {
-                        const { Icon, label } = RECAP_STATUS[status];
-                        return (
-                            <li key={index} className={styles.step}>
-                                <Icon className={styles.statusIcon} aria-hidden />
-                                <span className={styles.statusLabel}>{label}</span>
-                                <MarkdownText text={text} streaming={streaming && index === steps.length - 1} />
-                            </li>
-                        );
-                    })}
-                </ul>
-            ) : (
-                <MarkdownText text={text} streaming={streaming} />
-            )}
+            {blocks.map((block, index) => {
+                const isLast = index === blocks.length - 1;
+                if (block.type === 'steps') {
+                    return (
+                        <ul key={index} className={styles.steps}>
+                            {block.steps.map(({ status, text }, stepIndex) => {
+                                const { Icon, label } = RECAP_STATUS[status];
+                                return (
+                                    <li key={stepIndex} className={styles.step}>
+                                        <Icon className={styles.statusIcon} aria-hidden />
+                                        <span className={styles.statusLabel}>{label}</span>
+                                        <MarkdownText
+                                            text={text}
+                                            streaming={streaming && isLast && stepIndex === block.steps.length - 1}
+                                        />
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    );
+                }
+                return <MarkdownText key={index} text={block.text} streaming={streaming && isLast} />;
+            })}
         </Card>
     );
 }

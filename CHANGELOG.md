@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-20
 
+- Clowdy memory for every agent: notes about you that follow you across projects and signed-in computers, and notes per Space shared by everything that works in it. Every agent sees the list of notes in each run, the chat's main agent saves and updates them, and Settings → Memory turns memory on or off and lets you view, edit and delete notes. Personal notes live in your Cloud account when signed in and on this computer otherwise; synced Spaces keep their notes in the cloud (awaiting integration).
 - Switch providers in an existing chat from the model picker. The next message starts a new provider session with access to earlier messages, and the chat keeps its history, worktree and linked tasks (awaiting integration).
 - Automatically refresh a large idle chat context on the next message. Adjust the token threshold or turn off refresh in Chat settings (awaiting integration).
 - Chat identifies common shell commands by what they do, including Git operations, code search, file reads and project checks. Simple command chains stay on one activity row, with their original command and output available on expansion (awaiting integration).

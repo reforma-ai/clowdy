@@ -65,11 +65,11 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Adds the storage and the routes of the Contract to the collaboration backend, for SQLite and PostgreSQL alike, so the daemon, the app and the Sync copy all have one store to talk to. Notes go with their Space (deleted with it, kept when it is archived, writes refused in an archived Space like task writes) and with their user. Nothing calls it yet besides tests.
 
-- [ ] Complete
-  - [ ] Table `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique `(scope, subjectId, name)`, in the SQLite schema with a version bump and in the Postgres twin
-  - [ ] Routes of the Contract with access checks, limits, 409 conflicts, import and summary
-  - [ ] Cascade on Space and user deletion
-  - [ ] Backend README documents the routes and the table
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Table `memory_notes (id, scope, subjectId, name, description, type, body, revision, author, createdAt, updatedAt)`, unique `(scope, subjectId, name)`, in the SQLite schema with a version bump and in the Postgres twin
+  - [x] Routes of the Contract with access checks, limits, 409 conflicts, import and summary
+  - [x] Cascade on Space and user deletion: dropped, the backend never deletes Spaces or accounts (archive and disable only); the README says a future deletion path must remove the subject's notes
+  - [x] Backend README documents the routes and the table
 
 **Read**
 
@@ -92,7 +92,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** a test backend stores, lists, edits, conflicts, imports and deletes notes in both scopes for client and worker principals, refuses writes it must refuse, and the Postgres catalog snapshot matches.
 **Verify:** `bun test apps/daemon/test/backend-memory.test.ts apps/daemon/test/backend-postgres-import.test.ts --timeout 20000` from `apps/daemon` (the Postgres part needs a disposable PostgreSQL; say so when skipped)
-**Commits:** None yet.
+**Commits:**
+- `df26ff006` feat(backend): store agent memory notes per user and per space. checked: backend-memory, backend-postgres-import, backend-upgrade, backend-tasks, backend-tasks-runtime, backend-chat-visibility, backend-settings, backend-space-archive, backend-store-runtime: 118 pass, 0 fail (SQLite and a throwaway PostgreSQL); Biome clean. not checked: daemon typecheck (one error in test/context.test.ts from parallel work, unrelated).
 
 ## Stage 2 — Agents read and write memory
 
@@ -101,12 +102,12 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Makes memory reach every provider: the daemon fetches the personal and Space indexes at each turn start and adds a memory block beside the Space facts of the system prompt, and registers `clowdy memory list|read|write|delete` (MCP for agents whose task door is MCP). Writes are registered only for root chats; threads get read only, workflow workers nothing. The switch and the personal home backend are a daemon setting the app sets; a failed backend read keeps the last good index and never fails a turn.
 
-- [ ] Complete
-  - [ ] Daemon setting `memory { enabled, personalBackendId }` with a command to read and set it
-  - [ ] Memory client for both scopes over the worker memberships
-  - [ ] Tools `memory_list`, `memory_read`, `memory_write` (create or update by name, `--scope personal|space`, body from stdin), `memory_delete`, gated by role and by the switch
-  - [ ] Prompt memory block with the capped indexes, for orchestrators and threads
-  - [ ] System skill `clowdy:memory` with the agent rules; skills README lists the commands
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Daemon setting `memory { enabled, personalBackendId }` with a command to read and set it
+  - [x] Memory client for both scopes over the worker memberships
+  - [x] Tools `memory_list`, `memory_read`, `memory_write` (create or update by name, `--scope personal|space`, body from stdin), `memory_delete`, gated by role and by the switch
+  - [x] Prompt memory block with the capped indexes, for orchestrators and threads
+  - [x] System skill `clowdy:memory` with the agent rules; skills README lists the commands
 
 **Read**
 
@@ -132,7 +133,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** in harness tests a root chat writes a note that the next turn's prompt lists, a thread can read but gets "Unknown tool" on write, a worker sees no memory, the switch off removes both, and a backend outage leaves the last index and the turn runs.
 **Verify:** `bun test apps/daemon/test/memory-tools.test.ts apps/daemon/test/cli.test.ts apps/daemon/test/tools.test.ts --timeout 20000` from `apps/daemon`
-**Commits:** None yet.
+**Commits:**
+- `05ca46682` feat(daemon): give every agent run Clowdy memory. checked: memory-tools 10 pass against the real backend (root writes and next prompt lists it, thread read-only and Unknown tool on write, worker nothing, switch off, unlinked project personal only, backend down keeps last index, slow backend cut at 1.5 s); tools.test pass; cli.test 50/51 (the post-commit sync timeout is unrelated); skills validator and Biome clean. not checked: skills-vocabulary (2 failures on `git post-commit`) and orchestration root prompt length (3647 > 3150) fail, both untouched by this change; daemon typecheck error in test/context.test.ts:185 unrelated; `apps/daemon/AGENTS.md` not yet updated (Stage 5).
 
 ## Stage 3 — Personal home and Sync carry the notes
 
@@ -141,10 +143,10 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Connects the app to the daemon setting and the backends: the app tells each daemon it drives whether memory is on and which backend is the personal home (active remote when signed in and connected, local otherwise), pairing this computer with that backend when needed. The first time the home becomes a remote, local personal notes move there. Syncing a Space to another backend copies its notes, as it copies tasks.
 
-- [ ] Complete
-  - [ ] Delivery of the memory setting on start and when sign-in or the active remote changes
-  - [ ] One-time move of local personal notes to the remote home
-  - [ ] `migrateSpaceToBackend` and the create-with-sync path copy Space notes
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Delivery of the memory setting on start and when sign-in or the active remote changes
+  - [x] One-time move of local personal notes to the remote home
+  - [x] `migrateSpaceToBackend` and the create-with-sync path copy Space notes
 
 **Read**
 
@@ -163,7 +165,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** app tests show the daemon told the right home on sign-in and sign-out, local personal notes moved once, and a synced Space arriving with its notes.
 **Verify:** `bun run --cwd packages/app test -- backendActions memoryDelivery`
-**Commits:** None yet.
+**Commits:**
+- `847d15612` feat(app): keep personal memory with the user and carry notes on sync. checked: app Vitest over memory, backendActions, spaceSync, RootStore, fixtureTransport (part of 187 passing); typecheck and Biome clean. not checked: only the daemon this window runs is told the home (enrolled and remote machines are not); `taskSource.test.ts` has one failure unrelated to this change.
 
 ## Stage 4 — Memory in Settings
 
@@ -172,10 +175,10 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **This stage:** Gives the user a Memory page: the one switch on top, then a list with "About you" and every Space with its note count; choosing one opens its notes on the settings stack, where the user creates, reads, edits and deletes notes with the shared Markdown editor and sees who wrote each one. Writes use the revision so an agent's concurrent edit is not overwritten silently.
 
-- [ ] Complete
-  - [ ] Page in the Agents group with the switch and the list with counts
-  - [ ] Sub-page with the notes of one scope, an editor, create and delete
-  - [ ] Strings in en, es, ru
+- [ ] Complete (built and committed; awaits the grouped review)
+  - [x] Page in the Agents group with the switch and the list with counts
+  - [x] Sub-page with the notes of one scope, an editor, create and delete
+  - [x] Strings in en, es, ru
 
 **Read**
 
@@ -193,7 +196,8 @@ Personal scope owner: a client principal is its own user; a worker is the chat o
 
 **Done when:** in Vitest with the fixture backend the user switches memory off and on, sees counts, opens a Space, creates, edits and deletes a note, and sees a conflict message when the note changed meanwhile.
 **Verify:** `bun run --cwd packages/app test -- settings/memory` and `bun run --cwd packages/app typecheck`
-**Commits:** None yet.
+**Commits:**
+- `1b475e91f` feat(app): add the memory page to settings. checked: MemoryPage and SettingsWindow Vitest (part of 187 passing), typecheck, Biome. not checked: the page in the running app (visual review off): layout, note rows, two-level stack, Markdown editor in the settings pane.
 
 ## Stage 5 — Docs and the combined check
 

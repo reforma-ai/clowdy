@@ -1,4 +1,4 @@
-/** Schema 31 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 32 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'index',
@@ -317,6 +317,12 @@ export const SQLITE_SCHEMA = [
         name: 'memberships',
         tbl_name: 'memberships',
         sql: "CREATE TABLE memberships (teamId TEXT REFERENCES teams(id), userId TEXT REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('admin','member')), spaceAccess TEXT NOT NULL DEFAULT 'all' CHECK(spaceAccess IN ('all','selected')), PRIMARY KEY(teamId,userId))",
+    },
+    {
+        type: 'table',
+        name: 'memory_notes',
+        tbl_name: 'memory_notes',
+        sql: "CREATE TABLE memory_notes (id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK(scope IN ('personal','space')), subjectId TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, type TEXT NOT NULL CHECK(type IN ('user','feedback','project','reference')), body TEXT NOT NULL, revision INTEGER NOT NULL, author TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, UNIQUE(scope, subjectId, name))",
     },
     {
         type: 'table',
@@ -1415,6 +1421,66 @@ export const TABLES: {
             {
                 name: 'spaceAccess',
                 type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'memory_notes',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'scope',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'subjectId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'description',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'type',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'body',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'revision',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'author',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
                 pk: 0,
             },
         ],
