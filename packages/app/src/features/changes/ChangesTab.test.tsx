@@ -744,11 +744,15 @@ describe('comparison base', () => {
         await start();
         await draw();
         const baseButton = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!;
-        expect(baseButton().textContent).toBe('is 2 ahead, 1 behind main');
+        expect(baseButton().textContent).toBe('main');
         expect(baseButton().getAttribute('aria-label')).toBe('Comparison base: main');
         expect(document.getElementById(baseButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe(
             'clowdy/ab12cd34 is 2 ahead, 1 behind main'
         );
+        const relation = baseButton().previousElementSibling!;
+        expect(relation.textContent).toBe('is 2 ahead, 1 behind');
+        await press(relation);
+        expect(document.querySelector('[role="option"][data-key="dev"]')).toBeNull();
         await press(baseButton());
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
@@ -764,7 +768,7 @@ describe('comparison base', () => {
                 }).base
             ).toMatchObject({ name: 'dev' })
         );
-        expect(baseButton().textContent).toContain('dev');
+        expect(baseButton().textContent).toBe('dev');
         expect(baseButton().getAttribute('aria-label')).toBe('Comparison base: dev');
         const menuButton = button('More source control actions');
         await press(menuButton);
@@ -787,7 +791,8 @@ describe('comparison base', () => {
         await draw();
 
         const baseButton = () => button('Comparison base: main');
-        expect(baseButton().textContent).toBe('is up to date with main');
+        expect(baseButton().textContent).toBe('main');
+        expect(baseButton().previousElementSibling?.textContent).toBe('is up to date with');
         expect(document.getElementById(baseButton().getAttribute('aria-describedby') ?? '')?.textContent).toBe(
             'clowdy/ab12cd34 is up to date with main'
         );
@@ -801,7 +806,7 @@ describe('comparison base', () => {
             })
         );
         await settle();
-        expect(baseButton().textContent).toBe('main');
+        expect(baseButton().previousElementSibling).toBeNull();
         expect(baseButton().hasAttribute('aria-describedby')).toBe(false);
     });
 

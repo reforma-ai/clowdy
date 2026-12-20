@@ -95,54 +95,57 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
     const comparison = relation === undefined ? undefined : `${current} ${relation} ${baseLabel}`;
 
     return (
-        <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-            <Button
-                variant="filling"
-                color="secondary"
-                size="xs"
-                className={branchStyles.trigger}
-                contentClassName={branchStyles.content}
-                isPending={facts.changingBase}
-                isDisabled={facts.switching || facts.creatingPullRequest}
-                disabledReason={comparison && `${comparison}. ${m.desktop_git_checkout_busy()}`}
-                spinnerPlacement="start"
-                aria-label={label}
-                aria-describedby={comparison === undefined ? undefined : descriptionId}
-                tooltip={comparison ?? label}
-                tooltipPlacement="bottom"
-                tooltipDisabled={isOpen}
-            >
-                {relation && (
-                    <Text variant="xs" color="secondary" weight="normal" truncate className={styles.baseRelation}>
-                        {relation}{' '}
-                    </Text>
-                )}
-                <Text weight="medium" truncate className={branchStyles.label}>
-                    {baseLabel}
+        <div className={styles.baseControl}>
+            {relation && (
+                <Text color="secondary" truncate className={styles.baseRelation}>
+                    {relation}
                 </Text>
-                <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
-            </Button>
-            <Popover
-                placement="bottom start"
-                width={288}
-                spacing="xs"
-                aria-label={m.desktop_workspace_comparison_base()}
-            >
-                <ComparisonBaseContent
-                    facts={facts}
-                    selected={selectedBase}
-                    onPick={nextBase => {
-                        setIsOpen(false);
-                        void changeComparisonBase(root, facts, nextBase);
-                    }}
-                />
-            </Popover>
+            )}
+            <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
+                <Button
+                    variant="inline"
+                    color="secondary"
+                    size="unset"
+                    truncate
+                    className={styles.baseTrigger}
+                    contentClassName={branchStyles.content}
+                    isPending={facts.changingBase}
+                    isDisabled={facts.switching || facts.creatingPullRequest}
+                    disabledReason={comparison && `${comparison}. ${m.desktop_git_checkout_busy()}`}
+                    spinnerPlacement="start"
+                    aria-label={label}
+                    aria-describedby={comparison === undefined ? undefined : descriptionId}
+                    tooltip={comparison ?? label}
+                    tooltipPlacement="bottom"
+                    tooltipDisabled={isOpen}
+                >
+                    <Text weight="medium" truncate className={cn(branchStyles.label, styles.baseLabel)}>
+                        {baseLabel}
+                    </Text>
+                    <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
+                </Button>
+                <Popover
+                    placement="bottom start"
+                    width={288}
+                    spacing="xs"
+                    aria-label={m.desktop_workspace_comparison_base()}
+                >
+                    <ComparisonBaseContent
+                        facts={facts}
+                        selected={selectedBase}
+                        onPick={nextBase => {
+                            setIsOpen(false);
+                            void changeComparisonBase(root, facts, nextBase);
+                        }}
+                    />
+                </Popover>
+            </PopoverTrigger>
             {comparison !== undefined && (
                 <span id={descriptionId} hidden>
                     {comparison}
                 </span>
             )}
-        </PopoverTrigger>
+        </div>
     );
 });
 
