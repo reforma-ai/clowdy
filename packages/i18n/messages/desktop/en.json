@@ -1597,7 +1597,6 @@
     "desktop_connections_read_server_file": "Couldn’t read {file}",
     "desktop_connections_import_storage_plain": "{summary}. Imported {count} site-storage entries.",
     "desktop_connections_disconnect_to_edit": "Disconnect to edit",
-    "desktop_connections__v0_refused_the_credential_v1": "{v0} refused the credential{v1}",
     "desktop_connections_can_t_reach_v0_v1": "Can't reach {v0}{v1}",
     "desktop_connections_ssh_host_key_changed": "{v0} presented a different key than the one you trusted, so Clowdy refuses to connect. The server may have been reinstalled, or someone may be intercepting the connection. Check the new key with whoever runs the server. To trust it, remove this environment and add it again.",
     "desktop_connections_couldn_t_confirm_machine_sharing_refresh_machine_settings": "Couldn't confirm machine sharing; refresh machine settings",

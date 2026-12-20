@@ -1635,7 +1635,6 @@
     "desktop_connections_read_server_file": "Не удалось прочитать {file}",
     "desktop_connections_import_storage_plain": "{summary}. Импортировано записей хранилища сайтов: {count}.",
     "desktop_connections_disconnect_to_edit": "Отключитесь для изменения",
-    "desktop_connections__v0_refused_the_credential_v1": "{v0} отклонил учётные данные{v1}",
     "desktop_connections_can_t_reach_v0_v1": "Не удаётся подключиться к {v0}{v1}",
     "desktop_connections_ssh_host_key_changed": "{v0} предоставил другой ключ вместо доверенного, поэтому Clowdy отказывается подключаться. Возможно, сервер переустановлен или кто-то перехватывает соединение. Проверьте новый ключ у администратора сервера. Чтобы доверять ему, удалите окружение и добавьте его снова.",
     "desktop_connections_couldn_t_confirm_machine_sharing_refresh_machine_settings": "Не удалось подтвердить общий доступ; обновите настройки машины",

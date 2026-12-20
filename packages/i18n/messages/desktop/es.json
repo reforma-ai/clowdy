@@ -1591,7 +1591,6 @@
     "desktop_connections_read_server_file": "No se pudo leer {file}",
     "desktop_connections_import_storage_plain": "{summary}. Se importaron {count} entradas de almacenamiento de sitios.",
     "desktop_connections_disconnect_to_edit": "Desconecta para editar",
-    "desktop_connections__v0_refused_the_credential_v1": "{v0} rechazó la credencial{v1}",
     "desktop_connections_can_t_reach_v0_v1": "No se puede conectar a {v0}{v1}",
     "desktop_connections_ssh_host_key_changed": "{v0} presentó una clave diferente de aquella en la que confiaste, por lo que Clowdy rechaza la conexión. Puede que se haya reinstalado el servidor o que alguien esté interceptando la conexión. Verifica la nueva clave con quien gestione el servidor. Para confiar en ella, elimina este entorno y vuelve a añadirlo.",
     "desktop_connections_couldn_t_confirm_machine_sharing_refresh_machine_settings": "No se pudo confirmar con quién se comparte el equipo. Actualiza sus ajustes.",
