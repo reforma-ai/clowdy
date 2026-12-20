@@ -400,6 +400,23 @@ describe('following the active chat', () => {
         await vi.waitFor(() => expect(column()?.textContent).toContain('clowdy/ab12cd34'));
     });
 
+    it('does not duplicate or keep the tasks group when branch facts settle or switching chats', async () => {
+        const errorSpy = vi.spyOn(console, 'error');
+        await chatPage('c-1');
+        await vi.waitFor(() =>
+            expect(column()?.querySelector('[role="row"][aria-label^="Comparison base"]')).not.toBeNull()
+        );
+        expect(column()?.querySelectorAll('[aria-label="Chat tasks"]').length).toBe(1);
+        expect(
+            errorSpy.mock.calls.filter(args =>
+                args.some(arg => typeof arg === 'string' && arg.includes('Encountered two children with the same key'))
+            )
+        ).toEqual([]);
+        await changeUi(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('clowdy/ab12cd34'));
+        expect(column()?.querySelectorAll('[aria-label="Chat tasks"]').length).toBe(0);
+    });
+
     it('shows the draft place in Info when always-show is off', async () => {
         await changeUi(() => {
             alwaysShowInfo.setEnabled(false);

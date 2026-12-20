@@ -68,10 +68,12 @@ export function SummaryContent({
                 lastRun={lastRun}
                 onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
             />
-            <SummaryPullRequests key={JSON.stringify([checkout, git.branch])} git={git} />
-            {blocks.includes('tasks') && progress && chat && <TasksBanner key={chat.id} progress={progress} />}
-            {chat && <RunningAgents key={chat.id} chat={chat} />}
-            <SummaryBranchLists key={checkout} git={git} changes={changes} commitsRef={commits} />
+            <SummaryPullRequests key={`pr:${JSON.stringify([checkout, git.branch])}`} git={git} />
+            {blocks.includes('tasks') && progress && chat && (
+                <TasksBanner key={`tasks:${chat.id}`} progress={progress} />
+            )}
+            {chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />}
+            <SummaryBranchLists key={`branch:${checkout}`} git={git} changes={changes} commitsRef={commits} />
             <SummaryServers place={git.place} />
         </div>
     );
