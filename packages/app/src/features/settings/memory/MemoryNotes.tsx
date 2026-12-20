@@ -100,7 +100,6 @@ export const MemoryNotesPage = observer(function MemoryNotesPage({ scope }: { sc
                                     <NoteRow
                                         key={note.id}
                                         note={note}
-                                        writtenLine={store.writtenLine(note)}
                                         isReading={reading === note.id}
                                         onEdit={() => void edit(note)}
                                         onRemove={() => confirmRemove(note)}
@@ -116,16 +115,14 @@ export const MemoryNotesPage = observer(function MemoryNotesPage({ scope }: { sc
     );
 });
 
-/** One note: its name and type, its line, who wrote it and when, then Edit and Delete. */
+/** One note: its name and type over its line, then Edit and Delete. Who wrote it and when is in its Edit dialog. */
 function NoteRow({
     note,
-    writtenLine,
     isReading,
     onEdit,
     onRemove,
 }: {
     note: MemoryNoteSummary;
-    writtenLine: string;
     isReading: boolean;
     onEdit: () => void;
     onRemove: () => void;
@@ -143,9 +140,6 @@ function NoteRow({
                 </div>
                 <Text variant="sm" color="secondary" className={styles.summary}>
                     {note.description}
-                </Text>
-                <Text variant="xs" color="secondary">
-                    {writtenLine}
                 </Text>
             </div>
             <SettingsLayout.RowActions>
