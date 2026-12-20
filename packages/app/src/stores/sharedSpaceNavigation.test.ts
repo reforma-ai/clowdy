@@ -91,10 +91,11 @@ it('resolves a remembered offline enrolled selection back to the cloud Space in 
         JSON.stringify({ projectId: spaceProjectId, daemonId: 'enrolled:cloud:mach_1' })
     );
     const backends = new Backends();
+    let spacesList: { id: string; name: string; teamId: string; createdAt: number }[] = [];
     const bridge = mockBackends([CLOUD_IN], {
         'GET /v1/machines': ok([]),
         'GET /v1/teams': ok([{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }]),
-        'GET /v1/spaces': ok([{ id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 1 }]),
+        'GET /v1/spaces': () => ok(spacesList),
         'GET /v1/spaces/spc_1/tasks': ok({
             revision: 1,
             statuses: [],
@@ -128,6 +129,7 @@ it('resolves a remembered offline enrolled selection back to the cloud Space in 
         });
         expect(root.pendingRemoteSelection).toBeDefined();
 
+        spacesList = [{ id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 1 }];
         await backends.refresh();
         await root.refreshSharedSpaces(true);
 

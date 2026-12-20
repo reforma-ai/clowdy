@@ -168,7 +168,7 @@ describe('what the section shows while it waits and when it cannot', () => {
     it('shows the loader with its line while the comments load, and the composer already', async () => {
         await show({ status: 'loading' });
 
-        expect(container.querySelector('[role="status"][aria-label="Loading"]')).not.toBeNull();
+        expect(container.querySelector('[role="status"]')?.textContent).toContain('Loading comments…');
         expect(container.textContent).toContain('Loading comments…');
         expect(container.querySelector('[contenteditable][aria-label="Write a comment"]')).not.toBeNull();
     });
