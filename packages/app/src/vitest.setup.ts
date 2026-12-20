@@ -43,6 +43,20 @@ if (typeof window !== 'undefined') {
 }
 
 /*
+ * happy-dom makes `document` from a Document class of its own, not the window's `Document`, so `document instanceof Document` is false where a browser says true. React Aria
+ * asks it (`isFocusWithin`) before a popover that opens takes the focus: with it false, the popover took the focus a frame later from the field inside it that already had
+ * it, which a test saw whenever that frame came after the field's own 50 ms autofocus.
+ */
+if (typeof document !== 'undefined' && !(document instanceof Document)) {
+    const happyDocument = Object.getPrototypeOf(Object.getPrototypeOf(document)).constructor as typeof Document;
+
+    Object.defineProperty(Document, Symbol.hasInstance, {
+        value: (value: unknown) =>
+            value instanceof happyDocument || Function.prototype[Symbol.hasInstance].call(Document, value),
+    });
+}
+
+/*
  * Makes happy-dom's `Animation` match browsers when an animation is cancelled: the Web Animations spec rejects the `finished` promise of a cancelled animation and marks it as handled, so
  * a browser reports no unhandled rejection when nobody awaits it (a dialog that closes cancels the animations of its content). happy-dom rejects it without the mark, and Vitest fails the
  * run on the unhandled `AbortError`. The design system's own tests do the same (`packages/components/src/vitest.setup.ts`). Only DOM tests have an `Animation`.
