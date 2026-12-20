@@ -165,7 +165,12 @@ function liveActivityEntriesJson(groups: NativeActivitySnapshot['groups']): stri
                     projectId: entry.target.projectId,
                     chatId: entry.target.chatId,
                     title: entry.title,
+                    kind: entry.kind ?? 'chat',
+                    engine: entry.engine ?? '',
+                    depth: entry.depth,
                     project: group.name,
+                    projectHue: group.icon?.hue ?? -1,
+                    projectPersonal: group.icon?.personal ?? false,
                     status,
                     draft: false,
                     rank: ENTRY_RANK[status],
@@ -175,15 +180,37 @@ function liveActivityEntriesJson(groups: NativeActivitySnapshot['groups']): stri
     );
     flattened.sort((a, b) => a.rank - b.rank);
     return JSON.stringify(
-        flattened.slice(0, 4).map(({ id, projectId, chatId, title, project, status, draft }) => ({
-            id,
-            projectId,
-            chatId,
-            title,
-            project,
-            status,
-            draft,
-        }))
+        flattened
+            .slice(0, 4)
+            .map(
+                ({
+                    id,
+                    projectId,
+                    chatId,
+                    title,
+                    kind,
+                    engine,
+                    depth,
+                    project,
+                    projectHue,
+                    projectPersonal,
+                    status,
+                    draft,
+                }) => ({
+                    id,
+                    projectId,
+                    chatId,
+                    title,
+                    kind,
+                    engine,
+                    depth,
+                    project,
+                    projectHue,
+                    projectPersonal,
+                    status,
+                    draft,
+                })
+            )
     );
 }
 

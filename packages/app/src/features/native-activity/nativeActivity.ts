@@ -1,13 +1,25 @@
 import { reaction } from 'mobx';
 
+import { keyOf } from '../backends/sharedSpaceDirectory';
 import { isNativePlacement, notificationPreferences } from '../notifications/notificationPreferences';
 
 import type {
+    NativeActivityGroupIcon,
     NativeActivityPlacement,
     NativeActivitySnapshot,
     NativeActivityTarget,
 } from '../../bridge/nativeActivity';
 import type { RootStore } from '../../stores/RootStore';
+
+function projectGroupIcon(root: RootStore, project: RootStore['projects'][number]): NativeActivityGroupIcon {
+    if (project.personal) return { personal: true };
+    const shared = root.sharedSpaces.find(choice => keyOf(choice) === project.id);
+    const name = project.name.trim();
+    const colorKey = shared ? `${name}:${shared.connection.backendId}` : name;
+    let hash = 0;
+    for (const char of colorKey) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0;
+    return { hue: hash % 360 };
+}
 
 /** Counts and rows come from the same activity model as the header, including local seen marks and drafts. */
 export function nativeActivitySnapshot(
@@ -41,6 +53,8 @@ export function nativeActivitySnapshot(
                     return {
                         id: entry.id,
                         title: entry.title,
+                        kind: entry.kind,
+                        ...(entry.engine !== undefined && { engine: entry.engine }),
                         depth: entry.depth ?? 0,
                         target: {
                             projectId: project.id,
@@ -55,7 +69,9 @@ export function nativeActivitySnapshot(
                         context: !!entry.context,
                     };
                 });
-            return entries.length ? [{ projectId: project.id, name: project.name, entries }] : [];
+            return entries.length
+                ? [{ projectId: project.id, name: project.name, icon: projectGroupIcon(root, project), entries }]
+                : [];
         }),
     };
 }

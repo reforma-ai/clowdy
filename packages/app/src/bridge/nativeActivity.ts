@@ -8,6 +8,8 @@ export interface NativeActivityTarget {
 export interface NativeActivityEntry {
     id: string;
     title: string;
+    kind?: 'chat' | 'subagent';
+    engine?: string;
     target: NativeActivityTarget;
     depth: number;
     working: boolean;
@@ -58,6 +60,11 @@ export interface NativeActivityNotification {
     chatId: string;
 }
 
+export interface NativeActivityGroupIcon {
+    hue?: number;
+    personal?: boolean;
+}
+
 export interface NativeActivitySnapshot {
     version: 1;
     enabled: boolean;
@@ -65,7 +72,7 @@ export interface NativeActivitySnapshot {
     hideWhenIdle?: boolean;
     status: 'loading' | 'ready' | 'unavailable';
     counts: { working: number; unread: number; attention: number; drafts: number };
-    groups: { projectId: string; name: string; entries: NativeActivityEntry[] }[];
+    groups: { projectId: string; name: string; icon?: NativeActivityGroupIcon; entries: NativeActivityEntry[] }[];
 }
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -123,11 +130,32 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
     let size = 0;
     for (const group of value.groups) {
         if (!record(group) || !text(group.projectId) || !text(group.name) || !Array.isArray(group.entries)) return;
+        let icon: NativeActivityGroupIcon | undefined;
+        if (group.icon !== undefined) {
+            if (!record(group.icon)) return;
+            const parsedIcon: NativeActivityGroupIcon = {};
+            if (group.icon.hue !== undefined) {
+                if (
+                    !Number.isSafeInteger(group.icon.hue) ||
+                    (group.icon.hue as number) < 0 ||
+                    (group.icon.hue as number) >= 360
+                )
+                    return;
+                parsedIcon.hue = group.icon.hue as number;
+            }
+            if (group.icon.personal !== undefined) {
+                if (typeof group.icon.personal !== 'boolean') return;
+                parsedIcon.personal = group.icon.personal;
+            }
+            icon = parsedIcon;
+        }
         size += group.entries.length;
         if (size > 10000) return;
         const entries: NativeActivityEntry[] = [];
         for (const entry of group.entries) {
             if (!record(entry) || !text(entry.id) || !text(entry.title)) return;
+            if (entry.kind !== undefined && entry.kind !== 'chat' && entry.kind !== 'subagent') return;
+            if (entry.engine !== undefined && !text(entry.engine)) return;
             const target = parseNativeActivityTarget(entry.target);
             if (!target || target.projectId !== group.projectId) return;
             if (!Number.isSafeInteger(entry.depth) || (entry.depth as number) < 0 || (entry.depth as number) > 1000)
@@ -137,6 +165,8 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
             entries.push({
                 id: entry.id,
                 title: entry.title,
+                ...(entry.kind !== undefined && { kind: entry.kind }),
+                ...(entry.engine !== undefined && { engine: entry.engine }),
                 target,
                 depth: entry.depth as number,
                 working: entry.working as boolean,
@@ -146,7 +176,7 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
                 context: entry.context as boolean,
             });
         }
-        groups.push({ projectId: group.projectId, name: group.name, entries });
+        groups.push({ projectId: group.projectId, name: group.name, ...(icon && { icon }), entries });
     }
     return {
         version: 1,

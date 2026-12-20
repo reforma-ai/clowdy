@@ -74,15 +74,6 @@ private func compactIndicators(for state: ClowdyActivityAttributes.ContentState)
         .map { IndicatorItem(kind: $0.0, count: $0.1) }
 }
 
-private func allIndicators(for state: ClowdyActivityAttributes.ContentState) -> [IndicatorItem] {
-    let candidates: [(IndicatorKind, Int)] = [
-        (.unread, state.unread),
-        (.attention, state.attention),
-        (.working, state.working),
-    ]
-    return candidates.compactMap { $0.1 > 0 ? IndicatorItem(kind: $0.0, count: $0.1) : nil }
-}
-
 /// Vector Clowdy mark (C + orange diamond) cropped to its glyph box from `assets/icon-light.svg`.
 private struct ClowdyMark: View {
     var size: CGFloat = 13
@@ -184,25 +175,6 @@ private struct CounterPill: View {
     }
 }
 
-private struct AllCountersView: View {
-    let state: ClowdyActivityAttributes.ContentState
-
-    var body: some View {
-        let items = allIndicators(for: state)
-        HStack(spacing: 8) {
-            if items.isEmpty {
-                Text("Idle")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(items, id: \.kind) { item in
-                    CounterPill(item: item, fontSize: 12)
-                }
-            }
-        }
-    }
-}
-
 private struct EntryStatusDot: View {
     let status: String
 
@@ -224,6 +196,8 @@ private struct EntryStatusDot: View {
 
 private struct EntryGroup: Identifiable {
     let project: String
+    let projectHue: Int
+    let projectPersonal: Bool
     let entries: [ClowdyActivityAttributes.Entry]
     var id: String { project }
 }
@@ -237,7 +211,167 @@ private func groupedEntries(_ entries: [ClowdyActivityAttributes.Entry]) -> [Ent
         }
         byProject[entry.project, default: []].append(entry)
     }
-    return order.map { EntryGroup(project: $0, entries: byProject[$0] ?? []) }
+    return order.map { project in
+        let groupEntries = byProject[project] ?? []
+        let first = groupEntries.first
+        return EntryGroup(
+            project: project,
+            projectHue: first?.projectHue ?? -1,
+            projectPersonal: first?.projectPersonal ?? false,
+            entries: groupEntries
+        )
+    }
+}
+
+private func fallbackProjectHue(for name: String) -> Double {
+    var hash: UInt32 = 0
+    for scalar in name.trimmingCharacters(in: .whitespaces).unicodeScalars {
+        hash = hash &* 31 &+ scalar.value
+    }
+    return Double(hash % 360) / 360.0
+}
+
+private struct ProjectBadge: View {
+    let name: String
+    let hue: Int
+    let personal: Bool
+
+    var body: some View {
+        if personal {
+            Image(systemName: "house.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 14, height: 14)
+        } else {
+            let resolvedHue = hue >= 0 ? Double(hue % 360) / 360.0 : fallbackProjectHue(for: name)
+            let initial = name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?"
+            ZStack {
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(Color(hue: resolvedHue, saturation: 0.45, brightness: 0.85))
+                Text(initial)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
+            }
+            .frame(width: 14, height: 14)
+        }
+    }
+}
+
+private struct AntigravityShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width / 16.0, rect.height / 16.0)
+        let ox = rect.midX - 8.0 * s
+        let oy = rect.midY - 8.0 * s
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: ox + x * s, y: oy + y * s)
+        }
+        var path = Path()
+        path.move(to: pt(14.1452, 14.6818))
+        path.addCurve(to: pt(15.0997, 13.7273), control1: pt(14.9937, 15.3182), control2: pt(16.2664, 14.894))
+        path.addCurve(to: pt(7.99366, 1.0), control1: pt(11.5998, 10.3333), control2: pt(12.3421, 1.0))
+        path.addCurve(to: pt(0.887603, 13.7273), control1: pt(3.64518, 1.0), control2: pt(4.3876, 10.3333))
+        path.addCurve(to: pt(1.84215, 14.6818), control1: pt(-0.385123, 15.0), control2: pt(0.993664, 15.3182))
+        path.addCurve(to: pt(7.99366, 8.5303), control1: pt(5.13002, 12.4545), control2: pt(4.9179, 8.5303))
+        path.addCurve(to: pt(14.1452, 14.6818), control1: pt(11.0694, 8.5303), control2: pt(10.8573, 12.4545))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct CursorShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let box: CGFloat = 532.09
+        let s = min(rect.width / box, rect.height / box)
+        let ox = rect.midX - (-32.68 + box / 2.0) * s
+        let oy = rect.midY - (box / 2.0) * s
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: ox + x * s, y: oy + y * s)
+        }
+        var path = Path()
+        path.move(to: pt(457.43, 125.94))
+        path.addLine(to: pt(244.42, 2.96))
+        path.addCurve(to: pt(222.30, 2.96), control1: pt(237.58, -0.99), control2: pt(229.14, -0.99))
+        path.addLine(to: pt(9.30, 125.94))
+        path.addCurve(to: pt(0.0, 142.05), control1: pt(3.55, 129.26), control2: pt(0.0, 135.40))
+        path.addLine(to: pt(0.0, 390.04))
+        path.addCurve(to: pt(9.30, 406.15), control1: pt(0.0, 396.69), control2: pt(3.55, 402.83))
+        path.addLine(to: pt(222.31, 529.13))
+        path.addCurve(to: pt(244.43, 529.13), control1: pt(229.15, 533.08), control2: pt(237.59, 533.08))
+        path.addLine(to: pt(457.44, 406.15))
+        path.addCurve(to: pt(466.74, 390.04), control1: pt(463.19, 402.83), control2: pt(466.74, 396.69))
+        path.addLine(to: pt(466.74, 142.05))
+        path.addCurve(to: pt(457.43, 125.94), control1: pt(466.74, 135.40), control2: pt(463.19, 129.26))
+        path.closeSubpath()
+        path.move(to: pt(444.05, 151.99))
+        path.addLine(to: pt(238.42, 508.15))
+        path.addCurve(to: pt(233.36, 506.79), control1: pt(237.03, 510.55), control2: pt(233.36, 509.57))
+        path.addLine(to: pt(233.36, 273.58))
+        path.addCurve(to: pt(226.83, 262.27), control1: pt(233.36, 268.92), control2: pt(230.87, 264.61))
+        path.addLine(to: pt(24.87, 145.67))
+        path.addCurve(to: pt(26.23, 140.61), control1: pt(22.47, 144.28), control2: pt(23.45, 140.61))
+        path.addLine(to: pt(437.49, 140.61))
+        path.addCurve(to: pt(444.05, 151.99), control1: pt(443.33, 140.61), control2: pt(446.98, 146.94))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ClaudeStarburstView: View {
+    var body: some View {
+        ZStack {
+            ForEach(0..<6, id: \.self) { index in
+                Capsule()
+                    .fill(Color(red: 0xd9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0))
+                    .frame(width: 1.7, height: 13)
+                    .rotationEffect(.degrees(Double(index) * 30.0))
+            }
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+private struct AgentBadge: View {
+    let kind: String
+    let engine: String
+
+    var body: some View {
+        if kind == "subagent" {
+            Image(systemName: "cpu")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 14, height: 14)
+        } else {
+            switch engine {
+            case "antigravity":
+                AntigravityShape()
+                    .fill(.primary)
+                    .frame(width: 13, height: 13)
+                    .frame(width: 14, height: 14)
+            case "claude":
+                ClaudeStarburstView()
+            case "cursor":
+                CursorShape()
+                    .fill(.primary)
+                    .frame(width: 13, height: 13)
+                    .frame(width: 14, height: 14)
+            case "codex", "openai":
+                Image(systemName: "aqi.medium")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.primary)
+                    .frame(width: 14, height: 14)
+            case "":
+                Image(systemName: "bubble.left")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14, height: 14)
+            default:
+                Circle()
+                    .stroke(.secondary, lineWidth: 1.4)
+                    .frame(width: 11, height: 11)
+                    .frame(width: 14, height: 14)
+            }
+        }
+    }
 }
 
 private func activityURL(
@@ -268,13 +402,15 @@ private struct EntryRowContent: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            AgentBadge(kind: entry.kind, engine: entry.engine)
             Text(entry.title)
                 .font(.system(size: 13))
                 .lineLimit(1)
             Spacer(minLength: 12)
             EntryStatusDot(status: entry.status)
         }
-        .padding(.horizontal, 4)
+        .padding(.leading, 4 + CGFloat(min(max(entry.depth, 0), 4)) * 16)
+        .padding(.trailing, 4)
         .frame(height: 26)
         .contentShape(Rectangle())
     }
@@ -301,12 +437,15 @@ private struct GroupedEntriesList: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         if !group.project.isEmpty {
-                            Text(group.project)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .padding(.horizontal, 4)
-                                .frame(height: 20, alignment: .leading)
+                            HStack(spacing: 7) {
+                                ProjectBadge(name: group.project, hue: group.projectHue, personal: group.projectPersonal)
+                                Text(group.project)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 4)
+                            .frame(height: 22, alignment: .leading)
                         }
                         ForEach(group.entries, id: \.id) { entry in
                             if let url = activityURL(
@@ -403,28 +542,14 @@ private struct ExpandedEntriesView: View {
     let context: ActivityViewContext<ClowdyActivityAttributes>
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                ClowdyMark(size: 14)
-                Text(context.attributes.spaceName)
-                    .font(.system(size: 13.5, weight: .semibold))
-                Spacer()
-                AllCountersView(state: context.state)
-            }
-            .padding(.horizontal, 2)
-
-            Divider()
-                .opacity(0.18)
-
-            GroupedEntriesList(
-                entries: context.state.entries,
-                headline: context.state.headline,
-                urlScheme: context.attributes.urlScheme
-            )
-        }
-        .frame(minWidth: 320, alignment: .leading)
-        .padding(.horizontal, 22)
-        .padding(.vertical, 18)
+        GroupedEntriesList(
+            entries: context.state.entries,
+            headline: context.state.headline,
+            urlScheme: context.attributes.urlScheme
+        )
+        .frame(minWidth: 300, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .widgetURL(activityURL(scheme: context.attributes.urlScheme, source: "island"))
     }
 }
@@ -463,16 +588,6 @@ struct ClowdyLiveActivityWidget: Widget {
             ExpandedEntriesView(context: context)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 7) {
-                        ClowdyMark(size: 14, cColor: .white)
-                        Text(context.attributes.spaceName)
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    AllCountersView(state: context.state)
-                }
                 DynamicIslandExpandedRegion(.bottom) {
                     GroupedEntriesList(
                         entries: context.state.entries,

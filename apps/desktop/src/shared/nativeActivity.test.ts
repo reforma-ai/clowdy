@@ -33,8 +33,19 @@ const snapshot = {
     ],
 };
 describe('native activity boundary', () => {
-    it('accepts grouped counts without forwarding unknown fields', () => {
+    it('accepts grouped counts, icons, and agent metadata without forwarding unknown fields', () => {
         expect(parseNativeActivitySnapshot({ ...snapshot, token: 'secret' })).toEqual(snapshot);
+        const enriched = {
+            ...snapshot,
+            groups: [
+                {
+                    ...snapshot.groups[0],
+                    icon: { hue: 210, personal: false },
+                    entries: [{ ...snapshot.groups[0].entries[0], kind: 'subagent' as const, engine: 'claude' }],
+                },
+            ],
+        };
+        expect(parseNativeActivitySnapshot(enriched)).toEqual(enriched);
     });
     it('rejects a target belonging to another space', () => {
         expect(
