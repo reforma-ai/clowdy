@@ -14,6 +14,7 @@ import { useState } from 'react';
 
 import { inputOf } from '../../memory/memoryApi';
 import { MarkdownPlate } from '../../tasks/MarkdownPlate';
+import styles from './MemoryPage.module.css';
 import { type MemoryNotes, type MemoryScope, typeLabel } from './memoryStore';
 
 import type { MemoryNote, MemoryNoteInput } from '@clowdy/protocol';
@@ -196,6 +197,7 @@ export function MemoryNoteForm({ store, note: initial }: MemoryNoteFormProps) {
                 <MarkdownPlate
                     key={generation}
                     isBounded
+                    className={styles.noteBody}
                     aria-label={m.desktop_memory_body()}
                     placeholder={m.desktop_memory_body_placeholder()}
                     value={draft.body}
