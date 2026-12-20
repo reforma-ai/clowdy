@@ -86,9 +86,12 @@ export interface LiveActivityUpdatePayload {
 }
 
 export interface LiveActivityNotifyPayload {
+    kind: 'completion' | 'attention' | 'failure';
     title: string;
     body: string;
     projectName?: string;
+    projectId: string;
+    chatId: string;
     working: number;
     unread: number;
     attention: number;
@@ -152,18 +155,21 @@ const ENTRY_RANK = { attention: 0, inside: 1, unread: 2, working: 3, idle: 4 } a
 
 function liveActivityEntriesJson(groups: NativeActivitySnapshot['groups']): string {
     const flattened = groups.flatMap(group =>
-        group.entries.map(entry => {
-            const status = rowStatus(entry) ?? 'idle';
-            return {
-                id: entry.id,
-                projectId: entry.target.projectId,
-                chatId: entry.target.chatId,
-                title: entry.title,
-                project: group.name,
-                status,
-                draft: entry.draft,
-                rank: ENTRY_RANK[status],
-            };
+        group.entries.flatMap(entry => {
+            const status = rowStatus(entry);
+            if (!status) return [];
+            return [
+                {
+                    id: entry.id,
+                    projectId: entry.target.projectId,
+                    chatId: entry.target.chatId,
+                    title: entry.title,
+                    project: group.name,
+                    status,
+                    draft: false,
+                    rank: ENTRY_RANK[status],
+                },
+            ];
         })
     );
     flattened.sort((a, b) => a.rank - b.rank);
@@ -245,9 +251,12 @@ export class NativeActivity {
                           : m.main_clowdy_activity_unavailable();
                 try {
                     return liveAddon.notify({
+                        kind: notification.kind ?? 'completion',
                         title: notification.title,
                         body: notification.body,
                         ...(notification.projectName && { projectName: notification.projectName }),
+                        projectId: notification.projectId,
+                        chatId: notification.chatId,
                         working: snapshot.counts.working,
                         unread: snapshot.counts.unread,
                         attention: snapshot.counts.attention,

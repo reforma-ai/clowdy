@@ -289,6 +289,31 @@ describe('Markdown', () => {
             expect(person).toContain('data-streamdown="inline-code-chip"');
         });
 
+        it('normalizes chat:// and conversation:// links into chat chips or plain text instead of blocking them', () => {
+            const links: StreamLinks = {
+                chatOfId: id =>
+                    id === 'cht_01MA7CaseID' ? { id: 'cht_01MA7CaseID', title: 'Review thread' } : undefined,
+            };
+            const out = html(
+                'See [thread](chat://cht_01MA7CaseID), [legacy](conversation://cht_01MA7CaseID), [unknown](chat://abc), [space](chat://%20), and [empty](chat://).',
+                links
+            );
+
+            expect(out).not.toContain('[blocked]');
+            expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(2);
+            expect(out).toContain('Review thread');
+            expect(out).toContain('unknown');
+            expect(out).toContain('space');
+            expect(out).not.toContain('<code data-streamdown="inline-code">space</code>');
+            expect(out).toContain('empty');
+
+            const person = html('Open [thread](chat://cht_01MA7CaseID).', links, { fromPerson: true });
+
+            expect(person).not.toContain('[blocked]');
+            expect(person).toContain('data-streamdown="inline-code-chip"');
+            expect(person).toContain('Review thread');
+        });
+
         it.each([{ fromPerson: true }, {}, { streaming: true }])(
             'renders Markdown links to absolute files as chips (%j)',
             props => {

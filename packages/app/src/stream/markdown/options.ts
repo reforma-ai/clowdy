@@ -17,7 +17,7 @@ const rehypeSanitize = [
         ...sanitize[1],
         attributes: {
             ...sanitize[1].attributes,
-            code: [...(sanitize[1].attributes?.code ?? []), 'dataFileLink', 'dataLines'],
+            code: [...(sanitize[1].attributes?.code ?? []), 'dataFileLink', 'dataLines', 'dataChatLink'],
         },
         protocols: {
             ...sanitize[1].protocols,

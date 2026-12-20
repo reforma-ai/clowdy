@@ -6,6 +6,7 @@ import WidgetKit
 struct ClowdyLiveActivityBundle: WidgetBundle {
     var body: some Widget {
         ClowdyLiveActivityWidget()
+        ClowdyAlertWidget()
     }
 }
 
@@ -14,6 +15,15 @@ private enum Tone {
     static let working = Color(red: 0x5c / 255.0, green: 0x9b / 255.0, blue: 0x6c / 255.0)
     static let unread = Color(red: 0xd9 / 255.0, green: 0xa4 / 255.0, blue: 0x41 / 255.0)
     static let attention = Color(red: 0x8c / 255.0, green: 0x8a / 255.0, blue: 0xfa / 255.0)
+    static let failure = Color(red: 0xe0 / 255.0, green: 0x6c / 255.0, blue: 0x55 / 255.0)
+}
+
+private func notificationTone(for kind: String) -> Color {
+    switch kind {
+    case "attention": return Tone.attention
+    case "failure": return Tone.failure
+    default: return Tone.unread
+    }
 }
 
 private enum IndicatorKind: String, Hashable {
@@ -66,7 +76,6 @@ private func compactIndicators(for state: ClowdyActivityAttributes.ContentState)
 
 private func allIndicators(for state: ClowdyActivityAttributes.ContentState) -> [IndicatorItem] {
     let candidates: [(IndicatorKind, Int)] = [
-        (.drafts, state.drafts),
         (.unread, state.unread),
         (.attention, state.attention),
         (.working, state.working),
@@ -253,16 +262,10 @@ private struct EntryRowContent: View {
                 .font(.system(size: 13))
                 .lineLimit(1)
             Spacer(minLength: 12)
-            if entry.draft {
-                Image(systemName: "pencil")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
             EntryStatusDot(status: entry.status)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 4)
+        .frame(height: 26)
         .contentShape(Rectangle())
     }
 }
@@ -277,22 +280,23 @@ private struct GroupedEntriesList: View {
             Text(headline)
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
-                .padding(.top, 2)
+                .frame(height: 24, alignment: .leading)
         } else {
             let groups = groupedEntries(entries)
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                     if index > 0 {
                         Divider()
-                            .opacity(0.16)
+                            .opacity(0.14)
                     }
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 2) {
                         if !group.project.isEmpty {
                             Text(group.project)
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
-                                .padding(.horizontal, 2)
+                                .padding(.horizontal, 4)
+                                .frame(height: 20, alignment: .leading)
                         }
                         ForEach(group.entries, id: \.id) { entry in
                             if let url = activityURL(scheme: urlScheme, projectId: entry.projectId, chatId: entry.chatId) {
@@ -307,6 +311,70 @@ private struct GroupedEntriesList: View {
                     }
                 }
             }
+        }
+    }
+}
+
+private struct AlertNotificationBody: View {
+    let alert: ClowdyAlertAttributes.ContentState
+    let urlScheme: String
+
+    @ViewBuilder
+    private var row: some View {
+        let tone = notificationTone(for: alert.kind)
+        HStack(spacing: 11) {
+            ZStack {
+                Circle()
+                    .fill(tone.opacity(0.22))
+                    .frame(width: 26, height: 26)
+                Circle()
+                    .fill(tone)
+                    .frame(width: 9, height: 9)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(alert.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                if !alert.subtitle.isEmpty {
+                    Text(alert.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        if let url = activityURL(scheme: urlScheme, projectId: alert.projectId, chatId: alert.chatId) {
+            Link(destination: url) {
+                row
+            }
+            .buttonStyle(.plain)
+        } else {
+            row
+        }
+    }
+}
+
+private struct AlertHeaderMeta: View {
+    let alert: ClowdyAlertAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if !alert.projectName.isEmpty {
+                Text(alert.projectName)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Circle()
+                .fill(notificationTone(for: alert.kind))
+                .frame(width: 8, height: 8)
         }
     }
 }
@@ -341,6 +409,33 @@ private struct ExpandedEntriesView: View {
     }
 }
 
+private struct ExpandedAlertView: View {
+    let context: ActivityViewContext<ClowdyAlertAttributes>
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                ClowdyMark(size: 14)
+                Spacer()
+                AlertHeaderMeta(alert: context.state)
+            }
+            .padding(.horizontal, 2)
+
+            AlertNotificationBody(alert: context.state, urlScheme: context.attributes.urlScheme)
+        }
+        .frame(minWidth: 320, alignment: .leading)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
+        .widgetURL(
+            activityURL(
+                scheme: context.attributes.urlScheme,
+                projectId: context.state.projectId,
+                chatId: context.state.chatId
+            )
+        )
+    }
+}
+
 struct ClowdyLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ClowdyActivityAttributes.self) { context in
@@ -364,7 +459,6 @@ struct ClowdyLiveActivityWidget: Widget {
                         urlScheme: context.attributes.urlScheme
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 2)
                 }
             } compactLeading: {
                 ClowdyMark(size: 13, cColor: .white)
@@ -399,6 +493,50 @@ struct ClowdyLiveActivityWidget: Widget {
                 }
             }
             .keylineTint(Tone.brandAccent)
+            .widgetURL(activityURL(scheme: context.attributes.urlScheme))
+        }
+    }
+}
+
+struct ClowdyAlertWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: ClowdyAlertAttributes.self) { context in
+            ExpandedAlertView(context: context)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    ClowdyMark(size: 14, cColor: .white)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    AlertHeaderMeta(alert: context.state)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    AlertNotificationBody(alert: context.state, urlScheme: context.attributes.urlScheme)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } compactLeading: {
+                ClowdyMark(size: 13, cColor: .white)
+            } compactTrailing: {
+                HStack(spacing: 7) {
+                    ClowdyMark(size: 13, cColor: .white)
+                    Circle()
+                        .fill(notificationTone(for: context.state.kind))
+                        .frame(width: 8, height: 8)
+                }
+                .padding(.leading, 5)
+            } minimal: {
+                Circle()
+                    .fill(notificationTone(for: context.state.kind))
+                    .frame(width: 8, height: 8)
+            }
+            .keylineTint(notificationTone(for: context.state.kind))
+            .widgetURL(
+                activityURL(
+                    scheme: context.attributes.urlScheme,
+                    projectId: context.state.projectId,
+                    chatId: context.state.chatId
+                )
+            )
         }
     }
 }

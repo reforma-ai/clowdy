@@ -34,6 +34,7 @@ function plainText(node: ReactNode): string {
 
 type StreamdownInlineCodeProps = ComponentProps<'code'> &
     ExtraProps & {
+        'data-chat-link'?: string;
         'data-file-link'?: string;
         'data-lines'?: string;
     };
@@ -42,6 +43,7 @@ type StreamdownInlineCodeProps = ComponentProps<'code'> &
 export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const {
         children,
+        'data-chat-link': dataChatLink,
         'data-file-link': dataFileLink,
         'data-lines': dataLines,
         ...rest
@@ -56,7 +58,8 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     }
     if (attachments && /^attachment:[a-zA-Z0-9_-]+:(?:Image|Attachment) [1-9][0-9]*$/.test(text))
         return <AttachmentReference text={text} />;
-    const chat = chatOfId?.(text.trim());
+    const chatLinkId = typeof dataChatLink === 'string' ? dataChatLink.trim() : '';
+    const chat = chatOfId?.(chatLinkId || text.trim());
 
     if (chat) {
         return (
@@ -73,6 +76,8 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
             </ClipboardChip>
         );
     }
+
+    if (chatLinkId) return <>{children}</>;
 
     const task = taskOfKey?.(text.trim());
 

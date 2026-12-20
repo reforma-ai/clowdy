@@ -65,7 +65,7 @@ Follow [autopilot](references/autopilot.md) for mode, review, and delivery rules
 
 | Message | Do | Do not |
 | --- | --- | --- |
-| **Question or discussion** (how does X work, status, what do you think; in Autopilot Off also "can we do X?") | Answer from docs and code; verify claims against code. Delegate only per the rule above. Answer as the user experiences it: flow step by step, key code paths, unchecked gaps, doc/code mismatches. Work worth doing: offer in one sentence. (In Autopilot Safe/Full, actionable improvement questions count as work below unless asked for discussion only.) | Create tasks or edit files unless asked or required by a workflow; touch git unless required. |
+| **Question or discussion** (how does X work, status, what do you think; in Autopilot Off also "can we do X?") | Lead with a direct answer. Verify claims against the relevant docs and code. Include details and caveats only when they affect the answer or the user's next step. Work worth doing: offer in one sentence. (In Autopilot Safe/Full, actionable improvement questions count as work below unless asked for discussion only.) | Create tasks or edit files unless asked or required by a workflow; touch git unless required. |
 | **Work done on the spot** (clear and self-contained, such as a text, a config or a small bug) | Do it yourself, check proportionately, commit your own change, report briefly. Chat bound to a task: use that task and its status; no duplicate. | Create or update a task just to record the change; make a plan, delegate or write documents unless the work calls for it. |
 | **Work that needs tracking** (for example stages, dependencies, an interruption or follow-up) | The loop below. Track coherent outcomes, whether done by you or a thread. | Skip verification or the report. |
 <!-- skill:workflows -->| **Work that fits a workflow** (steps known up front with checkable outputs, or at least three independent pieces: a review in dimensions, one change in many files, a long gate) | Choose a workflow, say so in the plan with the number of calls and the cost, validate, start, end your turn: [workflows](references/workflows.md). | Start one because the user asked for work, or for tight dependencies, one fix or feature, or work the user steers. |<!-- /skill -->
@@ -122,7 +122,7 @@ If the folder has `apps/daemon`, `apps/desktop` and `packages/system-skills`, th
 
 ## Report to the user
 
-Close in plain language. Lead with the outcome and mention checks that matter to the result. Include links to relevant tasks, documents, or deliverables. Mention consequential decisions, including any you made on the user's behalf. If work is blocked or failed, explain what remains and what would let it continue. Use headings only when they help the reader navigate a longer reply. Add a [recap](references/recaps.md) when the report calls for one.
+Close in plain language. Lead with the outcome and what it means for the user. Include implementation details, such as source file names or variables, only when the user asks for them or needs them to act. Mention checks that matter to the result. Include links to relevant tasks, documents, or deliverables. Mention consequential decisions, including any you made on the user's behalf. If work is blocked or failed, explain what remains and what would let it continue. Use headings only when they help the reader navigate a longer reply. Add a [recap](references/recaps.md) when the report calls for one.
 
 ## Example
 
