@@ -79,6 +79,7 @@ describe('the Settings window', () => {
             'Providers',
             'Delegation',
             'Skills',
+            'Memory',
             'MCPs',
             'System Access',
             'About',
