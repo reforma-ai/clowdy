@@ -16,6 +16,11 @@ export function showGitFailure(
     retry?: () => void,
     transport?: Transport
 ) {
+    const { details } = failure;
+    const paths =
+        details && typeof details === 'object' && 'overwrittenFiles' in details ? details.overwrittenFiles : undefined;
+    const files = Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string') : [];
+
     openConfirmModal(
         {
             title,
@@ -24,6 +29,11 @@ export function showGitFailure(
                     <Text variant="md" color="secondary" select="text" wrap="anywhere">
                         {displayError(failure)}
                     </Text>
+                    {files.length > 0 && (
+                        <Text variant="code" select="text" wrap="anywhere" whitespace="pre-wrap">
+                            {files.join('\n')}
+                        </Text>
+                    )}
                     <GitHubAccessActions details={failure.details} transport={transport} />
                     {failure.hint && (
                         <Text variant="sm" color="secondary" select="text" wrap="anywhere">

@@ -1119,6 +1119,8 @@ export type GitMessageFailure = 'off' | 'signed_out' | 'failed' | 'timed_out';
 export interface GitErrorDetails {
     /** A short sentence for the person, beside git's own line: `The signing agent couldn't be reached` when the line names the signing key. */
     hint?: string;
+    /** Local paths Git reported it would overwrite during a merge. */
+    overwrittenFiles?: string[];
     /** Branches involved when an outgoing merge or squash is blocked by conflicts. */
     mergeConflict?: { source: string; target: string; strategy: 'merge' | 'squash' };
     /** For `POST .../git/message`. */

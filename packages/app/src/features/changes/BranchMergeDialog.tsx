@@ -92,6 +92,7 @@ function choicesOf(listing: GitBranches | undefined, current: string, includeOri
 interface Failure {
     message: string;
     hint?: string;
+    details?: unknown;
 }
 
 function mergeConflictFailure(source: string, target: string, strategy: 'merge' | 'squash'): Failure {
@@ -121,7 +122,7 @@ function failureOf(error: unknown): Failure {
         }
     }
 
-    return { message: error.message, hint: error.hint };
+    return { message: error.message, hint: error.hint, details };
 }
 
 const STRATEGIES: Record<DialogStrategy, { label: string; description: string }> = {

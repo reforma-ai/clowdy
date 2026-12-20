@@ -462,6 +462,7 @@ test('protects ignored files, allows unrelated unstaged target files, refuses st
     const ignored = await call(request);
 
     expect(ignored.status).toBe(409);
+    expect(await ignored.json()).toMatchObject({ error: { details: { overwrittenFiles: ['protected.txt'] } } });
     expect(readFileSync(join(target, 'protected.txt'), 'utf8')).toBe('Do not touch\n');
     unlinkSync(join(target, 'protected.txt'));
 
@@ -482,6 +483,52 @@ test('protects ignored files, allows unrelated unstaged target files, refuses st
     gate.release('working in destination');
     await waitFor(() => h.run(runId).status === 'succeeded', 'the run in next to end');
     expect(git(path, 'branch', '--show-current')).toBe('main');
+});
+
+test('reports every tracked path that blocks a merge into another checkout', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    const blocked = ['first.txt', 'signing failed.txt'];
+    for (const file of [...blocked, 'unrelated.txt']) commitFile(path, file, 'base\n');
+    const target = join(tempDir('git-merge'), 'next');
+    git(path, 'worktree', 'add', '-q', '-b', 'next', target);
+    const initial = git(target, 'rev-parse', 'HEAD');
+
+    for (const file of blocked) commitFile(path, file, 'incoming\n');
+    for (const file of [...blocked, 'unrelated.txt']) writeFileSync(join(target, file), 'local edit\n');
+
+    const { call, preview, merge } = await open(path);
+    const selection = { direction: 'into', branch: 'next', current: 'main' } as const;
+    const response = await call(merge(selection, await preview(selection)));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+        error: {
+            message: 'error: Your local changes to the following files would be overwritten by merge:',
+            details: { overwrittenFiles: blocked },
+        },
+    });
+    expect(git(target, 'rev-parse', 'HEAD')).toBe(initial);
+    for (const file of blocked) expect(readFileSync(join(target, file), 'utf8')).toBe('local edit\n');
+});
+
+test('reports the directory that blocks an incoming file at the same path', async () => {
+    const path = makeRepo(tempDir('git-merge'));
+    identify(path);
+    git(path, 'branch', 'incoming');
+    git(path, 'switch', '-q', 'incoming');
+    commitFile(path, 'folder', 'incoming\n');
+    git(path, 'switch', '-q', 'main');
+    mkdirSync(join(path, 'folder'));
+    writeFileSync(join(path, 'folder', 'scratch.txt'), 'local\n');
+
+    const { call, preview, merge } = await open(path);
+    const selection = { direction: 'from', branch: 'incoming', current: 'main' } as const;
+    const response = await call(merge(selection, await preview(selection)));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { details: { overwrittenFiles: ['folder'] } } });
+    expect(readFileSync(join(path, 'folder', 'scratch.txt'), 'utf8')).toBe('local\n');
 });
 
 test('refuses to fast-forward an unopened destination without creating a checkout', async () => {
