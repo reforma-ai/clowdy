@@ -16,17 +16,24 @@ import type { ProjectInfo } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { ProjectState, RootStore } from '../../stores';
 
+function orderedProjects(root: RootStore) {
+    const list = root.navigationProjects ?? root.projects;
+    return [...list.filter(project => project.personal), ...list.filter(project => !project.personal)];
+}
+
 /** The personal space comes first, then the others in their order. */
 function neighborsOf(root: RootStore, id: string | null | undefined) {
-    const ordered = [
-        ...root.projects.filter(project => project.personal),
-        ...root.projects.filter(project => !project.personal),
-    ];
+    const ordered = orderedProjects(root);
     const index = ordered.findIndex(project => project.id === id);
     return {
         previous: index < 0 ? undefined : ordered[index - 1]?.id,
         next: index < 0 ? undefined : ordered[index + 1]?.id,
     };
+}
+
+function previewStateOf(root: RootStore, id: string | undefined): ProjectState | undefined {
+    if (!id) return undefined;
+    return root.activePlaceBinding?.(id)?.state ?? root.projectState(id);
 }
 
 function PrepareWorktrees({ onRead }: { onRead: (id: string, data: SidebarWorktrees | undefined) => void }) {
@@ -45,11 +52,13 @@ function Preview({
     info,
     covered,
     worktrees,
+    bindings,
 }: {
     project: ProjectState;
     info?: ProjectInfo;
     covered: boolean;
     worktrees?: SidebarWorktrees;
+    bindings?: ReturnType<RootStore['projectBindings']>;
 }) {
     const ui = useProjectUi();
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
@@ -65,6 +74,7 @@ function Preview({
             projectInfo={info}
             sidebarWorktrees={worktrees?.worktrees}
             unsettledWorkspaces={worktrees?.unsettledWorkspaces}
+            bindings={bindings}
             preview
         />
     );
@@ -85,14 +95,19 @@ export function ProjectSidebar({
 }) {
     const root = useRootStore();
     const current = useProjectState();
-    const { previous, next } = neighborsOf(root, current.id);
+    const navList = root.navigationProjects ?? root.projects;
+    const currentNavId = navList.some(project => project.id === current.id)
+        ? current.id
+        : (root.selectedProjectId ?? current.id);
+    const { previous, next } = neighborsOf(root, currentNavId);
     const [, refresh] = useState(0);
     const [offset, setOffset] = useState(0);
     const [settling, setSettling] = useState(false);
     const [previewSide, setPreviewSide] = useState(0);
     const worktrees = useRef(new Map<string, SidebarWorktrees>());
     const previewId = useRef<string | undefined>(undefined);
-    previewId.current = previewSide === -1 ? previous : previewSide === 1 ? next : undefined;
+    const previewSpaceId = previewSide === -1 ? previous : previewSide === 1 ? next : undefined;
+    previewId.current = previewStateOf(root, previewSpaceId)?.id;
     const shown = useRef<string | undefined>(undefined);
     const viewport = useRef<HTMLDivElement>(null);
     const track = useRef<HTMLDivElement>(null);
@@ -104,8 +119,8 @@ export function ProjectSidebar({
     const own = useRef<string | undefined>(undefined);
     const target = useRef(0);
     const commitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    const currentId = current.id;
-    const orderKey = root.projects.map(project => `${project.id}:${project.personal ? 1 : 0}`).join('\u0000');
+    const currentId = currentNavId;
+    const orderKey = navList.map(project => `${project.id}:${project.personal ? 1 : 0}`).join('\u0000');
     const rememberWorktrees = useCallback((id: string, data: SidebarWorktrees | undefined) => {
         if (worktrees.current.get(id) === data) return;
         if (data) worktrees.current.set(id, data);
@@ -146,10 +161,10 @@ export function ProjectSidebar({
         if (!node) return;
         const width = () => node.clientWidth || 270;
         const ready = (id: string | undefined) => {
-            const status = id && root.projectState(id)?.status;
+            const state = previewStateOf(root, id);
             // Worktree details are optional for the selected panel too. A failed read must not
             // prevent reaching a project; the preview can fill them in when the read succeeds.
-            return status === 'ready' || status === 'failed';
+            return state?.status === 'ready' || state?.status === 'failed';
         };
         const neighbor = (x: number) => {
             const around = neighborsOf(root, root.selectedProjectId);
@@ -178,7 +193,7 @@ export function ProjectSidebar({
                         direction &&
                         id &&
                         root.selectedProjectId === from &&
-                        root.projects.some(project => project.id === id)
+                        (root.navigationProjects ?? root.projects).some(project => project.id === id)
                     ) {
                         own.current = id;
                         // The list is already in place: it comes to rest with the switch, which the window may apply a
@@ -201,7 +216,7 @@ export function ProjectSidebar({
                 settle.current = undefined;
                 const at = visible();
                 const { direction, target: id } = interrupted;
-                if (direction && id && root.projects.some(project => project.id === id)) {
+                if (direction && id && (root.navigationProjects ?? root.projects).some(project => project.id === id)) {
                     own.current = id;
                     shown.current = undefined;
                     // The fingers are already moving the new project's list: no frame may pass before it is drawn.
@@ -252,8 +267,9 @@ export function ProjectSidebar({
     }, [root, place, rest]);
 
     const panel = (id: string | undefined, side: number) => {
-        const project = id ? root.projectState(id) : undefined;
+        const project = previewStateOf(root, id);
         if (previewSide !== side || !project || project.status === 'loading') return null;
+        const bindings = id ? root.projectBindings?.(id) : undefined;
         return (
             <div className={styles.panel} style={{ left: `${side * 100}%` }} inert aria-hidden="true">
                 {project.status === 'failed' ? (
@@ -265,6 +281,7 @@ export function ProjectSidebar({
                             info={info.get(project.id)}
                             covered={covered}
                             worktrees={worktrees.current.get(project.id)}
+                            bindings={bindings && bindings.length > 0 ? bindings : undefined}
                         />
                     </ProjectProvider>
                 )}
@@ -275,8 +292,8 @@ export function ProjectSidebar({
         <Panel side="left" className={covered ? styles.covered : undefined}>
             <div className={styles.viewport} ref={viewport} data-project-sidebar>
                 {[previous, next].map(id => {
-                    const project = id ? root.projectState(id) : undefined;
-                    return project ? (
+                    const project = previewStateOf(root, id);
+                    return project && project.status === 'ready' && !project.backendOnly ? (
                         <ProjectProvider key={id} value={project}>
                             <PrepareWorktrees onRead={rememberWorktrees} />
                         </ProjectProvider>

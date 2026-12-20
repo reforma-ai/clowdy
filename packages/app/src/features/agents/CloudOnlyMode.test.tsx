@@ -26,6 +26,7 @@ import { Backends } from '../backends/backendsStore';
 import { createWebBackendsBridge } from '../backends/webBackends';
 import { SettingsWindow } from '../settings/SettingsWindow';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1092,5 +1093,146 @@ describe('cloudOnly workspace UI', () => {
         await vi.waitFor(() => {
             expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
         });
+    });
+
+    it('switches cloud spaces via horizontal sidebar swipe and renders ProjectDots in cloudOnly mode', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/machines': [],
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [
+                { id: 'spc_personal', name: 'Personal', teamId: 'team_1', personal: true, createdAt: 1 },
+                { id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 2 },
+            ],
+            '/v1/spaces/spc_personal/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_personal/folders': [],
+            '/v1/spaces/spc_personal/assignees': [],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.refreshSharedSpaces(true);
+
+        const [personal, shared] = root.navigationProjects;
+        expect(personal.personal).toBe(true);
+        expect(root.selectedProjectId).toBe(personal.id);
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+
+        const sidebar = container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+        expect(sidebar).not.toBeNull();
+
+        // Swipe on the default `tabs` mode: wheel right (`deltaX > 0`) advances to the next space (`Cloud App`),
+        // and wheel left (`deltaX < 0`) returns to `Personal`.
+        await act(async () => {
+            sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true, cancelable: true }));
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(root.selectedProjectId).toBe(shared.id);
+
+        // Wait out WHEEL_TAIL (400ms), then swipe back to Personal.
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 450));
+            sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: -120, bubbles: true, cancelable: true }));
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(root.selectedProjectId).toBe(personal.id);
+
+        // Switching to `selector` mode renders ProjectDots for all cloud spaces (remount without desktop MobX babel plugin).
+        const previousMode = spaceSwitcher.mode;
+        try {
+            await act(async () => {
+                spaceSwitcher.setMode('selector');
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <Shell key="selector" />
+                    </RootStoreProvider>
+                );
+            });
+            expect(container.querySelectorAll('button[data-project-dot]')).toHaveLength(2);
+        } finally {
+            await act(async () => spaceSwitcher.setMode(previousMode));
+        }
+
+        // Resists swiping to a neighbor whose enrolled peer state is still loading, then switches cleanly once ready.
+        const peerLoading = { status: 'loading' } as unknown as ReturnType<RootStore['projectState']>;
+        const activeSpy = vi.spyOn(root, 'activePlaceBinding').mockImplementation(projectId =>
+            projectId === shared.id
+                ? ({
+                      daemonId: 'enrolled:conn:mach_1',
+                      isLocal: false,
+                      projectId: 'p-remote',
+                      project: shared,
+                      status: 'connected',
+                      state: peerLoading,
+                  } as unknown as ReturnType<RootStore['activePlaceBinding']>)
+                : undefined
+        );
+        try {
+            await act(async () => {
+                await new Promise(resolve => setTimeout(resolve, 450));
+                container
+                    .querySelector<HTMLElement>('[data-project-sidebar]')!
+                    .dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 450));
+            });
+            expect(root.selectedProjectId).toBe(personal.id);
+
+            activeSpy.mockRestore();
+            await act(async () => {
+                await new Promise(resolve => setTimeout(resolve, 450));
+                container
+                    .querySelector<HTMLElement>('[data-project-sidebar]')!
+                    .dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 450));
+            });
+            expect(root.selectedProjectId).toBe(shared.id);
+        } finally {
+            activeSpy.mockRestore();
+        }
     });
 });
