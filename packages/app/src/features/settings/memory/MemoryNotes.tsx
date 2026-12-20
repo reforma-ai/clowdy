@@ -10,7 +10,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
-import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES } from '@clowdy/protocol';
+import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -136,6 +136,7 @@ function changesOf(note: MemoryNote, draft: MemoryNoteInput): Partial<MemoryNote
 function nameProblem(name: string): string | undefined {
     if (name === '') return undefined;
     if (name.length > MEMORY_LIMITS.name || !MEMORY_NAME_PATTERN.test(name)) return m.desktop_memory_name_invalid();
+    if (MEMORY_RESERVED_NAMES.includes(name)) return m.desktop_memory_name_reserved();
     return undefined;
 }
 
@@ -153,6 +154,8 @@ const NoteEditor = observer(function NoteEditor({
     const [draft, setDraft] = useState<MemoryNoteInput>(() => blank(store.scope));
     const [loadError, setLoadError] = useState('');
     const [notice, setNotice] = useState('');
+    /** The version another writer saved while this one was being edited, until it is shown or the edit is saved over it. */
+    const [latest, setLatest] = useState<MemoryNote>();
     const [pending, setPending] = useState(false);
     // A new body from the backend replaces the editor's own: it is made anew for it.
     const [generation, setGeneration] = useState(0);
@@ -198,6 +201,7 @@ const NoteEditor = observer(function NoteEditor({
     const save = async () => {
         setPending(true);
         setNotice('');
+        setLatest(undefined);
 
         const result = note ? await store.update(note, changes) : await store.create(draft);
 
@@ -220,11 +224,13 @@ const NoteEditor = observer(function NoteEditor({
             return;
         }
 
-        // A stale revision: the note changed meanwhile, and is shown as it is now. The same revision: the new name is taken.
+        // A stale revision: the note changed meanwhile. The edit stays in the fields on top of the latest revision, so a second Save
+        // replaces it knowingly, or the latest version can be shown instead. The same revision: the new name is taken.
         const fresh = await store.read(note.id).catch(() => undefined);
 
         if (fresh && fresh.revision !== note.revision) {
-            show(fresh);
+            setNote(fresh);
+            setLatest(fresh);
             setNotice(m.desktop_memory_conflict());
         } else setNotice(m.desktop_memory_name_taken());
     };
@@ -246,9 +252,26 @@ const NoteEditor = observer(function NoteEditor({
             {note && <SettingsLayout.Intro>{store.writtenLine(note)}</SettingsLayout.Intro>}
             <div className={styles.fields}>
                 {notice && (
-                    <Text role="alert" color="danger">
-                        {notice}
-                    </Text>
+                    <div className={styles.notice}>
+                        <Text role="alert" color="danger">
+                            {notice}
+                        </Text>
+                        {latest && (
+                            <Button
+                                variant="bordered"
+                                color="secondary"
+                                size="sm"
+                                isDisabled={pending}
+                                onPress={() => {
+                                    show(latest);
+                                    setLatest(undefined);
+                                    setNotice('');
+                                }}
+                            >
+                                {m.desktop_memory_show_latest()}
+                            </Button>
+                        )}
+                    </div>
                 )}
                 <FormField layout="vertical" isInvalid={Boolean(problem)}>
                     <FormField.Label>{m.desktop_memory_name()}</FormField.Label>

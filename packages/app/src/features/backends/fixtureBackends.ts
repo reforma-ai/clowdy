@@ -1,4 +1,4 @@
-import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES } from '@clowdy/protocol';
+import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
 import type {
     AiMember,
@@ -413,7 +413,9 @@ function fixtureMemory(connectionId: string) {
 
     const valid = (input: Partial<MemoryNoteInput>) =>
         (input.name === undefined ||
-            (input.name.length <= MEMORY_LIMITS.name && MEMORY_NAME_PATTERN.test(input.name))) &&
+            (input.name.length <= MEMORY_LIMITS.name &&
+                MEMORY_NAME_PATTERN.test(input.name) &&
+                !MEMORY_RESERVED_NAMES.includes(input.name))) &&
         (input.description === undefined ||
             (input.description.trim() !== '' &&
                 !input.description.includes('\n') &&

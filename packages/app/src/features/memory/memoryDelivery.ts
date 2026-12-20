@@ -2,9 +2,9 @@ import { makeAutoObservable, reaction, runInAction } from 'mobx';
 
 import { pairThisComputer } from '../backends/backendActions';
 import { isConnected, membershipOn } from '../backends/backendsView';
-import { copyNotes, memoryPath } from './memoryApi';
+import { inputOf, isMissing, listNotes, type MemoryImportResult, memoryPath } from './memoryApi';
 
-import type { MemorySettings } from '@clowdy/protocol';
+import type { MemoryNote, MemorySettings } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { Transport } from '../../daemon/transport';
 import type { Backends } from '../backends/backendsStore';
@@ -45,6 +45,8 @@ export class MemorySettingsStore {
     #delivering: Promise<void> | undefined;
     #again = false;
     #disposed = false;
+    /** Per remote home, the local notes it refused by name, at the revision it refused: not offered again until they change. */
+    readonly #kept = new Map<string, Map<string, number>>();
 
     constructor(backends: Backends | undefined) {
         this.#backends = backends;
@@ -188,21 +190,64 @@ export class MemorySettingsStore {
         return undefined;
     }
 
-    /** Moves the personal notes kept on this computer's backend to the remote home: a note the remote already has by name stays here. */
+    /**
+     * Moves the personal notes kept on this computer's backend to the remote home: a note the remote already has by name stays here, and is
+     * not offered again to that home until it changes. A moved local copy is deleted only at the revision that was imported: one edited
+     * meanwhile stays here, offered again like a refused one.
+     */
     async #moveLocalNotes(backends: Backends, home: BackendConnection): Promise<void> {
         const local = localConnectionOf(backends);
 
         if (!local) return;
 
-        const copied = await copyNotes(backends, { connectionId: local.id }, { connectionId: home.id });
+        const from = { connectionId: local.id };
+        const homeKey = `${home.backendId}:${home.user?.id ?? ''}`;
+        const kept = this.#kept.get(homeKey) ?? new Map<string, number>();
+        const summaries = await listNotes(backends, from);
+        const offered = (summaries ?? []).filter(note => kept.get(note.name) !== note.revision);
 
-        if (!copied) return;
+        if (offered.length === 0) return;
 
-        const skipped = new Set(copied.result.skipped);
+        const notes = (
+            await Promise.all(
+                offered.map(summary =>
+                    backends.request<MemoryNote>(local.id, 'GET', memoryPath(from, summary.id)).catch(error => {
+                        if (isMissing(error)) return undefined;
+                        throw error;
+                    })
+                )
+            )
+        ).filter(note => note !== undefined);
 
-        for (const note of copied.notes) {
-            if (skipped.has(note.name)) continue;
-            await backends.request(local.id, 'DELETE', memoryPath({ connectionId: local.id }, note.id));
+        if (notes.length === 0) return;
+
+        let result: MemoryImportResult;
+
+        try {
+            result = await backends.request<MemoryImportResult>(home.id, 'POST', '/v1/memory/import', {
+                notes: notes.map(inputOf),
+            });
+        } catch (error) {
+            if (isMissing(error)) return;
+            throw error;
         }
+
+        const skipped = new Set(result.skipped);
+
+        for (const note of notes) {
+            if (skipped.has(note.name)) {
+                kept.set(note.name, note.revision);
+                continue;
+            }
+
+            const current = await backends
+                .request<MemoryNote>(local.id, 'GET', memoryPath(from, note.id))
+                .catch(() => undefined);
+
+            if (current?.revision === note.revision)
+                await backends.request(local.id, 'DELETE', memoryPath(from, note.id));
+        }
+
+        this.#kept.set(homeKey, kept);
     }
 }

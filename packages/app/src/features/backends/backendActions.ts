@@ -734,12 +734,13 @@ export async function migrateSpaceToBackend(
             }
         }
 
-        // The Space's agent memory goes with it; a backend without memory routes has none to give or take.
+        // The Space's agent memory goes with it, best effort like the icon: the Space and its tasks exist by now, and a failed sync would
+        // be retried into a second Space. A backend without memory routes has none to give or take; the old copy keeps the notes.
         await copyNotes(
             store,
             { connectionId: sourceConnection.id, spaceId: sourceLink.spaceId },
             { connectionId: targetConnection.id, spaceId: createdSpace.id }
-        );
+        ).catch(() => undefined);
 
         if (!isPersonal && localProject?.settings?.icon !== NO_PROJECT_ICON) {
             try {

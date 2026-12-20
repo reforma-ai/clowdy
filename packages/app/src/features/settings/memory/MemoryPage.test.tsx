@@ -164,7 +164,7 @@ describe('the Memory page', () => {
         expect((await spaceNotes()).map(note => note.name)).toEqual(['deploy-target']);
     });
 
-    it('says the note changed meanwhile and shows the latest version instead of overwriting it', async () => {
+    it('says the note changed meanwhile, keeps the edit, and saves it over the latest version only when asked again', async () => {
         const space = store.projectById(FIXTURE_PROJECT_ID)!;
 
         await press(rowNamed(space.name));
@@ -185,8 +185,52 @@ describe('the Memory page', () => {
         await press(button('Save'));
         await settle();
 
-        expect(document.querySelector('[role="alert"]')?.textContent).toContain('This note changed meanwhile');
-        expect(field('Description').value).toBe('The agent’s line');
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+            'This note changed while you edited it'
+        );
+        expect(field('Description').value).toBe('Mine');
         expect((await spaceNotes())[0]!.description).toBe('The agent’s line');
+
+        await press(button('Save'));
+        await settle();
+
+        expect(document.querySelector('[role="alert"]')).toBeNull();
+        expect((await spaceNotes())[0]!.description).toBe('Mine');
+    });
+
+    it('shows the latest version instead of the edit when asked', async () => {
+        const space = store.projectById(FIXTURE_PROJECT_ID)!;
+
+        await press(rowNamed(space.name));
+        await settle();
+        await press(rowNamed('deploy-target'));
+        await settle();
+        await type(field('Description'), 'Mine');
+        await bridge.request<MemoryNote>({
+            connectionId: 'team',
+            method: 'PATCH',
+            path: '/v1/spaces/space_site/memory/deploy-target',
+            body: { description: 'The agent’s line' },
+        });
+        await press(button('Save'));
+        await settle();
+        await press(button('Show the latest version'));
+        await settle();
+
+        expect(field('Description').value).toBe('The agent’s line');
+        expect(document.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('refuses a reserved name for a new note', async () => {
+        const space = store.projectById(FIXTURE_PROJECT_ID)!;
+
+        await press(rowNamed(space.name));
+        await settle();
+        await press(button('New note'));
+        await type(field('Name'), 'summary');
+        await type(field('Description'), 'A line');
+
+        expect(document.body.textContent).toContain('This name is reserved');
+        expect(button('Create note')?.disabled).toBe(true);
     });
 });

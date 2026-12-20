@@ -489,6 +489,18 @@ describe('syncing a Space to another backend', () => {
         });
     });
 
+    it('links the project even when copying its notes fails', async () => {
+        const { result, daemon } = await migrate({
+            'GET /v1/spaces/s_local/memory': refused('unavailable', 'Down', 503),
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: 'backend_team',
+            spaceId: 's_cloud',
+        });
+    });
+
     it('still syncs from a backend that has no memory', async () => {
         const { result, bridge } = await migrate({});
 

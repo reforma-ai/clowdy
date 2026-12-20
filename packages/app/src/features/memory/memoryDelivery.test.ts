@@ -18,6 +18,7 @@ afterEach(() => {
 
 async function start({ refuse = false } = {}) {
     const bridge = fixtureBackends();
+    const original = bridge.request.bind(bridge);
     const request = vi.spyOn(bridge, 'request');
     const daemon = mockDaemon({
         memberships: [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_local', pinnedCa: false }],
@@ -39,7 +40,7 @@ async function start({ refuse = false } = {}) {
 
     stops.push(started.stop, () => memory.dispose());
 
-    return { bridge, request, daemon, command, backends, memory, transport };
+    return { bridge, original, request, daemon, command, backends, memory, transport };
 }
 
 const personalNames = async (bridge: BackendsBridge, connectionId: string) => {
@@ -114,6 +115,62 @@ describe('telling the daemon', () => {
             path: '/v1/memory',
         });
         expect(remote.ok && remote.body.notes.find(note => note.name === 'role')?.description).toBe('Set on the Cloud');
+    });
+
+    it('does not offer a refused local note again until it changes', async () => {
+        const { memory, bridge, request, transport } = await start();
+
+        await bridge.request({
+            connectionId: 'team',
+            method: 'POST',
+            path: '/v1/memory',
+            body: { name: 'role', description: 'Set on the Cloud', type: 'user', body: 'Remote' },
+        });
+        memory.connect({ enabled: true, personalBackendId: null }, transport);
+        await vi.waitFor(() => expect(memory.settings?.personalBackendId).toBe('backend_team'));
+        await memory.deliver();
+        await memory.deliver();
+
+        const imports = () => request.mock.calls.filter(([sent]) => sent.path === '/v1/memory/import');
+        expect(imports()).toHaveLength(1);
+
+        await bridge.request({
+            connectionId: 'local',
+            method: 'PATCH',
+            path: '/v1/memory/role',
+            body: { description: 'Changed here' },
+        });
+        await memory.deliver();
+
+        expect(imports()).toHaveLength(2);
+        expect(await personalNames(bridge, 'local')).toEqual(['role']);
+    });
+
+    it('keeps a local note that changed after it was copied instead of deleting the edit', async () => {
+        const { memory, bridge, original: send, request, transport } = await start();
+        let edited = false;
+
+        request.mockImplementation(async sent => {
+            const answer = await send(sent);
+            // An agent edits a local note right after the import was answered.
+            if (sent.path === '/v1/memory/import' && !edited) {
+                edited = true;
+                await send({
+                    connectionId: 'local',
+                    method: 'PATCH',
+                    path: '/v1/memory/role',
+                    body: { description: 'Edited meanwhile' },
+                });
+            }
+            return answer as never;
+        });
+
+        memory.connect({ enabled: true, personalBackendId: null }, transport);
+        await vi.waitFor(() => expect(memory.settings?.personalBackendId).toBe('backend_team'));
+        await memory.deliver();
+
+        expect(await personalNames(bridge, 'local')).toEqual(['role']);
+        expect(await personalNames(bridge, 'team')).toEqual(['role', 'prefers-short-replies']);
     });
 
     it('tells the daemon this computer on sign-out and the remote again on sign-in', async () => {
