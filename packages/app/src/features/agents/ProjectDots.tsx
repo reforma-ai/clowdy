@@ -13,9 +13,11 @@ export function ProjectDots() {
     const position = useRef({ x: Number.NaN, y: Number.NaN });
     const [row, setRow] = useState<HTMLElement | null>(null);
 
-    if (root.projects.length < 2) return null;
+    const list = root.navigationProjects ?? root.projects;
 
-    const project = root.projects.find(candidate => candidate.id === row?.dataset.projectDot);
+    if (list.length < 2) return null;
+
+    const project = list.find(candidate => candidate.id === row?.dataset.projectDot);
 
     return (
         <nav
@@ -37,27 +39,26 @@ export function ProjectDots() {
                 if (!event.currentTarget.contains(event.relatedTarget)) setRow(null);
             }}
         >
-            {[
-                ...root.projects.filter(candidate => candidate.personal),
-                ...root.projects.filter(candidate => !candidate.personal),
-            ].map(candidate => (
-                <button
-                    key={candidate.id}
-                    type="button"
-                    className={styles.dot}
-                    data-project-dot={candidate.id}
-                    data-hovered={row?.dataset.projectDot === candidate.id || undefined}
-                    aria-label={candidate.name}
-                    aria-current={candidate.id === root.selectedProjectId ? 'true' : undefined}
-                    onClick={() => root.selectProject(candidate.id)}
-                >
-                    <span />
-                </button>
-            ))}
+            {[...list.filter(candidate => candidate.personal), ...list.filter(candidate => !candidate.personal)].map(
+                candidate => (
+                    <button
+                        key={candidate.id}
+                        type="button"
+                        className={styles.dot}
+                        data-project-dot={candidate.id}
+                        data-hovered={row?.dataset.projectDot === candidate.id || undefined}
+                        aria-label={candidate.name}
+                        aria-current={candidate.id === root.selectedProjectId ? 'true' : undefined}
+                        onClick={() => root.selectProject(candidate.id)}
+                    >
+                        <span />
+                    </button>
+                )
+            )}
             {project && row && nav.current && (
                 <ProjectCard
                     project={project}
-                    slot={slotOfProject(root.projects, project)}
+                    slot={slotOfProject(list, project)}
                     row={row}
                     anchor={nav.current}
                     placement="top"
