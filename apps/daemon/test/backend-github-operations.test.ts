@@ -21,7 +21,8 @@ function directory() {
     return cwd;
 }
 function git(cwd: string, ...args: string[]) {
-    const result = Bun.spawnSync(['git', ...args], { cwd });
+    // The environment `setup.ts` cleaned: a spawn without one gets the process's first, where the daemon's git wrapper may report a commit to it.
+    const result = Bun.spawnSync(['git', ...args], { cwd, env: process.env });
     if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 }
 for (const operation of ['clone', 'fetch', 'push'] as const)
