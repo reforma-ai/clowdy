@@ -39,7 +39,7 @@
     "web_cancel_desktop_request": "Cancelar inicio de sesión",
     "web_ask_your_administrator_for_a_setup_or_recovery_link": "Pide a tu administrador un enlace para configurar o recuperar tu cuenta",
     "web_signing_in_to_clowdy_desktop": "Iniciando sesión en Clowdy",
-    "web_returning_to_clowdy": "Volviendo a Clowdy…",
+    "web_authorizing_desktop": "Autorizando Clowdy",
     "web_signed_in": "Sesión iniciada",
     "web_sign_out_and_use_another_account": "Cerrar sesión y usar otra cuenta",
     "web_authorize_clowdy_desktop": "¿Autorizar a Clowdy?",

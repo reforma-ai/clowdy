@@ -9,14 +9,22 @@ import {
     pointerStrength,
 } from './dotFieldLayout';
 
+export interface AuthPresentationFrame {
+    origin: { x: number; y: number };
+    time: number;
+}
+
 /** Draws the sign-in field and returns its cleanup function. */
-export function animateAuthPresentation(canvas: HTMLCanvasElement) {
+export function animateAuthPresentation(
+    canvas: HTMLCanvasElement,
+    options: { initialFrame?: AuthPresentationFrame | null; onPageHide?: (frame: AuthPresentationFrame) => void } = {}
+) {
     const context = canvas.getContext('2d');
     if (!context) return;
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
-    const origin = dotFieldOrigin();
+    const origin = options.initialFrame?.origin ?? dotFieldOrigin();
     const pointer = { x: 0, y: 0, inside: false };
     let width = 0;
     let height = 0;
@@ -27,7 +35,7 @@ export function animateAuthPresentation(canvas: HTMLCanvasElement) {
     let hold = new Float32Array(0);
     let frame = 0;
     let previous = 0;
-    let ambientTime = 0;
+    let ambientTime = options.initialFrame?.time ?? 0;
 
     function draw(delta: number) {
         if (!context || !width || !height) return;
@@ -131,6 +139,9 @@ export function animateAuthPresentation(canvas: HTMLCanvasElement) {
     function leave() {
         pointer.inside = false;
     }
+    function saveFrame() {
+        options.onPageHide?.({ origin, time: ambientTime });
+    }
 
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
@@ -140,6 +151,7 @@ export function animateAuthPresentation(canvas: HTMLCanvasElement) {
     colorScheme.addEventListener('change', restart);
     document.addEventListener('visibilitychange', restart);
     window.addEventListener('pointermove', move, { passive: true });
+    if (options.onPageHide) window.addEventListener('pagehide', saveFrame);
     document.documentElement.addEventListener('pointerleave', leave);
     resize();
 
@@ -151,6 +163,7 @@ export function animateAuthPresentation(canvas: HTMLCanvasElement) {
         colorScheme.removeEventListener('change', restart);
         document.removeEventListener('visibilitychange', restart);
         window.removeEventListener('pointermove', move);
+        if (options.onPageHide) window.removeEventListener('pagehide', saveFrame);
         document.documentElement.removeEventListener('pointerleave', leave);
     };
 }

@@ -39,7 +39,7 @@
     "web_cancel_desktop_request": "Отменить запрос входа",
     "web_ask_your_administrator_for_a_setup_or_recovery_link": "Попросите администратора прислать ссылку для настройки аккаунта или восстановления доступа",
     "web_signing_in_to_clowdy_desktop": "Вход в приложение Clowdy",
-    "web_returning_to_clowdy": "Открываем Clowdy…",
+    "web_authorizing_desktop": "Подтверждаем вход",
     "web_signed_in": "Вход выполнен",
     "web_sign_out_and_use_another_account": "Выйти и использовать другой аккаунт",
     "web_authorize_clowdy_desktop": "Разрешить вход в Clowdy?",

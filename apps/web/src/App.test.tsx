@@ -689,6 +689,7 @@ it('asks an already signed-in browser session to confirm or switch accounts befo
     window.history.replaceState(null, '', '/?desktop=request&state=proof&port=54321');
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
     const writes: { path: string; body: unknown; csrf: string | null }[] = [];
+    const grant = Promise.withResolvers<Response>();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
         if (init.method === 'POST') {
@@ -698,14 +699,13 @@ it('asks an already signed-in browser session to confirm or switch accounts befo
                 csrf: new Headers(init.headers).get('x-clowdy-csrf'),
             });
         }
+        if (path === '/auth/desktop/grant') return grant.promise;
         return Response.json(
             path === '/auth/session'
                 ? { backendId: 'b', userId: 'u', csrf: 'rotated', expiresAt: 1 }
                 : path === '/auth/directory'
                   ? { account: { id: 'u', name: 'Max', email: 'max@example.test' }, organizations: [], spaces: [] }
-                  : path === '/auth/desktop/grant'
-                    ? { grant: 'one-time-grant' }
-                    : []
+                  : []
         );
     });
     const { App } = await import('./App');
@@ -725,7 +725,13 @@ it('asks an already signed-in browser session to confirm or switch accounts befo
     const authorize = Array.from(host.querySelectorAll('button')).find(
         button => button.textContent === 'Authorize desktop'
     );
+    const pattern = host.querySelector('canvas');
     await act(async () => authorize!.click());
+    expect(authorize?.textContent).toContain('Authorizing desktop');
+    expect(authorize?.getAttribute('aria-disabled')).toBe('true');
+    expect(host.querySelector('canvas')).toBe(pattern);
+    expect(host.textContent).toContain('Authorize Clowdy desktop?');
+    expect(assign).not.toHaveBeenCalled();
     expect(writes).toEqual([
         {
             path: '/auth/desktop/grant',
@@ -733,8 +739,8 @@ it('asks an already signed-in browser session to confirm or switch accounts befo
             csrf: 'rotated',
         },
     ]);
+    await act(async () => grant.resolve(Response.json({ grant: 'one-time-grant' })));
     expect(assign).toHaveBeenCalledWith('http://127.0.0.1:54321/callback?state=proof&grant=one-time-grant');
-    expect(host.textContent).toContain('Signing in to Clowdy desktop');
 });
 
 it('allows signing out from desktop confirmation to log in with another account', async () => {
@@ -857,15 +863,8 @@ it('shows error and cancel action when desktop grant fails', async () => {
 it('ends desktop sign-in in the browser without sending the user to the web app', async () => {
     window.history.replaceState(null, '', '/desktop-authorize?completed=1');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal('fetch', async (path: string) =>
-        Response.json(
-            path === '/auth/session'
-                ? { backendId: 'b', userId: 'u', csrf: 'c', expiresAt: 1 }
-                : path === '/auth/directory'
-                  ? { account: { id: 'u', name: 'Max' }, organizations: [], spaces: [] }
-                  : []
-        )
-    );
+    const fetch = vi.fn(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetch);
     const { App } = await import('./App');
     const host = document.createElement('div');
     document.body.append(host);
@@ -873,6 +872,7 @@ it('ends desktop sign-in in the browser without sending the user to the web app'
     dispose = () => act(() => root.unmount());
     await act(async () => root.render(<App />));
     expect(window.location.search).toBe('');
+    expect(fetch).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Clowdy desktop is signed in');
     expect(host.textContent).toContain('You can close this page and return to Clowdy');
     expect(host.querySelector('canvas')).not.toBeNull();
