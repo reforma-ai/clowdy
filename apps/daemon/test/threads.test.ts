@@ -1032,12 +1032,16 @@ describe('thread_spawn', () => {
         expect(turnOf('Unknown group task')).toBeUndefined();
     });
 
-    test('every Clowdy tool a chat gets can be denied, except asking the user and returning a worker result', async () => {
+    // The post-commit sync is the git hook's call, switched by the auto-sync setting, not something a role grants an agent.
+    test('every Clowdy tool a chat gets can be denied, except asking the user, the post-commit sync and returning a worker result', async () => {
         const { h, root } = await setup();
         const parent = await root('Catalog parent', latch(), { mode: 'default' });
         const names = toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').map(tool => tool.name);
         expect(names).toContain('ask_user');
-        expect(names.filter(name => !(DELEGATION_TOOLS as string[]).includes(name))).toEqual(['ask_user']);
+        expect(names.filter(name => !(DELEGATION_TOOLS as string[]).includes(name))).toEqual([
+            'git_post_commit',
+            'ask_user',
+        ]);
     });
 
     test('a role denial rejects an unknown category or tool when it is saved', async () => {
