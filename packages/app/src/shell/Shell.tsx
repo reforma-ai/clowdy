@@ -1,5 +1,3 @@
-import { Loader } from '@clowdy/components/Loader';
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { cn } from '@clowdy/lib';
@@ -18,6 +16,7 @@ import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { Screen as TasksScreen } from '../features/tasks';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
+import { ScreenLoader } from '../shared';
 import { useRootStore } from '../stores';
 import { FindBar } from './FindBar';
 import { NoProject } from './NoProject';
@@ -62,7 +61,7 @@ export const Shell = observer(function Shell() {
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window}>
-                <TitleBand />
+                {(!root.cloudOnly || root.phase === 'ready') && <TitleBand />}
                 <div
                     className={styles.body}
                     data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}
@@ -99,11 +98,13 @@ const Outlet = observer(function Outlet() {
     const root = useRootStore();
     const project = root.selectedProject;
 
-    if (root.phase === 'loading') return <Loading />;
+    if (root.phase === 'loading') {
+        return <ScreenLoader label={root.cloudOnly ? m.desktop_loading_spaces() : m.desktop_settings_copy_loading()} />;
+    }
 
     const pending = root.pendingRemoteSelection;
     if (pending && !project) {
-        if (pending.status === 'connecting') return <Loading />;
+        if (pending.status === 'connecting') return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
         return (
             <Unreachable
                 message={pending.error ?? m.desktop_settings_space_remote_lost()}
@@ -124,7 +125,7 @@ const Outlet = observer(function Outlet() {
 
     if (!project) return <NoProject />;
 
-    if (project.status === 'loading') return <Loading />;
+    if (project.status === 'loading') return <ScreenLoader label={m.desktop_settings_copy_loading()} />;
 
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 
@@ -132,12 +133,3 @@ const Outlet = observer(function Outlet() {
         root.projectBindings(project.id).length > 0 || root.spaceMachineChoices(project.id).length > 0;
     return !root.cloudOnly && project.backendOnly && !hasAgentBindings ? <TasksScreen /> : <AgentsScreen />;
 });
-
-function Loading() {
-    return (
-        <div className={styles.center}>
-            <Loader size="xs" />
-            <Text color="secondary">{m.desktop_settings_copy_loading()}</Text>
-        </div>
-    );
-}

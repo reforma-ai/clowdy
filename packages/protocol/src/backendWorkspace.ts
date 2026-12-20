@@ -537,7 +537,7 @@ const SHAPES: Shape[] = [
     shape('fs-delete', 'POST', `${P}/fs/delete`),
     shape('path-resolve', 'GET', `${P}/path/resolve`, { ...at, path: placePath }, ['folderId', 'path']),
 
-    shape('project-snapshot', 'GET', `${P}/snapshot`),
+    shape('project-snapshot', 'GET', `${P}/snapshot`, { omitTasks: boolFlag }),
     shape('project-folder-removal', 'GET', `${P}/folder-removal`, { folderId: id }, ['folderId'], 'http', true),
     shape('project-worktrees', 'GET', `${P}/worktrees`, {
         fresh: boolFlag,

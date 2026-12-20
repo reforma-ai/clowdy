@@ -1,9 +1,9 @@
-import { PanelEmptyState, PanelHeader } from '@clowdy/components/Panel';
+import { PanelEmptyState, PanelHeader, PanelLoadingState } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import * as m from '@clowdy/i18n/messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 
-import { useChatStream, useProjectState, useProjectUi } from '../../stores';
+import { useChatStream, useOptionalRootStore, useProjectState, useProjectUi } from '../../stores';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { hasInfoTarget, infoChat } from '../sidePanel/infoSelection';
@@ -15,12 +15,14 @@ import { ComposerBannerVariantContext } from './summaryContext';
 
 /** The current chat's summary in the side panel. */
 export function InfoTab() {
+    const root = useOptionalRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const chat = infoChat(project, ui);
     const hasPlace = hasInfoTarget(project, ui);
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const stream = useChatStream(chat);
+    const secondaryReady = typeof root?.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
     const panel = useRef<HTMLDivElement>(null);
     const [lastReading, setLastReading] = useState<{ runId: string; finishedAt?: number }>();
     const hasContext = !!run?.context && run.context.size > 0;
@@ -60,11 +62,15 @@ export function InfoTab() {
                 </PanelHeader>
             )}
             {hasPlace ? (
-                <ComposerBannerVariantContext value="popover">
-                    <Scrollable className={styles.scroll} contentClass={styles.content}>
-                        <SummaryContent chat={chat} run={run} stream={stream} />
-                    </Scrollable>
-                </ComposerBannerVariantContext>
+                secondaryReady ? (
+                    <ComposerBannerVariantContext value="popover">
+                        <Scrollable className={styles.scroll} contentClass={styles.content}>
+                            <SummaryContent chat={chat} run={run} stream={stream} />
+                        </Scrollable>
+                    </ComposerBannerVariantContext>
+                ) : (
+                    <PanelLoadingState label={m.desktop_loading_details()} />
+                )
             ) : (
                 <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />
             )}

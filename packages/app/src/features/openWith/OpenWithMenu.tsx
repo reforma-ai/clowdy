@@ -11,8 +11,6 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
 import { openInFiles } from '../files/openInFiles';
-import { localOnlyHint } from '../remote/remoteView';
-import { useRemoteMode } from '../remote/useRemoteMode';
 import { currentPlace, isPlaceReady, isSamePlace, panelPlace, placeOf } from '../sidePanel/currentPlace';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { AppIcon } from './AppIcon';
@@ -86,22 +84,6 @@ export const actionItem = (action: OpenAction): ReactNode => (
     </MenuItem>
 );
 
-/** What stands in for the editor, the file manager and the terminal program while the window works on a remote environment: they open folders of this computer, so the item is off and says why. */
-export function LocalProgramsItem() {
-    return (
-        <MenuItem
-            id="local-programs"
-            icon={<Follow aria-hidden="true" />}
-            textValue={m.desktop_connections_open_in_editor_or_file_manager()}
-            isDisabled
-            stacked
-            description={localOnlyHint()}
-        >
-            {m.desktop_connections_open_in_editor_or_file_manager()}
-        </MenuItem>
-    );
-}
-
 /** `Open in…`, optionally in its own group, for actions that leave the app. */
 export function OpenInSubmenu({
     actions,
@@ -112,36 +94,25 @@ export function OpenInSubmenu({
     onAction: (key: string) => void;
     separate?: boolean;
 }) {
-    const { remote } = useRemoteMode(useOptionalPlaceTransport());
-
-    if (actions.length === 0 && !remote) return null;
+    if (actions.length === 0) return null;
 
     const items = (
-        <>
-            {remote && <LocalProgramsItem />}
-            {actions.length > 0 && (
-                <SubmenuTrigger>
-                    <MenuItem
-                        id="outside"
-                        icon={<Follow aria-hidden="true" />}
-                        textValue={m.desktop_connections_open_in_menu()}
-                        isDisabled={actions.every(action => action.isDisabled)}
-                        endAffix={<ChevronRight />}
-                    >
-                        {m.desktop_connections_open_in_menu()}
-                    </MenuItem>
-                    <Popover spacing="xs">
-                        <Menu
-                            aria-label={m.desktop_workspace_open_in()}
-                            size="sm"
-                            onAction={key => onAction(String(key))}
-                        >
-                            <For each={actions}>{actionItem}</For>
-                        </Menu>
-                    </Popover>
-                </SubmenuTrigger>
-            )}
-        </>
+        <SubmenuTrigger>
+            <MenuItem
+                id="outside"
+                icon={<Follow aria-hidden="true" />}
+                textValue={m.desktop_connections_open_in_menu()}
+                isDisabled={actions.every(action => action.isDisabled)}
+                endAffix={<ChevronRight />}
+            >
+                {m.desktop_connections_open_in_menu()}
+            </MenuItem>
+            <Popover spacing="xs">
+                <Menu aria-label={m.desktop_workspace_open_in()} size="sm" onAction={key => onAction(String(key))}>
+                    <For each={actions}>{actionItem}</For>
+                </Menu>
+            </Popover>
+        </SubmenuTrigger>
     );
     return separate ? (
         <>

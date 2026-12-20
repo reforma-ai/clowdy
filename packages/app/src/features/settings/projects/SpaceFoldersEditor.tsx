@@ -12,7 +12,6 @@ import { useEffect, useRef, useState } from 'react';
 import { displayError } from '../../../shared/i18nDaemon';
 import { CloneProgress } from '../../../shell/CloneProgress';
 import { FolderList } from '../../../shell/FolderList';
-import { localOnlyHint } from '../../remote/remoteView';
 import { isRemoteDaemon } from '../../remote/useRemoteMode';
 import { openFolderSettings } from './FolderWorkspaceDialog';
 import styles from './ProjectDetail.module.css';
@@ -188,14 +187,7 @@ function LocateButton({
     if (!view.missing) return null;
 
     // The dialog picks a folder of this computer, not of the server the project's folders are on.
-    if (isRemoteDaemon(transport))
-        return (
-            <Button variant="filling" color="secondary" size="sm" isDisabled disabledReason={localOnlyHint()}>
-                {m.desktop_connections_locate()}
-            </Button>
-        );
-
-    if (!window.desktop?.chooseDirectories) return null;
+    if (isRemoteDaemon(transport) || !window.desktop?.chooseDirectories) return null;
 
     return (
         <Tooltip content={m.desktop_settings_project_folder_pick()}>

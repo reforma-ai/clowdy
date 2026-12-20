@@ -8,7 +8,7 @@ import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { isAllowedOrigin, isLoopbackHost, tokenMatches } from '../src/http/guard';
 import { cleanTempDirs, command, Harness, restartHarness, startHarness, waitFor } from './helpers';
 
-import type { ClowdyEvent, StreamItemBody } from '@clowdy/protocol';
+import type { ClowdyEvent, ProjectSnapshot, StreamItemBody } from '@clowdy/protocol';
 
 afterAll(cleanTempDirs);
 
@@ -512,6 +512,38 @@ describe('commands endpoint', () => {
         expect((await h.fetch('/v1/runs/%E0%A4%A/items')).status).toBe(400);
         expect((await h.fetch('/v1/commands')).status).toBe(405);
         expect((await h.fetch('/v1/snapshot', { method: 'POST' })).status).toBe(405);
+    });
+});
+
+describe('project snapshot', () => {
+    test('omits local tasks, statuses, and labels when omitTasks=1 while keeping chats, runs, and links', async () => {
+        const project = h.openRepo();
+        const { chat } = h.ok('chat.create', { projectId: project.id, title: 'Snapshot chat' });
+        await settledRun(chat.id, 'Hello snapshot');
+        const { task } = h.ok('task.create', { projectId: project.id, title: 'Local SQLite task' });
+
+        const full = (await (await h.fetch(`/v1/projects/${project.id}/snapshot`)).json()) as ProjectSnapshot;
+        expect(full.project.id).toBe(project.id);
+        expect(full.statuses.length).toBeGreaterThan(0);
+        expect(full.labels.length).toBeGreaterThan(0);
+        expect(full.tasks.map(entry => entry.id)).toContain(task.id);
+        expect(full.chats.map(entry => entry.id)).toContain(chat.id);
+        expect(full.runs.length).toBeGreaterThan(0);
+
+        const light = (await (
+            await h.fetch(`/v1/projects/${project.id}/snapshot?omitTasks=1`)
+        ).json()) as ProjectSnapshot;
+        expect(light).toEqual({
+            ...full,
+            statuses: [],
+            labels: [],
+            tasks: [],
+        });
+
+        const unchanged = (await (
+            await h.fetch(`/v1/projects/${project.id}/snapshot?omitTasks=0`)
+        ).json()) as ProjectSnapshot;
+        expect(unchanged).toEqual(full);
     });
 });
 

@@ -1,4 +1,5 @@
 import { UserAvatar } from '@clowdy/app/features/backends/UserAvatar';
+import { ScreenLoader } from '@clowdy/app/shared/ScreenLoader';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -240,31 +241,39 @@ export function AppContent() {
     }, []);
     useEffect(() => {
         void run(async () => {
-            let tokenMode = false;
-            try {
-                const result = await auth<BackendAuthCapabilities>('capabilities');
-                tokenMode = result.mode === 'token';
-                setCapabilities(
-                    tokenMode || result.publicOrigin === window.location.origin
-                        ? {
-                              ...result,
-                              registration: result.registration === true,
-                              passwordRecovery: result.passwordRecovery === true,
-                              emailVerification: result.emailVerification === true,
-                              organizationCreation: result.organizationCreation === true,
-                          }
-                        : null
-                );
-            } catch {
-                setCapabilities(null);
+            let cancelled = false;
+            const capabilitiesPromise = auth<BackendAuthCapabilities>('capabilities').catch(() => null);
+            const sessionPromise = (async () => {
+                if (entry.social) {
+                    const code = entry.social;
+                    entry.social = null;
+                    await auth<Session>('social/exchange', { code });
+                }
+                if (!cancelled) await refresh();
+            })().then(
+                () => undefined,
+                cause => cause
+            );
+            const result = await capabilitiesPromise;
+            const tokenMode = result?.mode === 'token';
+            setCapabilities(
+                result && (tokenMode || result.publicOrigin === window.location.origin)
+                    ? {
+                          ...result,
+                          registration: result.registration === true,
+                          passwordRecovery: result.passwordRecovery === true,
+                          emailVerification: result.emailVerification === true,
+                          organizationCreation: result.organizationCreation === true,
+                      }
+                    : null
+            );
+            if (tokenMode) {
+                cancelled = true;
+                ++epoch.current;
+                return;
             }
-            if (tokenMode) return;
-            if (entry.social) {
-                const code = entry.social;
-                entry.social = null;
-                await auth<Session>('social/exchange', { code });
-            }
-            await refresh();
+            const sessionError = await sessionPromise;
+            if (sessionError !== undefined) throw sessionError;
             if (entry.socialError) setError(socialErrorMessage(entry.socialError, entry.socialProvider));
             if (entry.socialLinked) setNotice(m.web_provider_connected());
         });
@@ -367,12 +376,7 @@ export function AppContent() {
             )}
         </>
     );
-    if (!loaded)
-        return (
-            <div style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh' }}>
-                <Spinner size="xl" />
-            </div>
-        );
+    if (!loaded) return <ScreenLoader fullScreen label={m.desktop_loading_app()} />;
     if (capabilities?.mode === 'token')
         return (
             <AuthCard title={m.web_this_backend_uses_token_access()}>

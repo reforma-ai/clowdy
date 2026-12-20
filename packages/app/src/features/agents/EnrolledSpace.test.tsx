@@ -425,6 +425,7 @@ describe('Enrolled machines in one Space', () => {
             expect(container.querySelector('[data-device-header="local"]')).toBeNull();
             const remoteHeader = container.querySelector('[data-device-header="enrolled:team:machine_build"]');
             expect(remoteHeader?.textContent).toContain('Build box');
+            expect(remoteHeader?.getAttribute('data-device-platform')).toBe('linux');
             if (layout === 'simple') {
                 const remoteSection = container.querySelector('[data-device-section="enrolled:team:machine_build"]');
                 expect(remoteSection?.querySelector('[data-key^="@draft:"]')).not.toBeNull();

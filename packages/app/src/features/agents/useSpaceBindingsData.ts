@@ -27,7 +27,8 @@ export interface EnrolledBindingsData {
 export function useEnrolledBindingsData(
     root: RootStore,
     bindings: readonly DaemonProjectBinding[],
-    worktreesEnabled: boolean
+    worktreesEnabled: boolean,
+    infoEnabled = true
 ): EnrolledBindingsData {
     const enrolled = bindings.filter(binding => !binding.isLocal && binding.state);
     const key = enrolled
@@ -149,8 +150,8 @@ export function useEnrolledBindingsData(
     }, [root, worktreesEnabled, key]);
 
     useEffect(() => {
-        if (enrolled.length === 0) {
-            setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
+        if (!infoEnabled || enrolled.length === 0) {
+            if (enrolled.length === 0) setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
         }
         let cancelled = false;
@@ -182,7 +183,7 @@ export function useEnrolledBindingsData(
             window.removeEventListener('focus', readAll);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key]);
+    }, [infoEnabled, key]);
 
     return { worktreesByDaemon, unsettledByDaemon, infoByDaemon };
 }

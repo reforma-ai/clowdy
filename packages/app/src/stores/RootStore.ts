@@ -4,10 +4,10 @@ import { makeAutoObservable, observable, observableRef, reaction, runInAction, w
 
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { DaemonRegistry } from '../daemon/registry';
-import { chatOfRun, visibleChats } from '../features/agents/agentTree';
+import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { BackendRequestError } from '../features/backends/backendsStore';
-import { isConnected } from '../features/backends/backendsView';
+import { isConnected, localPlatform } from '../features/backends/backendsView';
 import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
 import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
 import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
@@ -41,6 +41,7 @@ import type {
     AutopilotLevelProfiles,
     BackendBrowserOrganization,
     BackendInvitation,
+    BackendMachinePlatform,
     BackendSpace,
     BackendSpaceEnsureResult,
     Chat,
@@ -337,6 +338,7 @@ export class RootStore {
                     invitationConnections: new Map(),
                 });
             }
+            return Promise.resolve();
         } else if (current.length !== this.allSharedSpaces.length) {
             this.#applySharedSpaces({
                 spaces: current,
@@ -671,7 +673,26 @@ export class RootStore {
                     after: () => {
                         this.ui.closeSettings();
                         const ui = this.ui.forProject(uiProjectId);
-                        const state = this.projectState(projectId) ?? this.projectState(uiProjectId);
+                        const resolveState = (): ProjectState | undefined => {
+                            const entryProjectId =
+                                this.activity.chats.get(chatId)?.projectId ??
+                                (runId ? this.activity.runs.get(runId)?.projectId : undefined);
+                            if (entryProjectId) {
+                                const entryState = this.projectState(entryProjectId);
+                                if (entryState && !entryState.backendOnly) return entryState;
+                            }
+                            const direct = this.projectState(projectId);
+                            if (direct && !direct.backendOnly) return direct;
+                            const bindings = this.projectBindings(uiProjectId);
+                            return (
+                                bindings.find(binding => binding.state?.chats.has(chatId))?.state ??
+                                bindings.find(binding => binding.state?.status === 'loading')?.state ??
+                                bindings.find(binding => binding.state)?.state ??
+                                direct ??
+                                this.projectState(uiProjectId)
+                            );
+                        };
+                        const state = resolveState();
                         let navigationVersion = ++ui.navigationVersion;
                         const panelVersion = ui.sidePanelPlaceVersion;
                         const side = sideChatsOf(uiProjectId);
@@ -684,7 +705,7 @@ export class RootStore {
                                 side.selected !== sideSelection
                             )
                                 return;
-                            const chat = state?.chats.get(chatId);
+                            const chat = resolveState()?.chats.get(chatId);
                             if (!chat || chat.archivedAt !== undefined) return;
                             if (chat.sideChat) {
                                 const side = sideChatsOf(uiProjectId);
@@ -789,10 +810,56 @@ export class RootStore {
         return this.selectedProject?.backendOnly ?? false;
     }
 
-    /** True when the selected project is local or backed by a bound online machine with workspace access. */
+    /** True when the selected project is local or backed by a bound online machine with a ready snapshot. */
     get hasActivePlace(): boolean {
         const binding = this.panelPlaceBinding();
-        return !this.backendOnlySelected || Boolean(binding?.state && binding.status === 'connected');
+        return (
+            !this.backendOnlySelected ||
+            Boolean(binding?.state && binding.state.status === 'ready' && binding.status === 'connected')
+        );
+    }
+
+    /** True while the active collaboration backend is still loading its machine directory or restoring a remote selection. */
+    isSpaceDevicesLoading(uiProjectId: ProjectId): boolean {
+        if (!this.cloudOnly || !this.#backends) return false;
+        if (this.pendingRemoteSelection?.status === 'connecting') return true;
+        if (!this.#backends.loaded) return true;
+        const space = this.spaceForUiProject(uiProjectId);
+        const conn = space ? this.#backends.connectionOfBackend(space.backendId) : this.#backends.activeRemote;
+        if (!conn || conn.kind === 'local') return false;
+        if (conn.status === 'starting') return true;
+        return isConnected(conn) && !this.#backends.directories.has(conn.id);
+    }
+
+    /**
+     * True once secondary worktree, Git, and side-panel reads can run without competing with the active Space's
+     * chat list or open chat messages. On local desktop connections this is always ready as soon as the project is.
+     */
+    get secondaryDataReady(): boolean {
+        if (!this.projectScreenReady || !this.hasActivePlace || !this.selectedProjectId) return false;
+        const binding = this.activePlaceBinding(this.selectedProjectId);
+        if (!this.cloudOnly && (binding?.isLocal ?? true)) return true;
+        const activeProject = binding?.state ?? this.selectedProject;
+        if (!activeProject || activeProject.status !== 'ready') return false;
+        const ui = this.ui.forProject(this.selectedProjectId);
+        const chats = visibleChats([...activeProject.chats.values()], ui.chatOrder);
+        const { chat, run } = resolveSelection(
+            activeProject.chats,
+            chats,
+            activeProject.runs,
+            ui.chatId,
+            ui.runId,
+            ui.draft
+        );
+        const streamRunId = run?.id ?? chat?.orchestratorRunId;
+        if (!streamRunId) return true;
+        const streams = this.streamsFor({
+            projectId: activeProject.id,
+            ...(chat && { chatId: chat.id }),
+            ...(binding && { transport: binding.transport }),
+        });
+        const stream = typeof streams.peek === 'function' ? streams.peek(streamRunId) : streams.of(streamRunId);
+        return stream?.status === 'ready' || stream?.status === 'failed';
     }
 
     /** A project's own screen can be drawn, with its side panel: the projects are loaded and the selected project has arrived. Settings is a window over it and does not end that. */
@@ -1158,6 +1225,21 @@ export class RootStore {
         return 'Remote machine';
     }
 
+    /** Operating system platform of a daemon when known (`darwin`, `linux`, `windows`). */
+    daemonPlatform(daemonId: string): BackendMachinePlatform | undefined {
+        if (daemonId === this.daemons.primaryId) {
+            return localPlatform();
+        }
+        const parsed = parseEnrolledDaemonId(daemonId);
+        if (parsed) {
+            const machine = this.#backends?.directories
+                .get(parsed.connectionId)
+                ?.machines.find(m => m.id === parsed.machineId);
+            if (machine) return machine.platform;
+        }
+        return undefined;
+    }
+
     /** The Space `(backendId, spaceId)` for a sidebar project ID, when linked on local or a connected backend. */
     spaceForUiProject(uiProjectId: ProjectId): { backendId: string; spaceId: string } | undefined {
         const local = this.#backends?.linkOf(uiProjectId);
@@ -1459,26 +1541,47 @@ export class RootStore {
     async load(): Promise<void> {
         if (this.cloudOnly) {
             runInAction(() => {
+                this.phase = 'loading';
                 this.projects = [];
                 this.activity.applySnapshot({ chatCompletions: true, chats: [], runs: [] }, [], 0);
-                this.phase = 'ready';
                 this.loadError = '';
                 this.agentsStatus = 'ready';
                 this.agents = [];
             });
             const stored = readSelectedProject(this.#storage);
-            if (stored && stored.daemonId !== LOCAL_DAEMON_ID && stored.daemonId !== this.daemons.primaryId) {
+            const hasPendingRemote = Boolean(
+                stored && stored.daemonId !== LOCAL_DAEMON_ID && stored.daemonId !== this.daemons.primaryId
+            );
+            if (hasPendingRemote && stored) {
                 runInAction(() => {
                     this.#pendingSelection = stored;
                     this.selectedProjectId = stored.projectId;
                 });
                 void this.#restorePendingEnrolledSelection(stored);
-                return;
             }
-            const first =
-                (stored && this.navigationProjects.find(project => project.id === stored.projectId)) ??
-                this.navigationProjects[0];
-            if (first) this.selectProject(first.id);
+            const backends = this.#backends;
+            if (backends) {
+                if (!backends.loaded && !backends.readFailed) {
+                    await when(() => backends.loaded || backends.readFailed || this.disposed);
+                    if (this.disposed) return;
+                }
+                if (
+                    backends.connected.some(c => c.kind !== 'local') &&
+                    (this.#sharedRead === 0 || this.#sharedReading)
+                ) {
+                    await this.refreshSharedSpaces().catch(() => undefined);
+                    if (this.disposed) return;
+                }
+            }
+            runInAction(() => {
+                this.phase = 'ready';
+            });
+            if (!hasPendingRemote && !this.selectedProjectId) {
+                const first =
+                    (stored && this.navigationProjects.find(project => project.id === stored.projectId)) ??
+                    this.navigationProjects[0];
+                if (first) this.selectProject(first.id);
+            }
             return;
         }
 
@@ -2514,7 +2617,13 @@ export class RootStore {
                 });
                 this.#followPeer(peer, snapshot.cursor);
                 void this.refreshPeerAgents(peer);
-                for (const uiProject of this.navigationProjects) {
+                const orderedProjects = this.selectedProjectId
+                    ? [
+                          ...this.navigationProjects.filter(project => project.id === this.selectedProjectId),
+                          ...this.navigationProjects.filter(project => project.id !== this.selectedProjectId),
+                      ]
+                    : this.navigationProjects;
+                for (const uiProject of orderedProjects) {
                     const space = this.spaceForUiProject(uiProject.id);
                     if (!space) continue;
                     const link = peer.spaceLinks.find(

@@ -41,6 +41,8 @@ export interface WebBackendsBridgeOptions {
     connectionId?: string;
     /** Display name for the connection; defaults to `Clowdy Cloud`. */
     name?: string;
+    /** Already-known browser session identity so startup listsSpaces/machines immediately while `/v1/identity` hydrates in parallel. */
+    initialSession?: { backendId: string; userId: string };
     /** Reads the current in-memory session API bearer token (`null` when signed out). */
     getToken: () => string | null;
     /** Refreshes the in-memory session bearer from the browser cookie session (`/auth/session`). */
@@ -101,7 +103,16 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
     const signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     const tokenListeners = new Set<(token: string) => void>();
 
-    let current: BackendConnection = defaultConnection(origin, connectionId, name);
+    const hasInitialSession = Boolean(options.initialSession && options.getToken());
+    let current: BackendConnection = hasInitialSession
+        ? {
+              ...defaultConnection(origin, connectionId, name),
+              backendId: options.initialSession!.backendId,
+              user: { id: options.initialSession!.userId, name: '', disabled: false },
+              status: 'connected',
+          }
+        : defaultConnection(origin, connectionId, name);
+    let initialListPending = hasInitialSession;
     let inflightList: Promise<BackendConnection> | undefined;
     let inflightRefresh: Promise<string | null> | undefined;
 
@@ -251,7 +262,14 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
     };
 
     const bridge: BackendsBridge = {
-        list: async () => [await refresh()],
+        list: async () => {
+            if (initialListPending && options.getToken()) {
+                initialListPending = false;
+                void refresh();
+                return [current];
+            }
+            return [await refresh()];
+        },
         openAdministration: async (_id, scope) => {
             options.onOpenAdministration?.(scope);
         },

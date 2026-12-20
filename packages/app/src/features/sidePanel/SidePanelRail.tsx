@@ -27,7 +27,8 @@ export function SidePanelRail() {
     const root = useRootStore();
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
-    const changes = useChangesSummary();
+    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const changes = useChangesSummary(secondaryReady);
     const sideChats = available && root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
     useFileDragHover(
         element => {
