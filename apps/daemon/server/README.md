@@ -34,7 +34,7 @@ clowdy-server roles set daemon,backend    # start the roles added, stop and disa
 
 `install` without `--roles` keeps the roles of the installation, and an installation made before roles existed runs the daemon only. `roles set` refuses to drop the daemon while runs are active, unless `--force`. A role that is left out keeps its data and settings, so adding it back picks them up.
 
-Give the backend its own data folder outside the daemon's folder and outside any parent of it. The backend folder holds the endpoint, private local credentials, and task attachment payloads. SQLite is the default backend database and lives there as `backend.sqlite`. The SQLite backend upgrades supported schema versions through version 29 with private recoverable backups.
+Give the backend its own data folder outside the daemon's folder and outside any parent of it. The backend folder holds the endpoint, private local credentials, and task attachment payloads. SQLite is the default backend database and lives there as `backend.sqlite`. The SQLite backend upgrades supported schema versions through version 33 with private recoverable backups.
 
 The backend listens on `127.0.0.1` on the port that `install` wrote into `backend.env` (`CLOWDY_BACKEND_PORT`). The port stays fixed because paired machines keep the URL they paired with: without it the backend would pick a new port at every start and they would stay offline. To reach it from other machines, set `CLOWDY_BACKEND_HOST`, `CLOWDY_BACKEND_TLS_CERT`, `CLOWDY_BACKEND_TLS_KEY` and `CLOWDY_BACKEND_ALLOWED_HOSTS` in `backend.env` (a Tailscale name works as an allowed host). The backend refuses an address beyond loopback without TLS.
 
@@ -315,6 +315,12 @@ For local testing only, set `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1` and either
 `CLOWDY_BACKEND_SMTP_TLS=none` for a disposable SMTP capture service or
 `CLOWDY_BACKEND_MAIL=file` with an absolute `CLOWDY_BACKEND_MAIL_DIR`. Never
 use development mail settings for real accounts.
+
+## Task attachment storage
+
+Clowdy Cloud and backends with public registration default to a 1 GiB allowance for each Organization, including an account's personal Organization, and a 5 GiB free-space reserve on the attachment volume. All Spaces in an Organization share the allowance. The charge includes detached attachments, an estimate for filesystem allocation, and files awaiting deletion. When an Organization exceeds its allowance, existing attachments remain accessible and new uploads are refused. An upload also fails if the attachment volume would fall below the reserve.
+
+Hosted backends can set `CLOWDY_BACKEND_ATTACHMENT_QUOTA_BYTES` and `CLOWDY_BACKEND_ATTACHMENT_RESERVE_BYTES` in `backend.env`. Both take nonnegative integer byte counts. Set a value to `0` to disable that limit. Private hosted backends default to both limits disabled.
 
 ## Where things are
 

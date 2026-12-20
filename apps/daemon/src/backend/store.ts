@@ -3,9 +3,12 @@ import { join } from 'node:path';
 
 import { ACTIVITY_JOURNAL_SCHEMA } from '../db/activity';
 import { BackendAccess, spaceAccessSql } from './access';
+import { BackendAttachmentQuota } from './attachmentQuota';
 import { databaseNumber, SqliteBackendDatabase } from './database';
 import { openBackendSqlite } from './sqlite';
+import { initializeTaskRetention } from './taskRetention';
 
+import type { BackendAttachmentQuotaOptions } from './attachmentQuota';
 import type { BackendDatabase, BackendTransaction } from './database';
 
 export { SCHEMA_VERSION } from './sqlite';
@@ -19,6 +22,7 @@ import type {
     BackendMembership,
     BackendPrincipal,
     BackendRole,
+    BackendScope,
     BackendSpace,
     BackendSpaceAccess,
     BackendTeam,
@@ -103,6 +107,7 @@ type MembershipChange = {
 /** A new database, deliberately unrelated to the execution daemon's database. */
 export class BackendStore {
     readonly access: BackendAccess;
+    readonly attachmentQuota: BackendAttachmentQuota;
     /** Does not repair membership: a revoked membership must stay revoked. Safe inside signup transactions. */
     async ensurePersonalOrganization(tx: BackendTransaction, userId: string): Promise<string> {
         const existing = (await appOne(tx, 'SELECT "teamId" FROM personal_organizations WHERE "userId"=$1', [
@@ -127,15 +132,18 @@ export class BackendStore {
         readonly backendId: string,
         readonly directory: string,
         readonly journalActivity: boolean,
+        attachmentQuota?: BackendAttachmentQuotaOptions,
         readonly upgradeBackup?: string
     ) {
         this.access = new BackendAccess();
+        this.attachmentQuota = new BackendAttachmentQuota(directory, attachmentQuota);
     }
     static async open(
         database: BackendDatabase,
         options: {
             directory?: string;
             journalActivity?: boolean;
+            attachmentQuota?: BackendAttachmentQuotaOptions;
             upgradeBackup?: string;
         } = {}
     ): Promise<BackendStore> {
@@ -153,6 +161,7 @@ export class BackendStore {
             backendId,
             options.directory ?? '',
             options.journalActivity ?? false,
+            options.attachmentQuota,
             options.upgradeBackup
         );
     }
@@ -160,6 +169,7 @@ export class BackendStore {
         directory: string,
         options: {
             journalActivity?: boolean;
+            attachmentQuota?: BackendAttachmentQuotaOptions;
         } = {}
     ): Promise<BackendStore> {
         const opened = openBackendSqlite(directory);
@@ -838,10 +848,28 @@ export class BackendStore {
         actor: BackendPrincipal,
         teamId: string,
         name: string,
-        options?: { personal?: boolean }
+        options?: { personal?: boolean; transferSource?: BackendScope }
     ): Promise<BackendSpace> {
         if (actor.backendId !== this.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
         await this.assertTeamAdmin(tx, actor, teamId);
+        const source = options?.transferSource;
+        const transfer = source && JSON.stringify([teamId, source.backendId, source.spaceId]);
+        if (transfer) {
+            const saved = await tx.one<{ value: string }>(
+                'SELECT value FROM scoped_settings WHERE scope=$1 AND "subjectId"=$2',
+                ['space-transfer', transfer]
+            );
+            if (saved) {
+                const space = await appOne<Pick<BackendSpace, 'id' | 'teamId' | 'archivedAt'>>(
+                    tx,
+                    'SELECT id,"teamId","archivedAt" FROM spaces WHERE id=$1',
+                    [saved.value]
+                );
+                if (!space || space.teamId !== teamId || space.archivedAt !== null)
+                    throw new BackendError('conflict', 'The destination for this Space transfer is no longer active');
+                return this.space(tx, actor, space.id);
+            }
+        }
         if (options?.personal) {
             const personalOrg = (await appOne(tx, 'SELECT "teamId" FROM personal_organizations WHERE "userId"=$1', [
                 actor.userId,
@@ -907,6 +935,13 @@ export class BackendStore {
             ...(options?.personal && { personal: true }),
         };
         await tx.execute('INSERT INTO spaces (id,"teamId",name) VALUES ($1,$2,$3)', [space.id, teamId, space.name]);
+        await initializeTaskRetention(tx, space.id);
+        if (transfer)
+            await tx.execute('INSERT INTO scoped_settings (scope,"subjectId",value,revision) VALUES ($1,$2,$3,1)', [
+                'space-transfer',
+                transfer,
+                space.id,
+            ]);
         if (options?.personal) {
             await tx.execute('INSERT INTO personal_spaces ("userId","spaceId") VALUES ($1,$2)', [
                 actor.userId,
@@ -955,6 +990,7 @@ export class BackendStore {
             if (isPersonal)
                 throw new BackendError('conflict', 'Your Personal Space stays in your Personal organization');
             await this.assertTeamAdmin(tx, actor, changes.targetTeamId);
+            await this.attachmentQuota.checkSpaceMove(tx, spaceId, changes.targetTeamId);
             nextTeamId = changes.targetTeamId;
         }
 

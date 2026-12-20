@@ -2885,6 +2885,28 @@
     "desktop_settings_archive_setting_load_failed": "Не удалось загрузить настройку",
     "desktop_settings_archive_unreadable_option": "Не удалось прочитать сохранённую настройку. Чаты не удаляются. Выберите новый вариант.",
     "desktop_settings_archive_retention_desc": "Архивные чаты и их файлы удаляются безвозвратно. Worktrees и ветки сохраняются.",
+    "desktop_settings_task_retention_title": "Хранение задач и вложений",
+    "desktop_settings_task_retention_archive": "Архивировать закрытые задачи",
+    "desktop_settings_task_retention_archive_detail": "Срок начинается с перехода задачи в статус «Готово» или «Отменено»",
+    "desktop_settings_task_retention_delete": "Удалять архивные задачи",
+    "desktop_settings_task_retention_delete_detail": "Окончательно удаляет задачи и их вложения по истечении срока хранения в архиве",
+    "desktop_settings_task_retention_confirm_title": "Включить автоудаление?",
+    "desktop_settings_task_retention_confirm_existing": [
+        {
+            "declarations": ["input count", "input date", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Срок хранения в архиве уже истёк у {count} задачи. Первое автоудаление возможно {date}. Задачи и вложения удаляются навсегда.",
+                "category=few": "Срок хранения в архиве уже истёк у {count} задач. Первое автоудаление возможно {date}. Задачи и вложения удаляются навсегда.",
+                "category=*": "Срок хранения в архиве уже истёк у {count} задач. Первое автоудаление возможно {date}. Задачи и вложения удаляются навсегда."
+            }
+        }
+    ],
+    "desktop_settings_task_retention_confirm_empty": "Пока ни одна архивная задача не достигла этого срока. Когда срок истечёт, задачи и их вложения будут удалены навсегда.",
+    "desktop_settings_task_retention_confirm_action": "Включить автоудаление",
+    "desktop_settings_task_storage_title": "Хранилище вложений организации",
+    "desktop_settings_task_storage_gib": "{amount} ГиБ",
+    "desktop_settings_task_storage_usage": "Занято {used} из {limit} во всех пространствах",
     "desktop_settings_archive_retention_days": "Через {days} дн.",
     "desktop_settings_archive_retention_title": "Удалять архивные чаты через {days} дн.?",
     "desktop_settings_archive_delete_count": [

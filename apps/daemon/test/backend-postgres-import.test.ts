@@ -90,13 +90,16 @@ postgres('PostgreSQL snapshot import', () => {
     test.each([false, true])(
         'imports exact values and deleted sequence high-water marks (evolved=%s)',
         async evolved => {
-            fixture(undefined, evolved);
+            fixture(db => db.run("INSERT INTO task_attachment_deletions VALUES ('att_pending','team',135,0)"), evolved);
             const before = readFileSync(snapshot);
             await importSqliteSnapshot(sql, snapshot);
             await migratePostgres(sql);
             expect(Array.from(await sql`SELECT * FROM identity`)).toEqual([{ id: 'backend-preserved' }]);
             expect(Array.from(await sql`SELECT "createdAt", "updatedAt", revision FROM tasks`)).toEqual([
                 { createdAt: 123n, updatedAt: 456n, revision: 7n },
+            ]);
+            expect(Array.from(await sql`SELECT id, "teamId", size, "retryAt" FROM task_attachment_deletions`)).toEqual([
+                { id: 'att_pending', teamId: 'team', size: 135n, retryAt: 0n },
             ]);
             expect(Array.from(await sql`SELECT revision FROM scoped_settings`)).toEqual([
                 { revision: 9007199254740993n },
@@ -312,6 +315,19 @@ postgres('PostgreSQL snapshot import', () => {
         await migratePostgres(sql);
         await expect(sql`INSERT INTO spaces (id,"teamId",name) VALUES ('orphan','absent','Orphan')`).rejects.toThrow();
         expect(Array.from(await sql`SELECT * FROM spaces`)).toEqual([]);
+    });
+
+    test('upgrades a v32 attachment store in place and keeps the existing attachment', async () => {
+        fixture();
+        await importSqliteSnapshot(sql, snapshot);
+        await sql`DROP TABLE task_attachment_deletions`;
+        await sql`UPDATE clowdy_postgres_schema SET version=32`;
+        await migratePostgres(sql);
+        expect({
+            attachment: Array.from(await sql`SELECT id, size FROM task_attachments`),
+            pending: Array.from(await sql`SELECT id FROM task_attachment_deletions`),
+            schema: Array.from(await sql`SELECT version FROM clowdy_postgres_schema`),
+        }).toEqual({ attachment: [{ id: 'attachment', size: 4n }], pending: [], schema: [{ version: 33n }] });
     });
 
     test('refuses an initialized database with a missing application table', async () => {
