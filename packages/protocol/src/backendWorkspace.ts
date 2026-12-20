@@ -809,6 +809,7 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'task.comment.delete',
     'run.cancel',
     'run.cancelQuestion',
+    'run.cancelQuestionTimeout',
     'run.setArchived',
     'run.stopAgents',
     'run.stopBackground',

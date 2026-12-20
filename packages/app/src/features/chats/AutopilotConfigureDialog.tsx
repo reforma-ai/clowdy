@@ -1,4 +1,5 @@
 import { Button } from '@clowdy/components/Button';
+import { Input } from '@clowdy/components/Input';
 import { ListBoxItem, Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
@@ -29,6 +30,7 @@ import {
     type AutopilotTriagePolicy,
     applyAutopilotLevel,
     clampAutopilotPolicyForLevel,
+    defaultAutopilotGrillTimeoutMinutes,
     defaultAutopilotPermissions,
     defaultAutopilotPolicy,
     type GlobalPermissionPresetId,
@@ -105,6 +107,8 @@ function AutopilotConfigureContent({
 
     const basePolicy = activePolicy ?? defaultAutopilotPolicy(activeTab);
     const tabPolicy = applyAutopilotLevel(basePolicy, activeTab, draftProfiles);
+    const grillEnabled = tabPolicy.grill ?? activeTab !== 'full';
+    const grillTimeoutMinutes = tabPolicy.grillTimeoutMinutes ?? defaultAutopilotGrillTimeoutMinutes(activeTab);
     const selectedPermission = tabPolicy.permissions ?? defaultAutopilotPermissions(activeTab);
     const permissionChoices = allowedPermissionsForLevel(selectedPermission).map(id => {
         const Icon = PERMISSION_ICONS[id];
@@ -253,10 +257,40 @@ function AutopilotConfigureContent({
                         <Switch
                             size="sm"
                             aria-label={m.desktop_autopilot_grill()}
-                            isSelected={tabPolicy.grill ?? activeTab === 'off'}
+                            isSelected={grillEnabled}
                             onChange={checked => updateTabPolicy({ ...tabPolicy, grill: checked })}
                         />
                     </div>
+
+                    {grillEnabled && (
+                        <div className={styles.row}>
+                            <div className={styles.rowHeading}>
+                                <Text variant="md" weight="medium">
+                                    {m.desktop_autopilot_grill_timeout()}
+                                </Text>
+                                <Text variant="xs" color="secondary">
+                                    {m.desktop_autopilot_grill_timeout_description()}
+                                </Text>
+                            </div>
+                            <div className={styles.timeoutControlWrap}>
+                                <Input
+                                    size="sm"
+                                    variant="filled"
+                                    type="number"
+                                    minValue={0}
+                                    maxValue={1440}
+                                    aria-label={m.desktop_autopilot_grill_timeout()}
+                                    value={grillTimeoutMinutes}
+                                    onChange={value => {
+                                        const nextMinutes = Number.isFinite(value)
+                                            ? Math.max(0, Math.min(1440, Math.floor(value)))
+                                            : 0;
+                                        updateTabPolicy({ ...tabPolicy, grillTimeoutMinutes: nextMinutes });
+                                    }}
+                                />
+                            </div>
+                        </div>
+                    )}
 
                     <div className={styles.row}>
                         <div className={styles.rowHeading}>

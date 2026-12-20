@@ -2539,4 +2539,25 @@ describe('a chat whose orchestrator waits for an answer', () => {
             note: { text: 'Half a thought' },
         });
     });
+
+    it('cancels the auto-answer timeout when the user selects an option', async () => {
+        await start(undefined, data => {
+            const item = data.items['r-orch-3']?.find(entry => entry.body.kind === 'question');
+            if (item?.body.kind === 'question') {
+                item.body.autoAnswerAt = Date.now() + 180_000;
+            }
+        });
+        await draw('c-3');
+
+        expect(form()?.textContent).toContain('Auto-answering in');
+        const command = vi.spyOn(store, 'command');
+        await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+
+        expect(command).toHaveBeenCalledWith({
+            type: 'run.cancelQuestionTimeout',
+            runId: 'r-orch-3',
+            questionId: 'q-store',
+        });
+        expect(form()?.textContent).not.toContain('Auto-answering in');
+    });
 });

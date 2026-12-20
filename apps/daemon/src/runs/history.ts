@@ -109,6 +109,9 @@ function entryOf(item: StreamItem): string | undefined {
         case 'note':
             return `Clowdy: ${clip(body.text)}`;
         case 'question': {
+            const autoNote = body.autoAnswered
+                ? `\nAuto-answered${body.autoAnsweredAfterMinutes !== undefined ? ` after ${body.autoAnsweredAfterMinutes} min` : ''} without a user response.`
+                : '';
             const note = body.note
                 ? answerOf({ answer: body.note.text, attachments: body.note.attachments }, '\nAdditional comment: ')
                 : '';
@@ -128,7 +131,7 @@ function entryOf(item: StreamItem): string | undefined {
                         return `${clip([q.prompt, q.description].filter(Boolean).join('\n\n'))}${entry ? answerOf(entry) : ''}`;
                     })
                     .join('\n');
-                return `You asked the user:\n${pairs}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+                return `You asked the user:\n${pairs}${autoNote}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
             }
             if (body.state === 'dismissed') {
                 return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The user cancelled the question without an answer.`;
@@ -136,7 +139,7 @@ function entryOf(item: StreamItem): string | undefined {
             if (body.state === 'cancelled' || body.state === 'expired' || body.state === 'preparing') {
                 return `You tried to ask the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The question was withdrawn without an answer.`;
             }
-            return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+            return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${autoNote}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
         }
         case 'error':
             return `Error: ${clip(body.text)}`;

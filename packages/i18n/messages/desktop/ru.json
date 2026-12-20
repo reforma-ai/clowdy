@@ -4124,6 +4124,21 @@
     "desktop_autopilot_tab_full_description": "Полная автономность, включая автомёрж и ответы на PR",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Сначала уточняет детали",
+    "desktop_autopilot_grill_timeout": "Автоответ через, мин",
+    "desktop_autopilot_grill_timeout_description": "Выбирает рекомендуемые варианты, если вы не ответили. Подтверждения всегда ждут; 0 — ждать бесконечно.",
+    "desktop_question_auto_answer_in": "Автоответ через {time}",
+    "desktop_question_auto_answered_after": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Автоответ через {count} минуту",
+                "category=few": "Автоответ через {count} минуты",
+                "category=*": "Автоответ через {count} минут"
+            }
+        }
+    ],
+    "desktop_question_auto_answered": "Автоответ",
     "desktop_autopilot_review_section": "Ревью",
     "desktop_autopilot_code_review": "Код-ревью",
     "desktop_autopilot_code_review_description": "Автоматически проверяет изменения ревью-агентом",

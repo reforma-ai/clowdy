@@ -70,6 +70,7 @@ export interface QuestionPanelProps {
     own?: OwnAnswer;
     onCancel?: () => Promise<void>;
     cancelBlocked?: boolean;
+    onCancelTimeout?: () => void | boolean | Promise<void | boolean>;
 }
 
 /** Heading, description and optional note for one question block, in the same prose style as the agent's messages. */
@@ -181,6 +182,7 @@ function QuestionOptionsCard({
     selectedIds,
     onSelectionChange,
     own,
+    onInteract,
     answered = false,
     answeredText = '',
     answeredAttachments = [],
@@ -190,6 +192,7 @@ function QuestionOptionsCard({
     selectedIds: readonly string[];
     onSelectionChange: (ids: string[]) => void;
     own?: OwnAnswer;
+    onInteract?: () => void;
     answered?: boolean;
     answeredText?: string;
     answeredAttachments?: readonly Attachment[];
@@ -393,7 +396,10 @@ function QuestionOptionsCard({
                                 own?.render({
                                     selected: customSelected,
                                     placeholder,
-                                    onFocus: selectCustom,
+                                    onFocus: () => {
+                                        onInteract?.();
+                                        selectCustom();
+                                    },
                                     onSubmit: () => {
                                         const form = document.activeElement?.closest('form');
                                         form?.requestSubmit();
@@ -443,6 +449,7 @@ export function QuestionPanel({
     own: provided,
     onCancel,
     cancelBlocked,
+    onCancelTimeout,
 }: QuestionPanelProps) {
     const given = use(OwnAnswerContext);
     const contextOwn = given?.questionId === question.questionId ? given : undefined;
@@ -460,6 +467,10 @@ export function QuestionPanel({
     const noteField = useRef<HTMLDivElement>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
+    const [timeoutCancelled, setTimeoutCancelled] = useState(false);
+    const timeoutCancelledRef = useRef(false);
+    const prevHasDraftRef = useRef(false);
+    const [now, setNow] = useState(() => Date.now());
     const answered = useRef(false);
     const flowRef = useRef<HTMLDivElement>(null);
     const questionRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -473,6 +484,44 @@ export function QuestionPanel({
     const note = canSubmit && question.acceptsNote ? contextOwn?.note : undefined;
     const showNote = note !== undefined && (noteOpen || !note.empty);
     const focusNote = showNote && (noteOpen || contextOwn?.focusNote === true);
+    const activeAutoAnswerAt = !timeoutCancelled ? question.autoAnswerAt : undefined;
+
+    useEffect(() => {
+        timeoutCancelledRef.current = false;
+        prevHasDraftRef.current = false;
+        setTimeoutCancelled(false);
+    }, [question.questionId]);
+
+    useEffect(() => {
+        if (question.autoAnswerAt === undefined) {
+            timeoutCancelledRef.current = false;
+        }
+    }, [question.autoAnswerAt]);
+
+    useEffect(() => {
+        if (activeAutoAnswerAt === undefined) return;
+        setNow(Date.now());
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [activeAutoAnswerAt]);
+
+    const cancelTimeout = useCallback(() => {
+        if (activeAutoAnswerAt === undefined || timeoutCancelledRef.current) return;
+        timeoutCancelledRef.current = true;
+        setTimeoutCancelled(true);
+        const result = (onCancelTimeout ?? contextOwn?.cancelTimeout)?.();
+        if (result && typeof (result as Promise<unknown>).then === 'function') {
+            void Promise.resolve(result).then(ok => {
+                if (ok === false) {
+                    timeoutCancelledRef.current = false;
+                    setTimeoutCancelled(false);
+                }
+            });
+        } else if (result === false) {
+            timeoutCancelledRef.current = false;
+            setTimeoutCancelled(false);
+        }
+    }, [activeAutoAnswerAt, onCancelTimeout, contextOwn?.cancelTimeout]);
 
     useEffect(() => {
         if (focusNote) scrollQuestionIntoContainer(flowRef.current, noteField.current, 'center');
@@ -549,6 +598,7 @@ export function QuestionPanel({
                     }}
                     value={value}
                     onChange={text => {
+                        cancelTimeout();
                         setCustomByQuestion(prev => ({ ...prev, [q.id]: text }));
                         controls.onFocus();
                     }}
@@ -575,6 +625,25 @@ export function QuestionPanel({
         if (contextOwn) return contextOwn.forQuestion ? contextOwn.forQuestion(q.id) : contextOwn.own;
         return plainFor(q);
     };
+
+    const hasDraftInteraction = Boolean(
+        contextOwn?.uploading ||
+            note?.uploading ||
+            (note && !note.empty) ||
+            (contextOwn && !contextOwn.own.empty) ||
+            questions.some(q => {
+                const slot = ownFor(q);
+                return !slot.empty || Boolean(slot.uploading);
+            })
+    );
+
+    useEffect(() => {
+        const wasDraft = prevHasDraftRef.current;
+        prevHasDraftRef.current = hasDraftInteraction;
+        if (hasDraftInteraction && !wasDraft && activeAutoAnswerAt !== undefined) {
+            cancelTimeout();
+        }
+    }, [hasDraftInteraction, activeAutoAnswerAt, cancelTimeout]);
 
     // Persist partial selections and plain-field text across chat switches, dropping when back at initial state.
     useEffect(() => {
@@ -730,8 +799,12 @@ export function QuestionPanel({
                                 question={q}
                                 title={copy.title}
                                 selectedIds={selection[q.id] ?? []}
-                                onSelectionChange={ids => setSelectedByQuestion(prev => ({ ...prev, [q.id]: ids }))}
+                                onSelectionChange={ids => {
+                                    cancelTimeout();
+                                    setSelectedByQuestion(prev => ({ ...prev, [q.id]: ids }));
+                                }}
                                 own={wrappedOwn}
+                                onInteract={cancelTimeout}
                             />
                             <Show when={isOpen}>
                                 <Text variant="sm" color="danger" role="alert">
@@ -751,7 +824,7 @@ export function QuestionPanel({
                         label: m.desktop_conversation_additional_note(),
                         placeholder: m.desktop_conversation_additional_note(),
                         autoFocus: focusNote,
-                        onFocus: noop,
+                        onFocus: cancelTimeout,
                         onSubmit: () => void submit(),
                     })}
                 </div>
@@ -766,7 +839,7 @@ export function QuestionPanel({
             </Show>
 
             <div className={styles.footer}>
-                <Show when={questions.length > 1 || (note && !showNote)}>
+                <Show when={questions.length > 1 || (note && !showNote) || activeAutoAnswerAt !== undefined}>
                     <div className={styles.footerNav}>
                         <Show when={questions.length > 1}>
                             <div className={styles.navButtons}>
@@ -808,10 +881,20 @@ export function QuestionPanel({
                                 variant="inline"
                                 color="primary"
                                 isDisabled={isPending}
-                                onPress={() => setNoteOpen(true)}
+                                onPress={() => {
+                                    cancelTimeout();
+                                    setNoteOpen(true);
+                                }}
                             >
                                 {m.desktop_conversation_add_a_note()}
                             </Button>
+                        )}
+                        {activeAutoAnswerAt !== undefined && (
+                            <Text variant="xs" color="secondary" className={styles.countdown} aria-live="off">
+                                {m.desktop_question_auto_answer_in({
+                                    time: formatAutoAnswerCountdown(activeAutoAnswerAt - now),
+                                })}
+                            </Text>
                         )}
                     </div>
                 </Show>
@@ -903,6 +986,13 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                     <AnsweredFiles attachments={question.note.attachments ?? []} />
                 </div>
             )}
+            {question.autoAnswered && (
+                <Text variant="xs" color="secondary" className={styles.prose}>
+                    {question.autoAnsweredAfterMinutes !== undefined
+                        ? m.desktop_question_auto_answered_after({ count: question.autoAnsweredAfterMinutes })
+                        : m.desktop_question_auto_answered()}
+                </Text>
+            )}
         </div>
     );
 }
@@ -961,6 +1051,13 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
             </Text>
         </div>
     );
+}
+
+function formatAutoAnswerCountdown(remainingMs: number): string {
+    const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 function noop() {}

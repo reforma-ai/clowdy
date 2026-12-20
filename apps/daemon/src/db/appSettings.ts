@@ -217,6 +217,7 @@ function normalizeAutopilotProfiles(input: Partial<AutopilotLevelProfiles>): Par
             level,
             ...(profile.permissions !== undefined && { permissions: profile.permissions }),
             grill: profile.grill,
+            ...(profile.grillTimeoutMinutes !== undefined && { grillTimeoutMinutes: profile.grillTimeoutMinutes }),
             tests: profile.tests ?? true,
             review: { ...profile.review },
             delivery: {

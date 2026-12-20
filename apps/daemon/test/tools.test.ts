@@ -147,8 +147,8 @@ describe('the tool vocabulary', () => {
             ['Reading the config', 'idle'],
         ]);
     });
-    test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only in the default mode', async () => {
-        const { orchestrator, toolsOf } = await setup(undefined, {}, 'autopilot');
+    test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only when Grill is enabled', async () => {
+        const { h, orchestrator, toolsOf } = await setup(undefined, {}, 'autopilot');
         const names = (run: Run) => toolsOf(run).map(tool => tool.name);
         const threads = [
             'task_start',
@@ -168,6 +168,10 @@ describe('the tool vocabulary', () => {
             'workflow_list',
             'workflow_stop',
         ];
+
+        // Copilot (safe) has Grill enabled by default, so ask_user is exposed; disabling Grill omits it.
+        expect(names(orchestrator)).toContain('ask_user');
+        setChatAutopilot(h.daemon.services.store, orchestrator.chatId!, defaultAutopilotPolicy('full'));
 
         expect(names(orchestrator)).toEqual([
             'git_pr_attribution',
@@ -257,6 +261,7 @@ describe('the tool vocabulary', () => {
 
         // Divergent caller mode still stays aligned via resolveAutopilotPolicy.
         writeAutopilotProfiles(asking.h.daemon.services.store.db, {
+            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
             off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), grill: true },
         });
         setChatAutopilot(asking.h.daemon.services.store, chatId, defaultAutopilotPolicy('off'));
@@ -333,7 +338,8 @@ describe('the tool vocabulary', () => {
         expect(tools('mcp').map(tool => tool.name)).toEqual(tools('cli').map(tool => tool.name));
         expect(tools('mcp').find(tool => tool.name === 'task_get')?.cli).toBeUndefined();
 
-        // A bridge lists each door its own tools: in autopilot an agent on the shell route has no MCP server at all.
+        // A bridge lists each door its own tools: when Grill is off, an agent on the shell route has no MCP server at all.
+        setChatAutopilot(h.daemon.services.store, orchestrator.chatId!, defaultAutopilotPolicy('full'));
         const bridge = new ToolBridge();
 
         try {

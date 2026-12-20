@@ -4000,6 +4000,20 @@
     "desktop_autopilot_tab_full_description": "Runs autonomously including auto-merge and PR replies",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Ask clarifying questions first",
+    "desktop_autopilot_grill_timeout": "Auto-answer after, minutes",
+    "desktop_autopilot_grill_timeout_description": "Takes recommended choices if you don't reply. Approvals always wait; 0 waits forever.",
+    "desktop_question_auto_answer_in": "Auto-answering in {time}",
+    "desktop_question_auto_answered_after": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Auto-answered after {count} minute",
+                "category=*": "Auto-answered after {count} minutes"
+            }
+        }
+    ],
+    "desktop_question_auto_answered": "Auto-answered",
     "desktop_autopilot_review_section": "Review",
     "desktop_autopilot_code_review": "Review code",
     "desktop_autopilot_code_review_description": "Automatically check changes with a review agent",

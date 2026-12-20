@@ -561,6 +561,11 @@ describe('AutopilotToggle', () => {
         );
         await reach();
         expect(tooltip()).toBe('Manual modeGrills decisions with you and commits to current branch');
+
+        // Copilot (safe) summary defaults to grilling even when `grill` is omitted.
+        await draw({ ...defaultAutopilotPolicy('safe'), grill: undefined });
+        await reach();
+        expect(tooltip()).toContain('Grills decisions with you');
     });
 
     it('warns per mode when Main worktree delivery targets the base branch on a remote repo', async () => {
@@ -581,7 +586,7 @@ describe('AutopilotToggle', () => {
             },
             safe: {
                 permissions: safeDefaults.permissions ?? 'full',
-                grill: safeDefaults.grill ?? false,
+                grill: safeDefaults.grill ?? true,
                 tests: safeDefaults.tests ?? true,
                 review: safeDefaults.review,
                 delivery: { ...safeDefaults.delivery, mode: 'merge-checkout' },
@@ -706,5 +711,57 @@ describe('AutopilotToggle', () => {
         expect(keepList.textContent).toContain(
             'Main worktree is on main; if it is protected, opens a Pull Request instead'
         );
+    });
+
+    it('configures per-mode auto-answer timeout under Grill when Grill is enabled', async () => {
+        const onChange = vi.fn();
+        const onProfilesChange = vi.fn();
+
+        await draw(defaultAutopilotPolicy('safe'), onChange, { onProfilesChange });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const modal = document.body.querySelector('[role="dialog"]')!;
+        const timeoutInput = () =>
+            modal.querySelector<HTMLInputElement>('input[aria-label="Auto-answer after, minutes"]');
+        expect(timeoutInput()?.value).toBe('5');
+
+        await act(async () => {
+            const input = timeoutInput()!;
+            input.focus();
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '12');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            input.blur();
+        });
+
+        expect(onChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                level: 'safe',
+                grill: true,
+                grillTimeoutMinutes: 12,
+            })
+        );
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                safe: expect.objectContaining({
+                    grill: true,
+                    grillTimeoutMinutes: 12,
+                }),
+            })
+        );
+
+        // Manual defaults to Grill on with 0 minutes; turning Grill off hides the timeout field.
+        await clickButton('Manual', true);
+        expect(timeoutInput()?.value).toBe('0');
+        await clickCheckbox('Grill');
+        expect(timeoutInput()).toBeNull();
+
+        // Autopilot defaults to Grill off (timeout hidden); enabling Grill reveals the 5-minute default.
+        await clickButton('Autopilot', true);
+        expect(timeoutInput()).toBeNull();
+        await clickCheckbox('Grill');
+        expect(timeoutInput()?.value).toBe('5');
     });
 });

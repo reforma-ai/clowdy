@@ -335,6 +335,11 @@
     white-space: nowrap;
 }
 
+.countdown {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
 .footerActions {
     gap: var(--spacing-sm);
 }

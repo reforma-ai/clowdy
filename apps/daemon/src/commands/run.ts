@@ -12,6 +12,7 @@ export const runHandlers: Pick<
     Handlers,
     | 'run.cancel'
     | 'run.cancelQuestion'
+    | 'run.cancelQuestionTimeout'
     | 'run.setArchived'
     | 'run.stopAgents'
     | 'run.stopBackground'
@@ -37,6 +38,11 @@ export const runHandlers: Pick<
             if (chatId) queue.pause(chatId, 'stopped');
             runs.cancelQuestion(command.runId, command.questionId);
         });
+        return { runId: command.runId };
+    },
+
+    'run.cancelQuestionTimeout': ({ runs }, command) => {
+        runs.cancelQuestionTimeout(command.runId, command.questionId);
         return { runId: command.runId };
     },
 

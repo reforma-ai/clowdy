@@ -35,6 +35,24 @@ describe('conversationRecord', () => {
             'You tried to ask the user: Again? The question was withdrawn without an answer.'
         );
     });
+
+    test('notes auto-answered questions in the conversation record', () => {
+        const record = conversationRecord(
+            stream({
+                kind: 'question',
+                questionId: 'q_auto',
+                title: 'Storage?',
+                options: [],
+                answer: 'SQLite',
+                autoAnswered: true,
+                autoAnsweredAfterMinutes: 5,
+            }),
+            []
+        );
+        expect(inside(record)).toContain(
+            'You asked the user: Storage? They answered: SQLite\nAuto-answered after 5 min without a user response.'
+        );
+    });
     test('tells the conversation in order: the person, the agent, its tools and the notes', () => {
         const record = conversationRecord(
             stream(

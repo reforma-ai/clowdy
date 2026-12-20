@@ -71,6 +71,11 @@
     width: 12.5rem;
 }
 
+.timeoutControlWrap {
+    flex-shrink: 0;
+    width: 5.5rem;
+}
+
 .selectPopover {
     min-width: max(var(--trigger-width, 0px), 16.5rem);
     width: max-content;
