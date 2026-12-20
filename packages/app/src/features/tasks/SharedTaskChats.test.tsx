@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 
+import { localChatResolver } from '../backends/taskChatActivity';
 import { settle } from '../remote/testing';
 import { SharedTaskChats } from './SharedTaskChats';
 
@@ -35,7 +36,7 @@ const activity: BackendTaskChatActivity[] = [
 ];
 
 describe('shared task chats', () => {
-    it("lists another member's private chat without a title or a way in, and lists an unavailable chat", async () => {
+    it('shows limited activity for a chat unavailable on this device', async () => {
         const source = {
             taskChats: vi.fn(async () => activity),
             memberName: (userId: string) => (userId === 'user_max' ? 'You' : 'Bob'),
@@ -49,9 +50,10 @@ describe('shared task chats', () => {
             expect(source.taskChats).toHaveBeenCalledWith('tsk_1');
             const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
             expect(rows).toHaveLength(2);
-            expect(rows[0].textContent).toContain('Private chat');
-            expect(rows[0].textContent).toContain('Bob, only they can open it');
+            expect(rows[0].textContent).toContain('Chat unavailable');
+            expect(rows[0].textContent).toContain('Bob');
             expect(rows[0].textContent).toContain('Working');
+            expect(rows[0].querySelector('svg[data-provider], [aria-label="Private"]')).toBeNull();
             expect(rows[1].textContent).toContain('Team work');
             await act(async () => rows[0].click());
             await act(async () => rows[1].click());
@@ -62,7 +64,7 @@ describe('shared task chats', () => {
         }
     });
 
-    it("opens the member's own local chat of this computer, and leaves one of another machine without action", async () => {
+    it('shows provider marks and opens chats available through the local or enrolled device', async () => {
         const own = (machineId: string): BackendTaskChatActivity => ({
             readable: false,
             visibility: 'private',
@@ -76,9 +78,14 @@ describe('shared task chats', () => {
         const source = {
             taskChats: vi.fn(async () => [own('machine_here'), own('machine_other')]),
             memberName: () => 'You',
-            machineNames: new Map([['machine_other', 'Studio Mac']]),
         } as unknown as BackendTaskSource;
         const onOpenLocal = vi.fn();
+        const onOpenRemote = vi.fn();
+        const localChatOf = localChatResolver(
+            'backend_here',
+            [{ backendId: 'backend_here', machineId: 'machine_here' }],
+            new Map([['chat_local', { title: 'Footer fix', engine: 'codex' }]])
+        );
         const container = document.createElement('div');
         document.body.append(container);
         const root = createRoot(container);
@@ -89,24 +96,23 @@ describe('shared task chats', () => {
                         taskId="tsk_1"
                         source={source}
                         onOpenLocal={onOpenLocal}
-                        localChatOf={(machineId, id) =>
-                            machineId === 'machine_here' && id === 'chat_local' ? { title: 'Footer fix' } : undefined
-                        }
+                        onOpenRemote={onOpenRemote}
+                        localChatOf={localChatOf}
                     />
                 )
             );
             await settle();
             const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
             expect(rows[0].textContent).toContain('Footer fix');
-            expect(rows[1].textContent).toContain('Local chat');
-            expect(rows[1].textContent).toContain('On Studio Mac');
+            expect(rows[0].querySelector('svg[data-provider="codex"]')).not.toBeNull();
+            expect(rows[1].textContent).toContain('Chat unavailable');
             await act(async () => rows[1].click());
             expect(onOpenLocal).not.toHaveBeenCalled();
+            expect(onOpenRemote).not.toHaveBeenCalled();
             await act(async () => rows[0].click());
             expect(onOpenLocal).toHaveBeenCalledWith('chat_local');
 
             // Clicking an own chat on another enrolled machine opens via `onOpenRemote(machineId, chatId)`.
-            const onOpenRemote = vi.fn();
             await act(async () =>
                 root.render(
                     <SharedTaskChats
@@ -114,11 +120,11 @@ describe('shared task chats', () => {
                         source={source}
                         onOpenLocal={onOpenLocal}
                         onOpenRemote={onOpenRemote}
-                        localChatOf={(machineId, id) =>
-                            machineId === 'machine_here' && id === 'chat_local' ? { title: 'Footer fix' } : undefined
-                        }
+                        localChatOf={localChatOf}
                         remoteChatOf={machineId =>
-                            machineId === 'machine_other' ? { title: 'Studio chat', canOpen: true } : undefined
+                            machineId === 'machine_other'
+                                ? { title: 'Studio chat', engine: 'claude', canOpen: true }
+                                : undefined
                         }
                     />
                 )
@@ -126,7 +132,7 @@ describe('shared task chats', () => {
             await settle();
             const updatedRows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
             expect(updatedRows[1].textContent).toContain('Studio chat');
-            expect(updatedRows[1].textContent).toContain('On Studio Mac');
+            expect(updatedRows[1].querySelector('svg[data-provider="claude"]')).not.toBeNull();
             await act(async () => updatedRows[1].click());
             expect(onOpenRemote).toHaveBeenCalledWith('machine_other', 'chat_elsewhere');
         } finally {

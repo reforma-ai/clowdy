@@ -253,7 +253,6 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                     }
                 />
 
-                {/* A task of a shared Space lists the backend's chats on it: another member's private chat shows only who works and how far. */}
                 {source ? (
                     <SharedTaskChats
                         taskId={task.id}
@@ -272,6 +271,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                 if (!chat) return undefined;
                                 return {
                                     title: chat.title,
+                                    engine: chat.engine,
                                     canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
                                 };
                             }
@@ -295,8 +295,14 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                 const existing = root
                                     .projectBindings(project.id)
                                     .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
-                                if (existing?.state && existing.status !== 'offline' && existing.status !== 'revoked') {
-                                    await openChat(root, existing.state, ui, chatId);
+                                if (
+                                    existing?.state?.status === 'ready' &&
+                                    existing.status !== 'offline' &&
+                                    existing.status !== 'revoked'
+                                ) {
+                                    if (existing.state.chats.has(chatId))
+                                        await openChat(root, existing.state, ui, chatId);
+                                    else toast.error({ message: m.desktop_workspace_chat_unavailable() });
                                     return;
                                 }
                                 const choice = root
@@ -323,7 +329,10 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                                         spaceId: source.target.spaceId,
                                         ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
                                     });
-                                    await openChat(root, ensured.state, ui, chatId);
+                                    const { state } = ensured;
+                                    if (state.status !== 'ready') await state.load();
+                                    if (state.chats.has(chatId)) await openChat(root, state, ui, chatId);
+                                    else toast.error({ message: m.desktop_workspace_chat_unavailable() });
                                 } catch (error) {
                                     toast.error({
                                         message:
