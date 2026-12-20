@@ -312,8 +312,7 @@ describe('the Add space form', () => {
         expect(paths()).toEqual(['/Users/dev/web', '/Users/dev/api', 'D:\\']);
     });
     describe('Clone repository…', () => {
-        const cloneAddress = () =>
-            document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!;
+        const cloneAddress = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Repository URL"]')!;
         const afterDelay = () => act(async () => void (await new Promise(resolve => setTimeout(resolve, 450))));
 
         beforeEach(() => {
