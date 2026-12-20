@@ -30,6 +30,7 @@ import {
 } from '../actor';
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { workerStoreFor } from '../backend/client';
+import { WorkerStore } from '../backend/worker/store';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserSettings,
@@ -601,7 +602,11 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/snapshot$/,
-            handle: (request, _url, [id]) => json(projectSnapshot(store, id, actorOf(request))),
+            handle: (request, _url, [id]) => {
+                const { dataDir } = services.config;
+                const worker = WorkerStore.exists(dataDir) ? workerStoreFor(dataDir) : undefined;
+                return json(projectSnapshot(store, id, actorOf(request), worker));
+            },
         },
         {
             method: 'GET',

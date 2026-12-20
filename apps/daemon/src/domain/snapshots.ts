@@ -32,6 +32,7 @@ import type {
     Task,
     TaskDetail,
 } from '@clowdy/protocol';
+import type { WorkerStore } from '../backend/worker/store';
 import type { Store } from '../store';
 
 /** The cursor and the state are read in one transaction, so a client resuming at `cursor` misses and repeats nothing. */
@@ -121,20 +122,27 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
 export function projectSnapshot(
     store: Store,
     projectId: string,
-    actor: ActorContext = LOCAL_OWNER_ACTOR
+    actor: ActorContext = LOCAL_OWNER_ACTOR,
+    worker?: WorkerStore
 ): ProjectSnapshot {
     return store.read(() => {
         assertProjectAccess(actor, projectId);
 
+        const chats = listChats(store.db, projectId, actor);
+        const chatIds = new Set(chats.map(chat => chat.id));
+        const backendLinks = worker?.projectTaskLinks(projectId, actor.backendId) ?? [];
         return {
             cursor: store.headCursor(),
             project: requireProject(store, projectId),
             statuses: listStatuses(store.db, projectId),
             labels: listLabels(store.db, projectId),
-            chats: listChats(store.db, projectId, actor),
+            chats,
             tasks: listTasks(store.db, projectId),
             runs: listRuns(store.db, projectId, actor),
-            chatTaskLinks: listChatTaskLinks(store.db, projectId, actor),
+            chatTaskLinks: [
+                ...listChatTaskLinks(store.db, projectId, actor),
+                ...backendLinks.filter(link => chatIds.has(link.chatId)),
+            ],
             runTaskLinks: listRunTaskLinks(store.db, projectId, actor),
         };
     });

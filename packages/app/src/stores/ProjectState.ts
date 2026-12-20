@@ -346,8 +346,13 @@ export class ProjectState implements TaskHost {
                 break;
             }
             case 'link.chatTask':
-                if (data.present) this.chatTaskLinks.set(chatLinkKey(data.link), data.link);
-                else this.chatTaskLinks.delete(chatLinkKey(data.link));
+                if (data.present) {
+                    this.chatTaskLinks.set(chatLinkKey(data.link), data.link);
+                    // An agent-created backend task may not be on the board yet when its chat link arrives.
+                    if (!this.tasks.has(data.link.taskId)) void this.source?.refresh();
+                } else {
+                    this.chatTaskLinks.delete(chatLinkKey(data.link));
+                }
 
                 break;
             case 'link.runTask':

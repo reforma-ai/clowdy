@@ -209,6 +209,23 @@ describe('BackendTaskSource board', () => {
         expect(state.claimRunsByTask.get('task_1')?.[0]).toMatchObject({ status: 'running', id: 'claim:cl' });
     });
 
+    it('shows a newly linked backend task in the chat without polling the board', async () => {
+        await setup();
+        tasks.push(task(3));
+        revision++;
+        expect(state.tasks.has('task_3')).toBe(false);
+
+        state.applyEvent({
+            cursor: 10,
+            at: 0,
+            projectId: state.id,
+            data: { type: 'link.chatTask', link: { chatId: 'chat_1', taskId: 'task_3' }, present: true },
+        });
+        await flush();
+
+        expect(state.tasksOfChat('chat_1').map(task => task.key)).toEqual(['WEB-3']);
+    });
+
     it('follows a claim and new comments that move the Space but not the task', async () => {
         await setup();
 

@@ -77,7 +77,17 @@ function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolD
         client,
         run,
         {
-            record: taskId => workers.recordLocalTask(membership.backendId, link.spaceId, chatId, taskId),
+            record: taskId => {
+                if (workers.recordLocalTask(membership.backendId, link.spaceId, chatId, taskId)) {
+                    deps.store.tx(() => {
+                        deps.store.emit(run.projectId, {
+                            type: 'link.chatTask',
+                            link: { chatId, taskId },
+                            present: true,
+                        });
+                    });
+                }
+            },
             taskIds: () => workers.localTasks(membership.backendId, chatId),
         },
         onLocationPr

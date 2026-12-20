@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
+import { memberActor } from '../src/actor';
 import { BackendTaskClient, workerStoreFor } from '../src/backend/client';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
@@ -13,12 +14,20 @@ import { taskHandlers } from '../src/commands/task';
 import { listChatPullRequestLinks } from '../src/db/chatPullRequests';
 import { insertWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
+import { projectSnapshot } from '../src/domain/snapshots';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { backendTaskTools } from '../src/runs/backend-task-tools';
 import { toolsFor } from '../src/runs/tools';
 import { cleanTempDirs, startHarness, tempDir, toolDeps } from './helpers';
 
-import type { BackendTask, BackendTaskBoard, BackendTaskDetail, Run } from '@clowdy/protocol';
+import type {
+    BackendTask,
+    BackendTaskBoard,
+    BackendTaskDetail,
+    ClowdyEvent,
+    ProjectSnapshot,
+    Run,
+} from '@clowdy/protocol';
 import type { Services } from '../src/commands/context';
 import type { ToolDefinition } from '../src/engine/types';
 import type { Harness } from './helpers';
@@ -768,6 +777,52 @@ test('priority and estimate persist on the backend and null clears them', async 
     expect(cleared.body.priority).toBeUndefined();
     expect(cleared.body.estimate).toBeUndefined();
     expect((await call(alice.token, 'PATCH', `${base}/${created.body.id}`, { priority: 'none' })).status).toBe(400);
+});
+test('a private chat snapshot and event feed include its backend task links', async () => {
+    const { call, alice, bob, space, other, machine, admin, url, machines, store } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
+    const harness = await startHarness();
+    cleanup.push(() => harness.stop());
+    const worker = workerStoreFor(harness.config.dataDir);
+    const backendId = store.backendId;
+    worker.saveMembership({ backendId, url, machineId: machine.machine.id, token: machine.credential.token, ca: null });
+    const projectId = harness.personal.id;
+    worker.link(projectId, backendId, space.id);
+    const chat = createChat(harness.store, { projectId, title: 'Private work' });
+    const saved = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Already linked' }))
+        .body as BackendTask;
+    worker.recordLocalTask(backendId, space.id, chat.id, saved.id);
+    worker.recordLocalTask(backendId, other.id, chat.id, 'tsk_wrong_space');
+
+    const snapshot = async () => {
+        const response = await harness.fetch(`/v1/projects/${projectId}/snapshot`);
+        expect(response.status).toBe(200);
+        return (await response.json()) as ProjectSnapshot;
+    };
+    const before = await snapshot();
+    expect(before.chatTaskLinks).toEqual([{ chatId: chat.id, taskId: saved.id }]);
+
+    const tools = toolsFor(toolDeps(harness.daemon.services), { ...run(chat.id), projectId }, 'default');
+    const { task } = (await tool(tools, 'task_create').execute({ title: 'New link' }, signal)) as {
+        task: { id: string; key: string };
+    };
+    const existing = (await call(alice.token, 'POST', `spaces/${space.id}/tasks`, { title: 'Link from the board' }))
+        .body as BackendTask;
+    await tool(tools, 'task_link').execute({ taskId: existing.key }, signal);
+    await tool(tools, 'task_link').execute({ taskId: existing.key }, signal);
+    const newLinks = [task.id, existing.id].map(taskId => ({ chatId: chat.id, taskId }));
+    const isTaskLink = (event: ClowdyEvent) => event.data.type === 'link.chatTask';
+    expect(
+        harness
+            .published(before.cursor)
+            .filter(isTaskLink)
+            .map(event => event.data)
+    ).toEqual(newLinks.map(link => ({ type: 'link.chatTask', link, present: true })));
+    expect((await snapshot()).chatTaskLinks).toEqual([{ chatId: chat.id, taskId: saved.id }, ...newLinks]);
+
+    const teammate = memberActor(backendId, bob.user.id, new Set([projectId]));
+    expect(projectSnapshot(harness.store, projectId, teammate, worker).chatTaskLinks).toEqual([]);
+    expect(harness.store.eventsAfter(before.cursor, projectId, 100, teammate).filter(isTaskLink)).toEqual([]);
 });
 test('an ordinary local chat records its task work as private activity, claims tasks natively, and lists its own tasks', async () => {
     const { call, alice, bob, space, machine, admin, url, machines, store } = await fixture();
