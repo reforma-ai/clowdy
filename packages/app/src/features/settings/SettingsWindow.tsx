@@ -52,11 +52,7 @@ import type { ReactNode } from 'react';
 
 interface PageView extends SettingsNavItem {
     id: SettingsPage;
-    render: (slots: {
-        headerTarget: HTMLElement | null;
-        footerTarget: HTMLElement | null;
-        openSystemAccess: () => void;
-    }) => ReactNode;
+    render: (slots: { headerTarget: HTMLElement | null; footerTarget: HTMLElement | null }) => ReactNode;
 }
 
 /** The pages, top to bottom, with the group each is under in the sidebar. */
@@ -92,7 +88,7 @@ const PAGES: readonly PageView[] = [
             return m.desktop_general();
         },
         icon: <Microphone size={14} />,
-        render: ({ openSystemAccess }) => <DictationPage openSystemAccess={openSystemAccess} />,
+        render: () => <DictationPage />,
     },
     {
         id: 'notifications',
@@ -136,7 +132,7 @@ const PAGES: readonly PageView[] = [
             return m.desktop_general();
         },
         icon: <Desktop />,
-        render: ({ openSystemAccess }) => <ComputerUsePage openSystemAccess={openSystemAccess} />,
+        render: () => <ComputerUsePage />,
     },
     {
         id: 'source-control',
@@ -324,7 +320,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const { ui, navigationProjects: projects, projects: localProjects, sharedSpaces } = root;
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
-    const slots = { headerTarget, footerTarget, openSystemAccess: () => ui.showSettingsPage('system-access') };
+    const slots = { headerTarget, footerTarget };
     const hasWebAuth = Boolean(root.webAuth);
     const visiblePages = useMemo(
         () =>

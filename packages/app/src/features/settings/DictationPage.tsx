@@ -12,7 +12,7 @@ import { Trash } from '@clowdy/icons/14';
 import { Credit, downloadLegend, megabytes } from '../chats/dictation/DictationSetup';
 import { dictation } from '../chats/dictation/dictationStore';
 import { MicrophoneSettings } from '../chats/dictation/MicrophoneChooser';
-import { SystemAccessLink } from './SystemAccessLink';
+import { ConnectedSystemAccessRow } from './SystemAccessControls';
 
 import type { SpeechModelStatus, SpeechState } from '../../bridge/speech';
 import type { MicrophoneSource } from '../chats/dictation/microphones';
@@ -126,13 +126,7 @@ function ModelDescription({ state }: { state: SpeechState }) {
  * Settings > Dictation: the speech model on this computer (download with its progress, cancel, retry, and removal after a confirmation) and the
  * microphone dictation records from. Opening the page asks for nothing and records nothing; opening its chooser starts a live preview. `microphones` replaces the page's device list in tests.
  */
-export function DictationPage({
-    microphones,
-    openSystemAccess,
-}: {
-    microphones?: MicrophoneSource;
-    openSystemAccess?: () => void;
-} = {}) {
+export function DictationPage({ microphones }: { microphones?: MicrophoneSource } = {}) {
     const { state, bridge } = dictation;
 
     if (!bridge)
@@ -183,12 +177,7 @@ export function DictationPage({
                         >
                             <MicrophoneSettings microphones={microphones} />
                         </SettingsLayout.Row>
-                        {openSystemAccess && window.desktop?.platform === 'darwin' && (
-                            <SystemAccessLink
-                                description={m.desktop_dictation_system_access()}
-                                onOpen={openSystemAccess}
-                            />
-                        )}
+                        {window.desktop?.platform === 'darwin' && <ConnectedSystemAccessRow kind="microphone" />}
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}

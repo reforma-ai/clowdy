@@ -64,11 +64,7 @@ function source(list: 'locked' | MediaDeviceInfo[]): MicrophoneSource {
 
 const usb = { kind: 'audioinput', deviceId: 'usb', label: 'USB Microphone', groupId: 'g' } as MediaDeviceInfo;
 
-async function render(
-    install: SpeechModelStatus,
-    microphones: MicrophoneSource = source('locked'),
-    openSystemAccess?: () => void
-) {
+async function render(install: SpeechModelStatus, microphones: MicrophoneSource = source('locked')) {
     const listeners = new Set<(state: SpeechState) => void>();
 
     bridge = {
@@ -90,7 +86,7 @@ async function render(
     };
     stop = dictation.start(bridge);
     await settle();
-    await act(async () => root.render(<Page microphones={microphones} openSystemAccess={openSystemAccess} />));
+    await act(async () => root.render(<Page microphones={microphones} />));
     await settle();
 }
 
@@ -111,13 +107,18 @@ afterEach(() => {
 });
 
 describe('DictationPage', () => {
-    it('links to System Access for microphone permissions on macOS', async () => {
-        Object.defineProperty(window, 'desktop', { configurable: true, value: { platform: 'darwin' } });
-        const openSystemAccess = vi.fn();
-        await render({ status: 'missing' }, source('locked'), openSystemAccess);
-        expect(text()).toContain('Manage the microphone permission for dictation');
-        await press(button('Open System Access')!);
-        expect(openSystemAccess).toHaveBeenCalledOnce();
+    it('shows macOS microphone access inline with its status and settings button', async () => {
+        const open = vi.fn().mockResolvedValue(undefined);
+        const status = vi.fn().mockResolvedValue({ accessibility: 'unknown', screen: 'unknown', microphone: 'denied' });
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: { platform: 'darwin', systemAccess: { open, status } },
+        });
+        await render({ status: 'missing' }, source('locked'));
+        expect(text()).toContain('Lets voice dictation record audio on this computer');
+        expect(container.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
+        await press(button('Open Microphone settings')!);
+        expect(open).toHaveBeenCalledWith('microphone');
     });
 
     it('offers the download with the size and the local-only promise, and asks for no microphone', async () => {

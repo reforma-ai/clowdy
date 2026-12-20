@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { inlineLink } from '@clowdy/components/Text';
 import { observable } from 'mobx';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -95,18 +94,33 @@ describe('browser import settings', () => {
     const switchInput = () => container.querySelector<HTMLInputElement>('input[aria-label="Built-in browser"]')!;
     const retry = () => [...container.querySelectorAll('button')].find(item => item.textContent === 'Retry')!;
 
-    it('links to System Access below the browser list on macOS', async () => {
-        setup(vi.fn().mockResolvedValue([firefox]));
+    it('shows Full Disk Access below the browser list on macOS and marks it denied after a permission failure', async () => {
+        const open = vi.fn().mockResolvedValue(undefined);
+        const importData = vi
+            .fn()
+            .mockResolvedValueOnce({ ok: false, reason: 'needsFullDiskAccess' })
+            .mockResolvedValueOnce({ ok: true, imported: 1, skipped: 0 });
+        setup(vi.fn().mockResolvedValue([firefox]), importData);
         Object.defineProperty(window.desktop, 'platform', { value: 'darwin', configurable: true });
-        const store = state.current.get() as ReturnType<typeof rootOver>;
+        Object.defineProperty(window.desktop, 'systemAccess', {
+            value: { status: vi.fn(), open },
+            configurable: true,
+        });
         await render();
 
-        const link = [...container.querySelectorAll('a')].find(item => item.textContent === 'System Access')!;
-        expect(link.dataset.variant).toBe('inline');
-        expect(link.classList.contains(inlineLink)).toBe(true);
-        expect(button('Import Firefox').compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        await act(async () => link.click());
-        expect(store.ui.showSettingsPage).toHaveBeenCalledWith('system-access');
+        const openDisk = button('Open Full Disk Access settings');
+        expect(openDisk).toBeDefined();
+        expect(
+            button('Import Firefox').compareDocumentPosition(openDisk) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+        await act(async () => openDisk.click());
+        expect(open).toHaveBeenCalledWith('disk');
+
+        await act(async () => button('Import Firefox').click());
+        expect(container.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
+
+        await act(async () => button('Import Firefox').click());
+        expect(container.querySelector('[data-tone=danger]')).toBeNull();
     });
 
     it('saves the chosen site access policy', async () => {

@@ -99,6 +99,7 @@ it('offers the relevant settings pane after a reported screen access issue', asy
     document.body.append(element);
     const root = createRoot(element);
     await act(async () => root.render(<SystemAccessPage />));
+    expect(element.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
     const button = element.querySelector<HTMLButtonElement>('button[aria-label="Open system settings"]')!;
     await act(async () => button.click());
     expect(open).toHaveBeenCalledWith('screen');

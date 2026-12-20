@@ -70,12 +70,13 @@ const path = () => container.querySelector('nav[aria-label]');
 const titleOf = () => path()?.querySelector('[aria-current="page"]')?.textContent;
 
 describe('Settings', () => {
-    it('can disable Computer Use, revoke an app, and open System Access', async () => {
+    it('can disable Computer Use, revoke an app, and manage macOS access inline', async () => {
         const app = { id: 'com.apple.finder', name: 'Finder' };
         const update = vi
             .fn()
             .mockResolvedValueOnce({ enabled: false, alwaysAllowed: [app] })
             .mockResolvedValueOnce({ enabled: false, alwaysAllowed: [] });
+        const openAccess = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(window, 'desktop', {
             configurable: true,
             value: {
@@ -84,6 +85,14 @@ describe('Settings', () => {
                     settings: vi.fn().mockResolvedValue({ enabled: true, alwaysAllowed: [app] }),
                     update,
                     onChanged: vi.fn(() => () => undefined),
+                },
+                systemAccess: {
+                    status: vi.fn().mockResolvedValue({
+                        accessibility: 'unknown',
+                        screen: 'allowed',
+                        computerIssue: 'accessibility',
+                    }),
+                    open: openAccess,
                 },
             },
         });
@@ -99,12 +108,13 @@ describe('Settings', () => {
         await press(named(container, 'button', 'Revoke access to Finder'));
         expect(update).toHaveBeenCalledWith({ revoke: 'com.apple.finder' });
         expect(container.textContent).toContain('No apps have permanent access yet');
-        const systemAccess = [...container.querySelectorAll('button')].find(
-            button => button.textContent === 'Open System Access'
-        );
-        expect(systemAccess).toBeDefined();
-        await press(systemAccess);
-        expect(titleOf()).toBe('System Access');
+        expect(container.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
+        expect(container.querySelector('[data-tone=success]')?.textContent).toBe('Allowed');
+        await press(named(container, 'button', 'Open Accessibility settings'));
+        expect(openAccess).toHaveBeenCalledWith('accessibility');
+        await press(named(container, 'button', 'Open Screen Recording settings'));
+        expect(openAccess).toHaveBeenCalledWith('screen');
+        expect(titleOf()).toBe('Computer Use');
     });
 
     it('has a sidebar entry for every page the store can show, in the order SETTINGS_PAGES names, under the headings of their groups', async () => {

@@ -41,7 +41,7 @@ describe('ComputerUsePage', () => {
             },
         } as never;
 
-        act(() => root.render(<Page openSystemAccess={vi.fn()} />));
+        act(() => root.render(<Page />));
         await settle();
 
         expect(container.textContent).toContain('Protected apps');
@@ -60,5 +60,37 @@ describe('ComputerUsePage', () => {
             .map(el => el.textContent?.trim())
             .filter(text => text === 'Clowdy');
         expect(titles).toEqual([]);
+    });
+
+    it('shows inline Accessibility and Screen Recording controls and helper issue on macOS', async () => {
+        const open = vi.fn().mockResolvedValue(undefined);
+        window.desktop = {
+            platform: 'darwin',
+            computerAccess: {
+                settings: vi.fn(async () => ({ enabled: true, alwaysAllowed: [] })),
+                update: vi.fn(async () => ({ enabled: true, alwaysAllowed: [] })),
+                onChanged: vi.fn(() => () => {}),
+            },
+            systemAccess: {
+                status: vi.fn(async () => ({
+                    accessibility: 'unknown',
+                    screen: 'allowed',
+                    computerIssue: 'accessibility',
+                })),
+                open,
+            },
+        } as never;
+
+        act(() => root.render(<Page />));
+        await settle();
+
+        expect(container.textContent).toContain('Most recent computer control issue');
+        expect(container.textContent).toContain('The computer helper could not use Accessibility');
+        expect(container.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
+        expect(container.querySelector('[data-tone=success]')?.textContent).toBe('Allowed');
+
+        const checkButton = container.querySelector<HTMLButtonElement>('button[aria-label="Open system settings"]')!;
+        await act(async () => checkButton.click());
+        expect(open).toHaveBeenCalledWith('accessibility');
     });
 });

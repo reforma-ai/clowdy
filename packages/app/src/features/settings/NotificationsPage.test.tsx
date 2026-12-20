@@ -40,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     element.remove();
+    Reflect.deleteProperty(window, 'desktop');
 });
 
 const press = (target: HTMLElement) =>
@@ -217,5 +218,48 @@ describe('notification settings', () => {
         expect(notificationPreferences.openChat).toBe('sound');
         expect(trigger('Sound only')).not.toBeNull();
         expect(document.body.querySelector('[role="option"]')).toBeNull();
+    });
+
+    it('shows macOS notification access inline and marks it denied when a test or delivery fails', async () => {
+        const open = vi.fn().mockResolvedValue(undefined);
+        const showNotification = vi.fn().mockRejectedValue(new Error('unavailable'));
+        let onFailure: (() => void) | undefined;
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: {
+                platform: 'darwin',
+                showNotification,
+                notificationFailureDetails: true,
+                onNotificationFailure: (listener: () => void) => {
+                    onFailure = listener;
+                    return () => {
+                        onFailure = undefined;
+                    };
+                },
+                systemAccess: { status: vi.fn(), open },
+            },
+        });
+        const error = vi.spyOn(toast, 'error').mockReturnValue('error');
+        const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        await draw();
+
+        const openNotifications = element.querySelector<HTMLButtonElement>(
+            'button[aria-label="Open notification settings"]'
+        )!;
+        expect(openNotifications).not.toBeNull();
+        await press(openNotifications);
+        expect(open).toHaveBeenCalledWith('notifications');
+
+        await press(trigger('Send test'));
+        expect(element.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
+
+        await act(async () => window.dispatchEvent(new Event('focus')));
+        expect(element.querySelector('[data-tone=danger]')).toBeNull();
+
+        await act(async () => onFailure?.());
+        expect(element.querySelector('[data-tone=danger]')?.textContent).toBe('Denied');
+
+        focus.mockRestore();
+        error.mockRestore();
     });
 });

@@ -7,12 +7,13 @@ import { Switch } from '@clowdy/components/Switch';
 import * as m from '@clowdy/i18n/messages';
 import { Play, Stop } from '@clowdy/icons/12';
 import { observer } from 'mobx-react-lite';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { TEST_NOTIFICATION_ID } from '../../bridge/bridge';
 import { reportTestNotificationFailure } from '../notifications/notificationErrors';
 import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
 import { type SoundPreview, soundPreview } from '../notifications/soundPreview';
+import { SystemAccessRow } from './SystemAccessControls';
 
 const INDICATOR_OPTIONS = [
     {
@@ -129,6 +130,16 @@ export const NotificationsPage = observer(function NotificationsPage({
     preview?: SoundPreview;
 }) {
     const preferences = notificationPreferences;
+    const [testNotificationFailed, setTestNotificationFailed] = useState(false);
+    useEffect(() => {
+        const stopFailure = window.desktop?.onNotificationFailure?.(() => setTestNotificationFailed(true));
+        const clearOnFocus = () => setTestNotificationFailed(false);
+        window.addEventListener('focus', clearOnFocus);
+        return () => {
+            stopFailure?.();
+            window.removeEventListener('focus', clearOnFocus);
+        };
+    }, []);
     useEffect(() => {
         const bridge = window.desktop?.nativeActivity;
         if (!bridge?.capabilities) return;
@@ -268,7 +279,13 @@ export const NotificationsPage = observer(function NotificationsPage({
                                                 projectId: TEST_NOTIFICATION_ID,
                                                 chatId: TEST_NOTIFICATION_ID,
                                             })
-                                            .catch(reportTestNotificationFailure);
+                                            .then(
+                                                () => setTestNotificationFailed(false),
+                                                () => {
+                                                    setTestNotificationFailed(true);
+                                                    reportTestNotificationFailure();
+                                                }
+                                            );
                                     }}
                                 >
                                     {m.desktop_settings_notifications_test()}
@@ -299,6 +316,12 @@ export const NotificationsPage = observer(function NotificationsPage({
                             onChange={value => preferences.setIntermediateReply(value)}
                         />
                     </SettingsLayout.Row>
+                    {window.desktop?.platform === 'darwin' && (
+                        <SystemAccessRow
+                            kind="notifications"
+                            statusOverride={testNotificationFailed ? 'denied' : undefined}
+                        />
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section

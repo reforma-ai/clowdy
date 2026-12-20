@@ -3,7 +3,6 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Globe } from '@clowdy/icons/14';
@@ -22,6 +21,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
+import { SystemAccessRow } from '../settings';
 import diaIcon from './assets/dia.png';
 import { BrowserDataSettings } from './BrowserDataSettings';
 import { BrowserDownloadsSettings } from './BrowserDownloadsSettings';
@@ -84,13 +84,13 @@ const browserIcons = {
 
 /** What Settings > Browser shows while the built-in browser is on, under its switch. */
 const BrowserOptions = observer(function BrowserOptions() {
-    const { ui } = useRootStore();
     const bridge = window.desktop?.browser;
     const [profiles, setProfiles] = useState<BrowserImportProfile[] | null>(null);
     const [selected, setSelected] = useState<Record<string, string>>({});
     const [pending, setPending] = useState<string | null>(null);
     const [imported, setImported] = useState<Set<string>>(() => new Set());
     const [loadFailed, setLoadFailed] = useState(false);
+    const [needsFullDiskAccess, setNeedsFullDiskAccess] = useState(false);
     const importError = !bridge
         ? m.desktop_connections_browser_import_is_available_in_the_desktop_app()
         : loadFailed
@@ -204,6 +204,7 @@ const BrowserOptions = observer(function BrowserOptions() {
                                                             (!result.siteStorage ||
                                                                 result.siteStorage.status === 'complete');
                                                         if (complete) {
+                                                            setNeedsFullDiskAccess(false);
                                                             setImported(current => new Set(current).add(profile));
                                                             if (
                                                                 result.imported > 0 ||
@@ -211,9 +212,14 @@ const BrowserOptions = observer(function BrowserOptions() {
                                                             )
                                                                 dismissBrowserImportOffer();
                                                             toast.success({ message: resultMessage(result) });
-                                                        } else if (result.ok)
+                                                        } else if (result.ok) {
+                                                            setNeedsFullDiskAccess(false);
                                                             toast.warning({ message: resultMessage(result) });
-                                                        else toast.error({ message: resultMessage(result) });
+                                                        } else {
+                                                            if (result.reason === 'needsFullDiskAccess')
+                                                                setNeedsFullDiskAccess(true);
+                                                            toast.error({ message: resultMessage(result) });
+                                                        }
                                                     })
                                                     .catch(() =>
                                                         toast.error({
@@ -233,19 +239,9 @@ const BrowserOptions = observer(function BrowserOptions() {
                     </SettingsLayout.Card>
                 )}
                 {window.desktop?.platform === 'darwin' && (
-                    <Text variant="sm" color="secondary">
-                        {m.desktop_connections_if_you_have_trouble_importing_try_granting_full_disk_access_in()}{' '}
-                        <Button
-                            variant="inline"
-                            size="sm"
-                            className={inlineLink}
-                            href="#system-access"
-                            onPress={() => ui.showSettingsPage('system-access')}
-                            onClick={event => event.preventDefault()}
-                        >
-                            {m.desktop_system_access()}
-                        </Button>
-                    </Text>
+                    <SettingsLayout.Card>
+                        <SystemAccessRow kind="disk" statusOverride={needsFullDiskAccess ? 'denied' : undefined} />
+                    </SettingsLayout.Card>
                 )}
             </SettingsLayout.Section>
         </SettingsLayout.Page>
