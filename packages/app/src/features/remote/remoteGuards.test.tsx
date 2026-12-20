@@ -15,7 +15,7 @@ import { FolderList } from '../../shell/FolderList';
 import { RootStore } from '../../stores';
 import { pasteFiles } from '../chats/pastedFiles';
 import { clipboardOf } from '../files/systemClipboard';
-import { LocalProgramsItem, OpenInSubmenu, useOpenApps } from '../openWith';
+import { OpenInSubmenu, useOpenApps } from '../openWith';
 import { locateFolderByDialog } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { localOnlyHint } from './remoteView';
@@ -314,7 +314,7 @@ describe('the programs that open a folder', () => {
         act(() => remoteRoot.unmount());
     });
 
-    it('are replaced in the menus by one item that is off and says why', async () => {
+    it('omits unsupported local program items from menus on remote transports', async () => {
         const Submenu = () => (
             <Menu aria-label="File actions">
                 <OpenInSubmenu actions={[]} onAction={() => undefined} />
@@ -345,12 +345,9 @@ describe('the programs that open a folder', () => {
         );
         await settle();
 
-        const item = container.querySelector('[role="menuitem"]') as HTMLElement;
-
-        expect(item.textContent).toContain('Open in editor or file manager');
-        expect(item.textContent).toContain('Available on this Mac only');
-        expect(item.getAttribute('aria-disabled')).toBe('true');
-        expect(LocalProgramsItem).toBeDefined();
+        expect(container.querySelector('[role="menuitem"]')).toBeNull();
+        expect(container.textContent).not.toContain('Open in editor or file manager');
+        expect(container.textContent).not.toContain('Available on this Mac only');
 
         act(() => remote.unmount());
     });
