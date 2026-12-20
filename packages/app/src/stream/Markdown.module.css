@@ -44,6 +44,14 @@
     padding: 0;
 }
 
+.steps:not(:first-child) {
+    margin-block-start: var(--spacing-md);
+}
+
+.steps:not(:last-child) {
+    margin-block-end: var(--spacing-md);
+}
+
 .step {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

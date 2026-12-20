@@ -18,14 +18,14 @@ Add the GitHub token to the repository's environment secrets so I can rerun the 
 
 For progress across several stages or tracked tasks, write a cumulative checklist with one row per task or stage in the same fixed order from the first update to the final report. Copy the rows from the previous recap (or rebuild them from the cycle's tasks and remaining steps) and only update statuses and short notes:
 
-- Keep every completed row (`[x]`) and every upcoming or deferred row (`[ ]`) in place—never omit done work or future steps to show only what is active now.
-- Use `[x]` when done or ready for external review, `[~]` while actively working or reviewing, and `[ ]` when pending.
+- Keep every completed row (`[done]`) and every upcoming or deferred row (`[todo]`) in place—never omit done work or future steps to show only what is active now.
+- Use `[done]` when done or ready for external review, `[progress]` while actively working or reviewing, and `[todo]` when pending.
 - Keep row titles stable, include known task keys in inline code, and add only brief notes (a blocker, dependency, or PR) when helpful. Add, remove, or split rows only when the scope or task list changes.
 
 ```markdown
 :::recap
-- [x] Foundation is ready for review
-- [~] Developing the controller profile `CLO-140`
-- [ ] End-to-end verification follows the controller changes
+[done] Foundation is ready for review
+[progress] Developing the controller profile `CLO-140`
+[todo] End-to-end verification follows the controller changes
 :::
 ```
