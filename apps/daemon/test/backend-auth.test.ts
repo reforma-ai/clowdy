@@ -1,11 +1,16 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 
 import { BackendAuth } from '../src/backend/auth';
+import { BackendMachines } from '../src/backend/machines';
+import { startBackend } from '../src/backend/server';
 import { BackendStore, digest } from '../src/backend/store';
+import { loadBackendWeb } from '../src/backend/web';
+import { startHarness, waitFor } from './helpers';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -131,17 +136,41 @@ test('HTTP browser boundary isolates origin and cookies and enforces CSRF withou
     const response = await post('/auth/login', { login: 'alice', password: 'a long synthetic password' });
     expect(response.status).toBe(200);
     const cookie = response.headers.get('set-cookie')!.split(';')[0]!;
-    const session = (await response.json()) as { csrf: string; proof: string };
+    const session = (await response.json()) as { csrf: string; proof: string; apiToken: string };
     expect(response.headers.get('set-cookie')).toContain('HttpOnly');
+    expect(response.headers.get('set-cookie')).not.toContain(session.apiToken);
     // A cookie alone, as leaked to or tossed by another service on the same host, authenticates nothing.
     expect((await fetch(origin + '/auth/session', { headers: { origin, cookie } })).status).toBe(401);
     const tossed = `${cookie.split('=')[0]}=tossed; ${cookie}`;
     const headers = { origin, cookie: tossed, 'x-clowdy-proof': session.proof };
     expect((await fetch(origin + '/auth/session', { headers })).status).toBe(200);
     expect((await post('/auth/logout', {}, { cookie, 'x-clowdy-proof': session.proof })).status).toBe(403);
+    // Cookies alone never authenticate /v1/* even from the same origin, and foreign Origins remain forbidden.
     expect(
         (await fetch(origin + '/v1/identity', { headers: { origin, cookie, 'x-clowdy-backend-protocol': '1' } })).status
+    ).toBe(401);
+    expect(
+        (
+            await fetch(origin + '/v1/identity', {
+                headers: {
+                    origin: 'http://evil.invalid',
+                    authorization: `Bearer ${session.apiToken}`,
+                    'x-clowdy-backend-protocol': '1',
+                },
+            })
+        ).status
     ).toBe(403);
+    expect(
+        (
+            await fetch(origin + '/v1/identity', {
+                headers: {
+                    origin,
+                    authorization: `Bearer ${session.apiToken}`,
+                    'x-clowdy-backend-protocol': '1',
+                },
+            })
+        ).status
+    ).toBe(200);
     const second = startBackend(store, { web: { respond: () => undefined } });
     cleanup.push(() => second.stop(true));
     expect(
@@ -532,4 +561,469 @@ test('loopback desktop grant requires grant + pollSecret together and never comp
         principal: { backendId: store.backendId, kind: 'client', userId: local.user.id },
         user: { id: local.user.id, name: local.user.name, email: null, avatar: { kind: 'gaze' } },
     });
+});
+
+// Break: omit apiToken, leak bs: tokens in credentials(), revoke sibling tokens on GET /auth/session, or keep apiToken alive after revoke/expiry.
+test('browser session apiToken authenticates /v1/*, stays hidden from credentials, caps per session, and ends on revoke or expiry', async () => {
+    const { store, local, auth } = await fixture();
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
+    const desktopCred = await store.db.write(tx =>
+        store.issue(tx, { backendId: store.backendId, kind: 'client', userId: local.user.id })
+    );
+
+    const signIn = async () => {
+        const res = await fetch(`${origin}/auth/login`, {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
+        });
+        expect(res.status).toBe(200);
+        const setCookie = res.headers.get('set-cookie')!;
+        const body = (await res.json()) as { csrf: string; proof: string; apiToken: string; expiresAt: number };
+        expect(body.apiToken).toBeTruthy();
+        expect(setCookie).not.toContain(body.apiToken);
+        return { cookie: setCookie.split(';')[0]!, ...body };
+    };
+    const identityStatus = (token: string) =>
+        fetch(`${origin}/v1/identity`, {
+            headers: {
+                origin,
+                authorization: `Bearer ${token}`,
+                'x-clowdy-backend-protocol': '1',
+            },
+        }).then(r => r.status);
+
+    const first = await signIn();
+    const second = await signIn();
+    const firstHeaders = { origin, cookie: first.cookie, 'x-clowdy-proof': first.proof };
+
+    // Both session apiTokens work on /v1/* and never show up in Desktop & CLI credentials.
+    expect(await identityStatus(first.apiToken)).toBe(200);
+    expect(await identityStatus(second.apiToken)).toBe(200);
+    const listedCredentials = (await (await fetch(`${origin}/auth/credentials`, { headers: firstHeaders })).json()) as {
+        id: string;
+    }[];
+    expect(listedCredentials).toHaveLength(1);
+    expect(listedCredentials.some(row => row.id.startsWith('bs:'))).toBe(false);
+
+    // Calling GET /auth/session across tabs within the same ms mints fresh apiTokens without evicting the newest, up to the cap of 10.
+    const issuedTokens: string[] = [first.apiToken];
+    let latestCsrf = first.csrf;
+    const fixedNow = Date.now();
+    const sameMsClock = spyOn(Date, 'now').mockReturnValue(fixedNow);
+    try {
+        for (let i = 0; i < 10; i++) {
+            const res = await fetch(`${origin}/auth/session`, { headers: firstHeaders });
+            expect(res.status).toBe(200);
+            const body = (await res.json()) as { csrf: string; apiToken: string };
+            expect(body.apiToken).toBeTruthy();
+            latestCsrf = body.csrf;
+            issuedTokens.push(body.apiToken);
+        }
+    } finally {
+        sameMsClock.mockRestore();
+    }
+    // The 1st token was evicted by the 11th; the 2nd and 11th (newest 10) still authenticate.
+    expect(await identityStatus(issuedTokens[0]!)).toBe(401);
+    expect(await identityStatus(issuedTokens[1]!)).toBe(200);
+    expect(await identityStatus(issuedTokens[10]!)).toBe(200);
+
+    // Wildcard session ID passed to revoke does not touch other sessions' tokens.
+    await store.db.write(tx => auth.revoke(tx, local.user.id, '%'));
+    expect(await identityStatus(issuedTokens[10]!)).toBe(200);
+    expect(await identityStatus(second.apiToken)).toBe(200);
+
+    // Logging out the first session revokes all of its apiTokens immediately while leaving the second session and desktop credential intact.
+    const logout = await fetch(`${origin}/auth/logout`, {
+        method: 'POST',
+        headers: { ...firstHeaders, 'x-clowdy-csrf': latestCsrf, 'content-type': 'application/json' },
+        body: '{}',
+    });
+    expect(logout.status).toBe(200);
+    expect(await identityStatus(issuedTokens[1]!)).toBe(401);
+    expect(await identityStatus(issuedTokens[10]!)).toBe(401);
+    expect(await identityStatus(second.apiToken)).toBe(200);
+    expect(await identityStatus(desktopCred.token)).toBe(200);
+
+    // Expiry stops the second session's apiToken immediately.
+    const now = Date.now();
+    const clock = spyOn(Date, 'now').mockReturnValue(now + 8 * 86400000);
+    try {
+        expect(await identityStatus(second.apiToken)).toBe(401);
+    } finally {
+        clock.mockRestore();
+    }
+
+    // revokeAll revokes every remaining browser session apiToken and client credential.
+    const third = await signIn();
+    expect(await identityStatus(third.apiToken)).toBe(200);
+    await store.db.write(tx => auth.revokeAll(tx, local.user.id));
+    expect(await identityStatus(third.apiToken)).toBe(401);
+    expect(await identityStatus(desktopCred.token)).toBe(401);
+});
+
+// Break: accept Origin when web is absent, accept mismatched Origin or publicOrigin, or accept non-client credentials with Origin.
+test('/v1/* enforces same-origin Origin when web or publicOrigin is active and rejects Origin otherwise', async () => {
+    const { store, local } = await fixture();
+    const worker = await store.db.write(tx =>
+        store.issue(tx, { backendId: store.backendId, kind: 'worker', machineId: 'm1' })
+    );
+
+    // Without web or publicOrigin, even a same-origin Origin header is rejected with 403.
+    const noWeb = startBackend(store);
+    cleanup.push(() => noWeb.stop(true));
+    const noWebOrigin = `http://127.0.0.1:${noWeb.port}`;
+    expect(
+        (
+            await fetch(`${noWebOrigin}/v1/identity`, {
+                headers: {
+                    origin: noWebOrigin,
+                    authorization: `Bearer ${local.client.token}`,
+                    'x-clowdy-backend-protocol': '1',
+                },
+            })
+        ).status
+    ).toBe(403);
+    // Native requests without Origin still succeed.
+    expect(
+        (
+            await fetch(`${noWebOrigin}/v1/identity`, {
+                headers: {
+                    authorization: `Bearer ${local.client.token}`,
+                    'x-clowdy-backend-protocol': '1',
+                },
+            })
+        ).status
+    ).toBe(200);
+
+    // With web + trustProxy + publicOrigin, Origin must match both request origin (honoring x-forwarded-proto) and publicOrigin.
+    const proxied = startBackend(store, {
+        web: { respond: () => undefined },
+        trustProxy: true,
+        allowedHosts: ['clowdy.example'],
+        publicAuth: { config: { registration: false, publicOrigin: 'https://clowdy.example' } },
+    });
+    cleanup.push(() => proxied.stop(true));
+    const proxiedUrl = `http://127.0.0.1:${proxied.port}/v1/identity`;
+    const callProxied = (headers: Record<string, string>) =>
+        fetch(proxiedUrl, {
+            headers: {
+                authorization: `Bearer ${local.client.token}`,
+                'x-clowdy-backend-protocol': '1',
+                ...headers,
+            },
+        }).then(r => r.status);
+
+    expect(
+        await callProxied({
+            host: 'clowdy.example',
+            origin: 'https://clowdy.example',
+            'x-forwarded-proto': 'https',
+        })
+    ).toBe(200);
+    // Plain http Origin or mismatched Origin or missing forwarded https are rejected with 403.
+    expect(await callProxied({ host: 'clowdy.example', origin: 'https://clowdy.example' })).toBe(403);
+    expect(
+        await callProxied({
+            host: 'clowdy.example',
+            origin: 'http://clowdy.example',
+            'x-forwarded-proto': 'https',
+        })
+    ).toBe(403);
+    expect(
+        await callProxied({
+            host: 'clowdy.example',
+            origin: 'https://evil.example',
+            'x-forwarded-proto': 'https',
+        })
+    ).toBe(403);
+    // Admin and worker credentials are rejected when Origin is present.
+    expect(
+        await callProxied({
+            host: 'clowdy.example',
+            origin: 'https://clowdy.example',
+            'x-forwarded-proto': 'https',
+            authorization: `Bearer ${local.admin.token}`,
+        })
+    ).toBe(403);
+    expect(
+        await callProxied({
+            host: 'clowdy.example',
+            origin: 'https://clowdy.example',
+            'x-forwarded-proto': 'https',
+            authorization: `Bearer ${worker.token}`,
+        })
+    ).toBe(403);
+});
+
+// Break: require Authorization/protocol header on browser WS upgrades, echo clowdy.token.* back, or allow mismatched Origin.
+test('browser WebSocket upgrades on /v1/interactive and tunneled daemon interactive use Sec-WebSocket-Protocol token and echo only the app subprotocol', async () => {
+    const { store, local, auth } = await fixture();
+    const server = startBackend(store, { web: { respond: () => undefined } });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    const wsOrigin = origin.replace(/^http/, 'ws');
+
+    // Enroll a live local daemon as a machine so the tunneled interactive WebSocket runs end-to-end.
+    const h = await startHarness();
+    cleanup.push(() => h.stop());
+    const machines = new BackendMachines(store);
+    const pairing = await store.db.write(tx => machines.createPairing(tx, local.client.principal));
+    const paired = await h.fetch('/v1/backend-worker/pair', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: origin, code: pairing.code, name: 'Browser Target' }),
+    });
+    expect(paired.status).toBe(200);
+    const { machine } = (await paired.json()) as { machine: { id: string } };
+
+    // Set up password login and mint a browser session apiToken.
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'alice',
+        'a long synthetic password'
+    );
+    const login = await fetch(`${origin}/auth/login`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
+    });
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const { proof, csrf, apiToken } = (await login.json()) as { proof: string; csrf: string; apiToken: string };
+
+    // Wait for the workspace tunnel to be ready using the browser apiToken.
+    let tunnelReady = false;
+    for (let i = 0; i < 150; i++) {
+        const health = await fetch(`${origin}/v1/machines/${machine.id}/daemon/v1/health`, {
+            headers: {
+                origin,
+                authorization: `Bearer ${apiToken}`,
+                'x-clowdy-backend-protocol': '1',
+            },
+        });
+        if (health.ok) {
+            tunnelReady = true;
+            break;
+        }
+        await Bun.sleep(20);
+    }
+    expect(tunnelReady).toBe(true);
+
+    const openBrowserSocket = async (path: string) => {
+        const frames: Record<string, unknown>[] = [];
+        const socket = new WebSocket(`${wsOrigin}${path}`, {
+            protocols: [INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol(apiToken)],
+            headers: { origin },
+        } as never);
+        cleanup.push(() => socket.close());
+        let failure = '';
+        socket.onmessage = event => {
+            if (typeof event.data === 'string') frames.push(JSON.parse(event.data));
+        };
+        socket.onclose = event => {
+            failure = `closed:${event.code}:${event.reason}`;
+        };
+        socket.onerror = () => {
+            failure = 'error';
+        };
+        await waitFor(() => socket.readyState === WebSocket.OPEN || failure !== '', `open ${path}`);
+        if (socket.readyState !== WebSocket.OPEN) throw new Error(`Socket failed (${path}): ${failure}`);
+        await waitFor(() => frames.some(frame => frame.type === 'ready'), `ready ${path}`);
+        // Only the non-token app subprotocol is echoed back, never clowdy.token.*.
+        expect(socket.protocol).toBe(INTERACTIVE_SUBPROTOCOL);
+        return { socket, frames };
+    };
+
+    // 1. Direct backend /v1/interactive?protocol=1
+    const backendWs = await openBrowserSocket('/v1/interactive?protocol=1');
+    const backendReqId = crypto.randomUUID();
+    backendWs.socket.send(
+        JSON.stringify({
+            v: 1,
+            type: 'request',
+            id: backendReqId,
+            lane: 'interactive',
+            method: 'GET',
+            path: '/v1/identity',
+        })
+    );
+    await waitFor(
+        () => backendWs.frames.some(frame => frame.id === backendReqId && frame.type === 'response'),
+        'backend interactive identity'
+    );
+    const identityFrame = backendWs.frames.find(frame => frame.id === backendReqId && frame.type === 'response') as {
+        status: number;
+        body: { principal: { userId: string } };
+    };
+    expect(identityFrame.status).toBe(200);
+    expect(identityFrame.body.principal.userId).toBe(local.user.id);
+
+    // 2. Tunneled daemon /v1/machines/:id/daemon/v1/interactive?protocol=2 (matches InteractiveSocket)
+    const daemonWs = await openBrowserSocket(`/v1/machines/${machine.id}/daemon/v1/interactive?protocol=2`);
+    const daemonReqId = crypto.randomUUID();
+    daemonWs.socket.send(
+        JSON.stringify({
+            v: 1,
+            type: 'request',
+            id: daemonReqId,
+            lane: 'interactive',
+            method: 'GET',
+            path: '/v1/health',
+        })
+    );
+    await waitFor(
+        () => daemonWs.frames.some(frame => frame.id === daemonReqId && frame.type === 'response'),
+        'daemon interactive health'
+    );
+    const healthFrame = daemonWs.frames.find(frame => frame.id === daemonReqId && frame.type === 'response') as {
+        status: number;
+    };
+    expect(healthFrame.status).toBe(200);
+
+    // Mismatched Origin and wrong protocol version are refused before upgrade.
+    const badOrigin = await fetch(`${origin}/v1/interactive?protocol=1`, {
+        headers: {
+            origin: 'http://evil.invalid',
+            upgrade: 'websocket',
+            connection: 'Upgrade',
+            'sec-websocket-protocol': `${INTERACTIVE_SUBPROTOCOL}, ${terminalTokenProtocol(apiToken)}`,
+        },
+    });
+    expect(badOrigin.status).toBe(403);
+    const badProtocol = await fetch(`${origin}/v1/interactive?protocol=99`, {
+        headers: {
+            origin,
+            upgrade: 'websocket',
+            connection: 'Upgrade',
+            'sec-websocket-protocol': `${INTERACTIVE_SUBPROTOCOL}, ${terminalTokenProtocol(apiToken)}`,
+        },
+    });
+    expect(badProtocol.status).toBe(426);
+    const badTunnelProtocol = await fetch(`${origin}/v1/machines/${machine.id}/daemon/v1/interactive?protocol=99`, {
+        headers: {
+            origin,
+            upgrade: 'websocket',
+            connection: 'Upgrade',
+            'sec-websocket-protocol': `${INTERACTIVE_SUBPROTOCOL}, ${terminalTokenProtocol(apiToken)}`,
+        },
+    });
+    expect(badTunnelProtocol.status).toBe(426);
+    const wrongSubprotocol = await fetch(`${origin}/v1/interactive`, {
+        headers: {
+            origin,
+            upgrade: 'websocket',
+            connection: 'Upgrade',
+            'sec-websocket-protocol': `clowdy.terminal.v1, ${terminalTokenProtocol(apiToken)}`,
+        },
+    });
+    expect(wrongSubprotocol.status).toBe(426);
+    const nonWsUpgrade = await fetch(`${origin}/v1/identity`, {
+        headers: {
+            origin,
+            upgrade: 'websocket',
+            connection: 'Upgrade',
+            'sec-websocket-protocol': `${INTERACTIVE_SUBPROTOCOL}, ${terminalTokenProtocol(apiToken)}`,
+        },
+    });
+    expect(nonWsUpgrade.status).toBe(426);
+
+    // Revoking the session closes/denies subsequent interactive traffic immediately.
+    expect(
+        (
+            await fetch(`${origin}/auth/logout`, {
+                method: 'POST',
+                headers: {
+                    origin,
+                    cookie,
+                    'x-clowdy-proof': proof,
+                    'x-clowdy-csrf': csrf,
+                    'content-type': 'application/json',
+                },
+                body: '{}',
+            })
+        ).status
+    ).toBe(200);
+    const afterLogoutId = crypto.randomUUID();
+    backendWs.socket.send(
+        JSON.stringify({
+            v: 1,
+            type: 'request',
+            id: afterLogoutId,
+            lane: 'interactive',
+            method: 'GET',
+            path: '/v1/identity',
+        })
+    );
+    await waitFor(() => backendWs.socket.readyState !== WebSocket.OPEN, 'backend interactive closed after logout');
+});
+
+// Break: keep 16MB/200-file limits, shadow /auth/* or /v1/* or missing extensions, or omit required CSP directives.
+test('loadBackendWeb supports bundles over 16MB/200 files, serves SPA fallback safely, and sets updated CSP', async () => {
+    const { store } = await fixture();
+    const webDir = mkdtempSync(join(tmpdir(), 'clowdy-web-large-'));
+    cleanup.push(() => rmSync(webDir, { recursive: true, force: true }));
+    mkdirSync(join(webDir, 'assets'));
+    const indexHtml = '<!doctype html><html><body><div id="root"></div></body></html>';
+    writeFileSync(join(webDir, 'index.html'), indexHtml);
+    // Exceed both old limits: >200 files and >16 MiB total size.
+    for (let i = 0; i < 205; i++) writeFileSync(join(webDir, `assets/chunk-${i}.js`), `export const n=${i};`);
+    writeFileSync(join(webDir, 'assets/large-bundle.js'), Buffer.alloc(17 * 1024 * 1024, 0x20));
+
+    const web = loadBackendWeb(webDir);
+    expect(web).toBeDefined();
+    const server = startBackend(store, { web });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+
+    // SPA routes return index.html with the updated CSP.
+    for (const path of [
+        '/',
+        '/spaces/spc_1/chats/cht_1',
+        '/machines',
+        '/settings/account',
+        '/o/c343d5/spaces/space_1',
+        '/organizations',
+        '/account',
+    ]) {
+        const res = await fetch(`${origin}${path}`);
+        expect(res.status).toBe(200);
+        expect(await res.text()).toBe(indexHtml);
+        const csp = res.headers.get('content-security-policy') ?? '';
+        expect(csp).toContain("default-src 'none'");
+        expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+        expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+        expect(csp).not.toContain("'sha256-");
+        expect(csp).toContain("img-src 'self' data: blob: https://gravatar.com");
+        expect(csp).toContain("connect-src 'self' ws: wss:");
+        expect(csp).toContain('frame-src blob:');
+        expect(csp).toContain("worker-src 'self' blob:");
+        expect(csp).toContain("media-src 'self' blob:");
+        expect(csp).toContain("base-uri 'none'");
+        expect(csp).toContain("form-action 'none'");
+        expect(csp).toContain("frame-ancestors 'none'");
+    }
+
+    // Large asset and >200th chunk are served directly.
+    const large = await fetch(`${origin}/assets/large-bundle.js`, { method: 'HEAD' });
+    expect(large.status).toBe(200);
+    expect(large.headers.get('content-length')).toBe(String(17 * 1024 * 1024));
+    expect((await fetch(`${origin}/assets/chunk-204.js`)).status).toBe(200);
+
+    // Reserved prefixes (/auth/*, /v1/*, /assets/*) and missing files with extensions are never shadowed.
+    expect((await fetch(`${origin}/auth/capabilities`, { headers: { origin } })).status).toBe(200);
+    expect((await fetch(`${origin}/auth/unknown`, { headers: { origin } })).status).toBe(401);
+    expect((await fetch(`${origin}/v1/identity`)).status).toBe(426);
+    expect((await fetch(`${origin}/v1/unknown`)).status).toBe(426);
+    expect((await fetch(`${origin}/assets/missing.js`)).status).toBe(426);
+    expect((await fetch(`${origin}/missing.js`)).status).toBe(426);
+    expect((await fetch(`${origin}/missing.css`)).status).toBe(426);
+    expect((await fetch(`${origin}/missing.png`)).status).toBe(426);
+    expect((await fetch(`${origin}/.env`)).status).toBe(426);
 });

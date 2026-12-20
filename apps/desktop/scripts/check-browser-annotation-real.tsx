@@ -1,11 +1,10 @@
-import '../src/renderer/styles';
+import '@clowdy/app/styles';
+import { useBrowserAnnotations } from '@clowdy/app/features/browser/BrowserAnnotations';
 import { ToastRegion } from '@clowdy/components/Toast';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { useBrowserAnnotations } from '../src/renderer/features/browser/BrowserAnnotations';
-
-import type { AnnotationDraftState, Transport } from '../src/renderer/daemon/transport';
+import type { AnnotationDraftState, Transport } from '@clowdy/app/daemon/transport';
 import type {
     BrowserAnnotationCommand,
     BrowserAnnotationEvent,

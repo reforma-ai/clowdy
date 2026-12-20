@@ -1,6 +1,10 @@
-import './styles';
+import '@clowdy/app/styles';
 import './space-folder-removal.css';
 
+import { homeFolder } from '@clowdy/app/shared/homeFolder';
+import { displayError } from '@clowdy/app/shared/i18nDaemon';
+import { PathText } from '@clowdy/app/shared/PathText';
+import { initTheme } from '@clowdy/app/theme';
 import { Alert, AlertDescription } from '@clowdy/components/Alert';
 import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
@@ -12,11 +16,6 @@ import { setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-
-import { homeFolder } from './shared/homeFolder';
-import { displayError } from './shared/i18nDaemon';
-import { PathText } from './shared/PathText';
-import { initTheme } from './theme';
 
 import type { CommandResult } from '@clowdy/protocol';
 import type { LocaleSnapshot } from '../shared/locale';

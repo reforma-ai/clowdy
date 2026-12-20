@@ -1,9 +1,9 @@
 /** Real disposable daemon targets through the CLO-745 shaper; no app or live data. */
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
+import { HttpTransport } from '@clowdy/app/daemon/httpTransport';
 
 import { cleanTempDirs, startHarness } from '../../daemon/test/helpers';
-import { HttpTransport } from '../src/renderer/daemon/httpTransport';
 import { summarize } from './transport-baseline-lib';
 import { startLatencyProxy } from './transport-baseline-proxy';
 

@@ -7,7 +7,9 @@ import {
     MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    PROTOCOL_VERSION,
     TERMINAL_SUBPROTOCOL,
+    tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
 
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
@@ -140,6 +142,20 @@ export interface BackendNetworkListener {
 }
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+const FS_WATCH_SUBPROTOCOL = 'clowdy.fs-watch.v1';
+function expectedBrowserWs(pathname: string): { subprotocol: string; queryProtocol: number } | undefined {
+    if (pathname === '/v1/interactive')
+        return { subprotocol: INTERACTIVE_SUBPROTOCOL, queryProtocol: BACKEND_PROTOCOL_VERSION };
+    const match = /^\/v1\/machines\/[^/]+\/daemon\/v1\/(.+)$/.exec(pathname);
+    if (!match) return undefined;
+    const rest = match[1]!;
+    if (rest === 'interactive') return { subprotocol: INTERACTIVE_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
+    if (/^terminals\/[^/]+\/stream$/.test(rest))
+        return { subprotocol: TERMINAL_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
+    if (/^projects\/[^/]+\/fs\/watch-socket$/.test(rest))
+        return { subprotocol: FS_WATCH_SUBPROTOCOL, queryProtocol: PROTOCOL_VERSION };
+    return undefined;
+}
 interface WorkerSocketData {
     tunnelSocket?: { bridge: TunnelSocketBridge; response: Response };
     workspaceToken?: string;
@@ -1151,26 +1167,68 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             `social-start:${peerAddress(request, server)}`,
                             SOCIAL_START_PEER_LIMIT
                         );
+                    const url = new URL(request.url);
+                    const isWsUpgrade =
+                        request.method === 'GET' && request.headers.get('upgrade')?.toLowerCase() === 'websocket';
                     // The static pages answer before the API's guards: no credential, no protocol header, and module scripts carry an
-                    // `Origin`. Only their exact paths, to GET and HEAD, from an allowed host; anything else meets the guards below.
-                    if (web && hostAllowed(request.headers.get('host'))) {
-                        const page = web.respond(request.method, new URL(request.url).pathname);
+                    // `Origin`. Exact build files and clean SPA routes only, to GET and HEAD, from an allowed host; anything else meets
+                    // the guards below.
+                    if (web && !isWsUpgrade && hostAllowed(request.headers.get('host'))) {
+                        const page = web.respond(request.method, url.pathname);
                         if (page) return page;
                     }
-                    if (web && new URL(request.url).pathname.startsWith('/auth/')) {
+                    if (web && url.pathname.startsWith('/auth/')) {
                         if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
                         const trustedProxy = trustProxy && isLoopbackAddress(server.requestIP(request)?.address);
                         const response = await browserAuth.respond(request, trustedProxy);
                         if (request.method !== 'GET') tunnel.sweep();
                         return response;
                     }
-                    if (!hostAllowed(request.headers.get('host')) || request.headers.has('origin'))
-                        throw new BackendError('forbidden');
-                    if (request.headers.get('x-clowdy-backend-protocol') !== String(BACKEND_PROTOCOL_VERSION))
+                    if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
+                    const suppliedOrigin = request.headers.get('origin');
+                    if (suppliedOrigin !== null) {
+                        const browserEnabled = Boolean(web || publicAuth?.config.publicOrigin);
+                        const trustedProxy = trustProxy && isLoopbackAddress(server.requestIP(request)?.address);
+                        const forwardedProto = trustedProxy
+                            ? request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+                            : undefined;
+                        const protocol = forwardedProto === 'https' ? 'https:' : url.protocol;
+                        const expectedOrigin = `${protocol}//${url.host}`;
+                        const configuredOrigin = publicAuth?.config.publicOrigin;
+                        if (
+                            !browserEnabled ||
+                            !url.pathname.startsWith('/v1/') ||
+                            request.headers.get('host') !== url.host ||
+                            suppliedOrigin !== expectedOrigin ||
+                            (configuredOrigin && suppliedOrigin !== configuredOrigin) ||
+                            request.headers.get('sec-fetch-site') === 'cross-site'
+                        )
+                            throw new BackendError('forbidden');
+                    }
+                    const offeredProtocols = isWsUpgrade
+                        ? (request.headers.get('sec-websocket-protocol') ?? '')
+                              .split(',')
+                              .map(part => part.trim())
+                              .filter(Boolean)
+                        : [];
+                    const protocolHeader = request.headers.get('x-clowdy-backend-protocol');
+                    const expectedWs = isWsUpgrade ? expectedBrowserWs(url.pathname) : undefined;
+                    const expectedSubprotocol = expectedWs?.subprotocol;
+                    const hasExpectedSubprotocol =
+                        expectedSubprotocol !== undefined && offeredProtocols.includes(expectedSubprotocol);
+                    const queryProtocol = url.searchParams.get('protocol');
+                    const browserWsProtocolOk =
+                        isWsUpgrade &&
+                        suppliedOrigin !== null &&
+                        protocolHeader === null &&
+                        expectedWs !== undefined &&
+                        (queryProtocol === null || queryProtocol === String(expectedWs.queryProtocol)) &&
+                        (queryProtocol === String(expectedWs.queryProtocol) || hasExpectedSubprotocol);
+                    if (protocolHeader !== String(BACKEND_PROTOCOL_VERSION) && !browserWsProtocolOk)
                         return Response.json({ error: 'protocol_mismatch' }, { status: 426 });
-                    const url = new URL(request.url);
                     // The only route without a bearer: the one-time code is the credential.
                     if (request.method === 'POST' && url.pathname === '/v1/pair') {
+                        if (suppliedOrigin !== null) throw new BackendError('forbidden');
                         const body = await readBody(request);
                         if (typeof body.code === 'string')
                             browserAuth.limiter.consume(`pair:${digest(body.code)}`, AUTH_RATE_ACCOUNT_LIMIT);
@@ -1178,9 +1236,15 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         hub.disconnect(paired.machine.id);
                         return Response.json(paired);
                     }
-                    const token = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+                    const headerToken = /^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+                    const wsProtocolToken =
+                        isWsUpgrade && expectedSubprotocol !== undefined
+                            ? tokenFromTerminalProtocols(request.headers.get('sec-websocket-protocol'))
+                            : undefined;
+                    const token = headerToken ?? wsProtocolToken;
                     if (!token) throw new BackendError('unauthorized');
                     const actor = await store.db.read(tx => store.authenticate(tx, token));
+                    if (suppliedOrigin !== null && actor.kind !== 'client') throw new BackendError('forbidden');
                     if (url.pathname === '/v1/worker/github/delete-origin' && request.method === 'POST') {
                         if (actor.kind !== 'worker') throw new BackendError('forbidden');
                         if (!githubIssuer) return Response.json({ error: 'not_found' }, { status: 404 });
@@ -1493,24 +1557,21 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         if (actor.kind !== 'client') throw new BackendError('forbidden');
                         const machineId = decode(daemonTunnelMatch[1]!);
                         const rest = daemonTunnelMatch[2]!;
-                        const isWs =
-                            request.method === 'GET' && request.headers.get('upgrade')?.toLowerCase() === 'websocket';
-                        if (isWs) {
-                            const offered = request.headers.get('sec-websocket-protocol') ?? '';
-                            const parts = offered.split(',').map(p => p.trim());
+                        if (isWsUpgrade) {
                             let mode: TunnelSocketMode | undefined;
                             let subprotocol: string | undefined;
                             if (rest === 'interactive') {
-                                if (!parts.includes(INTERACTIVE_SUBPROTOCOL)) throw new BackendError('invalid');
+                                if (!offeredProtocols.includes(INTERACTIVE_SUBPROTOCOL))
+                                    throw new BackendError('invalid');
                                 mode = 'interactive';
                                 subprotocol = INTERACTIVE_SUBPROTOCOL;
                             } else if (/^terminals\/[^/]+\/stream$/.test(rest)) {
                                 mode = 'terminal';
-                                if (parts.includes(TERMINAL_SUBPROTOCOL)) subprotocol = TERMINAL_SUBPROTOCOL;
+                                if (offeredProtocols.includes(TERMINAL_SUBPROTOCOL)) subprotocol = TERMINAL_SUBPROTOCOL;
                             } else if (/^projects\/[^/]+\/fs\/watch-socket$/.test(rest)) {
-                                if (!parts.includes('clowdy.fs-watch.v1')) throw new BackendError('invalid');
+                                if (!offeredProtocols.includes(FS_WATCH_SUBPROTOCOL)) throw new BackendError('invalid');
                                 mode = 'fs-watch';
-                                subprotocol = 'clowdy.fs-watch.v1';
+                                subprotocol = FS_WATCH_SUBPROTOCOL;
                             } else {
                                 throw new BackendError('invalid');
                             }
@@ -1571,14 +1632,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
 
                     if (url.pathname === '/v1/interactive') {
                         if (actor.kind !== 'client') throw new BackendError('forbidden');
-                        if (
-                            request.method !== 'GET' ||
-                            request.headers.get('upgrade')?.toLowerCase() !== 'websocket' ||
-                            !request.headers
-                                .get('sec-websocket-protocol')
-                                ?.split(',')
-                                .some(p => p.trim() === INTERACTIVE_SUBPROTOCOL)
-                        )
+                        if (!isWsUpgrade || !offeredProtocols.includes(INTERACTIVE_SUBPROTOCOL))
                             throw new BackendError('invalid');
                         if (interactiveCount >= 64) return Response.json({ error: 'busy' }, { status: 503 });
                         const peer = peerAddress(request, server);
@@ -1665,6 +1719,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             AUTH_RATE_ACCOUNT_LIMIT
                         );
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
+                        if (suppliedOrigin !== null) throw new BackendError('forbidden');
                         await store.db.write(async tx => {
                             const actor = await store.authenticate(tx, token);
                             if (actor.kind !== 'client') throw new BackendError('forbidden');

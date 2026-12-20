@@ -102,9 +102,9 @@ test('headless remote setup authorizes without loopback, pairs machine, enables 
     expect(membership?.machineId).toBe(result.machine.id);
     expect(membership?.url).toBe(origin);
 
-    // No orphaned client credential from the temporary CLI sign-in remains active.
+    // No orphaned client credential from the temporary CLI sign-in remains active (browser session tokens use `bs:`).
     const remainingCreds = await store.db.read(tx =>
-        tx.one<{ n: bigint }>('SELECT count(*) AS n FROM credential_lifecycle')
+        tx.one<{ n: bigint }>("SELECT count(*) AS n FROM credential_lifecycle WHERE id NOT LIKE 'bs:%'")
     );
     expect(Number(remainingCreds!.n)).toBe(0);
 

@@ -276,6 +276,7 @@ export class BackendAuthHttp {
                     csrf: session.csrf,
                     proof: session.proof,
                     expiresAt: session.expiresAt,
+                    apiToken: session.apiToken,
                 });
             }
             if (path === '/auth/register') {
@@ -351,6 +352,7 @@ export class BackendAuthHttp {
                     csrf: session.csrf,
                     proof: session.proof,
                     expiresAt: session.expiresAt,
+                    apiToken: session.apiToken,
                 });
             }
             if (path === '/auth/login') {
@@ -367,6 +369,7 @@ export class BackendAuthHttp {
                     csrf: session.csrf,
                     proof: session.proof,
                     expiresAt: session.expiresAt,
+                    apiToken: session.apiToken,
                 });
             }
         }
@@ -453,14 +456,16 @@ export class BackendAuthHttp {
             }
             if (path === '/auth/session') {
                 const csrf = randomBytes(32).toString('base64url');
-                await write(tx =>
-                    tx.execute('UPDATE browser_sessions SET csrf=$1 WHERE id=$2', [digest(csrf), session.id])
-                );
+                const apiToken = await write(async tx => {
+                    await tx.execute('UPDATE browser_sessions SET csrf=$1 WHERE id=$2', [digest(csrf), session.id]);
+                    return this.auth.issueSessionToken(tx, session.userId, session.id, session.expiresAt);
+                });
                 return reply({
                     backendId: this.auth.store.backendId,
                     userId: session.userId,
                     csrf,
                     expiresAt: session.expiresAt,
+                    apiToken,
                 });
             }
             // `current` marks the session this request came with, so the page can name it; no other detail is kept.

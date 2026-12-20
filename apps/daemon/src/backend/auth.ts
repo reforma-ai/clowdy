@@ -25,6 +25,10 @@ export function normalizeVerificationCode(value: unknown): string | undefined {
     return code.length === CODE_LENGTH && [...code].every(c => CODE_ALPHABET.includes(c)) ? code : undefined;
 }
 const DAY = 86400000;
+const SESSION_TOKEN_PREFIX = 'bs:';
+const MAX_SESSION_API_TOKENS = 10;
+const escapeLike = (value: string) => value.replace(/[!%_]/g, '!$&');
+let sessionTokenSeq = 0;
 interface Session {
     id: string;
     userId: string;
@@ -89,6 +93,10 @@ export class BackendAuth {
         const now = Date.now();
         await tx.execute(`DELETE FROM login_attempts WHERE until<=$1`, [now]);
         await tx.execute(`DELETE FROM browser_sessions WHERE "expiresAt"<=$1`, [now]);
+        await tx.execute(
+            `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE id LIKE 'bs:%' AND "expiresAt" IS NOT NULL AND "expiresAt"<=$1)`,
+            [now]
+        );
         await tx.execute(`DELETE FROM account_links WHERE "expiresAt"<=$1`, [now]);
         await tx.execute(`DELETE FROM desktop_authorizations WHERE "expiresAt"<=$1`, [now]);
         for (const [key, max] of buckets) {
@@ -230,6 +238,36 @@ export class BackendAuth {
             })) ?? deny()
         );
     }
+    /** Mints an in-memory Bearer token bound to a browser session's lifetime and capped per session. */
+    async issueSessionToken(
+        tx: BackendTransaction,
+        userId: string,
+        sessionId: string,
+        expiresAt: number
+    ): Promise<string> {
+        const token = secret();
+        const hash = digest(token);
+        const seq = String(sessionTokenSeq++).padStart(12, '0');
+        const id = `${SESSION_TOKEN_PREFIX}${sessionId}:${String(Date.now()).padStart(16, '0')}-${seq}-${randomBytes(4).toString('hex')}`;
+        const principal: BackendPrincipal = { backendId: this.store.backendId, kind: 'client', userId };
+        await tx.execute(`INSERT INTO credentials VALUES ($1,$2)`, [hash, JSON.stringify(principal)]);
+        await tx.execute(`INSERT INTO credential_lifecycle VALUES ($1,$2,$3,$4)`, [hash, id, userId, expiresAt]);
+        const rows = await all<{ hash: string }>(
+            tx,
+            `SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id LIKE $2 ESCAPE '!' AND hash<>$3 ORDER BY id DESC`,
+            [userId, `${SESSION_TOKEN_PREFIX}${escapeLike(sessionId)}:%`, hash]
+        );
+        for (const row of rows.slice(MAX_SESSION_API_TOKENS - 1))
+            await tx.execute(`DELETE FROM credentials WHERE hash=$1`, [row.hash]);
+        return token;
+    }
+    /** Deletes all browser session Bearer tokens bound to `sessionId`. */
+    async revokeSessionTokens(tx: BackendTransaction, userId: string, sessionId: string): Promise<void> {
+        await tx.execute(
+            `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id LIKE $2 ESCAPE '!')`,
+            [userId, `${SESSION_TOKEN_PREFIX}${escapeLike(sessionId)}:%`]
+        );
+    }
     /** A seven-day browser session bound to `origin`; call inside a write transaction that checked the account. */
     async openSession(tx: BackendTransaction, userId: string, origin: string) {
         const token = secret();
@@ -246,8 +284,9 @@ export class BackendAuth {
             origin,
             expiresAt,
         ]);
+        const apiToken = await this.issueSessionToken(tx, userId, id, expiresAt);
         await this.audit(tx, 'session.created', userId);
-        return { id, userId, token, proof, csrf, expiresAt };
+        return { id, userId, token, proof, csrf, expiresAt, apiToken };
     }
     /**
      * A browser session needs both the cookie and the proof. Cookies are not port scoped, so every backend on the same
@@ -257,10 +296,13 @@ export class BackendAuth {
     async session(tx: BackendTransaction, token: string, proof: string, origin: string): Promise<Session> {
         const expired = (await one(
             tx,
-            `DELETE FROM browser_sessions WHERE hash=$1 AND proof=$2 AND origin=$3 AND "expiresAt"<=$4 RETURNING "userId"`,
+            `DELETE FROM browser_sessions WHERE hash=$1 AND proof=$2 AND origin=$3 AND "expiresAt"<=$4 RETURNING id,"userId"`,
             [digest(token), digest(proof), origin, Date.now()]
-        )) as { userId: string } | null;
-        if (expired) await this.audit(tx, 'session.expired', expired.userId);
+        )) as { id: string; userId: string } | null;
+        if (expired) {
+            await this.revokeSessionTokens(tx, expired.userId, expired.id);
+            await this.audit(tx, 'session.expired', expired.userId);
+        }
         const row = (await one(
             tx,
             `SELECT id,"userId",csrf,"expiresAt" FROM browser_sessions WHERE hash=$1 AND proof=$2 AND origin=$3 AND "expiresAt">$4`,
@@ -277,6 +319,7 @@ export class BackendAuth {
     }
     async revoke(tx: BackendTransaction, userId: string, id: string) {
         await tx.execute(`DELETE FROM browser_sessions WHERE "userId"=$1 AND id=$2`, [userId, id]);
+        await this.revokeSessionTokens(tx, userId, id);
         await this.audit(tx, 'session.revoked', userId);
     }
     async revokeToken(tx: BackendTransaction, userId: string, token: string): Promise<void> {
@@ -289,11 +332,15 @@ export class BackendAuth {
         await this.audit(tx, 'credential.revoked', userId);
     }
     async credentials(tx: BackendTransaction, userId: string) {
-        return await all(tx, `SELECT id,"expiresAt" FROM credential_lifecycle WHERE "userId"=$1`, [userId]);
+        return await all(
+            tx,
+            `SELECT id,"expiresAt" FROM credential_lifecycle WHERE "userId"=$1 AND id NOT LIKE 'bs:%'`,
+            [userId]
+        );
     }
     async revokeCredential(tx: BackendTransaction, userId: string, id: string) {
         await tx.execute(
-            `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id=$2)`,
+            `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id=$2 AND id NOT LIKE 'bs:%')`,
             [userId, id]
         );
         await this.audit(tx, 'credential.revoked', userId);

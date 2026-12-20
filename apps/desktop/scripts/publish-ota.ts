@@ -66,6 +66,7 @@ export const SHELL_PATHS = [
     'apps/desktop/src/main',
     'apps/desktop/src/preload',
     'apps/desktop/src/shared',
+    'packages/app/src/bridge',
     'apps/desktop/build',
     'apps/desktop/native',
     'apps/desktop/scripts/native-scroll.ts',
