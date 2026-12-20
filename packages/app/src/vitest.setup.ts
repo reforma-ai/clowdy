@@ -48,7 +48,8 @@ if (typeof window !== 'undefined') {
  * it, which a test saw whenever that frame came after the field's own 50 ms autofocus.
  */
 if (typeof document !== 'undefined' && !(document instanceof Document)) {
-    const happyDocument = Object.getPrototypeOf(Object.getPrototypeOf(document)).constructor as typeof Document;
+    // The window's `Document` extends happy-dom's own, which HTML and XML documents alike are made from.
+    const happyDocument = Object.getPrototypeOf(Document) as typeof Document;
 
     Object.defineProperty(Document, Symbol.hasInstance, {
         value: (value: unknown) =>
