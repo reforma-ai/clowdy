@@ -375,29 +375,11 @@ describe('Machines page', () => {
         });
 
         expect(text(container)).toContain('Connect to a device');
-        expect(text(container)).toContain('Run agents on another computer or server');
-        const cloudCard = buttonNamed(container, 'Clowdy Cloud')!;
-        const sshCard = buttonNamed(container, 'SSH')!;
-        expect(cloudCard).toBeDefined();
-        expect(sshCard).toBeDefined();
-        expect(cloudCard.querySelector('[data-platforms="all"]')?.querySelectorAll('svg')).toHaveLength(3);
-        expect(sshCard.querySelector('[data-platforms="linux"]')?.querySelectorAll('svg')).toHaveLength(1);
-        expect(text(cloudCard)).toContain('Available from all your devices through Cloud');
-        expect(text(sshCard)).toContain('Faster direct connection, only from devices with keys and host access');
-        const describedText = (el: HTMLElement) =>
-            (el.getAttribute('aria-describedby') ?? '')
-                .split(/\s+/)
-                .map(id => document.getElementById(id)?.textContent?.trim())
-                .filter(Boolean)
-                .join(' ');
-        expect(describedText(cloudCard)).toBe(
-            'macOS, Windows, and Linux Available from all your devices through Cloud'
-        );
-        expect(describedText(sshCard)).toBe(
-            'Linux only Faster direct connection, only from devices with keys and host access'
-        );
+        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux machine via Cloud or SSH');
+        const connectButton = buttonNamed(container, 'Connect device')!;
+        expect(connectButton).toBeDefined();
 
-        await press(cloudCard);
+        await press(connectButton);
         await settle();
         expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
 
@@ -437,7 +419,9 @@ describe('Machines page', () => {
             return CLOUD_IN;
         });
 
-        await press(buttonNamed(container, 'SSH'));
+        await press(buttonNamed(container, 'Connect device'));
+        await settle();
+        await press(buttonNamed(document.body, 'SSH'));
         await settle();
         expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
         expect(document.body.querySelector('input[aria-label="Host"]')).toBeNull();
@@ -464,7 +448,7 @@ describe('Machines page', () => {
             ]
         );
 
-        await press(buttonNamed(container, 'Clowdy Cloud'));
+        await press(buttonNamed(container, 'Connect device'));
         await settle();
         expect(text(document.body)).toContain('Settings > Cloud & Devices');
         expect(text(document.body)).toContain('Remote access');
@@ -482,6 +466,25 @@ describe('Machines page', () => {
         expect(text(document.body)).toContain('~/.local/bin/clowdy-server remote');
         expect(text(document.body)).toContain('3. Enter the 8-character code below');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
+    });
+
+    it('shows matching empty-state copy when only Cloud or only SSH is available', async () => {
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+        expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux machine via Cloud');
+        expect(buttonNamed(container, 'Connect device')).toBeDefined();
+
+        stop?.();
+        const started = store().start(undefined);
+        stop = started.stop;
+        const ssh = mockBridge({ environments: [], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        act(() => root.render(<MachinesPage />));
+        await settle();
+
+        expect(text(container)).toContain('Run agents on another Linux machine via SSH');
+        expect(buttonNamed(container, 'Connect device')).toBeDefined();
     });
 
     it('lists SSH and paired devices together and lets you connect either from the menu', async () => {
