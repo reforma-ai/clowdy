@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { ROUTES } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, tempDir, waitFor } from './helpers';
@@ -129,7 +130,7 @@ describe('a chat and its folder', () => {
         });
     });
 
-    test('a folder that leaves the project hands its chats back to the main folder, announcing each, and the next turn works there', async () => {
+    test('a folder that leaves the project archives its chats once confirmed, announcing each, and a chat brought back works in the main folder', async () => {
         const { h, project, chatOf, make, say, web, api, notes, folders } = await setup();
         const inApi = make(api.id);
         const inNotes = make(notes.id);
@@ -137,19 +138,40 @@ describe('a chat and its folder', () => {
         await say(inApi, 'Fix the endpoint');
         expect((await say(inNotes, 'Tidy the notes')).cwd).toBe(notes.path);
 
+        // Without the confirmation of the preview the folder stays, with its chats.
+        expect(h.send('project.update', { projectId: project.id, folders: folders(web.id, notes.id) })).toMatchObject({
+            ok: false,
+            error: { code: 'conflict', messageDescriptor: { key: 'daemon_folder_archive_confirmation_required' } },
+        });
+        expect(project.folders.map(folder => folder.id)).toContain(api.id);
+        expect(chatOf(inApi.id).archivedAt).toBeUndefined();
+
+        const preview = await (await h.fetch(ROUTES.folderRemovalPreview(project.id, api.id))).json();
+
+        expect(preview).toMatchObject({ chatCount: 1 });
+
         const cursor = h.store.headCursor();
 
-        h.ok('project.update', { projectId: project.id, folders: folders(web.id, notes.id) });
+        h.ok('project.update', {
+            projectId: project.id,
+            folders: folders(web.id, notes.id),
+            folderArchiveToken: preview.archiveToken,
+        });
 
+        expect(chatOf(inApi.id).archivedAt).toBeTypeOf('number');
         expect(chatOf(inApi.id)).not.toHaveProperty('folderId');
+        expect(chatOf(inNotes.id).archivedAt).toBeUndefined();
         expect(chatOf(inNotes.id).folderId).toBe(notes.id);
 
         const upserted = h
             .events(cursor)
             .flatMap(event => (event.data.type === 'chat.upserted' ? [event.data.chat] : []));
 
-        expect(upserted.map(chat => chat.id)).toEqual([inApi.id]);
-        expect(upserted[0]).not.toHaveProperty('folderId');
+        // Archived first, then let go of its folder.
+        expect(upserted.map(chat => chat.id)).toEqual([inApi.id, inApi.id]);
+        expect(upserted.at(-1)).not.toHaveProperty('folderId');
+
+        h.ok('chat.setArchived', { chatId: inApi.id, archived: false });
         expect(await say(inApi, 'And again')).toMatchObject({ cwd: web.path, additionalDirectories: [notes.path] });
     });
 
