@@ -7,10 +7,16 @@ import {
     ACCOUNT_EMAIL_SCHEMA,
     AUTH_SCHEMA,
     PERSONAL_ORGANIZATION_SCHEMA,
+    PERSONAL_SPACE_SCHEMA,
     SIGNUP_SCHEMA,
     SOCIAL_SCHEMA,
+    SPACE_ICON_SCHEMA,
 } from './authSchema';
-import { INVITATION_SCHEMA } from './invitationsSchema';
+import {
+    INVITATION_SCHEMA,
+    INVITATION_TARGET_IF_NOT_EXISTS_SCHEMA,
+    INVITATION_TARGET_SCHEMA,
+} from './invitationsSchema';
 import {
     MACHINE_CONTROLLER_SCHEMA,
     MACHINE_SCHEMA,
@@ -19,7 +25,7 @@ import {
 } from './machineSchema';
 import { TASK_SCHEMA } from './taskSchema';
 
-export const SCHEMA_VERSION = 29;
+export const SCHEMA_VERSION = 31;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -143,6 +149,8 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     else if (
         existing &&
         version !== SCHEMA_VERSION &&
+        version !== 30 &&
+        version !== 29 &&
         version !== 28 &&
         version !== 27 &&
         version !== 26 &&
@@ -509,16 +517,65 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 29) {
+        const backup = join(directory, `backend.v29-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 29) return;
+            db.exec(PERSONAL_SPACE_SCHEMA);
+            db.exec(SPACE_ICON_SCHEMA);
+            db.run(`
+                INSERT OR IGNORE INTO personal_spaces (userId, spaceId)
+                SELECT po.userId, s.id
+                FROM personal_organizations po
+                JOIN spaces s ON s.teamId = po.teamId AND s.name = 'Personal' AND s.archivedAt IS NULL
+                WHERE s.rowid = (
+                    SELECT s2.rowid FROM spaces s2
+                    WHERE s2.teamId = po.teamId AND s2.name = 'Personal' AND s2.archivedAt IS NULL
+                    ORDER BY s2.rowid LIMIT 1
+                )
+            `);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 29, to: 30, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=30');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 30) {
+        const backup = join(directory, `backend.v30-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 30) return;
+            db.exec(INVITATION_TARGET_IF_NOT_EXISTS_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 30, to: 31, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=31');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
         db.exec(ORGANIZATION_ROUTE_SCHEMA);
         db.exec(AUTH_SCHEMA);
         db.exec(INVITATION_SCHEMA);
+        db.exec(INVITATION_TARGET_SCHEMA);
         db.exec(ACCOUNT_EMAIL_SCHEMA);
         db.exec(SOCIAL_SCHEMA);
         db.exec(SIGNUP_SCHEMA);
         db.exec(PERSONAL_ORGANIZATION_SCHEMA);
+        db.exec(PERSONAL_SPACE_SCHEMA);
+        db.exec(SPACE_ICON_SCHEMA);
         db.exec(PROFILE_SCHEMA);
         addAccountLocales(db);
     }

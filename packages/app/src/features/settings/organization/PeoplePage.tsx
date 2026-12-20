@@ -3,6 +3,7 @@ import { Checkbox } from '@clowdy/components/Checkbox';
 import { Chip } from '@clowdy/components/Chip';
 import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { CopyButton } from '@clowdy/components/CopyButton';
+import { Input } from '@clowdy/components/Input';
 import { GridList, GridListItem, ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
@@ -157,7 +158,7 @@ function ScopeFields({
     );
 }
 
-function PeopleTeamContent({
+export function PeopleTeamContent({
     webAuth,
     teamId,
     spaces,
@@ -176,11 +177,13 @@ function PeopleTeamContent({
         invitations: BackendInvitation[];
     }>();
     const [scope, setScope] = useState<Scope>(DEFAULT_SCOPE);
+    const [inviteEmail, setInviteEmail] = useState('');
     const [editing, setEditing] = useState<string>();
     const [issuing, setIssuing] = useState(false);
     const [link, setLink] = useState('');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
+    const [formError, setFormError] = useState('');
     const epoch = useRef(0);
     const lock = useRef(false);
 
@@ -199,8 +202,10 @@ function PeopleTeamContent({
         const generation = ++epoch.current;
         setEditing(undefined);
         setIssuing(false);
+        setInviteEmail('');
         setLink('');
         setError('');
+        setFormError('');
         void load(generation).catch(cause => {
             if (generation !== epoch.current) return;
             if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
@@ -211,27 +216,41 @@ function PeopleTeamContent({
         };
     }, [webAuth, teamId]);
 
-    async function run(action: () => Promise<void>) {
+    async function run(action: () => Promise<void>, opts?: { inlineForm?: boolean }) {
         if (lock.current) return;
         lock.current = true;
         setPending(true);
-        setError('');
+        if (opts?.inlineForm) setFormError('');
+        else setError('');
         const generation = epoch.current;
         try {
             await action();
             if (generation !== epoch.current) return;
             setEditing(undefined);
             setIssuing(false);
+            setInviteEmail('');
             await load(generation);
         } catch (cause) {
             if (generation !== epoch.current) return;
-            if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
+            if (webAuth.statusOfError?.(cause) === 401) {
+                webAuth.onAccountChange();
+                setData(undefined);
+                setLink('');
+                setError(m.web_couldn_t_update_people_refresh_to_check_your_access());
+                return;
+            }
+            if (opts?.inlineForm) {
+                setFormError(
+                    cause instanceof Error ? cause.message : m.web_couldn_t_update_people_refresh_to_check_your_access()
+                );
+                return;
+            }
             setData(undefined);
             setLink('');
             setError(m.web_couldn_t_update_people_refresh_to_check_your_access());
         } finally {
             lock.current = false;
-            setPending(false);
+            if (generation === epoch.current) setPending(false);
         }
     }
 
@@ -268,6 +287,8 @@ function PeopleTeamContent({
                 setIssuing(true);
                 setEditing(undefined);
                 setScope(DEFAULT_SCOPE);
+                setInviteEmail('');
+                setFormError('');
                 setLink('');
             }}
         >
@@ -318,6 +339,7 @@ function PeopleTeamContent({
                                                 setEditing(member.userId);
                                                 setScope(member);
                                                 setIssuing(false);
+                                                setFormError('');
                                                 setLink('');
                                             }}
                                         >
@@ -336,27 +358,59 @@ function PeopleTeamContent({
                     title={issuing ? m.web_invite_a_person() : m.web_manage_person({ name: editingName })}
                     description={
                         issuing
-                            ? m.web_the_link_works_once_for_24_hours_share_it_privately_with_the_person_you_invite()
+                            ? inviteEmail.trim()
+                                ? 'Sends an invitation to their sidebar card and generates a one-time link'
+                                : m.web_the_link_works_once_for_24_hours_share_it_privately_with_the_person_you_invite()
                             : undefined
                     }
                 >
                     <form
                         onSubmit={event => {
                             event.preventDefault();
-                            void run(async () => {
-                                if (issuing) {
-                                    const result = await webAuth.request<BackendInvitation & { token: string }>(
-                                        'invitations',
-                                        { teamId, ...membership }
-                                    );
-                                    setLink(`${window.location.origin}/#invite=${encodeURIComponent(result.token)}`);
-                                } else {
-                                    await webAuth.request('members', { teamId, userId: editing, membership });
-                                }
-                            });
+                            void run(
+                                async () => {
+                                    if (issuing) {
+                                        const trimmedEmail = inviteEmail.trim();
+                                        const result = await webAuth.request<BackendInvitation & { token: string }>(
+                                            'invitations',
+                                            { teamId, ...membership, ...(trimmedEmail ? { email: trimmedEmail } : {}) }
+                                        );
+                                        setLink(
+                                            `${window.location.origin}/#invite=${encodeURIComponent(result.token)}`
+                                        );
+                                    } else {
+                                        await webAuth.request('members', { teamId, userId: editing, membership });
+                                    }
+                                },
+                                { inlineForm: true }
+                            );
                         }}
                     >
                         <SettingsLayout.Card divided>
+                            {formError && (
+                                <SettingsLayout.Block>
+                                    <Text role="alert" color="danger">
+                                        {formError}
+                                    </Text>
+                                </SettingsLayout.Block>
+                            )}
+                            {issuing && (
+                                <SettingsLayout.Row
+                                    title="Email"
+                                    description="Optional — delivers this invitation directly in their Clowdy sidebar"
+                                    controlWidth="16rem"
+                                >
+                                    <Input
+                                        type="email"
+                                        aria-label="Invitee email"
+                                        placeholder="name@example.com"
+                                        value={inviteEmail}
+                                        onChange={setInviteEmail}
+                                        maxLength={254}
+                                        isDisabled={pending}
+                                    />
+                                </SettingsLayout.Row>
+                            )}
                             <ScopeFields value={scope} change={setScope} spaces={spaces} disabled={pending} />
                             {editing && (
                                 <SettingsLayout.Row
@@ -393,6 +447,8 @@ function PeopleTeamContent({
                                     onPress={() => {
                                         setEditing(undefined);
                                         setIssuing(false);
+                                        setInviteEmail('');
+                                        setFormError('');
                                     }}
                                 >
                                     {m.web_cancel()}
@@ -438,8 +494,12 @@ function PeopleTeamContent({
                                 <GridListItem
                                     key={invite.id}
                                     id={invite.id}
-                                    textValue={invite.id}
-                                    text={scopeSummary(invite)}
+                                    textValue={invite.inviteeEmail ?? invite.id}
+                                    text={
+                                        invite.inviteeEmail
+                                            ? `${invite.inviteeEmail} — ${scopeSummary(invite)}`
+                                            : scopeSummary(invite)
+                                    }
                                     stacked
                                     description={m.web_invitation_state({
                                         state: INVITATION_STATES[invite.state],

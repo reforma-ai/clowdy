@@ -1,5 +1,6 @@
 import { Image } from '@clowdy/components/Image';
 import { HomeFilled } from '@clowdy/icons/14';
+import { observer } from 'mobx-react-lite';
 
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { useProjectIcon, useRootStore } from '../stores';
@@ -17,10 +18,10 @@ export interface ProjectIconProps {
 }
 
 /** A project's picture, or a colored initial when it has none. */
-export function ProjectIcon({ project, size = 16 }: ProjectIconProps) {
+export const ProjectIcon = observer(function ProjectIcon({ project, size = 16 }: ProjectIconProps) {
     const src = useProjectIcon(project);
     const root = useRootStore();
-    const shared = root.sharedSpaces.find(choice => keyOf(choice) === project.id);
+    const shared = root.allSharedSpaces.find(choice => keyOf(choice) === project.id);
 
     if (!src) {
         if (project.personal) return <HomeFilled />;
@@ -53,4 +54,4 @@ export function ProjectIcon({ project, size = 16 }: ProjectIconProps) {
             style={{ margin: (ICON_ROOM - size) / 2 }}
         />
     );
-}
+});

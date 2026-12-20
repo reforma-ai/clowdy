@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 import { UNSAFE_PortalProvider } from 'react-aria/PortalProvider';
 import { createPortal } from 'react-dom';
@@ -15,7 +16,7 @@ import type { CSSProperties, PointerEvent } from 'react';
 
 type Edge = 'top' | 'left' | 'corner';
 
-export function FloatingSideChats() {
+export const FloatingSideChats = observer(function FloatingSideChats() {
     const root = useRootStore();
     const drag = useRef<{
         edge: Edge;
@@ -29,7 +30,7 @@ export function FloatingSideChats() {
     } | null>(null);
     const windowRef = useRef<HTMLDivElement>(null);
     const [retainedProject, setRetainedProject] = useState<string | null>(null);
-    const projectId = root.backendOnlySelected ? null : root.selectedProjectId;
+    const projectId = root.hasActivePlace ? root.selectedProjectId : null;
     const store = projectId ? sideChatsOf(projectId) : undefined;
     const open = root.showsProjectScreen && !!store && !store.docked && store.visible;
     const projectUi = projectId ? root.ui.forProject(projectId) : undefined;
@@ -269,4 +270,4 @@ export function FloatingSideChats() {
             )}
         </>
     );
-}
+});

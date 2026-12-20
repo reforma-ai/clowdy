@@ -687,7 +687,7 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('never exposes a remote machine’s Personal project in extraEnrolledProjects or navigationProjects', async () => {
+    it('never exposes unlinked remote projects in navigationProjects', async () => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         const remotePersonal: Project = {
             id: 'prj_remote_personal',
@@ -717,8 +717,8 @@ describe('Enrolled machines in one Space', () => {
         root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
         await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
 
-        expect(root.extraEnrolledProjects.some(p => p.id === 'prj_remote_personal')).toBe(false);
         expect(root.navigationProjects.some(p => p.id === 'prj_remote_personal')).toBe(false);
+        expect(root.navigationProjects.some(p => p.id === 'prj_remote_unlinked')).toBe(false);
         root.dispose();
     });
 

@@ -18,6 +18,7 @@ import {
     Plug,
     Plus,
     Refresh,
+    Sliders,
     TerminalSquare,
     Trash,
 } from '@clowdy/icons/14';
@@ -43,6 +44,7 @@ import {
 } from './backendActions';
 import { backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
+import { openMachineSharingDialog } from './MachineSharingDialog';
 import { type ConnectTab, openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
@@ -383,6 +385,30 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 />
                                             </SettingsLayout.Row>
                                         )}
+                                        {cloudMachine &&
+                                            isConnected(cloud) &&
+                                            Boolean(cloud.user && cloudMachine.ownerUserId === cloud.user.id) && (
+                                                <SettingsLayout.Row
+                                                    icon={<Sliders size={16} />}
+                                                    title={m.desktop_connections_scoped_sharing()}
+                                                    description={m.desktop_connections_organization_and_space_sharing_allows_scoped_work_and_does_not_grant_full_workspace_access()}
+                                                >
+                                                    <Button
+                                                        variant="bordered"
+                                                        size="sm"
+                                                        onPress={() =>
+                                                            openMachineSharingDialog(
+                                                                backends,
+                                                                cloud,
+                                                                cloudMachine,
+                                                                true
+                                                            )
+                                                        }
+                                                    >
+                                                        {m.desktop_settings_delegation_configure()}
+                                                    </Button>
+                                                </SettingsLayout.Row>
+                                            )}
                                     </SettingsLayout.Card>
 
                                     {remoteControlOn &&
@@ -643,6 +669,13 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             onAction={key => {
                                                                 if (key === 'rename') {
                                                                     openRenameMachineDialog(backends, connection, item);
+                                                                } else if (key === 'sharing') {
+                                                                    openMachineSharingDialog(
+                                                                        backends,
+                                                                        connection,
+                                                                        item,
+                                                                        false
+                                                                    );
                                                                 } else if (key === 'remove') {
                                                                     confirmRemoveMachine(connection, item);
                                                                 }
@@ -652,6 +685,11 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 id="rename"
                                                                 text={m.common_rename()}
                                                                 icon={<EditPen />}
+                                                            />
+                                                            <MenuItem
+                                                                id="sharing"
+                                                                text={m.desktop_connections_scoped_sharing()}
+                                                                icon={<Sliders />}
                                                             />
                                                             <MenuSeparator />
                                                             <MenuItem

@@ -336,7 +336,7 @@ test('v13 upgrade recovers invitation authority without changing accepted member
     const pending = await store.db.write(tx => invites.issue(tx, owner, input));
     const directory = dirname(raw.filename);
     raw.exec(
-        'DROP TRIGGER IF EXISTS workspace_user_disabled; DROP TRIGGER IF EXISTS workspace_membership_deleted; DROP TABLE workspace_grant_epochs; DROP TABLE workspace_user_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
+        'DROP TRIGGER IF EXISTS workspace_user_disabled; DROP TRIGGER IF EXISTS workspace_membership_deleted; DROP TABLE workspace_grant_epochs; DROP TABLE workspace_user_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; DROP TABLE IF EXISTS invitation_targets; ALTER TABLE invitations DROP COLUMN issuer; PRAGMA user_version=13'
     );
     await store.close();
     raw.close();
@@ -353,4 +353,69 @@ test('v13 upgrade recovers invitation authority without changing accepted member
     expect((await upgraded.db.write(tx => upgraded.access.membership(tx, local.team.id, member.user.id)))?.role).toBe(
         'member'
     );
+});
+
+test('targeted email invitations surface in mine() for verified recipients and support acceptById and declineById', async () => {
+    const { store, raw, local, owner, other, invites } = await fixture();
+    const bob = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Bob'));
+    const eve = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Eve'));
+    raw.run('INSERT INTO account_emails (email, userId, verifiedAt) VALUES (?,?,?)', [
+        'bob@example.com',
+        bob.user.id,
+        Date.now(),
+    ]);
+    raw.run('INSERT INTO account_emails (email, userId, verifiedAt) VALUES (?,?,?)', [
+        'eve@example.com',
+        eve.user.id,
+        Date.now(),
+    ]);
+
+    const inv1 = await store.db.write(tx =>
+        invites.issue(tx, owner, {
+            teamId: other.id,
+            role: 'member',
+            spaceAccess: 'all',
+            email: 'Bob@Example.COM',
+        })
+    );
+    expect(inv1.inviteeEmail).toBe('bob@example.com');
+
+    const bobPending = await store.db.write(tx => invites.mine(tx, bob.credential.principal));
+    expect(bobPending).toHaveLength(1);
+    expect(bobPending[0]).toMatchObject({
+        id: inv1.id,
+        organization: { id: other.id, name: 'Other' },
+        inviteeEmail: 'bob@example.com',
+    });
+    expect(await store.db.write(tx => invites.mine(tx, eve.credential.principal))).toEqual([]);
+
+    await expect(store.db.write(tx => invites.acceptById(tx, eve.user.id, inv1.id))).rejects.toThrow();
+    await expect(store.db.write(tx => invites.declineById(tx, eve.user.id, inv1.id))).rejects.toThrow();
+
+    await store.db.write(tx => invites.acceptById(tx, bob.user.id, inv1.id));
+    expect(await store.db.write(tx => invites.mine(tx, bob.credential.principal))).toEqual([]);
+    expect((await store.db.read(tx => store.access.membership(tx, other.id, bob.user.id)))?.role).toBe('member');
+
+    await expect(
+        store.db.write(tx =>
+            invites.issue(tx, owner, {
+                teamId: other.id,
+                role: 'member',
+                spaceAccess: 'all',
+                email: 'bob@example.com',
+            })
+        )
+    ).rejects.toThrow();
+
+    const inv2 = await store.db.write(tx =>
+        invites.issue(tx, owner, {
+            teamId: other.id,
+            role: 'member',
+            spaceAccess: 'all',
+            email: 'eve@example.com',
+        })
+    );
+    await store.db.write(tx => invites.declineById(tx, eve.user.id, inv2.id));
+    expect(await store.db.write(tx => invites.mine(tx, eve.credential.principal))).toEqual([]);
+    expect(await store.db.read(tx => store.access.membership(tx, other.id, eve.user.id))).toBeNull();
 });

@@ -44,7 +44,7 @@ export const SETTINGS_PAGES = [
     'about',
 ] as const;
 
-export const WEB_ADMIN_SETTINGS_PAGES = ['account', 'organization', 'people'] as const;
+export const WEB_ADMIN_SETTINGS_PAGES = ['account', 'organization'] as const;
 
 export type SettingsPage = (typeof SETTINGS_PAGES)[number] | (typeof WEB_ADMIN_SETTINGS_PAGES)[number];
 export type TasksView = 'board' | 'list';
@@ -1378,9 +1378,10 @@ export class UiStore {
     settingsDaemonId: string = LOCAL_DAEMON_ID;
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
     settingsProjectId: ProjectId | null = null;
-    /** Active Organization id or shortId selected inside Settings > Organization & People. */
+    settingsProjectLabel: string | null = null;
+    /** Active Organization id or shortId selected inside Settings > Organization. */
     settingsOrganizationId: string | null = null;
-    /** Cloud Space open in Settings > Organization (`null` shows the Organization Spaces list). */
+    /** Cloud Space ID requested from a deep link to Settings > Spaces. */
     settingsOrganizationSpaceId: string | null = null;
     /** Sub-pane open inside Settings > Account (e.g. `'sessions'`). */
     settingsAccountSection: 'sessions' | null = null;
@@ -1468,22 +1469,26 @@ export class UiStore {
         if (page) this.settingsPage = page;
     }
 
-    /** Opens Settings > Organization or People for a specific Organization (and optional Space detail pane). */
+    /** Opens Settings > Organization (or Spaces when a Space deep link is targeted) for a specific Organization. */
     openOrganizationSettings(
         organizationId: string | null = null,
-        page: 'organization' | 'people' = 'organization',
+        page: 'organization' | 'projects' = 'organization',
         spaceId: string | null = null
     ): void {
         this.settingsOpen = true;
         this.settingsPage = page;
         if (organizationId !== null) this.settingsOrganizationId = organizationId;
         this.settingsOrganizationSpaceId = spaceId;
+        if (spaceId === null) {
+            this.settingsProjectId = null;
+            this.settingsProjectLabel = null;
+        }
     }
 
-    setSettingsOrganization(organizationId: string | null): void {
+    setSettingsOrganization(organizationId: string | null, preserveSpace = false): void {
         if (this.settingsOrganizationId === organizationId) return;
         this.settingsOrganizationId = organizationId;
-        this.settingsOrganizationSpaceId = null;
+        if (!preserveSpace) this.settingsOrganizationSpaceId = null;
     }
 
     setSettingsOrganizationSpace(spaceId: string | null): void {
@@ -1495,10 +1500,11 @@ export class UiStore {
     }
 
     /** Opens Settings > Projects, on the page of `projectId` or, without one, on the list. */
-    openProjectSettings(projectId: ProjectId | null = null): void {
+    openProjectSettings(projectId: ProjectId | null = null, label: string | null = null): void {
         this.settingsOpen = true;
         this.settingsPage = 'projects';
         this.settingsProjectId = projectId;
+        this.settingsProjectLabel = label;
     }
 
     openWorktreeSettings(projectId: ProjectId, folderId?: FolderId): void {
@@ -1516,21 +1522,26 @@ export class UiStore {
     }
 
     /** Shows the page of a project over Settings > Projects, or the list again with `null`: the Settings window's stack of nested pages, which the window asks to change. */
-    setSettingsProject(projectId: ProjectId | null): void {
+    setSettingsProject(projectId: ProjectId | null, label: string | null = null): void {
         this.settingsProjectId = projectId;
+        this.settingsProjectLabel = projectId ? label : null;
     }
 
     /** Another page of Settings always starts from its top: Projects shows its list again. */
     showSettingsPage(page: SettingsPage): void {
         this.settingsPage = page;
         this.settingsProjectId = null;
+        this.settingsProjectLabel = null;
     }
 
     /** The project was removed: its window state goes with it, kept or not. */
     forgetProject(projectId: ProjectId): void {
         this.#projects.delete(projectId);
 
-        if (this.settingsProjectId === projectId) this.settingsProjectId = null;
+        if (this.settingsProjectId === projectId) {
+            this.settingsProjectId = null;
+            this.settingsProjectLabel = null;
+        }
         if (this.settingsWorktreeTarget?.projectId === projectId) this.settingsWorktreeTarget = undefined;
 
         removeStored(this.storage, uiKey(projectId));

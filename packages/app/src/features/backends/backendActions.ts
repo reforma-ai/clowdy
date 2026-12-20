@@ -1,7 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
-import { BACKEND_WORKSPACE_CONFIRMATION, folderNames } from '@clowdy/protocol';
+import { BACKEND_WORKSPACE_CONFIRMATION, folderNames, NO_PROJECT_ICON } from '@clowdy/protocol';
 
 import { reasonOf } from '../remote/remoteActions';
+import { blobToBinary, dataUrlToBinary } from '../settings/projects/spaceIconCodec';
 import { isConnected, membershipOn } from './backendsView';
 import { portableGitUrl } from './spaceSync';
 
@@ -573,12 +574,19 @@ export async function migrateSpaceToBackend(
             )
         );
 
-        let chosenTeamId = teamId;
+        const [localInfos, snapshot] = await Promise.all([
+            transport.getProjectsInfo?.(projectId).catch(() => []) ?? [],
+            transport.getRootSnapshot?.().catch(() => ({ projects: [] as Project[] })) ?? { projects: [] as Project[] },
+        ]);
+        const localProject = snapshot.projects.find(candidate => candidate.id === projectId);
+        const isPersonal = Boolean(localProject?.personal);
+
+        let chosenTeamId = isPersonal ? undefined : teamId;
         if (!chosenTeamId) {
             const teams = (await store.request<BackendTeam[]>(targetConnection.id, 'GET', '/v1/teams')).filter(
                 team => team.role !== 'member'
             );
-            const fallbackTeam = teams.find(team => team.name === 'Personal') ?? teams[0];
+            const fallbackTeam = teams.find(team => team.name === 'Personal') ?? (isPersonal ? undefined : teams[0]);
             if (!fallbackTeam) throw new Error('No team is available to host this Space');
             chosenTeamId = fallbackTeam.id;
         }
@@ -587,6 +595,7 @@ export async function migrateSpaceToBackend(
         const createdSpace = await store.request<BackendSpace>(targetConnection.id, 'POST', '/v1/spaces', {
             teamId: chosenTeamId,
             name: projectName,
+            ...(isPersonal && { personal: true }),
         });
 
         step = 'pair';
@@ -601,11 +610,6 @@ export async function migrateSpaceToBackend(
         // Best-effort grant other owner machines so connected SSH/paired hosts see the Space immediately.
         await grantSpaceToOwnedMachines(store, targetConnection, createdSpace.id, machineId);
 
-        const [localInfos, snapshot] = await Promise.all([
-            transport.getProjectsInfo?.(projectId).catch(() => []) ?? [],
-            transport.getRootSnapshot?.().catch(() => ({ projects: [] as Project[] })) ?? { projects: [] as Project[] },
-        ]);
-        const localProject = snapshot.projects.find(candidate => candidate.id === projectId);
         const localNameById = new Map<string, string>();
         if (localProject) {
             const names = folderNames(localProject.folders);
@@ -624,7 +628,16 @@ export async function migrateSpaceToBackend(
 
         const folderIdMap = new Map<string, string>();
         const targetBase = `/v1/spaces/${encodeURIComponent(createdSpace.id)}`;
+        const existingFolders = isPersonal
+            ? await store.request<BackendFolder[]>(targetConnection.id, 'GET', `${targetBase}/folders`).catch(() => [])
+            : [];
+        const existingByName = new Map(existingFolders.map(f => [f.name.trim().toLowerCase(), f]));
         for (const folder of sourceFolders) {
+            const existing = existingByName.get(folder.name.trim().toLowerCase());
+            if (existing) {
+                folderIdMap.set(folder.id, existing.id);
+                continue;
+            }
             const gitUrl = folder.git?.url ?? localFolderGitByName.get(folder.name);
             const createdFolder = await store.request<BackendFolder>(
                 targetConnection.id,
@@ -641,6 +654,7 @@ export async function migrateSpaceToBackend(
         const aiMemberIds = new Set(aiMembers.map(member => member.id));
         const nextNumber = Math.max(1, ...allTasks.map(task => task.number + 1));
         const payload: BackendSpaceImport = {
+            ...(isPersonal && { mode: 'merge' as const }),
             prefix: board.prefix,
             nextNumber,
             statuses: board.statuses.map((status, position) => ({
@@ -694,9 +708,16 @@ export async function migrateSpaceToBackend(
             localChats: [],
         };
 
-        await store.request<BackendSpaceImportResult>(targetConnection.id, 'POST', `${targetBase}/import`, payload);
+        const importResult = await store.request<BackendSpaceImportResult>(
+            targetConnection.id,
+            'POST',
+            `${targetBase}/import`,
+            payload
+        );
+        const importedIds = importResult.importedTaskIds ? new Set(importResult.importedTaskIds) : null;
 
         for (const detail of details) {
+            if (importedIds && !importedIds.has(detail.task.id)) continue;
             for (const attachment of detail.attachments ?? []) {
                 const downloaded = await store.readBinary(
                     sourceConnection.id,
@@ -709,6 +730,25 @@ export async function migrateSpaceToBackend(
                     `${targetBase}/tasks/${encodeURIComponent(detail.task.id)}/attachments?${query}`,
                     { bytes: downloaded.bytes, mediaType: downloaded.mediaType }
                 );
+            }
+        }
+
+        if (!isPersonal && localProject?.settings?.icon !== NO_PROJECT_ICON) {
+            try {
+                let iconBinary: { bytes: ArrayBuffer; mediaType: string } | null = null;
+                if (localProject?.settings?.icon) {
+                    iconBinary = dataUrlToBinary(localProject.settings.icon);
+                } else if (transport.getProjectIcon) {
+                    const blob = await transport.getProjectIcon(projectId).catch(() => undefined);
+                    if (blob) iconBinary = await blobToBinary(blob);
+                }
+                if (iconBinary) {
+                    await store
+                        .uploadBinary(targetConnection.id, 'PUT', `${targetBase}/icon`, iconBinary)
+                        .catch(() => undefined);
+                }
+            } catch {
+                // Best-effort icon sync.
             }
         }
 

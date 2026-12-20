@@ -13,7 +13,6 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
-import { backends } from '../../backends';
 import { UserAvatar } from '../../backends/UserAvatar';
 import styles from './AccountPage.module.css';
 
@@ -105,7 +104,7 @@ function useWebAction(webAuth: WebAuthBridge) {
     };
 }
 
-function ProfileSection({ webAuth }: { webAuth: WebAuthBridge }) {
+function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge; onRefreshBackends?: () => void }) {
     const [profile, setProfile] = useState<BackendBrowserProfile>();
     const [name, setName] = useState('');
     const [avatar, setAvatar] = useState<ProfilePatch['avatar']>();
@@ -206,7 +205,7 @@ function ProfileSection({ webAuth }: { webAuth: WebAuthBridge }) {
                         setAvatar(undefined);
                         setNotice(m.web_profile_saved());
                         webAuth.onProfileChange?.(saved);
-                        void backends.refresh();
+                        onRefreshBackends?.();
                     });
                 }}
             >
@@ -328,6 +327,8 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
     const [signInMethods, setSignInMethods] = useState<BackendAccountSignIn>();
     const { run, pending, setError, feedback } = useWebAction(webAuth);
     const { emailVerification, passwordRecovery, providers } = webAuth.capabilities;
+    const browserAccount = webAuth.capabilities.browserAccount !== false;
+    const externalAccountUrl = webAuth.capabilities.externalAccountUrl;
 
     const refreshProviders = async () => {
         setSignInMethods(await webAuth.request<BackendAccountSignIn>('social/identities'));
@@ -345,7 +346,7 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
         setError('');
         void Promise.all([
             webAuth.request<BackendBrowserAccount>('account'),
-            providers.length > 0
+            browserAccount && providers.length > 0
                 ? webAuth.request<BackendAccountSignIn>('social/identities').catch(cause => {
                       if (webAuth.statusOfError?.(cause) === 404) return { password: true, identities: [] };
                       throw cause;
@@ -368,7 +369,7 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
         return () => {
             active = false;
         };
-    }, [webAuth, webAuth.session.userId]);
+    }, [webAuth, webAuth.session.userId, browserAccount, providers.length]);
 
     return (
         <SettingsLayout.Section title={m.web_account_and_security()}>
@@ -467,17 +468,35 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                     </SettingsLayout.Row>
                 )}
 
+                {!browserAccount && externalAccountUrl && (
+                    <SettingsLayout.Row
+                        title="Password & sign-in methods"
+                        description="Change your email, password, or linked accounts in your browser"
+                    >
+                        <Button
+                            size="sm"
+                            onPress={() => window.open(externalAccountUrl, '_blank', 'noopener,noreferrer')}
+                        >
+                            Manage in browser
+                        </Button>
+                    </SettingsLayout.Row>
+                )}
+
                 <SettingsLayout.Row
-                    title={m.web_active_sessions()}
-                    description={m.web_manage_browsers_and_clowdy_desktop_sign_ins()}
+                    title={browserAccount ? m.web_active_sessions() : 'Signed-in devices'}
+                    description={
+                        browserAccount
+                            ? m.web_manage_browsers_and_clowdy_desktop_sign_ins()
+                            : 'Manage signed-in Clowdy Desktop and CLI sessions'
+                    }
                 >
                     <Button size="sm" onPress={onOpenSessions}>
-                        {m.web_manage_sessions()}
+                        {browserAccount ? m.web_manage_sessions() : 'Manage devices'}
                     </Button>
                 </SettingsLayout.Row>
             </SettingsLayout.Card>
 
-            {(providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (
+            {browserAccount && (providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (
                 <SettingsLayout.Card>
                     <SettingsLayout.Block className={styles.stack}>
                         <Text variant="heading-5">{m.web_linked_accounts()}</Text>
@@ -613,6 +632,7 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
 }
 
 function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
+    const browserAccount = webAuth.capabilities.browserAccount !== false;
     const [browser, setBrowser] = useState<WebAuthAccess[]>([]);
     const [desktop, setDesktop] = useState<WebAuthAccess[]>([]);
     const [loaded, setLoaded] = useState(false);
@@ -622,7 +642,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
     async function refresh() {
         const current = ++generation.current;
         const [b, d] = await Promise.all([
-            webAuth.request<WebAuthAccess[]>('sessions'),
+            browserAccount ? webAuth.request<WebAuthAccess[]>('sessions') : Promise.resolve([]),
             webAuth.request<WebAuthAccess[]>('credentials'),
         ]);
         if (current !== generation.current) return;
@@ -638,7 +658,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
         setDesktop([]);
         setError('');
         void Promise.all([
-            webAuth.request<WebAuthAccess[]>('sessions'),
+            browserAccount ? webAuth.request<WebAuthAccess[]>('sessions') : Promise.resolve([]),
             webAuth.request<WebAuthAccess[]>('credentials'),
         ])
             .then(([b, d]) => {
@@ -666,10 +686,13 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
                     {m.web_loading_sessions()}
                 </Text>
             )}
-            {[
-                { title: m.web_browser_sessions(), items: browser, path: 'revoke' as const },
-                { title: m.web_desktop_sign_ins(), items: desktop, path: 'credential-revoke' as const },
-            ].map(group => (
+            {(browserAccount
+                ? [
+                      { title: m.web_browser_sessions(), items: browser, path: 'revoke' as const },
+                      { title: m.web_desktop_sign_ins(), items: desktop, path: 'credential-revoke' as const },
+                  ]
+                : [{ title: m.web_desktop_sign_ins(), items: desktop, path: 'credential-revoke' as const }]
+            ).map(group => (
                 <SettingsLayout.Section key={group.path} title={group.title}>
                     <SettingsLayout.Card>
                         <div className={styles.list}>
@@ -751,30 +774,32 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             ))}
-            <SettingsLayout.Section title={m.web_sign_out_everywhere()}>
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        title={m.web_sign_out_everywhere()}
-                        description={m.web_ends_every_browser_session_and_desktop_sign_in_including_this_browser()}
-                    >
-                        <ConfirmButton
-                            color="danger"
-                            size="sm"
-                            variant="bordered"
-                            isDisabled={pending}
-                            confirmLabel={m.common_confirm()}
-                            onConfirm={() =>
-                                run(async () => {
-                                    await webAuth.request('revoke-all', {});
-                                    webAuth.onSignedOut();
-                                })
-                            }
+            {browserAccount && (
+                <SettingsLayout.Section title={m.web_sign_out_everywhere()}>
+                    <SettingsLayout.Card>
+                        <SettingsLayout.Row
+                            title={m.web_sign_out_everywhere()}
+                            description={m.web_ends_every_browser_session_and_desktop_sign_in_including_this_browser()}
                         >
-                            {m.web_sign_out_everywhere()}
-                        </ConfirmButton>
-                    </SettingsLayout.Row>
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+                            <ConfirmButton
+                                color="danger"
+                                size="sm"
+                                variant="bordered"
+                                isDisabled={pending}
+                                confirmLabel={m.common_confirm()}
+                                onConfirm={() =>
+                                    run(async () => {
+                                        await webAuth.request('revoke-all', {});
+                                        webAuth.onSignedOut();
+                                    })
+                                }
+                            >
+                                {m.web_sign_out_everywhere()}
+                            </ConfirmButton>
+                        </SettingsLayout.Row>
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
+            )}
         </SettingsLayout.Page>
     );
 }
@@ -784,15 +809,17 @@ export const AccountPage = observer(function AccountPage() {
     const root = useRootStore();
     const { push, stack } = useSettingsLayout();
     const webAuth = root.webAuth;
+    const sessionsLabel =
+        webAuth?.capabilities.browserAccount === false ? 'Signed-in devices' : m.web_active_sessions();
 
     useEffect(() => {
         if (root.ui.settingsAccountSection === 'sessions') {
             if (!stack.some(item => item.id === 'sessions')) {
-                push({ id: 'sessions', label: m.web_active_sessions() });
+                push({ id: 'sessions', label: sessionsLabel });
             }
             root.ui.setSettingsAccountSection(null);
         }
-    }, [root.ui, root.ui.settingsAccountSection, push, stack]);
+    }, [root.ui, root.ui.settingsAccountSection, push, stack, sessionsLabel]);
 
     if (!webAuth) return null;
     const showingSessions = stack.some(item => item.id === 'sessions');
@@ -803,10 +830,10 @@ export const AccountPage = observer(function AccountPage() {
                 {showingSessions && <SessionsPane webAuth={webAuth} />}
             </SettingsLayout.Pane>
             <SettingsLayout.Page description={m.web_choose_how_you_sign_in_to_clowdy()}>
-                <ProfileSection webAuth={webAuth} />
+                <ProfileSection webAuth={webAuth} onRefreshBackends={() => void root.backends?.refresh()} />
                 <SecuritySection
                     webAuth={webAuth}
-                    onOpenSessions={() => push({ id: 'sessions', label: m.web_active_sessions() })}
+                    onOpenSessions={() => push({ id: 'sessions', label: sessionsLabel })}
                 />
             </SettingsLayout.Page>
         </>

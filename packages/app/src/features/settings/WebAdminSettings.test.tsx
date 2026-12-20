@@ -46,7 +46,15 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
     let root: RootStore;
     let backends: Backends;
     let requests: Array<{ path: string; body?: object }>;
-    let spacesState: Array<{ id: string; teamId: string; name: string; createdAt: number; archivedAt?: number }>;
+    let spacesState: Array<{
+        id: string;
+        teamId: string;
+        name: string;
+        createdAt: number;
+        archivedAt?: number;
+        personal?: boolean;
+    }>;
+    let orgsState: Array<{ id: string; shortId: string; name: string; role: 'admin' | 'member' }>;
     let onSignedOut: () => void;
     let onAccountChange: () => void;
     let orgRole: 'admin' | 'member';
@@ -63,6 +71,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         let profileName = 'Ada Lovelace';
         let aiMembers: Array<{ id: string; name: string; role: string; instructions: string; archived?: boolean }> = [];
         spacesState = [{ id: 'spc_1', teamId: 'org_1', name: 'Core Cloud', createdAt: 1 }];
+        orgsState = [{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }];
         let memberships = [{ userId: 'usr_1', role: 'admin', spaceAccess: 'all', spaceIds: [] as string[] }];
         let invitations = [
             {
@@ -133,7 +142,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                       if (path === 'directory') {
                           return {
                               account: { id: returnedUserId, name: profileName, email: 'ada@example.com' },
-                              organizations: [{ id: 'org_1', shortId: 'org001', name: 'Acme', role: orgRole }],
+                              organizations: orgsState.map((org, idx) => (idx === 0 ? { ...org, role: orgRole } : org)),
                               spaces: spacesState,
                           };
                       }
@@ -149,12 +158,18 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                           return created;
                       }
                       if (path === 'spaces/update' && body) {
-                          const payload = body as { spaceId: string; name?: string; archived?: boolean };
+                          const payload = body as {
+                              spaceId: string;
+                              name?: string;
+                              archived?: boolean;
+                              targetTeamId?: string;
+                          };
                           spacesState = spacesState.map(space =>
                               space.id === payload.spaceId
                                   ? {
                                         ...space,
                                         ...(payload.name ? { name: payload.name } : {}),
+                                        ...(payload.targetTeamId ? { teamId: payload.targetTeamId } : {}),
                                         ...(payload.archived !== undefined
                                             ? { archivedAt: payload.archived ? Date.now() : undefined }
                                             : {}),
@@ -211,9 +226,11 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             }
             if (url.pathname === '/v1/machines') return Response.json([]);
             if (url.pathname === '/v1/teams') {
-                return Response.json([{ id: 'org_1', name: 'Acme', role: 'owner', createdAt: 1 }]);
+                return Response.json(
+                    orgsState.map(org => ({ id: org.id, name: org.name, role: org.role, createdAt: 1 }))
+                );
             }
-            if (url.pathname === '/v1/spaces') return Response.json(spacesState);
+            if (url.pathname === '/v1/spaces') return Response.json(spacesState.filter(s => s.archivedAt == null));
             if (url.pathname.includes('/tasks')) {
                 return Response.json({ revision: 1, statuses: [], tasks: [], labels: [], links: [] });
             }
@@ -224,7 +241,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         backends = new Backends();
         const { bridge } = createWebBackendsBridge({
             origin: 'https://cloud.clowdy.app',
-            getToken: () => 'live-token',
+            getToken: () => (withWebAuth ? 'live-token' : null),
             fetch: fetchMock,
         });
 
@@ -282,7 +299,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         });
         expect(container.textContent).toContain('Account');
         expect(container.textContent).toContain('Organization');
-        expect(container.textContent).toContain('People');
+        expect(container.querySelector('nav[aria-label]')?.textContent).not.toContain('People');
     });
 
     it('updates profile name, opens Active sessions, and signs out in AccountPage', async () => {
@@ -337,7 +354,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
 
-    it('creates and manages Cloud Spaces + AI members in OrganizationPage, and creates invitations in PeoplePage', async () => {
+    it('unifies Organization settings with People and hides Space creation and single-org switcher', async () => {
         await createFixture(true);
         await act(async () => {
             root.ui.openSettings('organization');
@@ -349,29 +366,9 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             await flush();
         });
 
-        expect(container.textContent).toContain('Core Cloud');
-        const newSpaceInput = Array.from(container.querySelectorAll('input[type="text"]')).find(
-            input => input.getAttribute('placeholder') === 'Space name'
-        ) as HTMLInputElement;
-        await act(async () => {
-            setInputValue(newSpaceInput, 'Growth Space');
-            await flush();
-        });
-        await act(async () => {
-            newSpaceInput.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-            await flush();
-        });
-
-        expect(requests.some(r => r.path === 'spaces' && (r.body as { name?: string })?.name === 'Growth Space')).toBe(
-            true
-        );
-        expect(container.textContent).toContain('AI members');
-
-        await act(async () => {
-            root.ui.showSettingsPage('people');
-            await flush();
-        });
-        expect(container.querySelector('nav[aria-label]')?.textContent).not.toContain('Growth Space');
+        expect(container.textContent).toContain('Acme');
+        expect(container.textContent).not.toContain('New Space');
+        expect(container.querySelector('[aria-label="Organization"]')).toBeNull();
         expect(container.textContent).toContain('Ada Lovelace');
 
         const inviteBtn = Array.from(container.querySelectorAll('button')).find(btn =>
@@ -444,12 +441,12 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(container.textContent).not.toContain('Core Cloud');
     });
 
-    it('shows clear non-admin copy without trailing periods in PeoplePage and AddProjectForm', async () => {
+    it('shows clear non-admin copy without trailing periods in OrganizationPage and AddProjectForm', async () => {
         await createFixture(true);
         orgRole = 'member';
 
         await act(async () => {
-            root.ui.openSettings('people');
+            root.ui.openSettings('organization');
             reactRoot.render(
                 <RootStoreProvider value={root}>
                     <SettingsWindow />
@@ -500,5 +497,189 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             container.querySelectorAll<HTMLButtonElement>('[aria-label="Connected accounts"] button')
         );
         expect(buttons.map(button => button.disabled)).toEqual([true, false]);
+    });
+
+    it('shows Organization switcher when 2+ orgs exist and moves non-personal Cloud Spaces in Spaces settings', async () => {
+        await createFixture(true);
+        orgsState = [
+            { id: 'org_1', shortId: 'org001', name: 'Personal', role: 'admin' },
+            { id: 'org_2', shortId: 'org002', name: 'Reforma', role: 'admin' },
+        ];
+        spacesState = [
+            { id: 'spc_personal', teamId: 'org_1', name: 'Personal', createdAt: 1, personal: true },
+            { id: 'spc_reforma', teamId: 'org_1', name: 'Reforma', createdAt: 2 },
+            { id: 'spc_old', teamId: 'org_1', name: 'Legacy', createdAt: 3, archivedAt: 1234 },
+        ];
+        await root.refreshSharedSpaces(true);
+
+        await act(async () => {
+            root.ui.openSettings('organization');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+        expect(container.querySelector('[aria-label="Organization"]')).not.toBeNull();
+
+        await act(async () => {
+            root.ui.showSettingsPage('projects');
+            await flush();
+            await flush();
+        });
+        expect(container.textContent).toContain('Show archived');
+
+        const configureReforma = Array.from(container.querySelectorAll('button')).find(
+            btn => btn.getAttribute('aria-label') === 'Configure Reforma on Clowdy Cloud'
+        );
+        await act(async () => {
+            configureReforma!.click();
+            await flush();
+        });
+        expect(container.textContent).toContain('Move this Space and its board to another Organization you administer');
+
+        await act(async () => {
+            root.ui.setSettingsProject(null);
+            await flush();
+        });
+
+        const openPersonal = Array.from(container.querySelectorAll('button')).find(
+            btn => btn.getAttribute('aria-label') === 'Configure Personal on Clowdy Cloud'
+        );
+        await act(async () => {
+            openPersonal!.click();
+            await flush();
+        });
+        expect(container.textContent).not.toContain('Move this Space and its board');
+    });
+
+    it('exposes Cloud Settings (Account + Organization) on Desktop via /v1/* and supports targeted email invites', async () => {
+        const postCalls: Array<{ path: string; body: unknown }> = [];
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = new URL(String(input));
+            const method = init?.method ?? 'GET';
+            if (method === 'POST') {
+                postCalls.push({ path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+            }
+            if (url.pathname === '/v1/identity') {
+                return Response.json({
+                    backendId: 'backend_1',
+                    protocol: 1,
+                    principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                    user: { id: 'usr_1', name: 'Ada', disabled: false },
+                });
+            }
+            if (url.pathname === '/v1/machines') return Response.json([]);
+            if (url.pathname === '/v1/teams' || url.pathname === '/v1/organizations') {
+                return Response.json([{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }]);
+            }
+            if (url.pathname === '/v1/spaces') return Response.json([]);
+            if (url.pathname === '/v1/directory') {
+                return Response.json({
+                    account: { id: 'usr_1', name: 'Ada', email: 'ada@example.test' },
+                    organizations: [{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }],
+                    spaces: [],
+                });
+            }
+            if (url.pathname === '/v1/profile') {
+                return Response.json({
+                    id: 'usr_1',
+                    name: 'Ada',
+                    email: 'ada@example.test',
+                    avatar: { kind: 'gaze' },
+                });
+            }
+            if (url.pathname === '/v1/credentials') return Response.json([]);
+            if (url.pathname === '/v1/members') {
+                return Response.json({
+                    users: [{ id: 'usr_1', name: 'Ada', disabled: false }],
+                    memberships: [{ userId: 'usr_1', role: 'admin', spaceAccess: 'all', spaceIds: [] }],
+                });
+            }
+            if (url.pathname === '/v1/invitations' && method === 'GET') return Response.json([]);
+            if (url.pathname === '/v1/invitations' && method === 'POST') {
+                return Response.json({
+                    id: 'inv_new',
+                    teamId: 'org_1',
+                    role: 'member',
+                    spaceAccess: 'all',
+                    spaceIds: [],
+                    state: 'pending',
+                    expiresAt: Date.now() + 86_400_000,
+                    createdAt: 1,
+                    inviteeEmail: 'teammate@example.test',
+                    token: 'tok-email',
+                });
+            }
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        backends = new Backends();
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon', false), {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: false,
+        });
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+
+        expect(root.webAuth?.capabilities.browserAccount).toBe(false);
+
+        await act(async () => {
+            root.ui.openSettings('account');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+
+        const navText = container.querySelector('[role="listbox"]')?.textContent ?? '';
+        expect(navText).toContain('Cloud');
+        expect(navText).toContain('Account');
+        expect(navText).toContain('Organization');
+        expect(container.textContent).toContain('Manage in browser');
+        expect(container.textContent).toContain('Signed-in devices');
+
+        await act(async () => {
+            root.ui.showSettingsPage('organization');
+            await flush();
+        });
+
+        const inviteBtn = Array.from(container.querySelectorAll('button')).find(btn =>
+            btn.textContent?.includes('Invite person')
+        );
+        await act(async () => {
+            inviteBtn!.click();
+            await flush();
+        });
+
+        const emailInput = container.querySelector('input[aria-label="Invitee email"]') as HTMLInputElement;
+        expect(emailInput).not.toBeNull();
+        await act(async () => {
+            setInputValue(emailInput, 'teammate@example.test');
+            await flush();
+        });
+        await act(async () => {
+            emailInput.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            await flush();
+        });
+
+        expect(
+            postCalls.some(
+                call =>
+                    call.path === '/v1/invitations' &&
+                    (call.body as { email?: string })?.email === 'teammate@example.test'
+            )
+        ).toBe(true);
     });
 });

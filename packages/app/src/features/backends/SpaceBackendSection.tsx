@@ -1,7 +1,11 @@
 import { Button } from '@clowdy/components/Button';
-import { openConfirmModal } from '@clowdy/components/modals';
+import { ListBoxItem } from '@clowdy/components/List';
+import { useModalContext } from '@clowdy/components/Modal';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
@@ -90,9 +94,11 @@ function useSpaceName(connectionId: string | undefined, spaceId: string | undefi
 export const SpaceSyncRow = observer(function SpaceSyncRow({
     projectId,
     projectName,
+    isPersonal,
 }: {
     projectId: string;
     projectName: string;
+    isPersonal?: boolean;
 }) {
     const [syncing, setSyncing] = useState(false);
     const [retrying, setRetrying] = useState(false);
@@ -121,6 +127,31 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
     const confirmSync = (targetConnection: BackendConnection) => {
         if (syncing) return;
         const targetName = connectionName(targetConnection);
+        const adminTeams = isPersonal
+            ? []
+            : (backends.directories.get(targetConnection.id)?.teams ?? []).filter(team => team.role !== 'member');
+        if (adminTeams.length >= 2) {
+            const defaultTeamId = adminTeams.find(team => team.name === 'Personal')?.id ?? adminTeams[0]!.id;
+            openFormDialog({
+                width: 440,
+                ariaLabel: m.desktop_connections_sync_space_confirm_title({
+                    space: projectName,
+                    backend: targetName,
+                }),
+                component: (
+                    <SyncWithOrgForm
+                        projectId={projectId}
+                        projectName={projectName}
+                        targetConnection={targetConnection}
+                        targetName={targetName}
+                        teams={adminTeams}
+                        defaultTeamId={defaultTeamId}
+                        onBusy={setSyncing}
+                    />
+                ),
+            });
+            return;
+        }
         openConfirmModal({
             title: m.desktop_connections_sync_space_confirm_title({
                 space: projectName,
@@ -255,8 +286,112 @@ export const SpaceBackendSection = observer(function SpaceBackendSection({
     return (
         <SettingsLayout.Section title="Space">
             <SettingsLayout.Card>
-                <SpaceSyncRow projectId={projectId} projectName={projectName} />
+                <SpaceSyncRow projectId={projectId} projectName={projectName} isPersonal />
             </SettingsLayout.Card>
         </SettingsLayout.Section>
     );
 });
+
+function SyncWithOrgForm({
+    projectId,
+    projectName,
+    targetConnection,
+    targetName,
+    teams,
+    defaultTeamId,
+    onBusy,
+}: {
+    projectId: string;
+    projectName: string;
+    targetConnection: BackendConnection;
+    targetName: string;
+    teams: readonly { id: string; name: string }[];
+    defaultTeamId: string;
+    onBusy: (busy: boolean) => void;
+}) {
+    const { modal } = useModalContext();
+    const [teamId, setTeamId] = useState(defaultTeamId);
+    const [submitting, setSubmitting] = useState(false);
+    const [failure, setFailure] = useState('');
+
+    useEffect(() => {
+        modal.setDismissable(!submitting);
+        return () => modal.setDismissable(true);
+    }, [modal, submitting]);
+
+    const submit = async () => {
+        if (submitting) return;
+        setSubmitting(true);
+        onBusy(true);
+        setFailure('');
+        try {
+            const result = await migrateSpaceToBackend(backends, {
+                projectId,
+                projectName,
+                targetConnection,
+                teamId,
+            });
+            if (!result.ok) throw new Error(result.message);
+            toast.success({
+                message: m.desktop_connections_space_synced_to_v0({ v0: targetName }),
+            });
+            modal.cancel();
+        } catch (error) {
+            setFailure(reasonOf(error));
+            setSubmitting(false);
+        } finally {
+            onBusy(false);
+        }
+    };
+
+    return (
+        <DialogLayout
+            title={m.desktop_connections_sync_space_confirm_title({
+                space: projectName,
+                backend: targetName,
+            })}
+            description={m.desktop_connections_sync_space_confirm_message({ backend: targetName })}
+            onSubmit={() => void submit()}
+            actions={
+                <>
+                    <Button type="button" variant="ghost" isDisabled={submitting} onPress={() => modal.cancel()}>
+                        {m.common_cancel()}
+                    </Button>
+                    <Button type="submit" color="contrast" isPending={submitting}>
+                        {m.desktop_connections_sync_space_action()}
+                    </Button>
+                </>
+            }
+        >
+            <SettingsLayout.Card>
+                <SettingsLayout.Row
+                    title="Organization"
+                    description="Choose the Organization that will host this Space"
+                    controlWidth="12rem"
+                >
+                    <Select
+                        aria-label="Organization"
+                        size="sm"
+                        items={[...teams]}
+                        selectedKey={teamId}
+                        isDisabled={submitting}
+                        onSelectionChange={(key: unknown) => {
+                            if (typeof key === 'string') setTeamId(key);
+                        }}
+                    >
+                        {team => (
+                            <ListBoxItem id={team.id}>
+                                {team.name === 'Personal' ? m.desktop_connections_personal_team() : team.name}
+                            </ListBoxItem>
+                        )}
+                    </Select>
+                </SettingsLayout.Row>
+            </SettingsLayout.Card>
+            {failure && (
+                <Text variant="sm" color="danger" role="alert">
+                    {failure}
+                </Text>
+            )}
+        </DialogLayout>
+    );
+}

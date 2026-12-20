@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { BackendAuth, validPassword } from './auth';
+import { BackendAuth, normalizeEmail, validPassword } from './auth';
 import { databaseNumber } from './database';
 import { BackendError, digest, nameOf } from './store';
 
@@ -12,6 +12,7 @@ interface Row extends Omit<BackendInvitation, 'spaceIds'> {
     spaceIds: string;
     hash: string;
     issuer: string | null;
+    inviteeEmail?: string | null;
 }
 const metadata = (row: Row): BackendInvitation => ({
     id: row.id,
@@ -22,6 +23,7 @@ const metadata = (row: Row): BackendInvitation => ({
     expiresAt: databaseNumber(row.expiresAt),
     state: row.state,
     acceptedUserId: row.acceptedUserId,
+    ...(row.inviteeEmail && { inviteeEmail: row.inviteeEmail }),
 });
 /** Bearer invitation grants membership to the authenticated identity, never to an asserted email. */
 export class BackendInvitations {
@@ -45,7 +47,10 @@ export class BackendInvitations {
         await this.store.assertTeamAdmin(tx, actor, teamId);
         await this.expire(tx);
         return (
-            (await tx.all(`SELECT * FROM invitations WHERE "teamId"=$1 ORDER BY "expiresAt",id`, [teamId])) as Row[]
+            (await tx.all(
+                `SELECT i.*, t.email AS "inviteeEmail" FROM invitations i LEFT JOIN invitation_targets t ON t."invitationId"=i.id WHERE i."teamId"=$1 ORDER BY i."expiresAt", i.id`,
+                [teamId]
+            )) as Row[]
         ).map(metadata);
     }
     async issue(tx: BackendTransaction, actor: BackendPrincipal, input: BackendInvitationInput) {
@@ -65,6 +70,25 @@ export class BackendInvitations {
                 input.spaceIds.some(id => typeof id !== 'string'))
         )
             throw new BackendError('invalid');
+        let inviteeEmail: string | undefined;
+        let inviteeUserId: string | null = null;
+        if (input.email !== undefined) {
+            if (typeof input.email !== 'string') throw new BackendError('invalid');
+            const trimmed = input.email.trim();
+            if (trimmed) {
+                const normalized = normalizeEmail(trimmed);
+                if (!normalized) throw new BackendError('invalid', 'Enter a valid email address');
+                inviteeEmail = normalized;
+                const matched = (await tx.one(`SELECT "userId" FROM account_emails WHERE email=$1`, [
+                    inviteeEmail,
+                ])) as { userId: string } | null;
+                if (matched) {
+                    if (await this.store.access.membership(tx, input.teamId, matched.userId))
+                        throw new BackendError('conflict', 'This person is already a member of the organization');
+                    inviteeUserId = matched.userId;
+                }
+            }
+        }
         const spaces = [...new Set(input.spaceIds ?? [])];
         if (input.spaceAccess === 'all' && spaces.length) throw new BackendError('invalid');
         for (const id of spaces)
@@ -84,6 +108,7 @@ export class BackendInvitations {
             expiresAt: Date.now() + lifetime,
             state: 'pending',
             acceptedUserId: null,
+            ...(inviteeEmail && { inviteeEmail }),
         } as Row;
         await tx.execute(
             `INSERT INTO invitations (id,hash,"teamId",role,"spaceAccess","spaceIds","expiresAt",state,issuer) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -99,6 +124,13 @@ export class BackendInvitations {
                 JSON.stringify(actor.kind === 'client' ? { kind: 'user', userId: actor.userId } : { kind: 'admin' }),
             ]
         );
+        if (inviteeEmail) {
+            await tx.execute(`INSERT INTO invitation_targets ("invitationId",email,"userId") VALUES ($1,$2,$3)`, [
+                row.id,
+                inviteeEmail,
+                inviteeUserId,
+            ]);
+        }
         await this.store.audit(tx, actor, 'invitation.issued', row.teamId, null, {
             id: row.id,
             role: row.role,
@@ -107,6 +139,37 @@ export class BackendInvitations {
             expiresAt: databaseNumber(row.expiresAt),
         });
         return { ...metadata(row), token };
+    }
+    async mine(tx: BackendTransaction, actor: BackendPrincipal): Promise<BackendInvitation[]> {
+        if (actor.backendId !== this.store.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
+        if (!(await this.store.isActiveUser(tx, actor.userId))) throw new BackendError('unauthorized');
+        await this.expire(tx);
+        const rows = (await tx.all(
+            `SELECT i.*, t.email AS "inviteeEmail", teams.name AS "orgName"
+             FROM invitations i
+             JOIN invitation_targets t ON t."invitationId"=i.id
+             JOIN teams ON teams.id=i."teamId"
+             WHERE i.state='pending' AND i."expiresAt">$1
+               AND (
+                   EXISTS (SELECT 1 FROM account_emails ae WHERE ae."userId"=$2 AND ae.email=t.email)
+                   OR (
+                       t."userId"=$2
+                       AND NOT EXISTS (SELECT 1 FROM account_emails ae WHERE ae.email=t.email AND ae."userId"<>$2)
+                   )
+               )
+             ORDER BY i."expiresAt", i.id`,
+            [Date.now(), actor.userId]
+        )) as (Row & { inviteeEmail: string; orgName: string })[];
+        const results: BackendInvitation[] = [];
+        for (const row of rows) {
+            if (await this.store.access.membership(tx, row.teamId, actor.userId)) continue;
+            if (!(await this.validIssuer(tx, row))) continue;
+            results.push({
+                ...metadata(row),
+                organization: { id: row.teamId, name: row.orgName },
+            });
+        }
+        return results;
     }
     async revoke(tx: BackendTransaction, actor: BackendPrincipal, teamId: string, id: string) {
         await this.store.assertTeamAdmin(tx, actor, teamId);
@@ -118,23 +181,51 @@ export class BackendInvitations {
         if (!row) throw new BackendError('conflict');
         await this.store.audit(tx, actor, 'invitation.revoked', teamId, null, { id });
     }
+    private async validIssuer(tx: BackendTransaction, row: Row): Promise<boolean> {
+        const issuer = row.issuer ? (JSON.parse(row.issuer) as { kind: string; userId?: string }) : null;
+        return Boolean(
+            issuer &&
+                (issuer.kind === 'admin' ||
+                    (issuer.kind === 'user' &&
+                        issuer.userId &&
+                        (await this.store.isActiveUser(tx, issuer.userId)) &&
+                        (await this.store.access.isAdmin(tx, row.teamId, issuer.userId))))
+        );
+    }
     private async pending(tx: BackendTransaction, token: string): Promise<Row> {
         if (typeof token !== 'string' || token.length > 128) throw new BackendError('invalid');
         const row = (await tx.one(`SELECT * FROM invitations WHERE hash=$1 AND state='pending' AND "expiresAt">$2`, [
             digest(token),
             Date.now(),
         ])) as Row | null;
+        if (!row || !(await this.validIssuer(tx, row))) throw new BackendError('conflict');
+        return row;
+    }
+    private async targetedRow(tx: BackendTransaction, userId: string, invitationId: string): Promise<Row> {
+        if (typeof invitationId !== 'string' || !invitationId) throw new BackendError('invalid');
+        if (!(await this.store.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
+        const row = (await tx.one(
+            `SELECT i.*, t.email AS "targetEmail", t."userId" AS "targetUserId"
+             FROM invitations i
+             JOIN invitation_targets t ON t."invitationId"=i.id
+             WHERE i.id=$1`,
+            [invitationId]
+        )) as (Row & { targetEmail: string; targetUserId: string | null }) | null;
         if (!row) throw new BackendError('conflict');
-        const issuer = row.issuer ? (JSON.parse(row.issuer) as { kind: string; userId?: string }) : null;
+        const emailMatch = Boolean(
+            await tx.one(`SELECT 1 FROM account_emails WHERE "userId"=$1 AND email=$2`, [userId, row.targetEmail])
+        );
+        const unverifiedOwnerMatch =
+            row.targetUserId === userId &&
+            !(await tx.one(`SELECT 1 FROM account_emails WHERE email=$1 AND "userId"<>$2`, [row.targetEmail, userId]));
+        if (!emailMatch && !unverifiedOwnerMatch) throw new BackendError('forbidden');
         if (
-            !issuer ||
-            (issuer.kind !== 'admin' &&
-                (issuer.kind !== 'user' ||
-                    !issuer.userId ||
-                    !(await this.store.isActiveUser(tx, issuer.userId)) ||
-                    !(await this.store.access.isAdmin(tx, row.teamId, issuer.userId))))
-        )
+            row.state !== 'pending' ||
+            databaseNumber(row.expiresAt) <= Date.now() ||
+            !(await this.validIssuer(tx, row))
+        ) {
             throw new BackendError('conflict');
+        }
         return row;
     }
     async inspect(tx: BackendTransaction, token: string) {
@@ -153,11 +244,9 @@ export class BackendInvitations {
             expiresAt: databaseNumber(row.expiresAt),
         };
     }
-    async accept(tx: BackendTransaction, userId: string, token: string) {
-        if (!(await this.store.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
-        const row = await this.pending(tx, token);
+    private async grantMembership(tx: BackendTransaction, userId: string, row: Row) {
         if (await this.store.access.membership(tx, row.teamId, userId)) throw new BackendError('conflict');
-        // Only this consumed, scoped capability can add a membership for a browser account.
+        // Only this consumed, scoped capability can add a membership for a signed-in account.
         await this.store.setMembership(tx, { kind: 'admin', backendId: this.store.backendId }, row.teamId, userId, {
             role: row.role,
             spaceAccess: row.spaceAccess,
@@ -168,6 +257,28 @@ export class BackendInvitations {
             tx,
             { kind: 'client', backendId: this.store.backendId, userId },
             'invitation.accepted',
+            row.teamId,
+            userId,
+            { id: row.id }
+        );
+        return { ok: true as const };
+    }
+    async accept(tx: BackendTransaction, userId: string, token: string) {
+        if (!(await this.store.isActiveUser(tx, userId))) throw new BackendError('unauthorized');
+        const row = await this.pending(tx, token);
+        return this.grantMembership(tx, userId, row);
+    }
+    async acceptById(tx: BackendTransaction, userId: string, invitationId: string) {
+        const row = await this.targetedRow(tx, userId, invitationId);
+        return this.grantMembership(tx, userId, row);
+    }
+    async declineById(tx: BackendTransaction, userId: string, invitationId: string) {
+        const row = await this.targetedRow(tx, userId, invitationId);
+        await tx.execute(`UPDATE invitations SET state='revoked' WHERE id=$1 AND state='pending'`, [row.id]);
+        await this.store.audit(
+            tx,
+            { kind: 'client', backendId: this.store.backendId, userId },
+            'invitation.declined',
             row.teamId,
             userId,
             { id: row.id }

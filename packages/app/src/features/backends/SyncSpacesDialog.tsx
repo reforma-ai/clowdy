@@ -1,7 +1,9 @@
 import { Button } from '@clowdy/components/Button';
 import { Checkbox } from '@clowdy/components/Checkbox';
+import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
@@ -9,7 +11,8 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
 import { type Project } from '@clowdy/protocol';
-import { useState } from 'react';
+import { observer } from 'mobx-react-lite';
+import { useEffect, useState } from 'react';
 
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useOptionalRootStore } from '../../stores';
@@ -34,7 +37,7 @@ export function openSyncSpacesDialog(props: {
     });
 }
 
-function SyncSpacesForm({
+const SyncSpacesForm = observer(function SyncSpacesForm({
     store,
     targetConnection,
     spaces,
@@ -53,6 +56,11 @@ function SyncSpacesForm({
     const [syncedIds, setSyncedIds] = useState<ReadonlySet<string>>(() => new Set());
     const [failure, setFailure] = useState('');
 
+    useEffect(() => {
+        modal.setDismissable(!syncing);
+        return () => modal.setDismissable(true);
+    }, [modal, syncing]);
+
     const toggle = (spaceId: string, checked: boolean) => {
         setFailure('');
         setSelected(current => {
@@ -64,6 +72,14 @@ function SyncSpacesForm({
     };
 
     const remaining = spaces.filter(space => selected.has(space.id) && !syncedIds.has(space.id));
+    const adminTeams = (store.directories.get(targetConnection.id)?.teams ?? []).filter(team => team.role !== 'member');
+    const showTeamSelect = adminTeams.length >= 2 && remaining.some(space => !space.personal);
+    const [teamId, setTeamId] = useState(
+        () => adminTeams.find(team => team.name === 'Personal')?.id ?? adminTeams[0]?.id ?? ''
+    );
+    const effectiveTeamId = adminTeams.some(t => t.id === teamId)
+        ? teamId
+        : (adminTeams.find(t => t.name === 'Personal')?.id ?? adminTeams[0]?.id);
 
     const submit = async () => {
         if (syncing || remaining.length === 0) return;
@@ -78,6 +94,7 @@ function SyncSpacesForm({
                     projectId: space.id,
                     projectName: space.name,
                     targetConnection,
+                    ...(!space.personal && showTeamSelect && effectiveTeamId ? { teamId: effectiveTeamId } : {}),
                 });
                 if (!result.ok) {
                     setFailure(`${space.name}: ${result.message}`);
@@ -143,6 +160,32 @@ function SyncSpacesForm({
                     );
                 })}
             </SettingsLayout.Card>
+            {showTeamSelect && effectiveTeamId && (
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        title="Organization"
+                        description="Choose where synced Spaces will live"
+                        controlWidth="12rem"
+                    >
+                        <Select
+                            aria-label="Organization"
+                            size="sm"
+                            items={adminTeams}
+                            selectedKey={effectiveTeamId}
+                            isDisabled={syncing}
+                            onSelectionChange={(key: unknown) => {
+                                if (typeof key === 'string') setTeamId(key);
+                            }}
+                        >
+                            {team => (
+                                <ListBoxItem id={team.id}>
+                                    {team.name === 'Personal' ? m.desktop_connections_personal_team() : team.name}
+                                </ListBoxItem>
+                            )}
+                        </Select>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            )}
             {failure && (
                 <Text variant="sm" color="danger" role="alert">
                     {failure}
@@ -150,4 +193,4 @@ function SyncSpacesForm({
             )}
         </DialogLayout>
     );
-}
+});

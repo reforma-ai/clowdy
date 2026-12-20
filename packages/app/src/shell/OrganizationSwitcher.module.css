@@ -1,0 +1,13 @@
+.trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    max-width: 11rem;
+    --clowdy-button-padding-inline: var(--spacing-sm);
+}
+
+.label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
