@@ -40,9 +40,24 @@ import type { CommandInput } from '../../daemon/transport';
 
 /** How often the revision of a Space is asked, while someone looks at its tasks. The backend has no push stream. */
 export const POLL_INTERVAL_MS = 3000;
+/** Minimum interval between unchanged-revision side-list reads (`/folders`, `/assignees`, `/v1/machines`). */
+export const SIDE_LIST_TTL_MS = 60_000;
 /** The worker normally answers within 15 seconds, including when a write times out. */
 const TASK_UPDATE_TIMEOUT_MS = 20_000;
 type AgentTaskUpdate = Extract<EventData, { type: 'backend.taskUpdate' }>;
+
+export interface AttachTaskSourceOptions {
+    deferInitialRefresh?: boolean;
+}
+
+interface SourceAccount {
+    connectionId: string;
+    userId: string | undefined;
+}
+
+function sameAccount(a: SourceAccount | undefined, b: SourceAccount | undefined): boolean {
+    return a !== undefined && b !== undefined && a.connectionId === b.connectionId && a.userId === b.userId;
+}
 
 /**
  * What a backend Space can do with its tasks from this window. One place decides: a capability that the backend has no route for yet is
@@ -180,7 +195,10 @@ export class BackendTaskSource {
         string,
         { taskRef: string; taskKey: string; status: string; timer: ReturnType<typeof setTimeout> }
     >({}, { deep: false });
-    #boardAccount: { connectionId: string; userId: string | undefined } | undefined;
+    #boardAccount: SourceAccount | undefined;
+    #readingAccount: SourceAccount | undefined;
+    #readingInvalidated = false;
+    #lastSideReadAt: number | undefined;
     #watchers = 0;
     #timer: ReturnType<typeof setTimeout> | undefined;
     #reads = 0;
@@ -188,6 +206,7 @@ export class BackendTaskSource {
     #reading: Promise<void> | undefined;
     #stopReaction: (() => void) | undefined;
     #ready = false;
+    #activated = false;
     #disposed = false;
 
     constructor(
@@ -268,22 +287,27 @@ export class BackendTaskSource {
         return this.unreachable ?? (this.failure === '' ? undefined : this.failure);
     }
 
-    /** Takes its place and reads the board; follows the connection, so a backend that comes back is read again. */
-    attach(host: TaskHost): void {
+    /** Takes its place and reads the board (unless deferred); follows the connection, so a backend that comes back is read again. */
+    attach(host: TaskHost, options?: AttachTaskSourceOptions): void {
         this.host = host;
         this.#ready = true;
+        this.#activated = !options?.deferInitialRefresh;
         this.#stopReaction?.();
         this.#stopReaction = reaction(
             () => this.unreachable === undefined,
             reachable => {
-                if (reachable) void this.refresh();
+                if (reachable && this.#activated) void this.refresh({ force: true });
             }
         );
-        void this.refresh();
+        if (this.#activated) void this.refresh();
     }
 
     dispose(): void {
         this.#disposed = true;
+        this.#activated = false;
+        this.#lastSideReadAt = undefined;
+        this.#readingAccount = undefined;
+        this.#readingInvalidated = false;
         this.#stopReaction?.();
         this.#stopReaction = undefined;
         this.#stopPolling();
@@ -296,6 +320,30 @@ export class BackendTaskSource {
         this.folders.clear();
         this.machineNames.clear();
         this.commentAuthors.clear();
+    }
+
+    #currentAccount(): SourceAccount | undefined {
+        const connection = this.connection;
+        return connection ? { connectionId: connection.id, userId: connection.user?.id } : undefined;
+    }
+
+    /** Ensures the board has loaded at least once for the current account, coalescing with any same-account in-flight read. */
+    ensureLoaded(): Promise<void> {
+        if (!this.#ready || this.#disposed) return Promise.resolve();
+        this.#activated = true;
+
+        const account = this.#currentAccount();
+        if (this.#reading && !this.#readingInvalidated && sameAccount(this.#readingAccount, account)) {
+            return this.#reading;
+        }
+        if (
+            this.loaded &&
+            this.failure === '' &&
+            (!account || !this.#boardAccount || sameAccount(this.#boardAccount, account))
+        ) {
+            return Promise.resolve();
+        }
+        return this.refresh();
     }
 
     async #request<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
@@ -321,11 +369,24 @@ export class BackendTaskSource {
         return result;
     }
 
-    /** Reads the whole board and hands it to the host. Reads that overlap are one: the latest answer wins. */
-    refresh(): Promise<void> {
+    /** Reads the whole board and hands it to the host. Overlapping non-forced reads for the same account coalesce; forced or newer reads win. */
+    refresh(options?: { force?: boolean }): Promise<void> {
         if (!this.#ready || this.#disposed) return Promise.resolve();
+        this.#activated = true;
+
+        const account = this.#currentAccount();
+        if (
+            !options?.force &&
+            this.#reading &&
+            !this.#readingInvalidated &&
+            sameAccount(this.#readingAccount, account)
+        ) {
+            return this.#reading;
+        }
 
         const read = ++this.#reads;
+        this.#readingAccount = account;
+        this.#readingInvalidated = false;
         const run = async () => {
             try {
                 const connection = this.connection;
@@ -353,7 +414,11 @@ export class BackendTaskSource {
             }
         };
         const reading = run().finally(() => {
-            if (this.#reading === reading) this.#reading = undefined;
+            if (this.#reading === reading) {
+                this.#reading = undefined;
+                this.#readingAccount = undefined;
+                this.#readingInvalidated = false;
+            }
         });
 
         this.#reading = reading;
@@ -399,6 +464,10 @@ export class BackendTaskSource {
 
             if (machines.status === 'fulfilled')
                 machines.value.forEach(machine => this.machineNames.set(machine.id, machine.name));
+
+            if (folders.status === 'fulfilled' || assignees.status === 'fulfilled' || machines.status === 'fulfilled') {
+                this.#lastSideReadAt = Date.now();
+            }
         });
     }
 
@@ -411,8 +480,11 @@ export class BackendTaskSource {
 
             if (this.#disposed) return;
 
-            if (revision !== this.revision || this.failure !== '') await this.refresh();
-            else await this.#readSideLists();
+            if (revision !== this.revision || this.failure !== '') {
+                await this.refresh({ force: true });
+            } else if (this.#lastSideReadAt === undefined || Date.now() - this.#lastSideReadAt >= SIDE_LIST_TTL_MS) {
+                await this.#readSideLists();
+            }
         } catch (error) {
             if (this.#disposed) return;
 
@@ -439,6 +511,7 @@ export class BackendTaskSource {
         this.host?.applyBoard({ revision: -1, statuses: [], labels: [], tasks: [], extras: new Map() });
         ++this.#reads;
         ++this.#sideReads;
+        this.#lastSideReadAt = undefined;
         this.revision = -1;
         this.loaded = false;
         this.assignees = [];
@@ -460,7 +533,7 @@ export class BackendTaskSource {
         this.#watchers++;
 
         if (this.#watchers === 1) {
-            document.addEventListener('visibilitychange', this.#onVisibility);
+            if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.#onVisibility);
             this.#schedule();
         }
 
@@ -486,7 +559,12 @@ export class BackendTaskSource {
     #schedule(): void {
         clearTimeout(this.#timer);
 
-        if (this.#disposed || this.#watchers <= 0 || document.visibilityState !== 'visible') return;
+        if (
+            this.#disposed ||
+            this.#watchers <= 0 ||
+            (typeof document !== 'undefined' && document.visibilityState !== 'visible')
+        )
+            return;
 
         this.#timer = setTimeout(() => {
             void this.poll().finally(() => this.#schedule());
@@ -497,7 +575,7 @@ export class BackendTaskSource {
         clearTimeout(this.#timer);
         this.#timer = undefined;
         this.#watchers = 0;
-        document.removeEventListener('visibilitychange', this.#onVisibility);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.#onVisibility);
     }
 
     /** The task a key or an id names, read from the backend. `undefined` when the Space has no such task. */
@@ -659,7 +737,7 @@ export class BackendTaskSource {
         } catch (error) {
             if (error instanceof BackendRequestError) {
                 if (error.status === 409) {
-                    void this.refresh();
+                    void this.refresh({ force: true });
 
                     return refusal(
                         requestId,
@@ -709,7 +787,7 @@ export class BackendTaskSource {
         if (update.phase === 'pending') {
             const timer = setTimeout(() => {
                 runInAction(() => this.#pendingStatuses.delete(operationId));
-                void this.refresh();
+                if (this.#activated) void this.refresh({ force: true });
             }, TASK_UPDATE_TIMEOUT_MS);
             const taskRef = update.taskRef.trim();
             const taskKey = taskRef.replace(/-0+(?=\d+$)/, '-').toUpperCase();
@@ -724,13 +802,13 @@ export class BackendTaskSource {
                 this.#boardAccount?.userId !== connection?.user?.id
             ) {
                 // Let the current account read missing tasks through the board API. Delayed events may predate a deletion.
-                void this.refresh();
+                if (this.#activated) void this.refresh({ force: true });
             } else if (held.revision < update.task.revision) {
                 this.#accept(update.task);
             }
         } else {
             // A timed-out response can follow a committed write. Read the board again to settle it.
-            void this.refresh();
+            if (this.#activated) void this.refresh({ force: true });
         }
     }
 
@@ -741,7 +819,8 @@ export class BackendTaskSource {
 
     /** A board read that began before a write answered may bring the board without it: that read is dropped and the board is read again. */
     #supersedeReads(): void {
-        if (this.#reading) void this.refresh();
+        this.#readingInvalidated = true;
+        if (this.#reading) void this.refresh({ force: true });
     }
 
     /** Sends one command of the task board to the backend. Never touches the local daemon; a command the backend has no route for is refused. */
@@ -756,7 +835,7 @@ export class BackendTaskSource {
                     const task = await this.#request<BackendTask>('POST', '/tasks', body);
                     const mapped = this.#accept(task);
 
-                    if (body.labels?.length) void this.refresh();
+                    if (body.labels?.length) void this.refresh({ force: true });
 
                     return { ok: true, requestId, data: { task: mapped } };
                 });
@@ -775,7 +854,7 @@ export class BackendTaskSource {
                     );
                     const mapped = this.#accept(task);
 
-                    if (body.labels) void this.refresh();
+                    if (body.labels) void this.refresh({ force: true });
 
                     return { ok: true, requestId, data: { task: mapped } };
                 });
@@ -806,8 +885,12 @@ export class BackendTaskSource {
                             input.cancel ? { cancel: true } : {}
                         );
 
-                        this.#accept(reply.task);
-                        void this.refresh();
+                        runInAction(() => {
+                            this.#accept(reply.task);
+                            for (const id of reply.archived) {
+                                if (id !== reply.task.id) this.host?.removeBackendTask(id);
+                            }
+                        });
 
                         return { ok: true, requestId, data: reply };
                     },
@@ -823,7 +906,7 @@ export class BackendTaskSource {
                         );
 
                         this.#accept(reply.task);
-                        void this.refresh();
+                        if (reply.restored.length > 1) void this.refresh({ force: true });
 
                         return { ok: true, requestId, data: reply };
                     },
@@ -839,7 +922,7 @@ export class BackendTaskSource {
                         );
 
                         this.host?.removeBackendTask(taskId);
-                        void this.refresh();
+                        void this.refresh({ force: true });
 
                         return { ok: true, requestId, data: { taskId } };
                     },
@@ -906,7 +989,7 @@ export class BackendTaskSource {
                     );
 
                     this.host?.removeBackendLabel(labelId);
-                    void this.refresh();
+                    void this.refresh({ force: true });
 
                     return { ok: true, requestId, data: { labelId } };
                 });

@@ -69,20 +69,23 @@ export function useMentionTriggers(
             onSearch: async (query): Promise<RichInputTriggerItem[]> => {
                 const { folders } = project.project;
                 // A worktree that is not made yet has no files and no documents to list, and the folder's own checkout is not what the chat works in.
-                const [docs, files] = ready
-                    ? await Promise.all([
-                          orNothing(
+                const [, docs, files] = await Promise.all([
+                    project.source?.ensureLoaded().catch(() => undefined),
+                    ready
+                        ? orNothing(
                               transport
                                   .getDocsTree(projectId, workspaceId)
                                   .then(tree => docItems(tree, folders, query, folderId))
-                          ),
-                          orNothing(
+                          )
+                        : Promise.resolve([]),
+                    ready
+                        ? orNothing(
                               transport
                                   .getProjectFiles(projectId, query, FILES_SHOWN, workspaceId)
                                   .then(found => fileItems(found, folders, folderId))
-                          ),
-                      ])
-                    : [[], []];
+                          )
+                        : Promise.resolve([]),
+                ]);
 
                 return [
                     ...taskItems(project.taskList, query, project.statuses),

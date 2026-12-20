@@ -137,8 +137,12 @@ export function Screen() {
             void sendWithUndo(root, project, [{ type: 'task.update', taskId, statusId }]);
     };
 
-    // Follows the Space's revision while its tasks are on show and the window is visible.
-    useEffect(() => source?.watch(), [source]);
+    // Loads the board if initial hydration was deferred, and follows the Space's revision while its tasks are on show.
+    useEffect(() => {
+        if (!source) return;
+        void source.ensureLoaded();
+        return source.watch();
+    }, [source]);
 
     // The cursor follows the open task, also one that has not reached the project yet (the daemon's event can come after the dialog that made it closed).
     useEffect(() => {

@@ -4,7 +4,7 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ProjectProvider, RootStoreProvider } from '../../stores';
 import { UNSUPPORTED_REASON } from '../backends/taskSource';
@@ -21,6 +21,7 @@ interface ManageLabelsProps {
 }
 
 export function openManageLabels({ root, project }: ManageLabelsProps): void {
+    void project.source?.ensureLoaded();
     openFormDialog({
         width: 480,
         ariaLabel: m.desktop_workspace_manage_labels(),
@@ -39,6 +40,10 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
     const [creating, setCreating] = useState(false);
     const readOnly = project.source && !project.source.supports('labelAdmin');
     const tasks = [...project.tasks.values(), ...project.archivedKnown.values()];
+
+    useEffect(() => {
+        void project.source?.ensureLoaded();
+    }, [project.source]);
 
     return (
         <DialogLayout
