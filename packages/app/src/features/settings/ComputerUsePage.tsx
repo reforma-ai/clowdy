@@ -5,12 +5,13 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
-import { SystemAccessLink } from './SystemAccessLink';
+import { ComputerControlIssueSection, SystemAccessRow, useSystemAccessStatus } from './SystemAccessControls';
 
 import type { ComputerAccessSettings, ComputerAccessUpdate } from '../../bridge/computerAccess';
 
-export function ComputerUsePage({ openSystemAccess }: { openSystemAccess: () => void }) {
+export function ComputerUsePage() {
     const bridge = window.desktop?.platform === 'darwin' ? window.desktop.computerAccess : undefined;
+    const accessStatus = useSystemAccessStatus();
     const [settings, setSettings] = useState<ComputerAccessSettings>();
     const [saving, setSaving] = useState(false);
     useEffect(() => {
@@ -69,9 +70,17 @@ export function ComputerUsePage({ openSystemAccess }: { openSystemAccess: () => 
                             onChange={enabled => void update({ enabled })}
                         />
                     </SettingsLayout.Row>
-                    <SystemAccessLink description={m.desktop_computer_use_system_access()} onOpen={openSystemAccess} />
+                    {window.desktop?.platform === 'darwin' && (
+                        <>
+                            <SystemAccessRow kind="accessibility" status={accessStatus} />
+                            <SystemAccessRow kind="screen" status={accessStatus} />
+                        </>
+                    )}
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
+            {window.desktop?.platform === 'darwin' && accessStatus?.computerIssue && (
+                <ComputerControlIssueSection issue={accessStatus.computerIssue} />
+            )}
             {bridge && (
                 <>
                     <SettingsLayout.Section title={m.desktop_computer_use_always_allowed()}>
@@ -95,17 +104,23 @@ export function ComputerUsePage({ openSystemAccess }: { openSystemAccess: () => 
                             )}
                         </SettingsLayout.Card>
                     </SettingsLayout.Section>
-                    <SettingsLayout.Section title={m.desktop_computer_use_protected()}>
+                    <SettingsLayout.Section
+                        title={m.desktop_computer_use_protected()}
+                        description={m.desktop_computer_use_protected_desc()}
+                    >
                         <SettingsLayout.Card>
                             <SettingsLayout.Row
                                 title={m.desktop_computer_use_terminal_apps()}
-                                description="Terminal, iTerm2, Warp, Ghostty, Script Editor, Automator"
+                                description="Terminal, iTerm2, Warp, Ghostty, Alacritty, WezTerm, kitty, Script Editor, Automator, Shortcuts"
                             />
                             <SettingsLayout.Row
                                 title={m.desktop_computer_use_password_apps()}
-                                description="Passwords, Keychain Access, 1Password, Bitwarden"
+                                description="Passwords, Keychain Access, 1Password, Bitwarden, Proton Pass, KeePassXC, NordPass, Dashlane, LastPass, Enpass, Keeper, Strongbox"
                             />
-                            <SettingsLayout.Row title="Clowdy" />
+                            <SettingsLayout.Row
+                                title={m.desktop_computer_use_authenticator_apps()}
+                                description="Proton Authenticator, Google Authenticator, Ente Auth, Authy, 2FAS, Step Two, Microsoft Authenticator, Yubico Authenticator"
+                            />
                             <SettingsLayout.Row title={m.desktop_computer_use_system_prompts()} />
                         </SettingsLayout.Card>
                     </SettingsLayout.Section>
