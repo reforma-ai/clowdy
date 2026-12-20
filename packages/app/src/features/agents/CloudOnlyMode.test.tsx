@@ -1235,4 +1235,143 @@ describe('cloudOnly workspace UI', () => {
             activeSpy.mockRestore();
         }
     });
+
+    it('shows known offline Space devices in the left sidebar when zero machines are online and alongside online machines', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        const remoteTransport = new FixtureTransport();
+        const remoteRootSnap = await remoteTransport.getRootSnapshot();
+        const remoteProjectId = remoteRootSnap.projects.find(p => !p.personal)!.id;
+        const remoteProjectSnap = await remoteTransport.getProjectSnapshot(remoteProjectId);
+        vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
+            ...remoteRootSnap,
+            spaceLinks: [{ projectId: remoteProjectId, backendId: 'backend_cloud', spaceId: 'spc_online' }],
+        });
+
+        let machines: unknown[] = [
+            {
+                id: 'mach_offline_mac',
+                name: 'MacBook',
+                platform: 'darwin',
+                ownerUserId: 'usr_1',
+                online: false,
+                lastSeenAt: Date.now() - 2 * 60 * 60 * 1000,
+                spaceIds: ['spc_offline', 'spc_online'],
+                createdAt: 1,
+                workspace: { access: 'owner' },
+            },
+        ];
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [
+                { id: 'spc_offline', name: 'clowdy', teamId: 'team_1', createdAt: 1 },
+                { id: 'spc_online', name: 'Studio', teamId: 'team_1', createdAt: 2 },
+            ],
+            '/v1/spaces/spc_offline/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_offline/folders': [],
+            '/v1/spaces/spc_offline/assignees': [],
+            '/v1/spaces/spc_online/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_online/folders': [],
+            '/v1/spaces/spc_online/assignees': [],
+            '/v1/machines/mach_online/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_online/spaces/spc_online/ensure': {
+                spaceId: 'spc_online',
+                projectId: remoteProjectId,
+                folders: [],
+            },
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/machines') return Response.json(machines);
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: () => remoteTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.refreshSharedSpaces(true);
+        await root.selectedProject?.load();
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+
+        // 1. Offline-only Space shows the known paired device header with platform icon + Offline status in the sidebar,
+        // while keeping the disabled composer state on the right.
+        const macHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]');
+        expect(macHeader).not.toBeNull();
+        expect(macHeader?.getAttribute('data-device-platform')).toBe('darwin');
+        expect(macHeader?.textContent).toContain('MacBook');
+        expect(macHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
+        expect(container.textContent).toContain(m.desktop_conversation_no_machine_is_available_for_this_space_yet());
+        expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
+
+        // 2. Switching to a Space that has both an online and an offline machine shows both device headers in the sidebar.
+        machines = [
+            ...machines,
+            {
+                id: 'mach_online',
+                name: 'Studio Linux',
+                platform: 'linux',
+                ownerUserId: 'usr_1',
+                online: true,
+                spaceIds: ['spc_online'],
+                createdAt: 2,
+                workspace: { access: 'owner' },
+            },
+        ];
+        await act(async () => {
+            await backends.refresh();
+        });
+        const studioSpace = root.navigationProjects.find(p => p.name === 'Studio')!;
+        act(() => root.selectProject(studioSpace.id, { instant: true }));
+        await vi.waitFor(() => {
+            expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
+        });
+
+        const onlineHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_online"]');
+        expect(onlineHeader?.getAttribute('data-device-platform')).toBe('linux');
+        expect(onlineHeader?.querySelector('[data-status]')).toBeNull();
+        const offlinePeerHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]');
+        expect(offlinePeerHeader?.getAttribute('data-device-platform')).toBe('darwin');
+        expect(offlinePeerHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(
+            m.desktop_conversation_offline()
+        );
+    });
 });

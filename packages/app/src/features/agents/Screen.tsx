@@ -415,6 +415,7 @@ export function Screen() {
                         sidebarWorktrees={localSidebarWorktrees.worktrees}
                         unsettledWorkspaces={localSidebarWorktrees.unsettledWorkspaces}
                         bindings={bindings.length > 0 ? bindings : undefined}
+                        machineChoices={machineChoices}
                         worktreesByDaemon={worktreesByDaemon}
                         unsettledByDaemon={unsettledByDaemon}
                         infoByDaemon={infoByDaemon}

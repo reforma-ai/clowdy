@@ -121,7 +121,7 @@ import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores';
 import type { NewChatDraft } from '../../stores/NewChatDrafts';
-import type { DaemonProjectBinding } from '../../stores/RootStore';
+import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 const NO_RUNS: readonly Run[] = [];
 const NO_MISSING: ReadonlySet<FolderId> = new Set();
@@ -169,11 +169,15 @@ type ListEntry =
       };
 
 interface DeviceSection {
-    binding: DaemonProjectBinding & { state: ProjectState };
+    daemonId: string;
     machineName: string;
+    status: DaemonMachineChoice['status'];
+    error?: string;
     showHeader: boolean;
     entries: ListEntry[];
     archived: (Chat & { archivedAt: number })[];
+    state?: ProjectState;
+    transport?: Transport;
 }
 
 /** The key of a line's row in the grid list: a chat's id, a sub-agent's run id, or the id of a heading or a note. */
@@ -219,6 +223,7 @@ export function AgentList({
     sidebarWorktrees,
     unsettledWorkspaces,
     bindings,
+    machineChoices,
     worktreesByDaemon,
     unsettledByDaemon,
     infoByDaemon,
@@ -235,6 +240,7 @@ export function AgentList({
     sidebarWorktrees?: readonly FolderWorktrees[];
     unsettledWorkspaces?: ReadonlySet<string>;
     bindings?: readonly DaemonProjectBinding[];
+    machineChoices?: readonly DaemonMachineChoice[];
     worktreesByDaemon?: ReadonlyMap<string, readonly FolderWorktrees[]>;
     unsettledByDaemon?: ReadonlyMap<string, ReadonlySet<string>>;
     infoByDaemon?: ReadonlyMap<string, ProjectInfo>;
@@ -873,11 +879,51 @@ export function AgentList({
         }
 
         devices.push({
-            binding,
+            daemonId: binding.daemonId,
             machineName: root.daemonLabel(binding.daemonId),
+            status: binding.status,
+            ...(binding.error && { error: binding.error }),
             showHeader: showDeviceHeader(binding),
             entries: bEntries,
             archived: bArchived,
+            state: binding.state,
+            transport: binding.transport,
+        });
+    }
+
+    const seenDeviceIds = new Set(devices.map(device => device.daemonId));
+    for (const binding of bindings ?? []) {
+        if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
+        seenDeviceIds.add(binding.daemonId);
+        devices.push({
+            daemonId: binding.daemonId,
+            machineName: root.daemonLabel(binding.daemonId),
+            status: binding.status,
+            ...(binding.error && { error: binding.error }),
+            showHeader: true,
+            entries: [],
+            archived: [],
+        });
+    }
+    for (const choice of machineChoices ?? []) {
+        if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
+        const showUnloadedDevice =
+            !choice.online ||
+            choice.status === 'connecting' ||
+            choice.status === 'offline' ||
+            choice.status === 'revoked' ||
+            choice.status === 'failed' ||
+            choice.status === 'unavailable';
+        if (!showUnloadedDevice) continue;
+        seenDeviceIds.add(choice.daemonId);
+        devices.push({
+            daemonId: choice.daemonId,
+            machineName: choice.name || root.daemonLabel(choice.daemonId),
+            status: choice.status,
+            ...(choice.error && { error: choice.error }),
+            showHeader: true,
+            entries: [],
+            archived: [],
         });
     }
 
@@ -885,13 +931,13 @@ export function AgentList({
         const archiveKeyFor = (daemonId: string) =>
             loadedBindings.length === 1 ? SIMPLE_ARCHIVE_KEY : `${SIMPLE_ARCHIVE_KEY}:${daemonId}`;
         for (const device of devices) {
-            if (device.archived.length === 0) continue;
+            if (device.archived.length === 0 || !device.state || !device.transport) continue;
             device.entries.push({
                 kind: 'archive',
-                key: archiveKeyFor(device.binding.daemonId),
+                key: archiveKeyFor(device.daemonId),
                 chats: device.archived,
-                projectState: device.binding.state,
-                transport: device.binding.transport,
+                projectState: device.state,
+                transport: device.transport,
             });
         }
     }
@@ -1670,6 +1716,7 @@ export function AgentList({
                     <GridList
                         aria-label={m.desktop_conversation_agents()}
                         size="sm"
+                        className={styles.deviceList}
                         selectionMode="single"
                         disallowEmptySelection
                         selectedKeys={selectedId}
@@ -1681,18 +1728,30 @@ export function AgentList({
                     >
                         {orphanDrafts.map(renderDraft)}
                         {devices.flatMap(device => {
-                            if (device.entries.length === 0) return [];
+                            if (device.entries.length === 0 && !device.showHeader) return [];
                             if (!device.showHeader) return device.entries.map(renderEntry);
-                            const sectionId = `@device:${device.binding.daemonId}`;
+                            const sectionId = `@device:${device.daemonId}`;
+                            const badgeStatus =
+                                device.status === 'revoked'
+                                    ? 'revoked'
+                                    : device.status === 'connecting'
+                                      ? 'connecting'
+                                      : device.status === 'offline' ||
+                                          device.status === 'failed' ||
+                                          device.status === 'unavailable'
+                                        ? 'offline'
+                                        : undefined;
                             const statusLabel =
-                                device.binding.status === 'revoked'
+                                badgeStatus === 'revoked'
                                     ? m.desktop_conversation_workspace_access_was_revoked()
-                                    : device.binding.status === 'offline'
-                                      ? m.desktop_conversation_offline()
-                                      : undefined;
+                                    : badgeStatus === 'connecting'
+                                      ? m.desktop_connections_connecting()
+                                      : badgeStatus === 'offline'
+                                        ? m.desktop_conversation_offline()
+                                        : undefined;
                             const platform =
                                 typeof root.daemonPlatform === 'function'
-                                    ? root.daemonPlatform(device.binding.daemonId)
+                                    ? root.daemonPlatform(device.daemonId)
                                     : undefined;
                             const DeviceIcon =
                                 platform === 'darwin' ? Apple : platform === 'windows' ? OsWindows : Server;
@@ -1702,12 +1761,12 @@ export function AgentList({
                                     id={sectionId}
                                     aria-label={device.machineName}
                                     className={styles.deviceSection}
-                                    data-device-section={device.binding.daemonId}
-                                    data-device-status={device.binding.status}
+                                    data-device-section={device.daemonId}
+                                    data-device-status={device.status}
                                 >
                                     <GridListHeader
                                         className={styles.deviceHeader}
-                                        data-device-header={device.binding.daemonId}
+                                        data-device-header={device.daemonId}
                                         data-device-platform={platform}
                                     >
                                         <span className={styles.deviceLabel}>
@@ -1718,8 +1777,8 @@ export function AgentList({
                                             {statusLabel && (
                                                 <span
                                                     className={styles.deviceStatus}
-                                                    data-status={device.binding.status}
-                                                    title={device.binding.error ?? statusLabel}
+                                                    data-status={badgeStatus}
+                                                    title={device.error ?? statusLabel}
                                                 >
                                                     {statusLabel}
                                                 </span>

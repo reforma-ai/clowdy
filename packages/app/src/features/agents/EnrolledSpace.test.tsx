@@ -1081,4 +1081,96 @@ describe('Enrolled machines in one Space', () => {
         host.remove();
         root.dispose();
     });
+
+    it('renders initially offline remote Space machines in the desktop sidebar below local chats', async () => {
+        const localTransport = new FixtureTransport();
+        const ownConn = {
+            id: 'cloud',
+            kind: 'remote' as const,
+            name: 'Clowdy Cloud',
+            url: 'https://cloud.clowdy.app',
+            status: 'connected' as const,
+            backendId: 'backend_cloud',
+            ca: null,
+            user: { id: 'usr_1', email: 'ada@clowdy.app', name: 'Ada' },
+            error: null,
+        };
+        const offlineMachine = {
+            id: 'mach_offline',
+            name: 'MacBook',
+            ownerUserId: 'usr_1',
+            platform: 'darwin' as const,
+            arch: 'arm64' as const,
+            teamId: 'team_1',
+            restricted: false,
+            capabilities: null,
+            online: false,
+            lastSeenAt: Date.now() - 3600_000,
+            controllerRequired: false,
+            spaceIds: ['spc_shared'],
+            workspace: { access: 'owner' as const },
+        };
+        const bridge: BackendsBridge = {
+            ...fixtureBackends(),
+            list: async () => [ownConn],
+            request: (async ({ path }) => {
+                if (path === '/v1/machines') return { ok: true, status: 200, body: [offlineMachine] };
+                if (path === '/v1/teams') return { ok: true, status: 200, body: [] };
+                return { ok: false, status: 404, error: { code: 'not_found', message: 'Not found' } };
+            }) as BackendsBridge['request'],
+        };
+
+        const backends = new Backends();
+        const root = new RootStore(localTransport, { backends });
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('cloud')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [{ backendId: 'backend_cloud', url: ownConn.url, machineId: 'mach_me', pinnedCa: false }],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_cloud', spaceId: 'spc_shared' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+
+        const spaceProject = root.projectState(FIXTURE_PROJECT_ID)!;
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
+        const machineChoices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
+
+        const host = document.createElement('div');
+        document.body.append(host);
+        const uiRoot = createRoot(host);
+        await act(async () =>
+            uiRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectUiProvider value={ui}>
+                        <ProjectProvider value={spaceProject}>
+                            <PlaceTransportProvider value={localTransport}>
+                                <AgentList
+                                    selection={{ chat: undefined, run: undefined, draft: false }}
+                                    chats={[...spaceProject.chats.values()]}
+                                    missing={new Set()}
+                                    isCovered={false}
+                                    bindings={bindings}
+                                    machineChoices={machineChoices}
+                                />
+                            </PlaceTransportProvider>
+                        </ProjectProvider>
+                    </ProjectUiProvider>
+                </RootStoreProvider>
+            )
+        );
+
+        expect(host.querySelector('[data-device-header="local"]')).toBeNull();
+        const offlineHeader = host.querySelector('[data-device-header="enrolled:cloud:mach_offline"]');
+        expect(offlineHeader).not.toBeNull();
+        expect(offlineHeader?.getAttribute('data-device-platform')).toBe('darwin');
+        expect(offlineHeader?.textContent).toContain('MacBook');
+        expect(offlineHeader?.querySelector('[data-status="offline"]')?.textContent).toBe('Offline');
+
+        act(() => uiRoot.unmount());
+        host.remove();
+        root.dispose();
+    });
 });

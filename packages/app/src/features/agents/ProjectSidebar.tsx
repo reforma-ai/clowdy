@@ -53,12 +53,14 @@ function Preview({
     covered,
     worktrees,
     bindings,
+    machineChoices,
 }: {
     project: ProjectState;
     info?: ProjectInfo;
     covered: boolean;
     worktrees?: SidebarWorktrees;
     bindings?: ReturnType<RootStore['projectBindings']>;
+    machineChoices?: ReturnType<RootStore['spaceMachineChoices']>;
 }) {
     const ui = useProjectUi();
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
@@ -75,6 +77,7 @@ function Preview({
             sidebarWorktrees={worktrees?.worktrees}
             unsettledWorkspaces={worktrees?.unsettledWorkspaces}
             bindings={bindings}
+            machineChoices={machineChoices}
             preview
         />
     );
@@ -270,6 +273,7 @@ export function ProjectSidebar({
         const project = previewStateOf(root, id);
         if (previewSide !== side || !project || project.status === 'loading') return null;
         const bindings = id ? root.projectBindings?.(id) : undefined;
+        const machineChoices = id ? root.spaceMachineChoices?.(id) : undefined;
         return (
             <div className={styles.panel} style={{ left: `${side * 100}%` }} inert aria-hidden="true">
                 {project.status === 'failed' ? (
@@ -282,6 +286,7 @@ export function ProjectSidebar({
                             covered={covered}
                             worktrees={worktrees.current.get(project.id)}
                             bindings={bindings && bindings.length > 0 ? bindings : undefined}
+                            machineChoices={machineChoices}
                         />
                     </ProjectProvider>
                 )}
