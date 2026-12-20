@@ -99,11 +99,11 @@
 
 **This stage:** Virtualize `Board.tsx` columns independently when a column reaches `>= 60` cards while keeping drag-and-drop and keyboard `revealRef`/`openId` scrolling working seamlessly, and cache `checklistOf` and `TaskTree.rollUp`.
 
-- [ ] Complete
-  - [ ] `checklistOf(task)` uses a module-level `WeakMap<Task, Checklist | undefined>` and `TaskTree.rollUp()` caches/computes counts without repeated deep walks across unchanged tasks
-  - [ ] `Board.tsx` virtualizes each `.cards` scroll container (`VIRTUALIZE_FROM = 60`, `DRAW_ALL_BELOW = 40`) using `ResizeObserver`-measured card heights (fallback `88px`) while keeping any `dragging` card mounted
-  - [ ] `Board` implements `revealRef?: Ref<TaskListHandle>` and auto-scrolls when `openId` changes; `Tasks/Screen.tsx` passes `revealRef={list}` to `Board` as well as `TaskList`
-  - [ ] Focused unit/UI tests and visual screenshot review pass
+- [x] Complete
+  - [x] `checklistOf(task)` uses a module-level `WeakMap<Task, Checklist | undefined>` and `TaskTree.rollUp()` caches/computes counts without repeated deep walks across unchanged tasks
+  - [x] `Board.tsx` virtualizes each `.cards` scroll container (`VIRTUALIZE_FROM = 60`, `DRAW_ALL_BELOW = 40`) using `ResizeObserver`-measured card heights (fallback `88px`) while keeping any `dragging` card mounted
+  - [x] `Board` implements `revealRef?: Ref<TaskListHandle>` and auto-scrolls when `openId` changes; `Tasks/Screen.tsx` passes `revealRef={list}` to `Board` as well as `TaskList`
+  - [x] Focused unit/UI tests and visual screenshot review pass
 
 **Read**
 
@@ -122,6 +122,7 @@
 
 **Done when:** Rendering a board with 1,000+ `Done`/`Review` cards mounts only visible DOM cards per column (~15-25 cards), keyboard navigation and `openId` jump smoothly to any card, drag-and-drop works across scrolled columns, and visual review passes.
 **Verify:** `bun run --cwd packages/app test -- src/features/tasks/ && bun run --cwd packages/app typecheck`
+**Commits:** `8370257c2` (`perf(app): virtualize board columns and memoize task tree rollups and checklists`) + `ManageLabelsDialog.test.tsx` mock fix — `Board.test.tsx` (7/7), `taskTree.test.ts` (42/42), `Screen.test.tsx`, `ManageLabelsDialog.test.tsx` passed, visual Electron screenshot check passed.
 
 ## Stage 4 — Bulk Archive completed tasks route and UI action
 
