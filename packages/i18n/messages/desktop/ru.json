@@ -3612,6 +3612,50 @@
             }
         }
     ],
+    "desktop_tool_group_memory_read": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "прочитал {count} заметку памяти",
+                "category=few": "прочитал {count} заметки памяти",
+                "category=*": "прочитал {count} заметок памяти"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_write": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "сохранил {count} заметку памяти",
+                "category=few": "сохранил {count} заметки памяти",
+                "category=*": "сохранил {count} заметок памяти"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_delete": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "удалил {count} заметку памяти",
+                "category=few": "удалил {count} заметки памяти",
+                "category=*": "удалил {count} заметок памяти"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "обратился к памяти {count} раз",
+                "category=few": "обратился к памяти {count} раза",
+                "category=*": "обратился к памяти {count} раз"
+            }
+        }
+    ],
     "desktop_tool_group_workflow_run": [
         {
             "declarations": ["input count", "local category = count: plural"],

@@ -216,6 +216,39 @@ describe('Clowdy command activity', () => {
             'Read workflow history',
         ],
         ['workflow list', { runs: [{ name: 'Review', state: 'running' }] }, 'Listed 1 workflow'],
+        [
+            'memory list',
+            {
+                space: [{ scope: 'space', name: 'payments-freeze', type: 'project', description: 'Payments frozen' }],
+                personal: [],
+            },
+            'Listed memory',
+        ],
+        [
+            'memory read payments-freeze',
+            {
+                note: {
+                    ...{ scope: 'space', name: 'payments-freeze', type: 'project', description: 'Payments frozen' },
+                    body: 'No deploys',
+                },
+            },
+            'Read memory note',
+        ],
+        [
+            'memory write payments-freeze --body-file -',
+            { created: { scope: 'space', name: 'payments-freeze', type: 'project', description: 'Payments frozen' } },
+            'Saved memory note',
+        ],
+        [
+            'memory write payments-freeze --description Later',
+            { updated: { scope: 'space', name: 'payments-freeze', type: 'project', description: 'Payments frozen' } },
+            'Updated memory note',
+        ],
+        [
+            'memory delete payments-freeze',
+            { deleted: { scope: 'space', name: 'payments-freeze' } },
+            'Deleted memory note',
+        ],
     ])('recognizes %s', (command, output, label) => {
         expect(
             clowdyActivity('exec_command', { cmd: `clowdy ${command}` }, JSON.stringify(output), 'done')?.before

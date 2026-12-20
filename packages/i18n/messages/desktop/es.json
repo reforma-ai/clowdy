@@ -3510,6 +3510,46 @@
             }
         }
     ],
+    "desktop_tool_group_memory_read": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "leyó {count} nota de memoria",
+                "category=*": "leyó {count} notas de memoria"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_write": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "guardó {count} nota de memoria",
+                "category=*": "guardó {count} notas de memoria"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_delete": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "eliminó {count} nota de memoria",
+                "category=*": "eliminó {count} notas de memoria"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "usó la memoria {count} vez",
+                "category=*": "usó la memoria {count} veces"
+            }
+        }
+    ],
     "desktop_tool_group_workflow_run": [
         {
             "declarations": ["input count", "local category = count: plural"],

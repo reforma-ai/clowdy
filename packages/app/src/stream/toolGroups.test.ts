@@ -150,6 +150,13 @@ describe('summarizeTools', () => {
         expect(summarizeTools([clowdy('thread tell abc "Go on"')])).toBe('Messaged 1 thread');
         expect(
             summarizeTools([
+                clowdy('memory read prefers-focused-tests'),
+                clowdy('memory write prefers-focused-tests --description "Run the focused test"'),
+                clowdy('memory write payments-freeze --type project --description "Freeze" --body-file -'),
+            ])
+        ).toBe('Read 1 memory note, saved 2 memory notes');
+        expect(
+            summarizeTools([
                 clowdy('thread spawn --title "Check"'),
                 clowdy('thread spawn --title "Review"'),
                 clowdy('thread tell abc "Go on"'),

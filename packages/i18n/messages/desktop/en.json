@@ -3509,6 +3509,46 @@
             }
         }
     ],
+    "desktop_tool_group_memory_read": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "read {count} memory note",
+                "category=*": "read {count} memory notes"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_write": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "saved {count} memory note",
+                "category=*": "saved {count} memory notes"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_delete": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "deleted {count} memory note",
+                "category=*": "deleted {count} memory notes"
+            }
+        }
+    ],
+    "desktop_tool_group_memory_fallback": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "used memory {count} time",
+                "category=*": "used memory {count} times"
+            }
+        }
+    ],
     "desktop_tool_group_workflow_run": [
         {
             "declarations": ["input count", "local category = count: plural"],
