@@ -85,6 +85,12 @@ import type { AskQuestionPayload } from './tool-kit';
 import type { WorkerResults } from './worker-tools';
 
 const CANCEL_REASON = 'Cancelled by user';
+const NO_RECOMMENDATION_ANSWER = 'No option was marked recommended — decide on your own';
+
+export function formatAutoAnswerNote(minutes: number | undefined): string {
+    const duration = minutes !== undefined ? ` after ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}` : '';
+    return `Auto-answered${duration} because there was no user response; recommended options were selected where provided.`;
+}
 
 /** What the person answered a question: their words (the option's label, or their own) and the files they put with them, as the agent will read them. */
 export interface QuestionAnswer {
@@ -92,6 +98,7 @@ export interface QuestionAnswer {
     files: AgentFile[];
     byQuestion?: Record<string, { words: string; files: AgentFile[] }>;
     note?: { text: string; files: AgentFile[] };
+    autoAnsweredAfterMinutes?: number;
 }
 
 export interface QuestionAnswerInput {
@@ -181,6 +188,7 @@ export class RunService {
     private siteGrants = new Map<string, Set<string>>();
     private siteQueues = new Map<string, Promise<void>>();
     private ladders = new Set<ReturnType<typeof setTimeout>>();
+    private questionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
     constructor(
         private store: Store,
@@ -690,23 +698,34 @@ export class RunService {
     }
 
     activateDurableQuestion(runId: string, questionId: string): void {
+        let scheduled: { minutes: number; ms: number } | undefined;
         this.store.tx(() => {
             const item = findQuestion(this.store.db, runId, questionId);
             if (!item || item.body.kind !== 'question' || item.body.state !== 'preparing')
                 throw conflict('Question is no longer pending', undefined, { key: 'daemon_6faae8143d8a' });
-            const { state: _state, ...body } = item.body;
+            const timeout = this.questionTimeout(runId);
+            const { state: _state, autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
+            const body = timeout ? { ...baseBody, autoAnswerAt: Date.now() + timeout.ms } : baseBody;
             updateItem(this.store, runId, item.seq, body);
             if (this.statusOf(runId) !== 'waiting_user') {
                 this.setStatus(runId, 'waiting_user', { reason: 'Waiting for your answer' });
             }
             this.setAwaitingUser(runId, true);
+            if (timeout) {
+                scheduled = timeout;
+                this.store.afterCommit(() =>
+                    this.scheduleQuestionTimeout(runId, questionId, scheduled!.minutes, scheduled!.ms)
+                );
+            }
         });
     }
 
     cancelPreparedQuestion(runId: string, questionId: string): void {
+        this.clearQuestionTimeout(questionId);
         const item = findQuestion(this.store.db, runId, questionId);
         if (item?.body.kind === 'question' && item.body.state === 'preparing') {
-            updateItem(this.store, runId, item.seq, { ...item.body, state: 'cancelled' });
+            const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+            updateItem(this.store, runId, item.seq, { ...rest, state: 'cancelled' });
         }
     }
 
@@ -718,7 +737,9 @@ export class RunService {
             candidate => candidate.body.kind === 'question' && this.answers.has(candidate.body.questionId)
         );
         if (!item || item.body.kind !== 'question' || item.body.durable) return undefined;
-        updateItem(this.store, runId, item.seq, { ...item.body, durable: true, state: 'preparing' });
+        const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
+        updateItem(this.store, runId, item.seq, { ...baseBody, durable: true, state: 'preparing' });
+        this.clearQuestionTimeout(item.body.questionId);
         call.turnEnded = true;
         call.controller.abort();
         return item.body.questionId;
@@ -744,6 +765,8 @@ export class RunService {
         const withdrawn = new AbortController();
         const call = { controller: withdrawn, turnEnded: false };
         const questionSignal = AbortSignal.any([signal, withdrawn.signal]);
+        const timeout = this.questionTimeout(runId);
+        const autoAnswerAt = timeout ? Date.now() + timeout.ms : undefined;
         let counted = false;
         let parked = false;
         let answer: QuestionAnswer = { words: '', files: [] };
@@ -757,10 +780,20 @@ export class RunService {
             this.waitForPerson(
                 runId,
                 'Waiting for your answer',
-                () => appendItem(this.store, runId, { kind: 'question', questionId, ...question, acceptsNote: true }),
+                () =>
+                    appendItem(this.store, runId, {
+                        kind: 'question',
+                        questionId,
+                        ...question,
+                        acceptsNote: true,
+                        ...(autoAnswerAt !== undefined && { autoAnswerAt }),
+                    }),
                 true
             );
             counted = true;
+            if (timeout) {
+                this.scheduleQuestionTimeout(runId, questionId, timeout.minutes, timeout.ms);
+            }
 
             answer = await new Promise<QuestionAnswer>((resolve, reject) => {
                 this.answers.set(questionId, resolve);
@@ -771,9 +804,11 @@ export class RunService {
             failure = error;
             const item = findQuestion(this.store.db, runId, questionId);
             if (item?.body.kind === 'question' && item.body.answer === undefined && item.body.state === undefined) {
-                updateItem(this.store, runId, item.seq, { ...item.body, state: 'cancelled' });
+                const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                updateItem(this.store, runId, item.seq, { ...rest, state: 'cancelled' });
             }
         } finally {
+            this.clearQuestionTimeout(questionId);
             this.answers.delete(questionId);
             this.asking.delete(runId);
             this.questionCalls.delete(runId);
@@ -810,10 +845,136 @@ export class RunService {
             if (!item || item.body.kind !== 'question') throw notFound('Question', questionId);
             if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
                 throw conflict('This question is no longer open', undefined, { key: 'daemon_6017ec92f788' });
-            updateItem(this.store, runId, item.seq, { ...item.body, state: 'dismissed' });
+            const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+            updateItem(this.store, runId, item.seq, { ...rest, state: 'dismissed' });
             this.setAwaitingUser(runId, false);
             this.setStatus(runId, 'cancelled', { reason: 'Question cancelled' });
-            this.store.afterCommit(() => this.controllers.get(runId)?.abort());
+            this.store.afterCommit(() => {
+                this.clearQuestionTimeout(questionId);
+                this.controllers.get(runId)?.abort();
+            });
+        });
+    }
+
+    /** Stops the auto-answer countdown for an open question when the user begins interacting with it. */
+    cancelQuestionTimeout(runId: string, questionId: string): void {
+        this.store.tx(() => {
+            const run = this.require(runId);
+            const item = findQuestion(this.store.db, runId, questionId);
+            if (!item || item.body.kind !== 'question') throw notFound('Question', questionId);
+            if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined) {
+                return;
+            }
+            if (item.body.autoAnswerAt !== undefined) {
+                const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                updateItem(this.store, runId, item.seq, rest);
+            }
+            this.store.afterCommit(() => this.clearQuestionTimeout(questionId));
+        });
+    }
+
+    private questionTimeout(runId: string): { minutes: number; ms: number } | undefined {
+        const run = getRun(this.store.db, runId);
+        if (!run) return undefined;
+        const minutes = this.policyOf(run).grillTimeoutMinutes ?? 0;
+        if (minutes <= 0) return undefined;
+        const unitMs = this.config.timings.questionTimeoutMinuteMs ?? 60_000;
+        return { minutes, ms: minutes * unitMs };
+    }
+
+    private scheduleQuestionTimeout(runId: string, questionId: string, minutes: number, delayMs: number): void {
+        this.clearQuestionTimeout(questionId);
+        const timer = setTimeout(() => {
+            this.questionTimers.delete(questionId);
+            try {
+                this.autoAnswerQuestion(runId, questionId, minutes);
+            } catch (error) {
+                console.warn(`[clowdy] auto-answering question ${questionId} failed: ${errorMessage(error)}`);
+            }
+        }, delayMs);
+        timer.unref?.();
+        this.questionTimers.set(questionId, timer);
+    }
+
+    private clearQuestionTimeout(questionId: string): void {
+        const timer = this.questionTimers.get(questionId);
+        if (!timer) return;
+        clearTimeout(timer);
+        this.questionTimers.delete(questionId);
+    }
+
+    private autoAnswerQuestion(runId: string, questionId: string, timeoutMinutes: number): void {
+        this.store.tx(() => {
+            const run = getRun(this.store.db, runId);
+            if (!run || run.status !== 'waiting_user') return;
+            const item = findQuestion(this.store.db, runId, questionId);
+            if (!item || item.body.kind !== 'question') return;
+            if (
+                item.body.state !== undefined ||
+                item.body.answer !== undefined ||
+                item.body.autoAnswerAt === undefined
+            ) {
+                return;
+            }
+            const resolve = this.answers.get(questionId);
+            if (!item.body.durable && !resolve) return;
+
+            const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
+            const questions = baseBody.questions;
+            let words: string;
+            let storedAnswers: Record<string, QuestionEntryAnswer> | undefined;
+            let byQuestion: Record<string, { words: string; files: AgentFile[] }> | undefined;
+
+            if (questions?.length) {
+                storedAnswers = {};
+                byQuestion = {};
+                for (const question of questions) {
+                    const recommended = question.options.filter(
+                        option =>
+                            option.recommended === true ||
+                            (questions.length === 1 && baseBody.recommended === option.id)
+                    );
+                    const picked = question.multiSelect
+                        ? recommended.map(option => option.label).join(', ')
+                        : recommended[0]?.label;
+                    const text = picked || NO_RECOMMENDATION_ANSWER;
+                    storedAnswers[question.id] = { answer: text };
+                    byQuestion[question.id] = { words: text, files: [] };
+                }
+                words =
+                    questions.length === 1
+                        ? storedAnswers[questions[0]!.id]!.answer
+                        : questions.map(q => `${q.prompt}: ${storedAnswers![q.id]!.answer}`).join('\n');
+            } else {
+                const recommended = baseBody.options.find(
+                    option => option.recommended === true || baseBody.recommended === option.id
+                );
+                words = recommended?.label ?? NO_RECOMMENDATION_ANSWER;
+            }
+
+            updateItem(this.store, runId, item.seq, {
+                ...baseBody,
+                answer: words,
+                ...(storedAnswers && { answers: storedAnswers }),
+                autoAnswered: true,
+                autoAnsweredAfterMinutes: timeoutMinutes,
+            });
+
+            if (baseBody.durable) {
+                this.setAwaitingUser(runId, false);
+                this.resume(runId);
+                this.store.afterCommit(() => this.onDurableAnswer(runId));
+                return;
+            }
+
+            this.store.afterCommit(() =>
+                resolve!({
+                    words,
+                    files: [],
+                    ...(byQuestion && { byQuestion }),
+                    autoAnsweredAfterMinutes: timeoutMinutes,
+                })
+            );
         });
     }
 
@@ -1021,13 +1182,16 @@ export class RunService {
             if (allFiles.some(file => noteIdsSet.has(file.id))) throw invalid('A file is listed more than once');
             const noteFiles = noteIds.length ? this.claimAnswerFiles(run, noteIds) : [];
 
+            const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
             updateItem(this.store, runId, item.seq, {
-                ...item.body,
+                ...baseBody,
                 answer: words,
                 ...(storedAnswers && { answers: storedAnswers }),
                 ...((noteText || noteFiles.length > 0) && { note: { text: noteText, ...attached(noteFiles) } }),
                 ...attached(allFiles),
             });
+
+            this.store.afterCommit(() => this.clearQuestionTimeout(questionId));
 
             if (item.body.durable) {
                 this.setAwaitingUser(runId, false);
@@ -1227,6 +1391,12 @@ export class RunService {
 
         this.ladders.clear();
 
+        for (const timer of this.questionTimers.values()) {
+            clearTimeout(timer);
+        }
+
+        this.questionTimers.clear();
+
         for (const controller of this.controllers.values()) {
             controller.abort();
         }
@@ -1261,8 +1431,12 @@ export class RunService {
 
             for (const id of ids) {
                 for (const item of listOpenQuestions(this.store.db, id)) {
-                    if (item.body.kind === 'question' && item.body.durable)
-                        updateItem(this.store, id, item.seq, { ...item.body, state: 'cancelled' });
+                    if (item.body.kind === 'question' && item.body.durable) {
+                        const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                        updateItem(this.store, id, item.seq, { ...rest, state: 'cancelled' });
+                        const qId = item.body.questionId;
+                        this.store.afterCommit(() => this.clearQuestionTimeout(qId));
+                    }
                 }
                 for (const item of listPendingQuestionAnswers(this.store.db, id)) {
                     if (item.body.kind === 'question')
@@ -1441,7 +1615,7 @@ export class RunService {
                     this.note(run.id, 'Background work stopped while waiting for your answer');
                     this.setBackground(run.id, []);
                 }
-                const { state: _state, ...body } = pending.body;
+                const { state: _state, autoAnswerAt: _autoAnswerAt, ...body } = pending.body;
                 updateItem(this.store, run.id, pending.seq, body);
                 for (const item of listRunningTools(this.store.db, run.id)) {
                     if (item.body.kind === 'tool')
@@ -1468,7 +1642,15 @@ export class RunService {
                     this.setStatus(run.id, 'waiting_user', { reason: 'Waiting for your answer' });
                 durableWaiting.add(run.id);
             }
-            for (const runId of durableWaiting) this.setAwaitingUser(runId, true);
+            for (const runId of durableWaiting) {
+                for (const item of listOpenQuestions(this.store.db, runId)) {
+                    if (item.body.kind === 'question' && item.body.autoAnswerAt !== undefined) {
+                        const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                        updateItem(this.store, runId, item.seq, rest);
+                    }
+                }
+                this.setAwaitingUser(runId, true);
+            }
             const dead = listActiveRuns(this.store.db).filter(
                 run =>
                     !durableWaiting.has(run.id) &&

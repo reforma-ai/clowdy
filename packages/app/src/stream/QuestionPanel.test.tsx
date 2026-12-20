@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { QuestionPanel } from './QuestionPanel';
+import { AnsweredQuestion, QuestionPanel } from './QuestionPanel';
 import { dropQuestionDraft } from './questionDrafts';
 
 import type { StreamItemBody } from '@clowdy/protocol';
@@ -593,6 +593,107 @@ describe('QuestionPanel', () => {
 
             await draw(undefined, vi.fn());
             expect(badges()).toHaveLength(0);
+        });
+    });
+
+    describe('auto-answer countdown and attribution', () => {
+        it('shows the footer countdown and cancels it when an option is selected', async () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+            const onCancelTimeout = vi.fn();
+
+            try {
+                await act(async () =>
+                    root.render(
+                        <QuestionPanel
+                            question={question({ autoAnswerAt: Date.now() + 95_000 })}
+                            onAnswer={vi.fn()}
+                            onCancelTimeout={onCancelTimeout}
+                        />
+                    )
+                );
+
+                expect(container.textContent).toContain('Auto-answering in 1:35');
+
+                await act(async () => {
+                    vi.advanceTimersByTime(1000);
+                });
+                expect(container.textContent).toContain('Auto-answering in 1:34');
+
+                await act(async () => row('Everyone')!.click());
+                expect(onCancelTimeout).toHaveBeenCalledOnce();
+                expect(container.textContent).not.toContain('Auto-answering in');
+
+                await act(async () => row('Admins only')!.click());
+                expect(onCancelTimeout).toHaveBeenCalledOnce();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('cancels the countdown when the user starts typing a custom answer', async () => {
+            const onCancelTimeout = vi.fn();
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel
+                        question={question({ autoAnswerAt: Date.now() + 120_000 })}
+                        onAnswer={vi.fn()}
+                        onCancelTimeout={onCancelTimeout}
+                    />
+                )
+            );
+
+            expect(container.textContent).toContain('Auto-answering in');
+            await typeInField('Custom pick');
+            expect(onCancelTimeout).toHaveBeenCalledOnce();
+            expect(container.textContent).not.toContain('Auto-answering in');
+        });
+
+        it('restores the countdown without looping when cancelling the timeout fails', async () => {
+            const onCancelTimeout = vi.fn(async () => false);
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel
+                        question={question({ autoAnswerAt: Date.now() + 120_000 })}
+                        onAnswer={vi.fn()}
+                        onCancelTimeout={onCancelTimeout}
+                    />
+                )
+            );
+
+            await typeInField('Custom pick');
+            await act(async () => Promise.resolve());
+            expect(onCancelTimeout).toHaveBeenCalledOnce();
+            expect(container.textContent).toContain('Auto-answering in');
+        });
+
+        it('labels auto-answered questions in the stream', async () => {
+            await act(async () =>
+                root.render(
+                    <AnsweredQuestion
+                        question={question({
+                            answer: 'Admins only',
+                            autoAnswered: true,
+                            autoAnsweredAfterMinutes: 5,
+                        })}
+                    />
+                )
+            );
+            expect(container.textContent).toContain('Auto-answered after 5 minutes');
+
+            await act(async () =>
+                root.render(
+                    <AnsweredQuestion
+                        question={question({
+                            answer: 'Admins only',
+                            autoAnswered: true,
+                        })}
+                    />
+                )
+            );
+            expect(container.textContent).toContain('Auto-answered');
         });
     });
 });

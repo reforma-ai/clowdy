@@ -762,6 +762,37 @@ export class RootStore {
                 { fireImmediately: true }
             )
         );
+        // Hydrate the active Space's deferred backend task board (and active peer place's source when hosting chats) once Tasks is open or the open chat stream settles.
+        this.#disposeCallbacks.add(
+            reaction(
+                () => {
+                    const projectId = this.selectedProjectId;
+                    if (!projectId) return [] as BackendTaskSource[];
+                    const ui = this.ui.forProject(projectId);
+                    const tasksVisible = ui.sidePanelOpen && ui.sidePanelTab === 'tasks';
+                    if (!tasksVisible && !this.openChatSettled(projectId)) return [] as BackendTaskSource[];
+                    const seen = new Set<BackendTaskSource>();
+                    const candidates = [
+                        this.selectedProject?.source,
+                        this.activePlaceBinding(projectId)?.state?.source,
+                    ];
+                    const pending: BackendTaskSource[] = [];
+                    for (const source of candidates) {
+                        if (!source || source.loaded || source.failure !== '' || seen.has(source)) continue;
+                        seen.add(source);
+                        pending.push(source);
+                    }
+                    return pending;
+                },
+                sources => {
+                    for (const source of sources) void source.ensureLoaded();
+                },
+                {
+                    fireImmediately: true,
+                    equals: (a, b) => a.length === b.length && a.every((source, i) => source === b[i]),
+                }
+            )
+        );
         this.#unsubscribeCommunication = transport.subscribeCommunication?.(status => {
             if (typeof window !== 'undefined') window.desktop?.reportCommunication?.(status);
             runInAction(() => {
@@ -832,16 +863,28 @@ export class RootStore {
     }
 
     /**
-     * True once secondary worktree, Git, and side-panel reads can run without competing with the active Space's
-     * chat list or open chat messages. On local desktop connections this is always ready as soon as the project is.
+     * True once `projectId`'s active place snapshot is ready and its open chat stream has settled
+     * (`'ready'`, `'failed'`, or no open chat run). Covers both Web `cloudOnly` and Desktop local/linked Spaces.
      */
-    get secondaryDataReady(): boolean {
-        if (!this.projectScreenReady || !this.hasActivePlace || !this.selectedProjectId) return false;
-        const binding = this.activePlaceBinding(this.selectedProjectId);
-        if (!this.cloudOnly && (binding?.isLocal ?? true)) return true;
-        const activeProject = binding?.state ?? this.selectedProject;
+    openChatSettled(projectId: ProjectId | null | undefined = this.selectedProjectId): boolean {
+        if (!projectId) return false;
+        const state = this.projectState(projectId);
+        if (!state) return false;
+        const binding = this.activePlaceBinding(projectId);
+        if (state.backendOnly && !binding) {
+            if (this.isSpaceDevicesLoading(projectId)) return false;
+            if (
+                this.pendingRemoteSelection?.projectId === projectId &&
+                this.pendingRemoteSelection.status === 'connecting'
+            )
+                return false;
+            if (this.spaceMachineChoices(projectId).some(choice => choice.online || choice.status === 'connecting'))
+                return false;
+            return state.status === 'ready';
+        }
+        const activeProject = binding ? binding.state : state;
         if (!activeProject || activeProject.status !== 'ready') return false;
-        const ui = this.ui.forProject(this.selectedProjectId);
+        const ui = this.ui.forProject(projectId);
         const chats = visibleChats([...activeProject.chats.values()], ui.chatOrder);
         const { chat, run } = resolveSelection(
             activeProject.chats,
@@ -860,6 +903,17 @@ export class RootStore {
         });
         const stream = typeof streams.peek === 'function' ? streams.peek(streamRunId) : streams.of(streamRunId);
         return stream?.status === 'ready' || stream?.status === 'failed';
+    }
+
+    /**
+     * True once secondary worktree, Git, and side-panel reads can run without competing with the active Space's
+     * chat list or open chat messages. On local desktop connections this is always ready as soon as the project is.
+     */
+    get secondaryDataReady(): boolean {
+        if (!this.projectScreenReady || !this.hasActivePlace || !this.selectedProjectId) return false;
+        const binding = this.activePlaceBinding(this.selectedProjectId);
+        if (!this.cloudOnly && (binding?.isLocal ?? true)) return true;
+        return this.openChatSettled(this.selectedProjectId);
     }
 
     /** A project's own screen can be drawn, with its side panel: the projects are loaded and the selected project has arrived. Settings is a window over it and does not end that. */
@@ -1695,7 +1749,8 @@ export class RootStore {
                             userId: choice.connection.user?.id,
                         },
                         this.#backends
-                    )
+                    ),
+                    { deferInitialRefresh: true }
                 );
                 state.status = 'ready';
             } else {
@@ -1789,11 +1844,13 @@ export class RootStore {
                 }
             }
         }
+        const from = this.selectedProjectId;
         const state = this.prepareProject(projectId);
         if (!state) return;
-        if (state.backendOnly && state.source) {
-            state.source.loaded = false;
-            void state.source.refresh();
+        if (from !== projectId) {
+            if (state.source?.loaded) void state.source.poll();
+            const peerSource = this.activePlaceBinding(projectId)?.state?.source;
+            if (peerSource && peerSource !== state.source && peerSource.loaded) void peerSource.poll();
         }
 
         const resolvedDaemon = daemonId ?? this.#projectDaemons.get(projectId) ?? this.daemons.primaryId;
@@ -1806,7 +1863,6 @@ export class RootStore {
             writeSelectedProject(this.#storage, projectId, resolvedDaemon);
             after?.();
         };
-        const from = this.selectedProjectId;
 
         if (instant || !this.#spaceSwitch || from === null || from === projectId) apply();
         else this.#spaceSwitch(apply);
@@ -1888,7 +1944,8 @@ export class RootStore {
                       { backendId: link.backendId, spaceId: link.spaceId, uiProjectId: state.id },
                       this.#backends
                   )
-                : undefined
+                : undefined,
+            { deferInitialRefresh: true }
         );
     }
 
@@ -1905,7 +1962,8 @@ export class RootStore {
                       { backendId: link.backendId, spaceId: link.spaceId, uiProjectId },
                       this.#backends
                   )
-                : undefined
+                : undefined,
+            { deferInitialRefresh: true }
         );
     }
 
@@ -2235,7 +2293,10 @@ export class RootStore {
             project,
             folderRemoteUrls,
             removedFolderNames: options?.removedFolderNames,
-            refreshSource: () => void this.#states.get(project.id)?.source?.refresh(),
+            refreshSource: () => {
+                const source = this.#states.get(project.id)?.source;
+                if (source?.loaded) void source.refresh({ force: true });
+            },
         });
     }
 

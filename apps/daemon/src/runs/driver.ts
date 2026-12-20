@@ -61,6 +61,7 @@ import {
     systemPrompt,
     withoutEntryLine,
 } from './prompts';
+import { formatAutoAnswerNote } from './service';
 import { MOVED_SESSION_PREFIX, PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from './sessionReconstruction';
 import { lastTurnText } from './threads';
 import { sessionTitle } from './titles';
@@ -1066,6 +1067,9 @@ export class RunDriver {
         const prompt = [
             // The answer is read as it would be had the agent waited for it: the words, then the list of the files that came with them (`messageWithFiles`).
             ...pendingAnswers.map(question => {
+                const autoNote = question.autoAnswered
+                    ? `\n\n${formatAutoAnswerNote(question.autoAnsweredAfterMinutes)}`
+                    : '';
                 const note = question.note
                     ? `\n\nAdditional comment:\n${messageWithFiles(
                           question.note.text,
@@ -1078,11 +1082,11 @@ export class RunDriver {
                         const qFiles = (entry?.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
                         return `Question: ${[q.prompt, q.description].filter(Boolean).join('\n\n')}\nAnswer: ${messageWithFiles(entry?.answer ?? '', qFiles)}`;
                     });
-                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}${note}\n\nUse these answers in the current work.`;
+                    return `The previous turn was stopped to ask questions.\n\n${blocks.join('\n\n')}${autoNote}${note}\n\nUse these answers in the current work.`;
                 }
                 const files = (question.attachments ?? []).map(file => this.deps.attachments.agentFile(file));
 
-                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\nThe user's answer: ${messageWithFiles(question.answer ?? '', files)}${note}\n\nUse this answer in the current work.`;
+                return `The previous turn was stopped to ask a question. The question was: ${[question.title, question.description].filter(Boolean).join('\n\n')}\n\n${question.autoAnswered ? 'Auto-answered' : "The user's answer"}: ${messageWithFiles(question.answer ?? '', files)}${autoNote}${note}\n\nUse this answer in the current work.`;
             }),
             composed.prompt,
         ].join('\n\n');

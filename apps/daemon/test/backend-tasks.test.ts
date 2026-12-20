@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -1244,4 +1245,292 @@ test('task_location_add and task_location_update on a Space task link prUrl to t
         )
     ).rejects.toThrow('refused');
     expect(listChatPullRequestLinks(harness.store.db, root.id)).toHaveLength(2);
+});
+test('GET task endpoints run in read transactions without write locks and lazily initialize fresh Spaces once', async () => {
+    const { store, admin, alice, eve, team, url, call, machine, machines } = await fixture();
+    const freshSpace = await store.db.write(tx => store.createSpace(tx, alice.principal, team.id, 'Fresh'));
+    await store.db.write(tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, freshSpace.id, true));
+
+    let readCount = 0;
+    let writeCount = 0;
+    const origRead = store.db.read.bind(store.db);
+    const origWrite = store.db.write.bind(store.db);
+    store.db.read = <T>(work: Parameters<typeof origRead<T>>[0]) => {
+        readCount++;
+        return origRead(work);
+    };
+    store.db.write = <T>(work: Parameters<typeof origWrite<T>>[0]) => {
+        writeCount++;
+        return origWrite(work);
+    };
+    const resetCounts = () => {
+        readCount = 0;
+        writeCount = 0;
+    };
+
+    // Unauthorized caller fails before any write transaction or Space initialization.
+    resetCounts();
+    expect((await call(eve.credential.token, 'GET', `spaces/${freshSpace.id}/tasks`)).status).toBe(403);
+    expect(writeCount).toBe(0);
+    expect(readCount).toBeGreaterThan(0);
+
+    // Folders, assignees, and AI members never need task_spaces init even on a brand-new Space.
+    resetCounts();
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/folders`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/assignees`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/ai-members`)).status).toBe(200);
+    expect(writeCount).toBe(0);
+
+    // Concurrent first GET /tasks initializes task_spaces cleanly and both succeed.
+    resetCounts();
+    const [first, second] = await Promise.all([
+        call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`),
+        call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body.prefix).toBe('FRE');
+    expect(writeCount).toBeGreaterThanOrEqual(1);
+
+    // Seed one task, chat link, and attachment to cover all remaining GET task endpoints.
+    const created = (await call(alice.token, 'POST', `spaces/${freshSpace.id}/tasks`, { title: 'Read me' }))
+        .body as BackendTask;
+    await call(
+        machine.credential.token,
+        'POST',
+        `spaces/${freshSpace.id}/tasks/${created.key}/local-chats`,
+        {},
+        { 'x-clowdy-chat': 'cht_ro' }
+    );
+    const uploaded = (await (
+        await fetch(`${url}/v1/spaces/${freshSpace.id}/tasks/${created.key}/attachments?name=hello.txt`, {
+            method: 'POST',
+            headers: {
+                authorization: `Bearer ${alice.token}`,
+                'x-clowdy-backend-protocol': '1',
+                'content-type': 'text/plain',
+            },
+            body: 'hi',
+        })
+    ).json()) as { id: string };
+
+    // Every task GET endpoint now runs exclusively in store.db.read() with zero write transactions.
+    resetCounts();
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/revision`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/archive`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/chats/cht_ro/tasks`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks/${created.key}`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/tasks/${created.key}/chats`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/folders`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/assignees`)).status).toBe(200);
+    expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/ai-members`)).status).toBe(200);
+    const attRes = await fetch(`${url}/v1/spaces/${freshSpace.id}/tasks/${created.key}/attachments/${uploaded.id}`, {
+        headers: { authorization: `Bearer ${alice.token}`, 'x-clowdy-backend-protocol': '1' },
+    });
+    expect(attRes.status).toBe(200);
+    expect(await attRes.text()).toBe('hi');
+    expect(writeCount).toBe(0);
+    expect(readCount).toBeGreaterThanOrEqual(10);
+});
+test('JSON responses >= 1024 bytes gzip when Accept-Encoding includes gzip and stay plain JSON otherwise', async () => {
+    const { call, alice, space, url } = await fixture();
+    for (let i = 1; i <= 12; i++) {
+        await call(alice.token, 'POST', `spaces/${space.id}/tasks`, {
+            title: `Compressible task ${i}`,
+            description: 'Repeated payload content for gzip compression verification. '.repeat(8),
+        });
+    }
+
+    const rawGet = (path: string, acceptEncoding?: string) =>
+        new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>(
+            (resolvePromise, rejectPromise) => {
+                const target = new URL(`${url}/v1/${path}`);
+                const req = httpRequest(
+                    {
+                        hostname: target.hostname,
+                        port: target.port,
+                        path: target.pathname + target.search,
+                        method: 'GET',
+                        headers: {
+                            authorization: `Bearer ${alice.token}`,
+                            'x-clowdy-backend-protocol': '1',
+                            ...(acceptEncoding !== undefined && { 'accept-encoding': acceptEncoding }),
+                        },
+                    },
+                    res => {
+                        const chunks: Buffer[] = [];
+                        res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+                        res.on('end', () =>
+                            resolvePromise({
+                                status: res.statusCode ?? 0,
+                                headers: res.headers,
+                                body: Buffer.concat(chunks),
+                            })
+                        );
+                    }
+                );
+                req.on('error', rejectPromise);
+                req.end();
+            }
+        );
+
+    const plain = await rawGet(`spaces/${space.id}/tasks`);
+    expect(plain.status).toBe(200);
+    expect(plain.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(plain.body.byteLength).toBeGreaterThanOrEqual(1024);
+    const plainBoard = JSON.parse(plain.body.toString('utf8')) as BackendTaskBoard;
+    expect(plainBoard.tasks).toHaveLength(12);
+
+    const gzipped = await rawGet(`spaces/${space.id}/tasks`, 'gzip, deflate');
+    expect(gzipped.status).toBe(200);
+    expect(gzipped.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(gzipped.headers['content-encoding']).toBe('gzip');
+    expect(String(gzipped.headers.vary)).toContain('Accept-Encoding');
+    expect(gzipped.body[0]).toBe(0x1f);
+    expect(gzipped.body[1]).toBe(0x8b);
+    expect(gzipped.body.byteLength).toBeLessThan(plain.body.byteLength);
+    expect(JSON.parse(Buffer.from(Bun.gunzipSync(new Uint8Array(gzipped.body))).toString('utf8'))).toEqual(plainBoard);
+
+    // Explicit q=0 disables gzip.
+    const refusedGzip = await rawGet(`spaces/${space.id}/tasks`, 'gzip;q=0');
+    expect(refusedGzip.status).toBe(200);
+    expect(refusedGzip.headers['content-encoding']).toBeUndefined();
+    expect(JSON.parse(refusedGzip.body.toString('utf8'))).toEqual(plainBoard);
+
+    // Small JSON responses (< 1024 bytes) are not gzipped even when Accept-Encoding includes gzip.
+    const small = await rawGet(`spaces/${space.id}/revision`, 'gzip');
+    expect(small.status).toBe(200);
+    expect(small.headers['content-encoding']).toBeUndefined();
+    expect(JSON.parse(small.body.toString('utf8'))).toEqual({ revision: plainBoard.revision });
+
+    // Standard fetch with Accept-Encoding: gzip decodes cleanly.
+    const fetched = await fetch(`${url}/v1/spaces/${space.id}/tasks`, {
+        headers: {
+            authorization: `Bearer ${alice.token}`,
+            'x-clowdy-backend-protocol': '1',
+            'accept-encoding': 'gzip',
+        },
+    });
+    expect(fetched.status).toBe(200);
+    expect(fetched.headers.get('content-encoding')).toBe('gzip');
+    expect(fetched.headers.get('vary')).toContain('Accept-Encoding');
+    expect(await fetched.json()).toEqual(plainBoard);
+});
+
+test('POST /v1/spaces/:space/tasks/archive archives multiple closed subtrees atomically with one archivedAt', async () => {
+    const { call, alice, space, machine, admin, machines, pin, store } = await fixture();
+    const path = (rest = '') => `spaces/${space.id}/${rest}`;
+    const make = async (title: string, extra = {}) =>
+        (await call(alice.token, 'POST', path('tasks'), { title, ...extra })).body as BackendTask;
+
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
+    pin('cht_a', 'cht_b');
+    const header = (chat: string) => ({ 'x-clowdy-chat': chat });
+
+    const doneRootA = await make('Done A', { status: 'done' });
+    const doneChildA = await make('Done A child', { parent: doneRootA.id, status: 'canceled' });
+    const doneRootB = await make('Done B', { status: 'done' });
+    const alreadyArchived = await make('Already archived', { status: 'done' });
+    const openParent = await make('Open parent');
+    const doneChildOfOpen = await make('Done child of open', { parent: openParent.id, status: 'done' });
+    const claimedTask = await make('Claimed task');
+
+    // Archive one task ahead of time so batch can verify idempotent skipping.
+    const solo = await call(alice.token, 'POST', path(`tasks/${alreadyArchived.id}/archive`), {});
+    expect(solo.status).toBe(200);
+
+    // Input validation.
+    expect((await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [] })).status).toBe(400);
+    expect(
+        (
+            await call(alice.token, 'POST', path('tasks/archive'), {
+                taskIds: Array.from({ length: 1001 }, (_, i) => `tsk_${i}`),
+            })
+        ).status
+    ).toBe(400);
+    expect(
+        (await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [doneRootA.id], cancel: 'yes' })).status
+    ).toBe(400);
+
+    // Unknown task rolls back atomically: nothing is archived.
+    expect(
+        (await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [doneRootA.id, 'tsk_missing'] })).status
+    ).toBe(404);
+    expect(((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks).toHaveLength(6);
+
+    // Open task in the batch without cancel fails atomically: nothing is archived.
+    expect(
+        (await call(alice.token, 'POST', path('tasks/archive'), { taskIds: [doneRootA.id, openParent.id] })).status
+    ).toBe(400);
+    expect(((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks).toHaveLength(6);
+
+    // Live claim refuses atomically (even with cancel: true).
+    await call(machine.credential.token, 'POST', path(`tasks/${claimedTask.id}/claims`), undefined, header('cht_a'));
+    expect(
+        (
+            await call(alice.token, 'POST', path('tasks/archive'), {
+                taskIds: [doneRootA.id, claimedTask.id],
+                cancel: true,
+            })
+        ).status
+    ).toBe(409);
+    expect(((await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard).tasks).toHaveLength(6);
+
+    // Worker's own claiming chat can archive with cancel: true, releasing its claim.
+    const workerBatch = await call(
+        machine.credential.token,
+        'POST',
+        path('tasks/archive'),
+        { taskIds: [claimedTask.id], cancel: true },
+        header('cht_a')
+    );
+    expect(workerBatch.status).toBe(200);
+    expect(workerBatch.body.archived).toEqual([claimedTask.id]);
+    expect(workerBatch.body.canceled).toEqual([claimedTask.id]);
+    expect(workerBatch.body.archivedAt).toBeGreaterThan(solo.body.task.archivedAt);
+    expect((await call(alice.token, 'GET', path(`tasks/${claimedTask.id}`))).body.task.claim).toBeNull();
+
+    // Atomic batch archive of multiple completed roots (including duplicate/overlapping child & already-archived task).
+    const batch = await call(alice.token, 'POST', path('tasks/archive'), {
+        taskIds: [doneRootA.id, doneChildA.id, doneRootB.key, alreadyArchived.id, doneRootA.id],
+    });
+    expect(batch.status).toBe(200);
+    expect(batch.body.archived).toEqual([doneRootA.id, doneChildA.id, doneRootB.id]);
+    expect(batch.body.canceled).toEqual([]);
+    expect(batch.body.archivedAt).toBeGreaterThan(workerBatch.body.archivedAt);
+
+    // Every task in the batch shares the exact same archivedAt.
+    for (const id of [doneRootA.id, doneChildA.id, doneRootB.id]) {
+        const detail = await call(alice.token, 'GET', path(`tasks/${id}`));
+        expect(detail.body.task.archivedAt).toBe(batch.body.archivedAt);
+    }
+
+    // Open parent and its closed child stay on the board untouched.
+    const board = (await call(alice.token, 'GET', path('tasks'))).body as BackendTaskBoard;
+    expect(board.tasks.map(t => t.id)).toEqual([openParent.id, doneChildOfOpen.id]);
+
+    // All-already-archived batch is idempotent and returns empty lists.
+    const repeat = await call(alice.token, 'POST', path('tasks/archive'), {
+        taskIds: [doneRootA.id, doneRootB.id],
+    });
+    expect(repeat.status).toBe(200);
+    expect(repeat.body).toEqual({ archived: [], canceled: [], archivedAt: 0 });
+
+    // Archive pagination paginates deterministically across tasks sharing one archivedAt.
+    const page1 = await call(alice.token, 'GET', path('archive?limit=2'));
+    expect(page1.body.tasks.map((t: BackendTask) => t.id)).toEqual([doneRootA.id, doneChildA.id]);
+    expect(page1.body.nextCursor).toBe(`${batch.body.archivedAt}.${doneChildA.number}`);
+
+    const page2 = await call(alice.token, 'GET', path(`archive?limit=2&after=${page1.body.nextCursor}`));
+    expect(page2.body.tasks.map((t: BackendTask) => t.id)).toEqual([doneRootB.id, claimedTask.id]);
+
+    // Unarchiving one root from the batch restores only that root and its child, leaving other batch roots archived.
+    const restoredA = await call(alice.token, 'POST', path(`tasks/${doneRootA.id}/unarchive`));
+    expect(restoredA.status).toBe(200);
+    expect(restoredA.body.restored).toEqual([doneRootA.id, doneChildA.id]);
+    expect((await call(alice.token, 'GET', path(`tasks/${doneRootB.id}`))).body.task.archivedAt).toBe(
+        batch.body.archivedAt
+    );
 });

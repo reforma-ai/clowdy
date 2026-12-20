@@ -25,7 +25,7 @@ import type {
     TaskStatus,
 } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
-import type { BackendTaskSource, TaskHost } from '../features/backends/taskSource';
+import type { AttachTaskSourceOptions, BackendTaskSource, TaskHost } from '../features/backends/taskSource';
 
 export type LoadStatus = 'loading' | 'ready' | 'failed';
 
@@ -167,7 +167,7 @@ export class ProjectState implements TaskHost {
      */
     async load(): Promise<boolean> {
         if (this.backendOnly) {
-            await this.source?.refresh();
+            await this.source?.ensureLoaded();
             return !!this.source?.loaded;
         }
         const loadId = ++this.#loadId;
@@ -360,7 +360,9 @@ export class ProjectState implements TaskHost {
                 if (data.present) {
                     this.chatTaskLinks.set(chatLinkKey(data.link), data.link);
                     // An agent-created backend task may not be on the board yet when its chat link arrives.
-                    if (!this.tasks.has(data.link.taskId)) void this.source?.refresh();
+                    // Avoid bypassing startup deferral before initial board hydration has completed.
+                    if (!this.tasks.has(data.link.taskId) && this.source?.loaded)
+                        void this.source.refresh({ force: true });
                 } else {
                     this.chatTaskLinks.delete(chatLinkKey(data.link));
                 }
@@ -444,7 +446,7 @@ export class ProjectState implements TaskHost {
             return;
         }
 
-        if (this.archivedKnown.delete(task.id)) this.archiveRevision++;
+        if (this.archivedKnown.delete(task.id) || !this.tasks.has(task.id)) this.archiveRevision++;
 
         this.tasks.set(task.id, task);
         this.backendExtras.set(task.id, extras);
@@ -494,7 +496,7 @@ export class ProjectState implements TaskHost {
         this.labels = [];
     }
 
-    useSource(source: BackendTaskSource | undefined): void {
+    useSource(source: BackendTaskSource | undefined, options?: AttachTaskSourceOptions): void {
         this.source?.dispose();
         this.source = source;
         this.tasks.clear();
@@ -508,7 +510,7 @@ export class ProjectState implements TaskHost {
         this.statuses = [];
         this.labels = [];
 
-        if (source) source.attach(this);
+        if (source) source.attach(this, options);
         else void this.load();
     }
 

@@ -3997,6 +3997,20 @@
     "desktop_autopilot_tab_full_description": "Runs autonomously including auto-merge and PR replies",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Ask clarifying questions first",
+    "desktop_autopilot_grill_timeout": "Auto-answer after, minutes",
+    "desktop_autopilot_grill_timeout_description": "Takes recommended choices if you don't reply. Approvals always wait; 0 waits forever.",
+    "desktop_question_auto_answer_in": "Auto-answering in {time}",
+    "desktop_question_auto_answered_after": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Auto-answered after {count} minute",
+                "category=*": "Auto-answered after {count} minutes"
+            }
+        }
+    ],
+    "desktop_question_auto_answered": "Auto-answered",
     "desktop_autopilot_review_section": "Review",
     "desktop_autopilot_code_review": "Review code",
     "desktop_autopilot_code_review_description": "Automatically check changes with a review agent",
@@ -4158,5 +4172,27 @@
     "desktop_connecting_to_devices": "Connecting to your devices…",
     "desktop_loading_chats_from_device": "Loading chats from {machine}…",
     "desktop_loading_chats": "Loading chats…",
-    "desktop_loading_details": "Loading details…"
+    "desktop_loading_details": "Loading details…",
+    "desktop_workspace_archive_completed_tasks": "Archive completed tasks",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Archive 1 completed task?",
+                "category=*": "Archive {count} completed tasks?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Completed sub-tasks of open tasks stay on the board. You can restore archived tasks from the archive at any time.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Archived 1 completed task",
+                "category=*": "Archived {count} completed tasks"
+            }
+        }
+    ]
 }

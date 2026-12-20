@@ -3998,6 +3998,20 @@
     "desktop_autopilot_tab_full_description": "Ejecuta de forma autónoma, incluyendo fusión y respuestas en PR",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Hace preguntas antes de empezar",
+    "desktop_autopilot_grill_timeout": "Responder tras, minutos",
+    "desktop_autopilot_grill_timeout_description": "Elige las opciones recomendadas si no respondes. Los permisos siempre esperan; 0 espera siempre.",
+    "desktop_question_auto_answer_in": "Respuesta automática en {time}",
+    "desktop_question_auto_answered_after": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Respondida automáticamente tras {count} minuto",
+                "category=*": "Respondida automáticamente tras {count} minutos"
+            }
+        }
+    ],
+    "desktop_question_auto_answered": "Respondida automáticamente",
     "desktop_autopilot_review_section": "Revisión",
     "desktop_autopilot_code_review": "Revisar código",
     "desktop_autopilot_code_review_description": "Revisa los cambios automáticamente con un agente",
@@ -4159,5 +4173,27 @@
     "desktop_connecting_to_devices": "Conectando con tus dispositivos…",
     "desktop_loading_chats_from_device": "Cargando chats de {machine}…",
     "desktop_loading_chats": "Cargando chats…",
-    "desktop_loading_details": "Cargando detalles…"
+    "desktop_loading_details": "Cargando detalles…",
+    "desktop_workspace_archive_completed_tasks": "Archivar tareas completadas",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Archivar 1 tarea completada?",
+                "category=*": "¿Archivar {count} tareas completadas?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Las subtareas completadas de tareas abiertas permanecen en el tablero. Puedes restaurar las tareas archivadas desde el archivo en cualquier momento.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se archivó 1 tarea completada",
+                "category=*": "Se archivaron {count} tareas completadas"
+            }
+        }
+    ]
 }

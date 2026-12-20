@@ -4153,8 +4153,24 @@ export class FixtureTransport implements Transport {
                 if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
                 if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined)
                     return fail('conflict', 'This question is no longer open');
-                this.#saveItem(run, { ...item, body: { ...item.body, state: 'dismissed' } });
+                const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                this.#saveItem(run, { ...item, body: { ...rest, state: 'dismissed' } });
                 this.#endRun(run);
+                return ok({ runId: command.runId });
+            }
+            case 'run.cancelQuestionTimeout': {
+                const run = this.#data.runs.find(candidate => candidate.id === command.runId);
+                const item = this.#data.items[command.runId]?.find(
+                    candidate => candidate.body.kind === 'question' && candidate.body.questionId === command.questionId
+                );
+                if (!run || !item || item.body.kind !== 'question') return fail('not_found', 'No such question');
+                if (run.status !== 'waiting_user' || item.body.state !== undefined || item.body.answer !== undefined) {
+                    return ok({ runId: command.runId });
+                }
+                if (item.body.autoAnswerAt !== undefined) {
+                    const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
+                    this.#saveItem(run, { ...item, body: rest });
+                }
                 return ok({ runId: command.runId });
             }
             case 'run.setArchived':

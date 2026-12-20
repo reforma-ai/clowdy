@@ -94,7 +94,7 @@ export function Screen() {
     const region = useRef<HTMLDivElement>(null);
     const titleField = useRef<HTMLTextAreaElement>(null);
     const searchField = useRef<HTMLInputElement>(null);
-    // The list draws only the rows in view: a row the cursor jumps to out of view is drawn first, then focused.
+    // The list and long board columns draw only the items in view: an item the cursor jumps to out of view is drawn first, then focused.
     const list = useRef<TaskListHandle>(null);
     // The card or row that last had focus, to notice when it has left the page.
     const focusedItem = useRef<Element | null>(null);
@@ -137,8 +137,12 @@ export function Screen() {
             void sendWithUndo(root, project, [{ type: 'task.update', taskId, statusId }]);
     };
 
-    // Follows the Space's revision while its tasks are on show and the window is visible.
-    useEffect(() => source?.watch(), [source]);
+    // Loads the board if initial hydration was deferred, and follows the Space's revision while its tasks are on show.
+    useEffect(() => {
+        if (!source) return;
+        void source.ensureLoaded();
+        return source.watch();
+    }, [source]);
 
     // The cursor follows the open task, also one that has not reached the project yet (the daemon's event can come after the dialog that made it closed).
     useEffect(() => {
@@ -557,6 +561,7 @@ export function Screen() {
                                         selectedIds={cursor.selected}
                                         onMove={move}
                                         onArchive={source?.supports('archive') === false ? undefined : archiveDropped}
+                                        revealRef={list}
                                     />
                                 )}
                             </div>

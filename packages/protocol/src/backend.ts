@@ -536,6 +536,15 @@ export interface BackendTaskRoutes {
         body: { cancel?: boolean };
         response: { task: BackendTask; archived: string[]; canceled: string[] };
     };
+    /**
+     * Members and granted workers. Archives the listed tasks and any unarchived tasks inside them atomically as one batch with a shared
+     * `archivedAt`. `conflict` while any is claimed, except by the calling worker's own chat (released with the archive); `invalid` while
+     * any is open unless `cancel` moves the open ones to Canceled. Already-archived tasks are skipped.
+     */
+    'POST /v1/spaces/:space/tasks/archive': {
+        body: { taskIds: string[]; cancel?: boolean };
+        response: { archived: string[]; canceled: string[]; archivedAt: number };
+    };
     /** Members and granted workers. Restores the task's archive batch; `invalid` while its parent is archived. */
     'POST /v1/spaces/:space/tasks/:task/unarchive': { response: { task: BackendTask; restored: string[] } };
     /** Archived tasks, latest batch first; pass `nextCursor` as `after`. `limit` 1 to 100, default 25. */

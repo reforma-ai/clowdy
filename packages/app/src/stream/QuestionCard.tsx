@@ -86,6 +86,7 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
                 own={given?.questionId === question.questionId && !given.forQuestion ? given.own : undefined}
                 onCancel={given?.questionId === question.questionId ? given.cancel : undefined}
                 cancelBlocked={given?.questionId === question.questionId ? given.cancelBlocked : undefined}
+                onCancelTimeout={given?.questionId === question.questionId ? given.cancelTimeout : undefined}
             />
         </div>
     );

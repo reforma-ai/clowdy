@@ -15,6 +15,7 @@ export interface QuestionOwnAnswer {
     uploading?: boolean;
     cancel?: () => Promise<void>;
     cancelBlocked?: boolean;
+    cancelTimeout?: () => void | boolean | Promise<void | boolean>;
 }
 
 /** Provided by the chat page (`features/chats/OwnAnswerProvider`), which knows the chat's files, mentions and drafts; without it the question has a plain field. */

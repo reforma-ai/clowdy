@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectState } from '../../stores/ProjectState';
 import { assigneeName, assigneeOptions } from '../tasks/taskAssignees';
 import { Backends } from './backendsStore';
-import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS } from './taskSource';
+import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS, SIDE_LIST_TTL_MS } from './taskSource';
 import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
 
 import type { BackendTask, BackendTaskBoard, BackendTaskUpdate, Project } from '@clowdy/protocol';
@@ -336,7 +336,7 @@ describe('BackendTaskSource board', () => {
 });
 
 describe('BackendTaskSource polling', () => {
-    it('refreshes web-renamed and archived profile labels without a task revision change', async () => {
+    it('refreshes web-renamed and archived profile labels without a task revision change after the side-list TTL', async () => {
         await setup();
         const answer = bridge.request.getMockImplementation()!;
         bridge.request.mockImplementation(async request =>
@@ -345,12 +345,41 @@ describe('BackendTaskSource polling', () => {
                 : answer(request)
         );
 
+        await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
         await source.poll();
 
         expect(assigneeName('ai_marketing', source)).toBe('Renamed profile');
         expect(assigneeOptions(source).map(option => option.id)).toEqual(['__unassigned']);
         expect(state.tasks.size).toBe(2);
         expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(1);
+    });
+
+    it('throttles side-list reads to SIDE_LIST_TTL_MS while revision is unchanged', async () => {
+        await setup();
+        expect(calls('GET', `${SPACE}/folders`)).toHaveLength(1);
+        expect(calls('GET', `${SPACE}/assignees`)).toHaveLength(1);
+        expect(calls('GET', '/v1/machines')).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+        await source.poll();
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 5);
+        await source.poll();
+
+        expect(calls('GET', `${SPACE}/revision`)).toHaveLength(2);
+        expect(calls('GET', `${SPACE}/folders`)).toHaveLength(1);
+        expect(calls('GET', `${SPACE}/assignees`)).toHaveLength(1);
+        expect(calls('GET', '/v1/machines')).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
+        await source.poll();
+
+        expect(calls('GET', `${SPACE}/folders`)).toHaveLength(2);
+        expect(calls('GET', `${SPACE}/assignees`)).toHaveLength(2);
+        expect(calls('GET', '/v1/machines')).toHaveLength(2);
+
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+        await source.poll();
+        expect(calls('GET', `${SPACE}/folders`)).toHaveLength(2);
     });
 
     it('drops stale assignment data and refuses edits when a side read loses Space access', async () => {
@@ -360,6 +389,7 @@ describe('BackendTaskSource polling', () => {
             request.path === `${SPACE}/assignees` ? refused('forbidden', 'Access revoked', 403) : answer(request)
         );
 
+        await vi.advanceTimersByTimeAsync(SIDE_LIST_TTL_MS);
         await source.poll();
 
         expect(source.assignees).toEqual([]);
@@ -595,21 +625,126 @@ describe('BackendTaskSource writes', () => {
     it('archives with the cancel flag, takes the archived task off the board and reads the batch back', async () => {
         await setup();
 
+        const before = calls('GET', `${SPACE}/tasks`).length;
         const result = await source.command({ type: 'task.archive', taskId: 'task_1', cancel: true });
 
         expect(result).toMatchObject({ ok: true, data: { archived: ['task_1'], canceled: [] } });
         expect(calls('POST', `${SPACE}/tasks/task_1/archive`)[0][0].body).toEqual({ cancel: true });
         expect(state.tasks.has('task_1')).toBe(false);
         expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 9 });
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
 
         await source.command({ type: 'task.archive', taskId: 'task_1' });
         expect(calls('POST', `${SPACE}/tasks/task_1/archive`)[1][0].body).toEqual({});
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
         expect(local.command).not.toHaveBeenCalled();
     });
 
-    it('restores an archived task to the board', async () => {
+    it('removes archived subtasks from reply.archived without triggering a full-board refresh', async () => {
+        await setup();
+        const before = calls('GET', `${SPACE}/tasks`).length;
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.method === 'POST' && request.path === `${SPACE}/tasks/task_1/archive`
+                ? ok({
+                      task: { ...tasks[0], archivedAt: 9, revision: 2 },
+                      archived: ['task_1', 'task_2'],
+                      canceled: [],
+                  })
+                : answer(request)
+        );
+
+        const result = await source.command({ type: 'task.archive', taskId: 'task_1' });
+
+        expect(result.ok).toBe(true);
+        expect(state.tasks.has('task_1')).toBe(false);
+        expect(state.tasks.has('task_2')).toBe(false);
+        expect(state.archivedKnown.has('task_1')).toBe(true);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
+    });
+
+    it('archives many tasks in one POST /tasks/archive batch without triggering a full-board refresh', async () => {
+        await setup();
+        const beforeBoard = calls('GET', `${SPACE}/tasks`).length;
+        const beforeRevision = state.archiveRevision;
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.method === 'POST' && request.path === `${SPACE}/tasks/archive`
+                ? ok({ archived: ['task_1', 'task_2'], canceled: [], archivedAt: 42 })
+                : answer(request)
+        );
+
+        const result = await source.archiveBatch(['task_1', 'task_2', 'task_1']);
+
+        expect(result).toEqual({ ok: true, archived: ['task_1', 'task_2'], canceled: [], archivedAt: 42 });
+        expect(calls('POST', `${SPACE}/tasks/archive`)).toHaveLength(1);
+        expect(calls('POST', `${SPACE}/tasks/archive`)[0][0].body).toEqual({ taskIds: ['task_1', 'task_2'] });
+        expect(state.tasks.size).toBe(0);
+        expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 42 });
+        expect(state.archivedKnown.get('task_2')).toMatchObject({ archivedAt: 42 });
+        expect(state.archiveRevision).toBeGreaterThan(beforeRevision);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(beforeBoard);
+    });
+
+    it('falls back to individual archive calls on 404/405 from older backends without mid-batch refreshes', async () => {
+        await setup();
+        const beforeBoard = calls('GET', `${SPACE}/tasks`).length;
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request => {
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/archive`) {
+                return refused('not_found', '', 404);
+            }
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/task_2/archive`) {
+                return ok({ task: { ...tasks[1], archivedAt: 10, revision: 4 }, archived: ['task_2'], canceled: [] });
+            }
+            return answer(request);
+        });
+
+        const result = await source.archiveBatch(['task_1', 'task_2']);
+
+        expect(result).toEqual({ ok: true, archived: ['task_1', 'task_2'], canceled: [], archivedAt: 10 });
+        expect(calls('POST', `${SPACE}/tasks/archive`)).toHaveLength(1);
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(1);
+        expect(calls('POST', `${SPACE}/tasks/task_2/archive`)).toHaveLength(1);
+        expect(state.tasks.size).toBe(0);
+        expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 9 });
+        expect(state.archivedKnown.get('task_2')).toMatchObject({ archivedAt: 10 });
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(beforeBoard);
+    });
+
+    it('does not fall back when batch archive fails with a 409 conflict or a specific missing-task 404', async () => {
+        await setup();
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request => {
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/archive`) {
+                return refused('not_found', 'Task WEB-99 not found', 404);
+            }
+            return answer(request);
+        });
+
+        const missing = await source.archiveBatch(['task_1', 'task_99']);
+
+        expect(missing).toMatchObject({ ok: false, archived: [], error: 'Task WEB-99 not found' });
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(0);
+        expect(state.tasks.has('task_1')).toBe(true);
+
+        bridge.request.mockImplementation(async request => {
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/archive`) {
+                return refused('conflict', 'Claimed by chat', 409);
+            }
+            return answer(request);
+        });
+
+        const conflict = await source.archiveBatch(['task_1', 'task_2']);
+
+        expect(conflict).toMatchObject({ ok: false, archived: [], error: 'Claimed by chat' });
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(0);
+    });
+
+    it('restores a single archived task without full-board refresh, and refreshes only when subtasks also restore', async () => {
         await setup();
         await source.command({ type: 'task.archive', taskId: 'task_1' });
+        const before = calls('GET', `${SPACE}/tasks`).length;
 
         const result = await source.command({ type: 'task.unarchive', taskId: 'task_1' });
 
@@ -617,6 +752,18 @@ describe('BackendTaskSource writes', () => {
         expect(calls('POST', `${SPACE}/tasks/task_1/unarchive`)).toHaveLength(1);
         expect(state.tasks.has('task_1')).toBe(true);
         expect(state.archivedKnown.has('task_1')).toBe(false);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
+
+        // Restoring a parent with subtasks triggers a forced board refresh to bring subtasks back.
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(async request =>
+            request.method === 'POST' && request.path === `${SPACE}/tasks/task_1/unarchive`
+                ? ok({ task: { ...tasks[0], archivedAt: null, revision: 4 }, restored: ['task_1', 'task_2'] })
+                : answer(request)
+        );
+        await source.command({ type: 'task.unarchive', taskId: 'task_1' });
+        await flush();
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before + 1);
     });
 
     it('says what the backend says when a claim refuses an archive or a delete', async () => {
@@ -793,11 +940,99 @@ describe('BackendTaskSource unreachable backend', () => {
         expect(source.unavailable).toBe('Sign in to Design team to view and manage tasks');
 
         backends.apply([TEAM_BACKEND]);
+        await flush();
         bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });
         await source.refresh();
 
         expect(source.unavailable).toBe('Server error');
         expect(state.tasks.size).toBe(2);
+    });
+});
+
+describe('BackendTaskSource coalescing and deferral', () => {
+    it('coalesces overlapping same-account refresh and ensureLoaded calls unless forced or account changes', async () => {
+        await setup();
+        const before = calls('GET', `${SPACE}/tasks`).length;
+
+        // Already loaded cleanly -> ensureLoaded is a no-op.
+        await source.ensureLoaded();
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
+
+        let resolveFirst!: () => void;
+        bridge.request.mockImplementationOnce(
+            () => new Promise(resolve => (resolveFirst = () => resolve(ok(board()))))
+        );
+
+        const first = source.refresh();
+        const second = source.refresh();
+        const ensured = source.ensureLoaded();
+
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before + 1);
+        expect(second).toBe(first);
+        expect(ensured).toBe(first);
+
+        // Forced refresh starts a new read even while one is in flight.
+        const forced = source.refresh({ force: true });
+        expect(forced).not.toBe(first);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before + 2);
+
+        resolveFirst();
+        await Promise.all([first, forced]);
+
+        // Switching user account while a read is in flight does not coalesce with the previous account's read.
+        let resolveOldAccount!: () => void;
+        bridge.request.mockImplementationOnce(
+            () => new Promise(resolve => (resolveOldAccount = () => resolve(ok(board()))))
+        );
+        const oldRead = source.refresh();
+        backends.apply([{ ...TEAM_BACKEND, user: { id: 'user_ana', name: 'Ana' } }]);
+        const newRead = source.ensureLoaded();
+        expect(newRead).not.toBe(oldRead);
+        resolveOldAccount();
+        await Promise.all([oldRead, newRead]);
+    });
+
+    it('defers initial board read when attached with deferInitialRefresh until ensureLoaded is called', async () => {
+        tasks = [task(1), task(2)];
+        revision = 1;
+        labels = [];
+        bridge = mockBackends([TEAM_BACKEND], {
+            [`GET ${SPACE}/tasks`]: () => ok(board()),
+            [`GET ${SPACE}/revision`]: () => ok({ revision }),
+            [`GET ${SPACE}/folders`]: ok([]),
+            [`GET ${SPACE}/assignees`]: ok([]),
+            'GET /v1/machines': ok([]),
+        });
+        backends = new Backends();
+        await backends.start(bridge).loaded;
+        local = { command: vi.fn() };
+        state = new ProjectState(local as unknown as Transport, { id: 'p1', taskPrefix: 'WEB' } as Project);
+        source = new BackendTaskSource(
+            { backendId: 'backend_team', spaceId: 'space_site', uiProjectId: 'p1' },
+            backends
+        );
+        state.useSource(source, { deferInitialRefresh: true });
+        await flush();
+
+        expect(source.loaded).toBe(false);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(0);
+
+        // Reconnect and link.chatTask must not bypass startup deferral before initial load.
+        backends.apply([{ ...TEAM_BACKEND, status: 'unreachable' }]);
+        backends.apply([TEAM_BACKEND]);
+        state.applyEvent({
+            cursor: 10,
+            at: 0,
+            projectId: state.id,
+            data: { type: 'link.chatTask', link: { chatId: 'chat_1', taskId: 'task_3' }, present: true },
+        });
+        await flush();
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(0);
+
+        await source.ensureLoaded();
+        expect(source.loaded).toBe(true);
+        expect(state.tasks.size).toBe(2);
+        expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(1);
     });
 });
 

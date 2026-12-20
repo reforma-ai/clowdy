@@ -1027,11 +1027,35 @@ describe('autopilot policies', () => {
         expect(defaultAutopilotPolicy('safe').permissions).toBe('full');
         expect(defaultAutopilotPolicy('full').permissions).toBe('full');
         expect(defaultAutopilotPolicy('off').grill).toBe(true);
-        expect(defaultAutopilotPolicy('safe').grill).toBe(false);
+        expect(defaultAutopilotPolicy('safe').grill).toBe(true);
         expect(defaultAutopilotPolicy('full').grill).toBe(false);
+        expect(defaultAutopilotPolicy('off').grillTimeoutMinutes).toBe(0);
+        expect(defaultAutopilotPolicy('safe').grillTimeoutMinutes).toBe(5);
+        expect(defaultAutopilotPolicy('full').grillTimeoutMinutes).toBe(5);
         expect(defaultAutopilotPolicy('off').tests).toBe(true);
         expect(defaultAutopilotPolicy('safe').tests).toBe(true);
         expect(defaultAutopilotPolicy('full').tests).toBe(true);
+        const customTimeoutSafe = applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', {
+            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grillTimeoutMinutes: 12 },
+        });
+        expect(customTimeoutSafe.grillTimeoutMinutes).toBe(12);
+        const legacyProfileSafe = applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', {
+            safe: {
+                permissions: 'full',
+                grill: true,
+                review: { code: true, visual: false },
+                delivery: defaultAutopilotPolicy('safe').delivery,
+            },
+        });
+        expect(legacyProfileSafe.grillTimeoutMinutes).toBe(5);
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'run.cancelQuestionTimeout',
+                runId: 'r1',
+                questionId: 'q1',
+            }).success
+        ).toBe(true);
         const noTestsSafe = applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', {
             safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), tests: false },
         });

@@ -324,5 +324,201 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 (await store.db.write(tx => tasks.create(tx, boot.client.principal, spaceId, { title: 'Next' }))).number
             ).toBe(2);
         });
+        test('bulk hydration matches single-task detail across board, archive, and chatTasks with exact ordering', async () => {
+            const otherSpaceId = (
+                await store.db.write(tx => store.createSpace(tx, boot.client.principal, boot.team.id, 'Other'))
+            ).id;
+            await store.db.write(tx => tasks.prepare(tx, boot.client.principal, otherSpaceId));
+            await store.db.write(async tx => {
+                await tx.execute(
+                    'INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
+                    ['machine_h', 'key_h', 'Laptop', boot.user.id, 'linux', 'x64', 123]
+                );
+                await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
+                    'machine_h',
+                    spaceId,
+                ]);
+            });
+            const worker = { kind: 'worker' as const, backendId: store.backendId, machineId: 'machine_h' };
+            await store.db.write(tx => tasks.registerMachineChat(tx, worker, spaceId, 'chat_h', {}, {}));
+            const ai = await store.db.write(tx =>
+                tasks.saveAiMember(tx, boot.client.principal, spaceId, {
+                    id: `ai_${crypto.randomUUID()}`,
+                    name: 'Ada',
+                    role: 'Reviewer',
+                    instructions: 'Check carefully',
+                })
+            );
+            const depB = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Dep B' })
+            );
+            const depA = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, { title: 'Dep A' })
+            );
+            const live = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, {
+                    title: 'Hydrated live',
+                    description: 'Full relations',
+                    priority: 'high',
+                    estimate: 'm',
+                    assigneeUserId: ai.id,
+                    dependsOn: [depB.id, depA.id],
+                    labels: ['zebra', 'alpha'],
+                    references: [
+                        { folderId: 'fld_2', path: 'b.ts' },
+                        { folderId: 'fld_1', path: 'a.ts' },
+                    ],
+                })
+            );
+            await store.db.write(tx =>
+                tasks.addLocation(
+                    tx,
+                    worker,
+                    spaceId,
+                    live.id,
+                    { path: '/tmp/loc-2', prUrl: 'https://github.com/o/r/pull/2' },
+                    { chatId: 'chat_h', runId: 'run_2' }
+                )
+            );
+            await store.db.write(tx =>
+                tasks.addLocation(tx, worker, spaceId, live.id, { path: '/tmp/loc-1' }, { chatId: 'chat_h' })
+            );
+            const firstClaim = await store.db.write(tx =>
+                tasks.claim(tx, worker, spaceId, live.id, { chatId: 'chat_h', runId: 'run_1' })
+            );
+            await store.db.write(tx =>
+                tasks.settleClaim(tx, worker, spaceId, firstClaim.id, 'released', 'done', { chatId: 'chat_h' })
+            );
+            const activeClaim = await store.db.write(tx =>
+                tasks.claim(tx, worker, spaceId, live.id, { chatId: 'chat_h', runId: 'run_2' })
+            );
+            await store.db.write(tx =>
+                tasks.settleClaim(tx, worker, spaceId, activeClaim.id, 'accepted', undefined, { chatId: 'chat_h' })
+            );
+            const done = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, spaceId, {
+                    title: 'Hydrated archived',
+                    status: 'done',
+                    assigneeUserId: boot.user.id,
+                    dependsOn: [depA.id],
+                    labels: ['alpha'],
+                    references: [{ folderId: 'fld_3', path: 'c.ts' }],
+                })
+            );
+            await store.db.write(tx =>
+                tasks.recordLocalChat(tx, worker, spaceId, live.id, { chatId: 'chat_h' }, { runStatus: 'running' })
+            );
+            await store.db.write(tx =>
+                tasks.recordLocalChat(tx, worker, spaceId, done.id, { chatId: 'chat_h' }, { runStatus: 'running' })
+            );
+            await store.db.write(tx => tasks.archive(tx, boot.client.principal, spaceId, done.id));
+            // A task in another Space must not leak into this Space's board.
+            await store.db.write(tx => tasks.create(tx, boot.client.principal, otherSpaceId, { title: 'Foreign' }));
+
+            const liveDetail = (await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, live.id)))
+                .task;
+            const doneDetail = (await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, done.id)))
+                .task;
+            const board = await store.db.read(tx =>
+                tasks.board(tx, boot.client.principal, spaceId, { readOnly: true })
+            );
+            expect(board.tasks.map(t => t.id)).toEqual([depB.id, depA.id, live.id]);
+            const boardLive = board.tasks.find(t => t.id === live.id)!;
+            expect(boardLive).toEqual(liveDetail);
+            expect(boardLive.dependsOn).toEqual([depB.id, depA.id]);
+            expect(boardLive.references).toEqual([
+                { folderId: 'fld_2', path: 'b.ts' },
+                { folderId: 'fld_1', path: 'a.ts' },
+            ]);
+            expect(boardLive.locations.map(l => l.path)).toEqual(['/tmp/loc-2', '/tmp/loc-1']);
+            expect(boardLive.assigneeUserId).toBe(ai.id);
+            expect(boardLive.claim).toMatchObject({ id: activeClaim.id, state: 'accepted', runId: 'run_2' });
+            expect(boardLive.archivedAt).toBeNull();
+
+            const archived = await store.db.read(tx =>
+                tasks.archived(tx, boot.client.principal, spaceId, { limit: '10' }, { readOnly: true })
+            );
+            expect(archived.tasks).toEqual([doneDetail]);
+            expect(archived.tasks[0]!.archivedAt).toBeNumber();
+
+            const linked = await store.db.read(tx =>
+                tasks.linkedTasks(tx, boot.client.principal, spaceId, 'chat_h', { readOnly: true })
+            );
+            expect(linked).toEqual([liveDetail, doneDetail]);
+        });
+        test('board uses O(1) SQL queries for 1,100 tasks and chatTasks chunks cleanly over 550 linked tasks', async () => {
+            const statuses = (
+                await store.db.read(tx => tasks.board(tx, boot.client.principal, spaceId, { readOnly: true }))
+            ).statuses;
+            const todoId = statuses.find(s => s.category === 'todo')!.id;
+            const label = await store.db.write(tx =>
+                tasks.createLabel(tx, boot.client.principal, spaceId, { name: 'Scale' })
+            );
+            await store.db.write(async tx => {
+                await tx.execute(
+                    'INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
+                    ['machine_s', 'key_s', 'ScaleBox', boot.user.id, 'linux', 'x64', 100]
+                );
+                await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
+                    'machine_s',
+                    spaceId,
+                ]);
+                await tx.execute(
+                    'INSERT INTO machine_chats (id,"spaceId","machineId","projectId","ownerUserId","createdAt","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
+                    ['chat_scale', spaceId, 'machine_s', '', boot.user.id, 100, 100]
+                );
+                const actorJson = JSON.stringify({ kind: 'user', userId: boot.user.id });
+                for (let n = 1; n <= 1100; n++) {
+                    const id = `tsk_scale_${n}`;
+                    await tx.execute(
+                        'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
+                        [id, spaceId, n, `Task ${n}`, '', todoId, null, null, actorJson, n, n, null, 1]
+                    );
+                    if (n % 2 === 0) {
+                        await tx.execute(
+                            'INSERT INTO task_label_links ("taskId","labelId",position) VALUES ($1,$2,0)',
+                            [id, label.id]
+                        );
+                    }
+                    if (n <= 550) {
+                        await tx.execute('INSERT INTO machine_chat_tasks ("chatId","taskId") VALUES ($1,$2)', [
+                            'chat_scale',
+                            id,
+                        ]);
+                    }
+                }
+                await tx.execute('UPDATE task_spaces SET "nextNumber"=1101, revision=1 WHERE "spaceId"=$1', [spaceId]);
+            });
+
+            let boardQueries = 0;
+            const board = await store.db.read(tx => {
+                const counted: BackendTransaction = {
+                    dialect: tx.dialect,
+                    one: (q, b) => {
+                        boardQueries++;
+                        return tx.one(q, b);
+                    },
+                    all: (q, b) => {
+                        boardQueries++;
+                        return tx.all(q, b);
+                    },
+                    execute: (q, b) => {
+                        boardQueries++;
+                        return tx.execute(q, b);
+                    },
+                };
+                return tasks.board(counted, boot.client.principal, spaceId, { readOnly: true });
+            });
+            expect(board.tasks).toHaveLength(1100);
+            expect(board.tasks[1]!.labelIds).toEqual([label.id]);
+            expect(board.tasks[0]!.labelIds).toEqual([]);
+            expect(boardQueries).toBeLessThanOrEqual(20);
+
+            const linked = await store.db.read(tx =>
+                tasks.linkedTasks(tx, boot.client.principal, spaceId, 'chat_scale', { readOnly: true })
+            );
+            expect(linked).toHaveLength(550);
+            expect(linked[549]!.labelIds).toEqual([label.id]);
+        });
     });
 }

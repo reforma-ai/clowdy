@@ -210,6 +210,15 @@ export function ChatView({
             composer.current?.acceptQuestionDraft(answerKey);
         }
     };
+    const cancelQuestionTimeout = async () => {
+        if (!run || !asked) return false;
+        const result = await perform(root, {
+            type: 'run.cancelQuestionTimeout',
+            runId: run.id,
+            questionId: asked.questionId,
+        });
+        return result.ok;
+    };
 
     return (
         <div className={styles.page}>
@@ -248,6 +257,7 @@ export function ChatView({
                             uploading: ownQuestions.uploading,
                             cancel: cancelQuestion,
                             cancelBlocked: ownQuestions.uploading || ownQuestions.note.uploading,
+                            cancelTimeout: cancelQuestionTimeout,
                         }
                     }
                     cancelledAnswer={questionId => (

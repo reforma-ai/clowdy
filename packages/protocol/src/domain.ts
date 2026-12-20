@@ -117,6 +117,8 @@ export interface AutopilotPolicy {
     permissions?: GlobalPermissionPresetId;
     /** Clarify open decisions with the user via `ask_user` before acting. */
     grill?: boolean;
+    /** Auto-answer `ask_user` questions after this many minutes (`0` waits forever). */
+    grillTimeoutMinutes?: number;
     /** Run tests and direct checks before finishing (defaults to `true`). */
     tests?: boolean;
     review: AutopilotReviewPolicy;
@@ -127,6 +129,7 @@ export interface AutopilotPolicy {
 export interface AutopilotPreferences {
     permissions?: GlobalPermissionPresetId;
     grill: boolean;
+    grillTimeoutMinutes?: number;
     tests?: boolean;
     review: AutopilotReviewPolicy;
     delivery: AutopilotDeliveryPolicy;
@@ -170,10 +173,22 @@ export function defaultAutopilotPermissions(level: AutopilotLevel): GlobalPermis
     return level === 'off' ? 'auto' : 'full';
 }
 
+export function defaultAutopilotGrillTimeoutMinutes(level: AutopilotLevel): number {
+    return level === 'off' ? 0 : 5;
+}
+
+function normalizeGrillTimeoutMinutes(minutes: number | undefined, level: AutopilotLevel): number {
+    if (typeof minutes !== 'number' || !Number.isFinite(minutes)) {
+        return defaultAutopilotGrillTimeoutMinutes(level);
+    }
+    return Math.max(0, Math.min(1440, Math.floor(minutes)));
+}
+
 export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): AutopilotPreferences {
     return {
         permissions: policy.permissions ?? defaultAutopilotPermissions(policy.level),
-        grill: policy.grill ?? policy.level === 'off',
+        grill: policy.grill ?? policy.level !== 'full',
+        grillTimeoutMinutes: normalizeGrillTimeoutMinutes(policy.grillTimeoutMinutes, policy.level),
         tests: policy.tests ?? true,
         review: { ...policy.review },
         delivery: {
@@ -263,6 +278,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             lastActiveLevel: 'full',
             permissions: 'full',
             grill: false,
+            grillTimeoutMinutes: 5,
             tests: true,
             review: { code: true, visual: true },
             delivery: {
@@ -286,7 +302,8 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             level: 'safe',
             lastActiveLevel: 'safe',
             permissions: 'full',
-            grill: false,
+            grill: true,
+            grillTimeoutMinutes: 5,
             tests: true,
             review: { code: true, visual: false },
             delivery: {
@@ -310,6 +327,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
         lastActiveLevel: 'safe',
         permissions: 'auto',
         grill: true,
+        grillTimeoutMinutes: 0,
         tests: true,
         review: { code: false, visual: false },
         delivery: {
@@ -374,6 +392,7 @@ export function resolveAutopilotPolicy(
             level: 'off',
             lastActiveLevel: clean.level,
             grill: clean.grill ?? true,
+            grillTimeoutMinutes: clean.grillTimeoutMinutes ?? defaultAutopilotGrillTimeoutMinutes('off'),
         });
     }
 
@@ -384,14 +403,16 @@ export function resolveAutopilotPolicy(
             !clean.review.visual &&
             clean.delivery.mode === 'keep' &&
             clean.grill !== false &&
-            clean.tests !== false
+            clean.tests !== false &&
+            (clean.grillTimeoutMinutes ?? 0) === 0
         ) {
             return defaultAutopilotPolicy(target);
         }
         return clampAutopilotPolicyForLevel({
             ...clean,
             level: target,
-            grill: clean.grill ?? false,
+            grill: clean.grill ?? target !== 'full',
+            grillTimeoutMinutes: clean.grillTimeoutMinutes ?? defaultAutopilotGrillTimeoutMinutes(target),
         });
     }
 
@@ -412,13 +433,15 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
                 ? undefined
                 : coerceActiveLevel(policy.lastActiveLevel, { delivery })
             : level;
-    const grill = policy.grill ?? level === 'off';
+    const grill = policy.grill ?? level !== 'full';
+    const grillTimeoutMinutes = normalizeGrillTimeoutMinutes(policy.grillTimeoutMinutes, level);
     const tests = policy.tests ?? true;
     const base: AutopilotPolicy = {
         ...policy,
         level,
         ...(lastActiveLevel !== undefined && { lastActiveLevel }),
         grill,
+        grillTimeoutMinutes,
         tests,
         delivery,
     };
@@ -428,6 +451,7 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
         clamped.lastActiveLevel === policy.lastActiveLevel &&
         clamped.permissions === policy.permissions &&
         clamped.grill === policy.grill &&
+        clamped.grillTimeoutMinutes === policy.grillTimeoutMinutes &&
         clamped.tests === policy.tests &&
         clamped.delivery.mode === policy.delivery.mode &&
         clamped.delivery.triage.conflicts === policy.delivery.triage.conflicts &&
@@ -460,6 +484,7 @@ export function applyAutopilotLevel(
         lastActiveLevel,
         permissions: profile.permissions ?? defaultAutopilotPermissions(targetLevel),
         grill: profile.grill,
+        grillTimeoutMinutes: normalizeGrillTimeoutMinutes(profile.grillTimeoutMinutes, targetLevel),
         tests: profile.tests ?? true,
         review: { ...profile.review },
         delivery: {
@@ -1471,6 +1496,12 @@ export type StreamItemBody =
           note?: QuestionNote;
           /** The files the answer carries, shown as the files of a message are. */
           attachments?: Attachment[];
+          /** Epoch ms when an unanswered question will auto-answer using recommended options, if untouched. */
+          autoAnswerAt?: number;
+          /** True when the daemon auto-answered this question after its timeout expired. */
+          autoAnswered?: boolean;
+          /** Timeout in minutes used for auto-answering this question. */
+          autoAnsweredAfterMinutes?: number;
           state?: 'preparing' | 'cancelled' | 'expired' | 'dismissed';
           /** The question survives the agent session and starts a new turn when answered. */
           durable?: boolean;

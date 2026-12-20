@@ -52,6 +52,8 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const attachments = use(AttachmentReferences);
     const annotations = use(AnnotationReferences);
     const text = plainText(children);
+    const lines = typeof dataLines === 'string' && dataLines ? dataLines : undefined;
+    const relativeFileLink = dataFileLink === 'relative';
     if (annotations && text.startsWith('browser-comment:')) {
         const index = annotations.findIndex(item => item.id === text.slice('browser-comment:'.length));
         if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;
@@ -119,13 +121,14 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
         return (
             <code data-streamdown="inline-code" {...rest}>
                 {children}
+                {relativeFileLink && lines && `:${lines}`}
             </code>
         );
 
-    const path = normalizeFileReferencePath(text);
-    const lines = typeof dataLines === 'string' && dataLines ? dataLines : undefined;
+    const path = relativeFileLink ? text : normalizeFileReferencePath(text);
 
-    if (dataFileLink === 'true' || isFilePathLike(path) || isExplicitSpacedPath(text, path)) {
+    if (dataFileLink === 'true' || relativeFileLink || isFilePathLike(path) || isExplicitSpacedPath(text, path)) {
+        const firstLine = relativeFileLink && lines ? Number(lines.split('-', 1)[0]) : 0;
         return (
             <ClipboardChip
                 mention={{
@@ -137,7 +140,11 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
                 }}
                 suffix={lines ? ` (${lines})` : undefined}
             >
-                <FileChip path={path} lines={lines} />
+                <FileChip
+                    path={path}
+                    lines={lines}
+                    selectLine={Number.isSafeInteger(firstLine) && firstLine > 0 ? firstLine : undefined}
+                />
             </ClipboardChip>
         );
     }

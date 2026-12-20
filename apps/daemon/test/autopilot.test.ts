@@ -931,12 +931,17 @@ describe('granular Autopilot policies', () => {
         expect(fullWithGrill).toContain('full tool and delivery authority');
         expect(fullWithGrill).toContain('Treat actionable suggestions');
 
-        expect(safePrompt).toContain('Start substantial work with research');
-        expect(safePrompt).toContain('settle open decisions internally');
+        const safeNoGrillPrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            grill: false,
+        });
+        expect(safeNoGrillPrompt).toContain('Start substantial work with research');
+        expect(safeNoGrillPrompt).toContain('settle open decisions internally');
+        expect(safePrompt).toContain('Autopilot Safe mode with Grill');
         expect(fullPrompt).toContain('settle open decisions internally');
-        expect(safePrompt).toContain('to challenge choices');
+        expect(safeNoGrillPrompt).toContain('to challenge choices');
         expect(safePrompt).toContain('Treat actionable suggestions');
-        expect(safePrompt).not.toContain('for a grill');
+        expect(safeNoGrillPrompt).not.toContain('for a grill');
 
         const offWithoutGrill = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
             ...defaultAutopilotPolicy('off'),
@@ -1099,6 +1104,7 @@ describe('granular Autopilot policies', () => {
                     ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
                     permissions: 'full',
                     grill: true,
+                    grillTimeoutMinutes: 12,
                     delivery: {
                         mode: 'pr',
                         triage: {
@@ -1118,11 +1124,12 @@ describe('granular Autopilot policies', () => {
         expect(saved.profiles.safe).toMatchObject({
             permissions: 'full',
             grill: true,
+            grillTimeoutMinutes: 12,
             delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
         });
         expect(rootSnapshot(h.daemon.services.store).autopilotProfiles).toMatchObject({
             off: { permissions: 'full', review: { code: true, visual: false } },
-            safe: { permissions: 'full', grill: true, delivery: { mode: 'pr' } },
+            safe: { permissions: 'full', grill: true, grillTimeoutMinutes: 12, delivery: { mode: 'pr' } },
         });
 
         const { task: t } = h.ok('task.create', { projectId: project.id, title: 'Inherit safe profile' }) as {

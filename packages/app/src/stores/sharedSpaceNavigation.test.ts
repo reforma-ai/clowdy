@@ -23,6 +23,10 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
             labels: [],
             tasks: [],
         }),
+        'GET /v1/spaces/space_site/revision': ok({ revision: 1 }),
+        'GET /v1/spaces/space_site/folders': ok([]),
+        'GET /v1/spaces/space_site/assignees': ok([]),
+        'GET /v1/machines': ok([]),
     });
     const started = backends.start(bridge);
     const transport = new FixtureTransport();
@@ -41,6 +45,27 @@ it('selects same-named backend Spaces without local writes and refuses a revoked
         expect(selected.project.folders).toEqual([]);
         expect(localSnapshot).not.toHaveBeenCalled();
         expect(root.projects).toHaveLength(0);
+        await vi.waitFor(() => {
+            expect(selected.source?.loaded).toBe(true);
+        });
+        const teamTaskCalls = () =>
+            bridge.request.mock.calls.filter(
+                ([req]) => req.connectionId === 'team' && req.path === '/v1/spaces/space_site/tasks'
+            );
+        expect(teamTaskCalls()).toHaveLength(1);
+
+        // Switching to another Space and back polls /revision without resetting loaded or re-fetching /tasks.
+        root.selectProject(keyOf(cloud), { instant: true });
+        root.selectProject(keyOf(team), { instant: true });
+        expect(selected.source?.loaded).toBe(true);
+        await vi.waitFor(() => {
+            expect(
+                bridge.request.mock.calls.filter(
+                    ([req]) => req.connectionId === 'team' && req.path === '/v1/spaces/space_site/revision'
+                )
+            ).toHaveLength(1);
+        });
+        expect(teamTaskCalls()).toHaveLength(1);
         archived = true;
         await root.refreshSharedSpaces();
         expect(root.navigationProjects).toHaveLength(0);

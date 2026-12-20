@@ -4121,6 +4121,21 @@
     "desktop_autopilot_tab_full_description": "Полная автономность, включая автомёрж и ответы на PR",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Сначала уточняет детали",
+    "desktop_autopilot_grill_timeout": "Автоответ через, мин",
+    "desktop_autopilot_grill_timeout_description": "Выбирает рекомендуемые варианты, если вы не ответили. Подтверждения всегда ждут; 0 — ждать бесконечно.",
+    "desktop_question_auto_answer_in": "Автоответ через {time}",
+    "desktop_question_auto_answered_after": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Автоответ через {count} минуту",
+                "category=few": "Автоответ через {count} минуты",
+                "category=*": "Автоответ через {count} минут"
+            }
+        }
+    ],
+    "desktop_question_auto_answered": "Автоответ",
     "desktop_autopilot_review_section": "Ревью",
     "desktop_autopilot_code_review": "Код-ревью",
     "desktop_autopilot_code_review_description": "Автоматически проверяет изменения ревью-агентом",
@@ -4283,5 +4298,29 @@
     "desktop_connecting_to_devices": "Подключение к вашим устройствам…",
     "desktop_loading_chats_from_device": "Загрузка чатов с {machine}…",
     "desktop_loading_chats": "Загрузка чатов…",
-    "desktop_loading_details": "Загрузка сведений…"
+    "desktop_loading_details": "Загрузка сведений…",
+    "desktop_workspace_archive_completed_tasks": "Архивировать завершённые задачи",
+    "desktop_workspace_archive_completed_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Архивировать {count} завершённую задачу?",
+                "category=few": "Архивировать {count} завершённые задачи?",
+                "category=*": "Архивировать {count} завершённых задач?"
+            }
+        }
+    ],
+    "desktop_workspace_archive_completed_message": "Завершённые подзадачи открытых задач останутся на доске. Архивированные задачи можно восстановить из архива в любой момент.",
+    "desktop_workspace_archive_completed_done": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Архивирована {count} завершённая задача",
+                "category=few": "Архивированы {count} завершённые задачи",
+                "category=*": "Архивировано {count} завершённых задач"
+            }
+        }
+    ]
 }

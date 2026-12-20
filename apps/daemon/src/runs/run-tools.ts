@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { messageWithFiles } from '../attachments/message';
 import { withResultFiles } from '../engine/tool-result';
+import { formatAutoAnswerNote } from './service';
 import { defineTool } from './tool-kit';
 
 import type { QuestionEntry, Run } from '@clowdy/protocol';
@@ -146,7 +147,11 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                 });
             }
 
-            const { words, files, byQuestion, note } = await runs.ask(run.id, payload, signal);
+            const { words, files, byQuestion, note, autoAnsweredAfterMinutes } = await runs.ask(
+                run.id,
+                payload,
+                signal
+            );
             const answers: Record<string, string> = {};
             const allFiles = byQuestion ? normalized.flatMap(q => byQuestion[q.id]?.files ?? []) : files;
 
@@ -163,12 +168,15 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                     ? answers[first.prompt]!
                     : normalized.map(q => `${q.prompt}: ${answers[q.prompt]}`).join('\n\n');
 
+            const autoNote =
+                autoAnsweredAfterMinutes !== undefined ? formatAutoAnswerNote(autoAnsweredAfterMinutes) : undefined;
+            const noteSection = note ? `Additional comment:\n${messageWithFiles(note.text, note.files)}` : undefined;
+            const suffix = [autoNote, noteSection].filter(Boolean).join('\n\n');
+
             // What the person put beside their words is read as a message's files are: after a blank line, or alone when they wrote nothing.
             return withResultFiles(
                 {
-                    answer: note
-                        ? `${answer}\n\nAdditional comment:\n${messageWithFiles(note.text, note.files)}`
-                        : answer,
+                    answer: suffix ? `${answer}\n\n${suffix}` : answer,
                     answers,
                 },
                 note ? [...allFiles, ...note.files] : allFiles

@@ -52,6 +52,9 @@ function normalizePreferences(preferences: AutopilotPreferences): AutopilotPrefe
     return {
         ...(preferences.permissions !== undefined && { permissions: preferences.permissions }),
         grill: preferences.grill,
+        ...(preferences.grillTimeoutMinutes !== undefined && {
+            grillTimeoutMinutes: preferences.grillTimeoutMinutes,
+        }),
         tests: preferences.tests ?? true,
         review: { ...preferences.review },
         delivery: {
