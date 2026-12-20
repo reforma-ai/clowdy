@@ -1026,12 +1026,12 @@ describe('merging branches from the sync menu', () => {
         });
         await open('Merge from branch…');
         await choose('origin/feature/search');
-        expect(dialog().querySelector(`[data-summary-row-key="${'a'.repeat(40)}"]`)).not.toBeNull();
+        expect(dialog().querySelector(`[role="row"][data-key="${'a'.repeat(40)}"]`)).not.toBeNull();
 
         fresh = true;
         fetched.resolve({ state: 'done', action: 'fetch' });
         await vi.waitFor(() =>
-            expect(dialog().querySelector(`[data-summary-row-key="${'b'.repeat(40)}"]`)).not.toBeNull()
+            expect(dialog().querySelector(`[role="row"][data-key="${'b'.repeat(40)}"]`)).not.toBeNull()
         );
     });
 
