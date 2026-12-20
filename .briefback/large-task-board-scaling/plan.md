@@ -131,12 +131,12 @@
 
 **This stage:** Let users archive all eligible completed (`done`/`canceled`) tasks in one atomic operation without breaking open parent rollups or active claims, backed by a fast batch backend endpoint (with fallback) and confirmation + undo in `TasksMoreMenu`.
 
-- [ ] Complete
-  - [ ] `packages/protocol/src/backend.ts` and `apps/daemon/src/backend/{tasks,server}.ts` add `POST /v1/spaces/:space/tasks/archive` (`{ taskIds }`) archiving closed batches atomically in one transaction with one `archivedAt`
-  - [ ] `BackendTaskSource` supports `archiveBatch` (using the batch route with 404/405 fallback to sequential requests without mid-batch full-board refreshes)
-  - [ ] Pure `archivableCompletedTasks(tasks, statuses, activeRunTaskIds)` selects completed roots / closed-parent subtrees with no open descendants and no active runs/claims (keeping closed children inside open parents on the board)
-  - [ ] `TasksMoreMenu.tsx` + `archiveActions.ts` + localized copy (`en`, `es`, `ru`) offer "Archive completed tasks" with confirmation dialog and undo toast
-  - [ ] Focused daemon/app tests, code review, and visual review pass
+- [x] Complete
+  - [x] `packages/protocol/src/backend.ts` and `apps/daemon/src/backend/{tasks,server}.ts` add `POST /v1/spaces/:space/tasks/archive` (`{ taskIds }`) archiving closed batches atomically in one transaction with one `archivedAt`
+  - [x] `BackendTaskSource` supports `archiveBatch` (using the batch route with 404/405 fallback to sequential requests without mid-batch full-board refreshes)
+  - [x] Pure `archivableCompletedTasks(tasks, statuses, activeRunTaskIds)` selects completed roots / closed-parent subtrees with no open descendants and no active runs/claims (keeping closed children inside open parents on the board)
+  - [x] `TasksMoreMenu.tsx` + `archiveActions.ts` + localized copy (`en`, `es`, `ru`) offer "Archive completed tasks" with confirmation dialog and undo toast
+  - [x] Focused daemon/app tests, code review, and visual review pass
 
 **Read**
 
@@ -157,3 +157,4 @@
 
 **Done when:** Clicking "Archive completed tasks" confirms the exact count and archives all eligible closed work trees atomically in one request/toast with working Undo and clean Archive pagination.
 **Verify:** `bun --cwd apps/daemon test test/task-archive.test.ts test/backend-tasks.test.ts --timeout 20000 && bun run --cwd packages/i18n build && bun run --cwd packages/app test -- src/features/tasks/ src/features/backends/taskSource.test.ts && bun run --cwd apps/web build`
+**Commits:** `c7a27426b` (`feat(tasks,backend): add atomic bulk archive for completed tasks`) + 409 conflict test polish in `taskSource.test.ts` — `apps/daemon` (`task-archive.test.ts`, `backend-tasks.test.ts` 56/56), `packages/app` (`src/features/tasks/`, `taskSource.test.ts` 42 files 1004/1004), Stage 4 code review passed, Stage 3 & 4 live Electron visual review passed (11 captures, 0 page errors).

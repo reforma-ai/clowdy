@@ -727,6 +727,18 @@ describe('BackendTaskSource writes', () => {
         expect(missing).toMatchObject({ ok: false, archived: [], error: 'Task WEB-99 not found' });
         expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(0);
         expect(state.tasks.has('task_1')).toBe(true);
+
+        bridge.request.mockImplementation(async request => {
+            if (request.method === 'POST' && request.path === `${SPACE}/tasks/archive`) {
+                return refused('conflict', 'Claimed by chat', 409);
+            }
+            return answer(request);
+        });
+
+        const conflict = await source.archiveBatch(['task_1', 'task_2']);
+
+        expect(conflict).toMatchObject({ ok: false, archived: [], error: 'Claimed by chat' });
+        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(0);
     });
 
     it('restores a single archived task without full-board refresh, and refreshes only when subtasks also restore', async () => {
