@@ -1,4 +1,6 @@
+import { Button } from '@clowdy/components/Button';
 import { SettingsLayout, type SettingsNavItem, useSettingsLayout } from '@clowdy/components/SettingsLayout';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import {
     Book,
@@ -20,7 +22,7 @@ import {
     Version,
     WorktreeFolder,
 } from '@clowdy/icons/14';
-import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
+import { AiProviders, Keyboard, Logout, Microphone, Notifications } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -356,7 +358,37 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsPageStackReset pageId={page.id} />
-            <SettingsLayout.Sidebar aria-label={m.desktop_settings_pages()} />
+            <SettingsLayout.Sidebar
+                aria-label={m.desktop_settings_pages()}
+                footer={
+                    root.webAuth && (
+                        <Button
+                            variant="ghost"
+                            color="danger"
+                            size="md"
+                            fullWidth
+                            onPress={async () => {
+                                const auth = root.webAuth;
+                                if (!auth) return;
+                                try {
+                                    await auth.request('logout', {});
+                                    auth.onSignedOut();
+                                } catch (error) {
+                                    toast.error({
+                                        message:
+                                            error instanceof Error
+                                                ? error.message
+                                                : m.web_couldn_t_complete_this_request(),
+                                    });
+                                }
+                            }}
+                        >
+                            <Logout />
+                            {m.web_sign_out()}
+                        </Button>
+                    )
+                }
+            />
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content
                 headerRight={

@@ -450,4 +450,55 @@ describe('ProvidersService', () => {
 
         expect(again!.signIn).toBeUndefined();
     });
+
+    test('refresh({ failedOnly: true }) retries only failed or unknown entries without re-probing healthy ones', async () => {
+        let healthyCalls = 0;
+        let flakyCalls = 0;
+        let flakyRecover = false;
+        let time = 1_000_000;
+
+        const healthy: Provider = {
+            ...testSpec('claude'),
+            read: async () => {
+                healthyCalls++;
+                return ok(5);
+            },
+        };
+        const flaky: Provider = {
+            ...testSpec('codex'),
+            read: async () => {
+                flakyCalls++;
+                return flakyRecover
+                    ? ok(12)
+                    : {
+                          signIn: { status: 'unknown', detail: 'offline' },
+                          usage: { state: 'error', windows: [], detail: 'offline' },
+                      };
+            },
+        };
+
+        const service = new ProvidersService({
+            registry: registry(['claude', 'codex']),
+            providers: [healthy, flaky],
+            announce: () => undefined,
+            now: () => time,
+            freshMs: 60_000,
+            cwd: '/tmp',
+        });
+
+        service.decorate([info('claude'), info('codex')]);
+        await settle();
+        expect([healthyCalls, flakyCalls]).toEqual([1, 1]);
+
+        flakyRecover = true;
+        time += 5_000;
+        service.refresh({ failedOnly: true });
+        await settle();
+
+        expect([healthyCalls, flakyCalls]).toEqual([1, 2]);
+        expect(service.decorate([info('claude'), info('codex')])[1]).toMatchObject({
+            signIn: { status: 'signed-in' },
+            usage: { state: 'ok', windows: [{ usedPercent: 12 }] },
+        });
+    });
 });

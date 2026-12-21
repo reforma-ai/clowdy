@@ -6,7 +6,9 @@
     --title-band-height: max(calc(var(--spacing-30) + 2 * var(--plate-inset)), var(--titlebar-trailing-height));
 
     display: flex;
-    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
     color: var(--color-text);
 }
 

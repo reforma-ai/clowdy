@@ -10,7 +10,6 @@ import { portableGitUrl } from './spaceSync';
 
 import type {
     AiMember,
-    BackendControllerPairing,
     BackendFolder,
     BackendMachinePlatform,
     BackendMachineView,
@@ -47,23 +46,28 @@ export async function createPairing(store: Backends, connection: BackendConnecti
 }
 
 /**
- * Makes this computer a machine of the backend: a code from the backend, redeemed by the daemon. A computer that already is one keeps
- * its membership and nothing is asked. Answers the machine's id.
+ * Reuses this computer's membership at the current address, or enrolls the daemon there with a fresh pairing code.
  */
 export async function pairThisComputer(store: Backends, connection: BackendConnection): Promise<string> {
+    const known = membershipOn(store.worker.memberships, connection.backendId);
+    if (!connection.ssh && store.transport && known?.url === connection.url) return known.machineId;
+
+    const name =
+        known && store.directories.get(connection.id)?.machines.find(machine => machine.id === known.machineId)?.name;
+    return enrollThisComputer(store, connection, name);
+}
+
+async function enrollThisComputer(store: Backends, connection: BackendConnection, name?: string): Promise<string> {
     if (connection.ssh) throw new Error('Machine enrollment requires an independently reachable backend address');
     const { transport } = store;
 
     if (!transport) throw new Error('This app is not connected to a daemon');
 
-    const known = membershipOn(store.worker.memberships, connection.backendId);
-
-    if (known) return known.machineId;
-
     const { code } = await createPairing(store, connection);
     const { machine } = await transport.pairBackendWorker({
         url: connection.url,
         code,
+        ...(name && { name }),
         ...(connection.ca && { ca: connection.ca }),
     });
 
@@ -423,65 +427,42 @@ export async function setMachineWorkspaceGrant(
         throw new Error("Couldn't confirm workspace access; refresh machine settings");
 }
 
-/** Creates a short-lived XXXX-XXXX controller pairing code and enables controller approval on the machine. */
-export async function createControllerPairing(
-    store: Backends,
-    connection: BackendConnection,
-    machineId: string
-): Promise<BackendControllerPairing> {
+async function setRemoteControl(store: Backends, connection: BackendConnection, machineId: string, enabled: boolean) {
     assertCurrentConnection(store, connection);
-    const pairing = await store.request<BackendControllerPairing>(
-        connection.id,
-        'POST',
-        `/v1/machines/${encodeURIComponent(machineId)}/controller-pairings`,
-        {}
-    );
+    await store.request(connection.id, 'PATCH', `/v1/machines/${encodeURIComponent(machineId)}`, {
+        controllerRequired: enabled,
+    });
     await store.refreshDirectory(connection);
     assertCurrentConnection(store, connection);
-    return pairing;
 }
 
-/** Enrolls this computer on `connection` (if needed) and issues a controller pairing code for another device. */
-export async function enableRemoteControl(
-    store: Backends,
-    connection: BackendConnection
-): Promise<{ machineId: string; pairing: BackendControllerPairing }> {
+/** Enrolls this computer if needed and enables full remote access from trusted clients. */
+export async function enableRemoteControl(store: Backends, connection: BackendConnection): Promise<void> {
+    const known = membershipOn(store.worker.memberships, connection.backendId);
     const machineId = await pairThisComputer(store, connection);
-    const pairing = await createControllerPairing(store, connection, machineId);
-    return { machineId, pairing };
+
+    try {
+        await setRemoteControl(store, connection, machineId, true);
+    } catch (error) {
+        if (!(error instanceof BackendRequestError) || error.status !== 404 || known?.url !== connection.url)
+            throw error;
+
+        assertCurrentConnection(store, connection);
+        const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
+        if (machines.some(machine => machine.id === machineId)) throw error;
+
+        const enrolledId = await enrollThisComputer(store, connection);
+        await setRemoteControl(store, connection, enrolledId, true);
+    }
 }
 
-/** Disables controller approval on the backend and disconnects this computer from that backend. */
-export async function disableRemoteControl(
+/** Turns off full remote control independently of Cloud enrollment and scoped sharing. */
+export function disableRemoteControl(
     store: Backends,
     connection: BackendConnection,
     machine: Pick<BackendMachineView, 'id'>
-): Promise<void> {
-    assertCurrentConnection(store, connection);
-    try {
-        await store.request(connection.id, 'PATCH', `/v1/machines/${encodeURIComponent(machine.id)}`, {
-            controllerRequired: false,
-        });
-    } catch {
-        // Unpairing below also clears controller access if the machine update failed on a stale record.
-    }
-    await unpairMachine(store, connection, machine);
-}
-
-/** Revokes a single approved controller device from a machine. */
-export async function revokeControllerDevice(
-    store: Backends,
-    connection: BackendConnection,
-    machineId: string,
-    controllerId: string
-): Promise<void> {
-    assertCurrentConnection(store, connection);
-    await store.request(
-        connection.id,
-        'DELETE',
-        `/v1/machines/${encodeURIComponent(machineId)}/controllers/${encodeURIComponent(controllerId)}`
-    );
-    await store.refreshDirectory(connection);
+) {
+    return setRemoteControl(store, connection, machine.id, false);
 }
 
 /** Redeems a XXXX-XXXX pairing code from another computer so this device can control it. */

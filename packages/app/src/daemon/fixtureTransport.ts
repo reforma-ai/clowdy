@@ -193,6 +193,8 @@ import type {
     WorkerBackendPairRequest,
     WorkerBackendPairResult,
     WorkerBackendState,
+    WorkerPhysicalClientTrustCode,
+    WorkerPhysicalClientTrustRequests,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
@@ -690,7 +692,18 @@ export class FixtureTransport implements Transport {
             }
         }
 
-        if (!workspace) return structuredClone(this.#branches.dirtied(status));
+        if (!workspace) {
+            if (
+                status.isRepository &&
+                status.head.kind === 'branch' &&
+                status.base.state === 'ready' &&
+                status.base.ahead === 0 &&
+                status.base.behind === 0 &&
+                status.base.name.replace(/^origin\//, '') === status.head.name
+            )
+                status.atDefaultBase = true;
+            return structuredClone(this.#branches.dirtied(status));
+        }
 
         if (status.isRepository && status.head.kind === 'branch' && head && !head.detached) {
             const checkout = this.#branches.list(this.#branchPlace(projectId, folder, head, undefined));
@@ -2783,6 +2796,14 @@ export class FixtureTransport implements Transport {
         return structuredClone(this.#backendWorker);
     }
 
+    async listPhysicalClientTrustRequests(): Promise<WorkerPhysicalClientTrustRequests> {
+        return { requests: [] };
+    }
+
+    async showPhysicalClientTrustCode(): Promise<WorkerPhysicalClientTrustCode> {
+        throw new TransportError('No pending client confirmation request', 404);
+    }
+
     async pairBackendWorker(request: WorkerBackendPairRequest): Promise<WorkerBackendPairResult> {
         const backendId = `backend_${request.url}`;
         const machineId = `machine_fixture_${this.#backendWorker.memberships.length + 1}`;
@@ -4453,6 +4474,10 @@ export class FixtureTransport implements Transport {
                 const now = Date.now();
 
                 for (const agent of data.agents) {
+                    if (command.failedOnly && agent.signIn?.status !== 'unknown' && agent.usage?.state !== 'error') {
+                        continue;
+                    }
+
                     if (agent.signIn) agent.signIn.checkedAt = now;
 
                     if (agent.usage?.state === 'ok') agent.usage.fetchedAt = now;

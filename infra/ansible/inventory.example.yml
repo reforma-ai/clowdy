@@ -1,0 +1,9 @@
+clowdy_cloud:
+  hosts:
+    new_cloud:
+      ansible_host: 203.0.113.20
+      ansible_user: deploy
+      clowdy_public_host: cloud.clowdy.app
+      # Optional PEM paths on the target, readable by Caddy.
+      # clowdy_tls_cert: /etc/caddy/tls/fullchain.pem
+      # clowdy_tls_key: /etc/caddy/tls/privkey.pem

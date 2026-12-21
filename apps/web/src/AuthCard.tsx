@@ -12,7 +12,17 @@ import type { ReactNode } from 'react';
 export { styles as authStyles };
 
 /** The shared authentication shell for sign-in, account setup, invitations and desktop consent. */
-export function AuthCard({ title, caption, children }: { title: string; caption?: ReactNode; children: ReactNode }) {
+export function AuthCard({
+    title,
+    caption,
+    children,
+    resumeDesktopPresentation,
+}: {
+    title: string;
+    caption?: ReactNode;
+    children?: ReactNode;
+    resumeDesktopPresentation?: boolean;
+}) {
     return (
         <main className={`auth-page ${styles.page}`}>
             <div className="auth-column">
@@ -29,7 +39,7 @@ export function AuthCard({ title, caption, children }: { title: string; caption?
                 </div>
             </div>
             <div className="auth-presentation" aria-hidden="true">
-                <AuthPresentation />
+                <AuthPresentation resumeDesktop={resumeDesktopPresentation} />
             </div>
         </main>
     );

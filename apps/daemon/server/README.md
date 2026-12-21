@@ -61,9 +61,13 @@ clowdy-server backend admin member-set <org-id> <user-id> member <space-id>,<spa
 clowdy-server backend admin pairing-create <user-id>  # a one-time code, 10 minutes
 clowdy-server pair [--code <code>] [--url <backend-url>] [--name 'build host'] [--ca cert.pem]
 clowdy-server machine memberships
+clowdy-server machine client-trust <backend-id>
+clowdy-server machine client-trust <backend-id> <request-id>
 ```
 
 `backend admin` with no command lists them all. `team-create` is an older name of `org-create` and also needs the first administrator. It signs in with the administrator credential from the backend's own folder (and `CLOWDY_BACKEND_CA` from `backend.env` for a self-signed certificate); it never opens the database. `machine` pairs this host's daemon with a backend, on this host or another one; the running daemon connects within seconds.
+
+To confirm the first remote-control client from its enrolled Linux host, find the backend ID with `machine memberships`, then list pending requests with `machine client-trust <backend-id>`. Pass the request ID to show its short-lived code and enter the code on the client asking for approval.
 
 ## Commands
 
@@ -82,8 +86,9 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server roles`, `roles set <list> [--force]` | The roles of this host; start the roles added and stop those left out. |
 | `clowdy-server backend status\|start\|stop\|restart\|run\|logs\|backup [<file>]` | The same for the backend service. `backend backup` copies `backend.sqlite` into `<backend data>/backups/`. |
 | `clowdy-server backend admin <command>` | The backend's administrative CLI. |
-| `clowdy-server pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>]` | Pair with a code, or authorize this host in a browser and print an `XXXX-XXXX` pairing code (`remote` is an alias). |
+| `clowdy-server pair [--code <code>] [--remote-access] [--url <url>] [--name <name>] [--ca <pem>]` | Enroll with a code or authorize this host in a browser (`remote` is an alias). With `--code`, add `--remote-access` to enable full workspace access from trusted clients on supported backends. |
 | `clowdy-server machine pair\|remote\|memberships\|leave\|link\|unlink` | This daemon's pairings with backends, and project links to Spaces. |
+| `clowdy-server machine client-trust <backend-id> [request-id]` | List pending client confirmations or show the code for one request from this enrolled host. |
 | `clowdy-server --version`, `help` | The version of this package; the command list. |
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
@@ -392,7 +397,7 @@ There is no server package for macOS or Windows. On those systems the desktop ap
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
 CLOWDY_BACKEND_DATA_DIR=<folder> bun apps/daemon/src/backend/main.ts  # the backend role
-bun apps/daemon/src/backend/worker/cli.ts pair [--url=<url>] [--name='<name>']            # authorize, enable remote access, print pairing code
+bun apps/daemon/src/backend/worker/cli.ts pair [--url=<url>] [--name='<name>']            # authorize and enable remote access
 bun apps/daemon/src/backend/worker/cli.ts pair [--url=<url>] --code=<code> --name='<name>'  # pair the daemon with a backend
 ```
 

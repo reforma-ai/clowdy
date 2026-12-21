@@ -11,6 +11,7 @@ import { BackendStore } from '../src/backend/store';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { validBackendUrl, WorkerStore } from '../src/backend/worker/store';
 import { BackendWorker, machinePlatform } from '../src/backend/worker/worker';
+import { confirmFixtureClient } from './backend-workspace-fixture';
 import { cleanTempDirs, startHarness } from './helpers';
 
 import type { BackendMachineRequest, BackendMachineView } from '@clowdy/protocol';
@@ -827,6 +828,8 @@ test('exposes spaceIds filtered by user access when workspace access is granted 
     ).toBe(200);
     // Without workspace grant, Bob still sees no spaceIds.
     expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toBeUndefined();
+    await confirmFixtureClient({ store: b.store, machines: new BackendMachines(b.store) }, b.bob.token);
+    await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { controllerRequired: true });
     // Once workspace access is granted, Bob sees only granted spaces he can use.
     await b.store.db.write(tx =>
         new BackendMachines(b.store).grantWorkspace(tx, alicePrincipal, machine.id, b.bob.id, {

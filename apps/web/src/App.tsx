@@ -1,6 +1,5 @@
 import { UserAvatar } from '@clowdy/app/features/backends/UserAvatar';
 import { ScreenLoader } from '@clowdy/app/shared/ScreenLoader';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { LocaleProvider } from '@clowdy/i18n/react';
@@ -45,8 +44,28 @@ if (entry.social || entry.socialLinked || entry.socialError) {
 export function App() {
     return (
         <LocaleProvider>
-            <Router />
+            {entry.desktopCompleted || entry.desktopFailed ? (
+                <DesktopResult failed={!!entry.desktopFailed} />
+            ) : (
+                <Router />
+            )}
         </LocaleProvider>
+    );
+}
+
+function DesktopResult({ failed }: { failed: boolean }) {
+    return (
+        <AuthCard
+            title={failed ? m.web_sign_in_could_not_be_completed() : m.web_clowdy_desktop_is_signed_in()}
+            caption={failed ? undefined : m.web_you_can_close_this_page_and_return_to_clowdy()}
+            resumeDesktopPresentation
+        >
+            {failed && (
+                <Text role="alert" color="danger">
+                    {m.web_return_to_clowdy_and_try_again()}
+                </Text>
+            )}
+        </AuthCard>
     );
 }
 
@@ -143,20 +162,11 @@ export function AppContent() {
     );
     const [notice, setNotice] = useState('');
     /** A step that ended the page's errand: the desktop is authorized, an invitation accepted. */
-    const [finished, setFinished] = useState<{ title: string; message: string; isError?: boolean } | null>(
-        entry.desktopCompleted
-            ? {
-                  title: m.web_clowdy_desktop_is_signed_in(),
-                  message: m.web_you_can_close_this_page_and_return_to_clowdy(),
-              }
-            : entry.desktopFailed
-              ? {
-                    title: m.web_sign_in_could_not_be_completed(),
-                    message: m.web_return_to_clowdy_and_try_again(),
-                    isError: true,
-                }
-              : null
-    );
+    const [finished, setFinished] = useState<{
+        title: string;
+        message: string;
+        canContinue?: boolean;
+    } | null>(null);
     const [code, setCode] = useState('');
     const [grantError, setGrantError] = useState('');
     const [freshSignIn, setFreshSignIn] = useState(Boolean(entry.social));
@@ -319,6 +329,7 @@ export function AppContent() {
         loaded && session && desktop?.port && canAutoGrant && !finished && !token && !invitation && !entryFlow
             ? `${desktop.id}:${desktop.state}:${desktop.port}`
             : '';
+    const authorizingDesktop = desktopKey !== '';
     desktopKeyRef.current = desktopKey;
     useEffect(() => {
         if (!desktopKey || !session || !desktop?.port || grantedFor.current === desktopKey) return;
@@ -335,6 +346,9 @@ export function AppContent() {
             })
             .catch(cause => {
                 if (desktopKeyRef.current !== desktopKey) return;
+                setGrantConfirmed(false);
+                setFreshSignIn(false);
+                grantedFor.current = '';
                 if (cause instanceof AuthError && cause.status === 404) {
                     setDesktop(target);
                     return;
@@ -473,27 +487,25 @@ export function AppContent() {
     }
     if (finished)
         return (
-            <AuthCard title={finished.title} caption={finished.isError ? undefined : finished.message}>
-                {finished.isError && (
-                    <Text role="alert" color="danger">
-                        {finished.message}
-                    </Text>
-                )}
+            <AuthCard title={finished.title} caption={finished.message}>
                 {feedback}
-                <div className={authStyles.actions}>
-                    <Button
-                        size="lg"
-                        variant="bordered"
-                        color="secondary"
-                        fullWidth
-                        onPress={() => {
-                            setFinished(null);
-                            if (route === '/desktop-authorize') navigate(session ? returnPage.current : '/login', true);
-                        }}
-                    >
-                        {m.web_continue()}
-                    </Button>
-                </div>
+                {finished.canContinue && (
+                    <div className={authStyles.actions}>
+                        <Button
+                            size="lg"
+                            variant="bordered"
+                            color="secondary"
+                            fullWidth
+                            onPress={() => {
+                                setFinished(null);
+                                if (route === '/desktop-authorize')
+                                    navigate(session ? returnPage.current : '/login', true);
+                            }}
+                        >
+                            {m.web_continue()}
+                        </Button>
+                    </div>
+                )}
             </AuthCard>
         );
     if (invitation && !token)
@@ -512,6 +524,7 @@ export function AppContent() {
                     setFinished({
                         title: m.web_joined({ organization }),
                         message: m.web_its_spaces_now_appear_in_clowdy(),
+                        canContinue: true,
                     });
                 }}
                 dismiss={() => {
@@ -702,35 +715,6 @@ export function AppContent() {
         );
     }
     if (desktop) {
-        if (desktop.port !== undefined && canAutoGrant)
-            return (
-                <AuthCard
-                    title={m.web_signing_in_to_clowdy_desktop()}
-                    caption={grantError ? undefined : m.web_returning_to_clowdy()}
-                >
-                    {grantError ? (
-                        <Text role="alert" color="danger">
-                            {grantError}
-                        </Text>
-                    ) : (
-                        <div style={{ display: 'grid', placeItems: 'center', paddingBlock: '0.5rem' }}>
-                            <Spinner size="lg" />
-                        </div>
-                    )}
-                    <div className={authStyles.actions}>
-                        <Button
-                            size="lg"
-                            variant="bordered"
-                            color="secondary"
-                            fullWidth
-                            isDisabled={pending}
-                            onPress={cancelDesktop}
-                        >
-                            {m.web_cancel_desktop_request()}
-                        </Button>
-                    </div>
-                </AuthCard>
-            );
         const switchAccount = () => {
             void run(async () => {
                 await write('logout');
@@ -764,7 +748,7 @@ export function AppContent() {
                     variant="bordered"
                     color="secondary"
                     fullWidth
-                    isDisabled={pending}
+                    isDisabled={pending || authorizingDesktop}
                     onPress={switchAccount}
                 >
                     {m.web_sign_out_and_use_another_account()}
@@ -800,9 +784,11 @@ export function AppContent() {
                             color="primary"
                             fullWidth
                             isDisabled={pending}
+                            isPending={authorizingDesktop}
+                            spinnerPlacement="start"
                             onPress={() => setGrantConfirmed(true)}
                         >
-                            {m.web_authorize_desktop()}
+                            {authorizingDesktop ? m.web_authorizing_desktop() : m.web_authorize_desktop()}
                         </Button>
                         {secondaryActions}
                     </div>
@@ -840,7 +826,7 @@ export function AppContent() {
                             setCode('');
                             forgetDesktopRequest();
                             setFinished({
-                                title: m.web_clowdy_desktop_is_signed_in(),
+                                title: m.web_signing_in_to_clowdy_desktop(),
                                 message: m.web_you_can_close_this_page_and_return_to_clowdy(),
                             });
                             await refresh();

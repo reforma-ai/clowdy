@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendMachines } from '../src/backend/machines';
-import { startBackend } from '../src/backend/server';
+import { type BackendServeOptions, startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
+import { WorkerStore } from '../src/backend/worker/store';
 import { startHarness } from './helpers';
 
 import type { DaemonOptions } from '../src/daemon';
@@ -18,12 +20,12 @@ export async function closeFixtures(): Promise<void> {
 }
 
 /** A disposable backend and a disposable native daemon enrolled in it as a machine. */
-export async function fixture(daemon: DaemonOptions = {}) {
+export async function fixture(daemon: DaemonOptions = {}, backend: BackendServeOptions = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'workspace-tunnel-'));
     const store = await BackendStore.openSqlite(dir);
     const { admin, client, user, team } = (await store.db.write(tx => store.bootstrap(tx)))!;
     const space = await store.db.write(tx => store.createSpace(tx, client.principal, team.id, 'Main'));
-    const server = startBackend(store);
+    const server = startBackend(store, backend);
     const url = `http://127.0.0.1:${server.port}`;
     const h = await startHarness({}, daemon);
     cleanup.push(
@@ -41,6 +43,17 @@ export async function fixture(daemon: DaemonOptions = {}) {
     });
     expect(paired.status).toBe(200);
     const { machine } = (await paired.json()) as { machine: { id: string } };
+    await store.db.write(async tx => {
+        await machines.update(tx, client.principal, machine.id, { controllerRequired: true }, false);
+        const trust = new BackendClientTrust(store);
+        const credentialId = await store.credentialId(tx, client.token);
+        const request = await trust.request(tx, user.id, credentialId, { name: 'Fixture client' });
+        const workerStore = new WorkerStore(h.config.dataDir);
+        const worker = workerStore.membership(store.backendId)!;
+        workerStore.close();
+        const code = await trust.physicalCode(tx, worker.token, request.id);
+        expect(await trust.confirm(tx, user.id, credentialId, request.id, code.code)).toBe(true);
+    });
     const call = (token: string, path: string, method = 'GET', init: RequestInit = {}) =>
         fetch(`${url}${path}`, {
             ...init,
@@ -64,6 +77,7 @@ export async function fixture(daemon: DaemonOptions = {}) {
     await waitReady();
     return {
         store,
+        networkPort: server.network?.port,
         machines,
         machine,
         client,
@@ -78,6 +92,30 @@ export async function fixture(daemon: DaemonOptions = {}) {
         remote,
         waitReady,
     };
+}
+
+/** Confirms a sharing member against a separately enrolled host of that member's account. */
+export async function confirmFixtureClient(
+    f: Pick<Awaited<ReturnType<typeof fixture>>, 'store' | 'machines'>,
+    token: string
+) {
+    await f.store.db.write(async tx => {
+        const actor = await f.store.authenticate(tx, token);
+        if (actor.kind !== 'client') throw new Error('Expected account client');
+        const trust = new BackendClientTrust(f.store);
+        const pairing = await f.machines.createPairing(tx, actor);
+        const host = await f.machines.pair(tx, {
+            code: pairing.code,
+            machineKey: crypto.randomUUID(),
+            name: 'Member host',
+            platform: 'linux',
+            arch: 'x64',
+        });
+        const id = await f.store.credentialId(tx, token);
+        const request = await trust.request(tx, actor.userId, id);
+        const code = await trust.physicalCode(tx, host.credential.token, request.id);
+        expect(await trust.confirm(tx, actor.userId, id, request.id, code.code)).toBe(true);
+    });
 }
 
 /** Reads Server-Sent Events frames as they arrive. */

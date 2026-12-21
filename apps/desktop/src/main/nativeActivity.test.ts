@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { inflateSync } from 'node:zlib';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NativeActivitySnapshot } from '../shared/nativeActivity';
 
@@ -95,6 +95,9 @@ const opaqueColors = (tray: FakeTray) => {
 };
 
 describe('native activity tray', () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const setPlatform = (platform: NodeJS.Platform) =>
+        Object.defineProperty(process, 'platform', { configurable: true, value: platform });
     let report: ((appearance: 'dark' | 'light') => void) | undefined;
     let stopped = 0;
     const activity = () =>
@@ -109,12 +112,18 @@ describe('native activity tray', () => {
         }));
 
     beforeEach(() => {
+        // Default to macOS so menu-bar tray tests pass on Windows/Linux CI unless a test overrides the platform.
+        setPlatform('darwin');
         trays.length = 0;
         report = undefined;
         stopped = 0;
         theme.shouldUseDarkColors = true;
         theme.removeAllListeners();
         lastMenuTemplate = [];
+    });
+
+    afterEach(() => {
+        Object.defineProperty(process, 'platform', originalPlatform);
     });
 
     it('shows the template logo with no counts and a colored badge with some', () => {
@@ -217,24 +226,19 @@ describe('native activity tray', () => {
     });
 
     it('renders taskbar-themed tray icons on Windows and redraws on system theme changes', () => {
-        const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-        Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
-        try {
-            const native = new NativeActivity({ open: () => {}, quit: () => {} });
-            native.update(snapshot({ working: 1 }));
-            const tray = trays[0];
-            expect(tray.image.template).toBe(false);
-            expect(opaqueColors(tray)).toEqual(new Set(['255,255,255', '92,155,108']));
+        setPlatform('win32');
+        const native = new NativeActivity({ open: () => {}, quit: () => {} });
+        native.update(snapshot({ working: 1 }));
+        const tray = trays[0];
+        expect(tray.image.template).toBe(false);
+        expect(opaqueColors(tray)).toEqual(new Set(['255,255,255', '92,155,108']));
 
-            const darkImage = tray.image;
-            theme.shouldUseDarkColors = false;
-            theme.emit('updated');
-            expect(tray.image).not.toBe(darkImage);
-            expect(opaqueColors(tray)).toEqual(new Set(['92,155,108']));
-            native.dispose();
-        } finally {
-            Object.defineProperty(process, 'platform', originalPlatform);
-        }
+        const darkImage = tray.image;
+        theme.shouldUseDarkColors = false;
+        theme.emit('updated');
+        expect(tray.image).not.toBe(darkImage);
+        expect(opaqueColors(tray)).toEqual(new Set(['92,155,108']));
+        native.dispose();
     });
 
     it('uses the notch wing when available, hides when idle if configured, and falls back to tray when unavailable', () => {

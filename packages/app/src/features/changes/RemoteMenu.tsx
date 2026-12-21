@@ -9,7 +9,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
-import { openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
+import { branchMergeOptions, openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
 import { cachedBranchListing } from './branchListings';
 import {
     commitsWords,
@@ -33,7 +33,6 @@ import { useRemoteActions } from './useRemoteActions';
 import type { ReactNode } from 'react';
 import type { GitHubAccessController } from '../../shared/GitHubRepositoryAccess';
 import type { PlaceFacts } from './gitFacts';
-import type { PlaceChanges } from './PlaceChanges';
 
 const ICONS: Record<'fetch' | 'pull' | 'push', ReactNode> = {
     fetch: <Refresh />,
@@ -98,7 +97,6 @@ export function RemoteMenu({
     checkoutBranch,
     protectedBranch,
     folderPath,
-    model,
     github,
 }: {
     facts: PlaceFacts;
@@ -106,7 +104,6 @@ export function RemoteMenu({
     protectedBranch?: string;
     /** The folder's path, whose last part is the name Publish repository offers for the repository. */
     folderPath: string;
-    model: PlaceChanges;
     github?: GitHubAccessController;
 }) {
     const root = useRootStore();
@@ -202,7 +199,6 @@ export function RemoteMenu({
         diverged && status?.isRepository
             ? `${view.line}. ${lastFetchedWords(status.lastFetchedAt, now)}`
             : (tip ?? view.label);
-    const base = model.base;
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };
@@ -210,17 +206,9 @@ export function RemoteMenu({
     const run = (key: string) => {
         if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-base') {
             if (key === 'merge-into-base' && !targetBase) return;
-            if (current !== undefined && !facts.switching && !facts.creatingPullRequest) {
+            const options = branchMergeOptions(facts, transport, checkoutBranch);
+            if (options && !facts.switching && !facts.creatingPullRequest) {
                 mergeRequest.current?.abort();
-                const options = {
-                    transport,
-                    remote,
-                    placeKey: facts.key,
-                    current,
-                    hasOrigin,
-                    mainBranch: checkoutBranch,
-                    comparisonBase: base?.state === 'ready' ? base.name : undefined,
-                };
                 if (key === 'merge-into-base' && targetBase) {
                     const request = new AbortController();
                     mergeRequest.current = request;

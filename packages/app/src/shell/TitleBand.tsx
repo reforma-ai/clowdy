@@ -6,6 +6,7 @@ import { observer } from 'mobx-react-lite';
 
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { ClientTrustNotice } from '../features/backends/ClientTrustNotice';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
@@ -25,49 +26,52 @@ export const TitleBand = observer(function TitleBand() {
     const { history } = root;
 
     return (
-        <header className={styles.band} data-mascot-chrome="">
-            {root.phase === 'ready' && (
-                <>
-                    <div className={styles.history}>
-                        <Button
-                            variant="filling"
-                            size="sm"
-                            iconOnly
-                            aria-label={m.desktop_settings_copy_back()}
-                            tooltip={commandTooltip('Back', 'nav.back') ?? 'Back'}
-                            tooltipPlacement="bottom"
-                            isDisabled={!history.canGoBack}
-                            onPress={() => history.back()}
-                        >
-                            <ChevronLeft />
-                        </Button>
-                        <Button
-                            variant="filling"
-                            size="sm"
-                            iconOnly
-                            aria-label={m.desktop_settings_copy_forward()}
-                            tooltip={commandTooltip('Forward', 'nav.forward') ?? 'Forward'}
-                            tooltipPlacement="bottom"
-                            isDisabled={!history.canGoForward}
-                            onPress={() => history.forward()}
-                        >
-                            <ChevronRight />
-                        </Button>
-                        {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
-                        <OrganizationSwitcher />
-                    </div>
-                    {spaceSwitcher.mode === 'tabs' && (
-                        <>
-                            <Separator orientation="vertical" spacing="xs" className={styles.separator} />
-                            <SpaceSwitcher />
-                        </>
-                    )}
-                    {notificationPreferences.effectiveIndicator() === 'header' && <ActivityStatus />}
-                    <div className={styles.end}>
-                        <UsageStatus />
-                    </div>
-                </>
-            )}
-        </header>
+        <>
+            <header className={styles.band} data-mascot-chrome="">
+                {root.phase === 'ready' && (
+                    <>
+                        <div className={styles.history}>
+                            <Button
+                                variant="filling"
+                                size="sm"
+                                iconOnly
+                                aria-label={m.desktop_settings_copy_back()}
+                                tooltip={commandTooltip('Back', 'nav.back') ?? 'Back'}
+                                tooltipPlacement="bottom"
+                                isDisabled={!history.canGoBack}
+                                onPress={() => history.back()}
+                            >
+                                <ChevronLeft />
+                            </Button>
+                            <Button
+                                variant="filling"
+                                size="sm"
+                                iconOnly
+                                aria-label={m.desktop_settings_copy_forward()}
+                                tooltip={commandTooltip('Forward', 'nav.forward') ?? 'Forward'}
+                                tooltipPlacement="bottom"
+                                isDisabled={!history.canGoForward}
+                                onPress={() => history.forward()}
+                            >
+                                <ChevronRight />
+                            </Button>
+                            {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
+                            <OrganizationSwitcher />
+                        </div>
+                        {spaceSwitcher.mode === 'tabs' && (
+                            <>
+                                <Separator orientation="vertical" spacing="xs" className={styles.separator} />
+                                <SpaceSwitcher />
+                            </>
+                        )}
+                        {notificationPreferences.effectiveIndicator() === 'header' && <ActivityStatus />}
+                        <div className={styles.end}>
+                            <UsageStatus />
+                        </div>
+                    </>
+                )}
+            </header>
+            {root.phase === 'ready' && <ClientTrustNotice />}
+        </>
     );
 });

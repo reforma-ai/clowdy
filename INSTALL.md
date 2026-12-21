@@ -64,8 +64,8 @@ Verify the service is healthy:
 
 To connect the machine to Clowdy without opening an SSH port:
 
-- **Pair from Clowdy:** open **Settings → Connections → Connect device → Pairing code**, select **Linux**, and run the generated `~/.local/bin/clowdy-server machine pair ...` command on the host.
-- **Authorize standalone on the host:** run `~/.local/bin/clowdy-server remote`, open the printed link in a browser to enter the verification code, and enter the resulting `XXXX-XXXX` code in the pairing dialog.
+- **Pair from Clowdy:** open **Settings → Cloud & Devices → Connect device**, select **Linux server**, and run the generated pairing command on the host.
+- **Authorize from the host:** run `~/.local/bin/clowdy-server remote` and open the printed link in a browser to authorize the server. With account-wide trust enabled, use the printed `machine client-trust` command to confirm your first client on that host. Later clients can be confirmed from an already trusted client.
 
 ### Option 3: Install from a repository checkout
 

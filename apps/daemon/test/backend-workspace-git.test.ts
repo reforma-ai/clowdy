@@ -6,7 +6,7 @@ import { BACKEND_WORKSPACE_CONFIRMATION, type GitChangedFile } from '@clowdy/pro
 import { workerStoreFor } from '../src/backend/client';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { Glab } from '../src/gitlab/glab';
-import { closeFixtures, fixture } from './backend-workspace-fixture';
+import { closeFixtures, confirmFixtureClient, fixture } from './backend-workspace-fixture';
 import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
 
 /**
@@ -335,6 +335,7 @@ test('repository writes on a backend-linked project work natively for the machin
 test('github access, pull request reads, and chat pull request links work on worktrees over the tunnel', async () => {
     const { f, projectId, folderId, P, remote, native } = await setup();
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
     await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
     expect(

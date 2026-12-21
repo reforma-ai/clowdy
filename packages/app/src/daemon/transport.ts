@@ -95,6 +95,8 @@ import type {
     WorkerBackendPairRequest,
     WorkerBackendPairResult,
     WorkerBackendState,
+    WorkerPhysicalClientTrustCode,
+    WorkerPhysicalClientTrustRequests,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -675,6 +677,10 @@ export interface Transport {
     previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
     /** The collaboration backends this daemon is a machine of, and the local projects linked to a backend Space. Credentials never come with it. */
     getBackendWorker: () => Promise<WorkerBackendState>;
+    /** Reads pending client confirmation requests from this computer's saved enrollment. */
+    listPhysicalClientTrustRequests: (backendId: string) => Promise<WorkerPhysicalClientTrustRequests>;
+    /** Issues and displays a confirmation code from this computer's saved enrollment. */
+    showPhysicalClientTrustCode: (backendId: string, requestId: string) => Promise<WorkerPhysicalClientTrustCode>;
     /** Redeems a one-time code a member made on the backend: this daemon becomes a machine of it. Refused with the backend's own reason. */
     pairBackendWorker: (request: WorkerBackendPairRequest) => Promise<WorkerBackendPairResult>;
     /** Leaves a backend on this computer only: its membership and the links to it go; the backend keeps its data. */

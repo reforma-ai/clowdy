@@ -6,7 +6,7 @@ import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
-import { closeFixtures, fixture } from './backend-workspace-fixture';
+import { closeFixtures, confirmFixtureClient, fixture } from './backend-workspace-fixture';
 import { cleanTempDirs, latch, ScriptEngine, scriptEngines, waitFor } from './helpers';
 
 import type { StreamItem } from '@clowdy/protocol';
@@ -64,6 +64,7 @@ test('local project, chat and task actions retain native results and request ide
 test('machine tunnel supports linked project updates for owner and refuses privileged commands for granted members', async () => {
     const f = await fixture();
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
     await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
     await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
@@ -176,6 +177,7 @@ test('an ordinary scripted turn, queue, edit, fork and run action work through a
 test('actions on another member’s chat or thread are refused across the actor boundary', async () => {
     const f = await fixture();
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
     await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
     await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
@@ -230,6 +232,7 @@ test('a workspace of another project keeps its native not found result', async (
 test('owner can browse host directories over the tunnel while granted members are refused', async () => {
     const f = await fixture();
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
     await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
     await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));

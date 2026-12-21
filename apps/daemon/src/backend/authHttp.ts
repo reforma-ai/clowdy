@@ -224,16 +224,25 @@ export class BackendAuthHttp {
                 return reply(await write(async tx => this.auth.start(tx, string('state'))));
             if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel')
                 return reply(
-                    await write(async tx =>
-                        this.auth.poll(
+                    await write(async tx => {
+                        const result = await this.auth.poll(
                             tx,
                             string('id'),
                             string('pollSecret'),
                             string('state'),
                             path.endsWith('/cancel'),
                             path.endsWith('/poll') ? body.grant : undefined
-                        )
-                    )
+                        );
+                        if (result.status === 'complete' && result.credential.principal.kind === 'client') {
+                            const identity = await this.auth.clientIdentity(
+                                tx,
+                                result.credential.principal.userId,
+                                result.credential.token
+                            );
+                            await this.auth.recordSessionActivity(tx, identity.id, request.headers.get('user-agent'));
+                        }
+                        return result;
+                    })
                 );
             if (path === '/auth/invitations/inspect')
                 return reply(await write(async tx => invitations.inspect(tx, string('token'))));
@@ -374,7 +383,7 @@ export class BackendAuthHttp {
             }
         }
         if (request.method === 'GET' && path === '/auth/capabilities') return reply(this.accounts.capabilities(origin));
-        const session = await this.sessionOf(cookies, proof, origin);
+        const session = await this.sessionOf(cookies, proof, origin, request.headers.get('user-agent'));
         authenticated = true;
         const actor = { kind: 'client' as const, backendId: this.auth.store.backendId, userId: session.userId };
         if (request.method === 'POST') this.limiter.consume(`user:${session.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
@@ -470,19 +479,8 @@ export class BackendAuthHttp {
                     apiToken,
                 });
             }
-            // `current` marks the session this request came with, so the page can name it; no other detail is kept.
             if (path === '/auth/sessions')
-                return reply(
-                    (
-                        (await read(async tx => this.auth.sessions(tx, session.userId))) as {
-                            id: string;
-                            expiresAt: number;
-                        }[]
-                    ).map(row => ({
-                        ...row,
-                        current: row.id === session.id,
-                    }))
-                );
+                return reply(await read(async tx => this.auth.sessions(tx, session.userId, session.id)));
             if (path === '/auth/credentials')
                 return reply(await read(async tx => this.auth.credentials(tx, session.userId)));
             if (path === '/auth/account')
@@ -637,6 +635,10 @@ export class BackendAuthHttp {
                 setCookie('', 0);
             } else if (path === '/auth/revoke')
                 await write(async tx => this.auth.revoke(tx, session.userId, string('id')));
+            else if (path === '/auth/revoke-others')
+                await write(async tx =>
+                    this.auth.revokeOthers(tx, session.userId, { id: session.id, kind: 'browser' })
+                );
             else if (path === '/auth/revoke-all') {
                 await write(async tx => this.auth.revokeAll(tx, session.userId));
                 setCookie('', 0);
@@ -664,12 +666,14 @@ export class BackendAuthHttp {
         }
         throw new BackendError('not_found');
     }
-    private async sessionOf(cookies: string[], proof: string, origin: string) {
+    private async sessionOf(cookies: string[], proof: string, origin: string, userAgent?: string | null) {
         for (const cookie of cookies)
             try {
                 const session = await this.auth.store.db.write(async tx => {
                     try {
-                        return await this.auth.session(tx, cookie, proof, origin);
+                        const session = await this.auth.session(tx, cookie, proof, origin);
+                        await this.auth.recordSessionActivity(tx, session.id, userAgent);
+                        return session;
                     } catch (error) {
                         if (!(error instanceof BackendError) || error.code !== 'unauthorized') throw error;
                         return null;

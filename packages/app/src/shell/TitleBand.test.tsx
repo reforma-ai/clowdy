@@ -1,15 +1,21 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { Backends } from '../features/backends/backendsStore';
+import { CLOUD_IN, mockBackends, ok } from '../features/backends/testing';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
+import { buttonNamed, press, settle, type } from '../features/remote/testing';
 import { useCommands } from '../hotkeys';
 import { RootStore, RootStoreProvider } from '../stores';
 import { TitleBand } from './TitleBand';
+
+import type { BackendClientTrustRequest } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -117,4 +123,153 @@ describe('the search button of the title band', () => {
         expect((searchButton() as HTMLButtonElement).disabled).toBe(true);
         expect(container.querySelector('header')).not.toBeNull();
     });
+});
+
+it('shows one approval request at a time and moves to the next when it is hidden', async () => {
+    const backends = new Backends();
+    const expiresAt = Date.now() + 60_000;
+    let requests: BackendClientTrustRequest[] = [
+        { id: 'request', clientId: 'browser:new', name: 'New browser', expiresAt },
+        {
+            id: 'next',
+            clientId: 'desktop:new',
+            name: 'Next desktop',
+            expiresAt: expiresAt + 1000,
+            numberMatch: {},
+        },
+    ];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': () => ok({ id: 'desktop:trusted', trusted: true, requests, clients: [] }),
+        'POST /v1/client-trust/code': ok({ code: 'ABCD-2345', expiresAt }),
+        'POST /v1/client-trust/approve': ({ body }) => {
+            expect(body).toEqual({ requestId: 'next', number: '057' });
+            requests = requests.filter(request => request.id !== 'next');
+            return ok({ ok: true });
+        },
+    });
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        await draw();
+        await settle();
+
+        expect(document.body.textContent).toContain('New browser');
+        expect(document.body.textContent).not.toContain('Next desktop');
+        expect(document.body.textContent).not.toContain('ABCD-2345');
+
+        await press(buttonNamed(container, m.web_show_confirmation_code()));
+        await press(buttonNamed(container, 'ABCD-2345'));
+        expect(writeText).toHaveBeenCalledExactlyOnceWith('ABCD-2345');
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'POST',
+                path: '/v1/client-trust/code',
+                body: { requestId: 'request' },
+            })
+        );
+
+        await press(buttonNamed(container, m.web_hide_sign_in()));
+        expect(document.body.textContent).toContain('Next desktop');
+        expect(document.body.textContent).not.toContain('New browser');
+        expect(document.body.textContent).not.toContain('ABCD-2345');
+
+        const label = m.web_confirmation_number();
+        const numberInput = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+        const confirm = buttonNamed(container, m.common_confirm())!;
+        expect(confirm.disabled).toBe(true);
+        await type(numberInput, '057');
+        await press(confirm);
+        expect(document.body.textContent).not.toContain('Next desktop');
+        expect(numberInput.isConnected).toBe(false);
+    } finally {
+        started.stop();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('prompts a newly signed-in client to request and enter the account confirmation code', async () => {
+    const backends = new Backends();
+    const request = { id: 'one-request', clientId: 'desktop:new', name: 'My Mac', expiresAt: Date.now() + 60_000 };
+    let requested = false;
+    let trusted = false;
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': () =>
+            ok({
+                id: request.clientId,
+                trusted,
+                requests: requested && !trusted ? [request] : [],
+                clients: [],
+            }),
+        'POST /v1/client-trust/request': () => {
+            requested = true;
+            return ok(request);
+        },
+        'POST /v1/client-trust/confirm': ({ body }) => {
+            expect(body).toEqual({ requestId: request.id, code: 'ABCD2345' });
+            trusted = true;
+            return ok({ ok: true });
+        },
+    });
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        await draw();
+        await settle();
+
+        const label = m.web_enter_confirmation_code();
+        const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+        expect(input).not.toBeNull();
+        await type(input!, 'ABCD2345');
+        await press(buttonNamed(container, m.common_confirm()));
+        await settle();
+
+        expect(trusted).toBe(true);
+        expect(input?.isConnected).toBe(false);
+    } finally {
+        started.stop();
+    }
+});
+
+it('shows the number for a new client immediately and can replace its request with a code', async () => {
+    const backends = new Backends();
+    const clientId = 'desktop:new';
+    const expiresAt = Date.now() + 60_000;
+    let pending: BackendClientTrustRequest | undefined;
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': () =>
+            ok({ id: clientId, trusted: false, requests: pending ? [pending] : [], clients: [] }),
+        'POST /v1/client-trust/request': ({ body }) => {
+            const { numberMatch } = body as { numberMatch: boolean };
+            pending = numberMatch
+                ? { id: 'matching', clientId, name: 'My Mac', expiresAt, numberMatch: { number: '071' } }
+                : { id: 'legacy', clientId, name: 'My Mac', expiresAt };
+            return ok(pending);
+        },
+    });
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        await draw();
+        await settle();
+
+        const number = container.querySelector(`code[aria-label="${m.web_confirmation_number()}"]`);
+        expect(number?.textContent).toBe('071');
+        await press(buttonNamed(container, m.web_use_a_code_instead()));
+        expect(number?.isConnected).toBe(false);
+        const enterCode = m.web_enter_confirmation_code();
+        expect(container.querySelector(`input[aria-label="${enterCode}"]`)).not.toBeNull();
+    } finally {
+        started.stop();
+    }
 });

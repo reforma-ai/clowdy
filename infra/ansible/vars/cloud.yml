@@ -1,0 +1,7 @@
+clowdy_home: /home/clowdy
+clowdy_share_dir: "{{ clowdy_home }}/.local/share/clowdy"
+clowdy_data_dir: "{{ clowdy_share_dir }}/backend"
+clowdy_restore_state: /var/lib/clowdy-ansible
+clowdy_server: "{{ clowdy_home }}/.local/bin/clowdy-server"
+clowdy_backend_port: 7810
+clowdy_pg_port: 5432

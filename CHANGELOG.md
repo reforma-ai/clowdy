@@ -6,8 +6,13 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 - Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve (awaiting integration).
 
+## 2026-12-21
+
+- Confirm remote access from a trusted device by entering the short number shown on a new browser or desktop session. When an enrolled machine is waiting for authorization, the web workspace opens directly to confirmation (preview, awaiting integration).
+
 ## 2026-12-20
 
+- Confirm a browser or desktop session once to control your enrolled Mac and Linux machines with Remote access enabled. Confirm the first session from an enrolled host and later sessions from a trusted client. Account shows active sessions and lets you sign them out or revoke remote access (preview, awaiting integration).
 - Per-mode Grill auto-answer timeout (`Auto-answer after, minutes`) in Agent mode settings, with Copilot enabling Grill by default with a 5-minute countdown. Open `ask_user` cards show a live countdown in the footer that cancels on manual interaction, auto-answer using recommended options (or ask the agent to decide when none is marked), and label auto-answered replies in the stream and prompt while always keeping permission approvals waiting (awaiting integration).
 - Clowdy memory for every agent: notes about you that follow you across projects and signed-in computers, and notes per Space shared by everything that works in it. Every agent sees the list of notes in each run, the chat's main agent saves and updates them, and Settings → Memory turns memory on or off and lets you view, edit and delete notes. Personal notes live in your Cloud account when signed in and on this computer otherwise; synced Spaces keep their notes in the cloud (awaiting integration).
 - Switch providers in an existing chat from the model picker. The next message starts a new provider session with access to earlier messages, and the chat keeps its history, worktree and linked tasks (awaiting integration).

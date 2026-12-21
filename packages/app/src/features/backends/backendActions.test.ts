@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    disableRemoteControl,
+    enableRemoteControl,
     linkProjectToBackend,
     migrateSpaceToBackend,
     pairThisComputer,
@@ -73,13 +75,96 @@ describe('pairing this computer', () => {
         await start(
             {},
             {
-                memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_old', pinnedCa: false }],
+                memberships: [
+                    { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_old', pinnedCa: true },
+                ],
                 links: [],
             }
         );
 
         expect(await pairThisComputer(store, TEAM_BACKEND)).toBe('machine_old');
         expect(bridge.request).not.toHaveBeenCalled();
+    });
+
+    it('enables remote access using the current membership after the backend address changes', async () => {
+        const link = { projectId: 'project', backendId: 'backend_team', spaceId: 'space' };
+        await start(
+            {
+                'PATCH /v1/machines/machine_old': refused('not_found', undefined, 404),
+                'PATCH /v1/machines/machine_me': ok({}),
+            },
+            {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        url: 'https://previous.example',
+                        machineId: 'machine_old',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [link],
+            }
+        );
+
+        await expect(enableRemoteControl(store, TEAM_BACKEND)).resolves.toBeUndefined();
+        expect(store.worker).toEqual({
+            memberships: [
+                { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_me', pinnedCa: true },
+            ],
+            links: [link],
+        });
+    });
+
+    it('enrolls again when the saved device was removed from the current backend', async () => {
+        await start(
+            {
+                'PATCH /v1/machines/machine_old': refused('not_found', undefined, 404),
+                'PATCH /v1/machines/machine_me': ok({}),
+            },
+            {
+                memberships: [
+                    { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_old', pinnedCa: true },
+                ],
+                links: [],
+            }
+        );
+
+        await expect(enableRemoteControl(store, TEAM_BACKEND)).resolves.toBeUndefined();
+    });
+
+    it('disables remote access without leaving the backend or dropping Space links', async () => {
+        const state: WorkerBackendState = {
+            memberships: [
+                { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_me', pinnedCa: true },
+            ],
+            links: [{ projectId: 'project', backendId: 'backend_team', spaceId: 'space' }],
+        };
+        await start({ 'PATCH /v1/machines/machine_me': ok({}) }, state);
+        await disableRemoteControl(store, TEAM_BACKEND, { id: 'machine_me' });
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'PATCH',
+                path: '/v1/machines/machine_me',
+                body: { controllerRequired: false },
+            })
+        );
+        expect(daemon.leaveBackendWorker).not.toHaveBeenCalled();
+        expect(store.worker).toEqual(state);
+    });
+
+    it('leaves an existing device paired when the remote access update is unavailable', async () => {
+        await start(
+            { 'GET /v1/machines': ok([machine({ id: 'machine_me', name: 'My Mac' })]) },
+            {
+                memberships: [
+                    { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_me', pinnedCa: true },
+                ],
+                links: [],
+            }
+        );
+
+        await expect(enableRemoteControl(store, TEAM_BACKEND)).rejects.toMatchObject({ status: 404 });
+        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
     });
 });
 
@@ -195,7 +280,9 @@ describe('leaving a machine', () => {
         await start(
             { 'DELETE /v1/machines/machine_me': ok({ ok: true }) },
             {
-                memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+                memberships: [
+                    { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_me', pinnedCa: true },
+                ],
                 links: [],
             }
         );
@@ -210,7 +297,9 @@ describe('leaving a machine', () => {
         await start(
             {},
             {
-                memberships: [{ backendId: 'backend_team', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+                memberships: [
+                    { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_me', pinnedCa: true },
+                ],
                 links: [],
             }
         );

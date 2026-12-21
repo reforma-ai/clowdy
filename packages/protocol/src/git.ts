@@ -338,6 +338,8 @@ export type GitStatus =
           /** A rebase is paused in this checkout. */
           rebasing?: true;
           base: GitBase;
+          /** The current branch is level with the default comparison base of the same name. */
+          atDefaultBase?: true;
           /** Commits on this worktree's branch absent from the folder's checked-out branch, when readable. */
           mainWorktree?: { branch: string; ahead: number };
       };

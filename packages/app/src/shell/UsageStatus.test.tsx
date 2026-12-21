@@ -843,6 +843,44 @@ describe('reading the agents again', () => {
         expect(getAgents.mock.calls.length).toBe(asked + 1);
     });
 
+    it('when the network comes back online, skipping hidden windows and coalescing with focus', async () => {
+        const asked = await startCounting();
+        const command = vi.spyOn(store, 'command');
+
+        setHidden(true);
+        await act(async () => {
+            window.dispatchEvent(new Event('online'));
+        });
+
+        expect(getAgents.mock.calls.length).toBe(asked);
+
+        setHidden(false);
+        await act(async () => {
+            window.dispatchEvent(new Event('online'));
+            window.dispatchEvent(new Event('focus'));
+        });
+
+        expect(getAgents.mock.calls.length).toBe(asked + 1);
+        expect(command).not.toHaveBeenCalled();
+    });
+
+    it('breaks backoff only for failed or unknown providers when the network comes back online', async () => {
+        const asked = await startCounting(
+            agentsWith(providers => {
+                providers.codex.signIn = { status: 'unknown', checkedAt: Date.now() };
+                providers.codex.usage = { state: 'error', windows: [], detail: 'offline' };
+            })
+        );
+        const command = vi.spyOn(store, 'command');
+
+        await act(async () => {
+            window.dispatchEvent(new Event('online'));
+        });
+
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh', failedOnly: true });
+        await vi.waitFor(() => expect(getAgents.mock.calls.length).toBe(asked + 1));
+    });
+
     it('when the window becomes visible, and not when it becomes hidden', async () => {
         const asked = await startCounting();
 

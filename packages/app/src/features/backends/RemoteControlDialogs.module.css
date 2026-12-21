@@ -17,48 +17,6 @@
     justify-content: center;
 }
 
-.codeCard {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
-    padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-lg) var(--spacing-xl);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background: var(--color-secondary-muted-light);
-    border: 1px solid var(--color-border);
-}
-
-.codeText {
-    font-family: var(--font-code);
-    font-size: 1.375rem;
-    line-height: 1.75rem;
-    font-weight: 500;
-    letter-spacing: 0.14em;
-    color: var(--color-text);
-}
-
-.codeActions {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-xs);
-    flex-shrink: 0;
-}
-
-.phoneCard {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: var(--spacing-sm);
-    padding: var(--spacing-xl);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    background: var(--color-secondary-muted-light);
-    border: 1px solid var(--color-border);
-    color: var(--color-secondary-muted-text);
-}
-
 .actions {
     display: flex;
     align-items: center;

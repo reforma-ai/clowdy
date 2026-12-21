@@ -24,8 +24,10 @@ import { Shell } from '../../shell/Shell';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { createWebBackendsBridge } from '../backends/webBackends';
+import { buttonNamed, press, settle, type } from '../remote/testing';
 import { SettingsWindow } from '../settings/SettingsWindow';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
+import { spaceSwitcher } from './spaceSwitcherPreference';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,14 +49,28 @@ describe('cloudOnly workspace UI', () => {
     let reactRoot: Root;
     let root: RootStore;
     let backends: Backends;
+    let failNextSpaceGrant: boolean;
+    let routes: Record<string, unknown>;
+    let confirmationRequests: unknown[];
 
     beforeEach(async () => {
         container = document.createElement('div');
         document.body.append(container);
         reactRoot = createRoot(container);
         backends = new Backends();
+        failNextSpaceGrant = false;
+        confirmationRequests = [];
 
-        const routes: Record<string, unknown> = {
+        const firstDevice = {
+            id: 'first_device',
+            name: 'MacBook',
+            ownerUserId: 'usr_1',
+            platform: 'darwin',
+            online: false,
+            spaceIds: [],
+            workspace: { access: 'owner' },
+        };
+        routes = {
             '/v1/identity': {
                 backendId: 'backend_cloud',
                 protocol: 1,
@@ -75,8 +91,52 @@ describe('cloudOnly workspace UI', () => {
             '/v1/spaces/spc_1/assignees': [],
         };
 
-        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = new URL(String(input));
+            if (init?.method === 'POST' && url.pathname === '/v1/client-trust/request') {
+                confirmationRequests.push(JSON.parse(String(init.body)));
+                const request = {
+                    id: 'first_browser_request',
+                    clientId: 'browser:current',
+                    name: 'Browser',
+                    expiresAt: Date.now() + 60_000,
+                    numberMatch: { number: '048' },
+                };
+                routes['/v1/client-trust'] = {
+                    id: 'browser:current',
+                    trusted: false,
+                    requests: [request],
+                    clients: [],
+                };
+                return Response.json(request);
+            }
+            if (init?.method === 'POST' && url.pathname === '/v1/controller-pairings/redeem') {
+                const { code } = JSON.parse(String(init.body)) as { code: string };
+                if (code === 'EXPD2345') {
+                    return Response.json(
+                        {
+                            error: 'invalid',
+                            message:
+                                'The pairing code is invalid or expired. Get a new code from the device you want to control.',
+                        },
+                        { status: 400 }
+                    );
+                }
+                routes['/v1/machines'] = [firstDevice];
+                return Response.json({ machine: firstDevice });
+            }
+            if (init?.method === 'POST' && url.pathname === '/v1/machines/first_device/spaces') {
+                expect(JSON.parse(String(init.body))).toEqual({ spaceId: 'spc_1', granted: true });
+                if (failNextSpaceGrant) {
+                    failNextSpaceGrant = false;
+                    return Response.json(
+                        { error: 'unreachable', message: 'Could not add device to Space' },
+                        { status: 503 }
+                    );
+                }
+                routes['/v1/machines'] = [{ ...firstDevice, spaceIds: ['spc_1'] }];
+                return Response.json({ ok: true });
+            }
             const key = `${url.pathname}${url.search}`;
             const body = routes[key] ?? routes[url.pathname];
             if (body !== undefined) return Response.json(body);
@@ -102,6 +162,77 @@ describe('cloudOnly workspace UI', () => {
         await root.refreshSharedSpaces(true);
     });
 
+    it('shows confirmation only after the first remote-access device is enrolled', async () => {
+        routes['/v1/client-trust'] = { id: 'browser:current', trusted: false, requests: [], clients: [] };
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await root.selectedProject?.load();
+        });
+        await settle();
+
+        expect(container.textContent).toContain(m.desktop_first_device_title());
+        expect(confirmationRequests).toEqual([]);
+
+        routes['/v1/machines'] = [
+            {
+                id: 'enrolled_mac',
+                name: 'Enrolled Mac',
+                ownerUserId: 'usr_1',
+                platform: 'darwin',
+                online: true,
+                controllerRequired: true,
+                spaceIds: ['spc_1'],
+                workspace: { access: 'none' },
+            },
+        ];
+        await act(async () => {
+            await backends.refresh();
+        });
+        await settle();
+
+        expect(container.textContent).not.toContain(m.desktop_first_device_title());
+        expect(buttonNamed(container, m.desktop_connections_connect_machine())).toBeUndefined();
+        expect(container.querySelector('main')?.textContent).toContain('048');
+        expect(confirmationRequests).toEqual([expect.objectContaining({ numberMatch: true })]);
+    });
+
+    it('keeps device pairing available when the server does not support account confirmation', async () => {
+        routes['/v1/machines'] = [
+            {
+                id: 'legacy_mac',
+                name: 'Legacy Mac',
+                ownerUserId: 'usr_1',
+                platform: 'darwin',
+                online: true,
+                controllerRequired: true,
+                spaceIds: ['spc_1'],
+                workspace: { access: 'none' },
+            },
+        ];
+        await act(async () => {
+            await backends.refresh();
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await root.selectedProject?.load();
+        });
+        await settle();
+
+        await press(buttonNamed(container, m.desktop_connections_connect_machine()));
+        await settle();
+        expect(
+            document.body.querySelector(`input[aria-label="${m.desktop_connections_pairing_code()}"]`)
+        ).not.toBeNull();
+        expect(confirmationRequests).toEqual([]);
+        await press(buttonNamed(document.body, m.common_cancel()));
+    });
+
     afterEach(() => {
         act(() => reactRoot.unmount());
         container.remove();
@@ -109,7 +240,8 @@ describe('cloudOnly workspace UI', () => {
         backends.start(undefined, undefined);
     });
 
-    it('renders the normal workspace shell with a disabled composer and add-device action when zero machines exist', async () => {
+    it('guides first-device setup without a chat sidebar or composer and connects directly to this Space', async () => {
+        failNextSpaceGrant = true;
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
@@ -119,21 +251,63 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        const connectLabel = m.desktop_connections_connect_machine();
-        const addDevice = Array.from(container.querySelectorAll('button')).find(button =>
-            button.textContent?.includes(connectLabel)
-        );
-        expect(addDevice).toBeDefined();
-        expect(container.textContent).toContain('Add a device to start chats in this Space');
-        expect(
-            container.querySelector('[aria-disabled="true"], textarea[disabled], [contenteditable="false"]')
-        ).not.toBeNull();
+        expect(container.textContent).toContain(m.desktop_first_device_title());
+        expect(container.textContent).toContain('Settings → Cloud & Devices → This device');
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_new_chat()}"]`)).toBeNull();
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
 
+        await press(buttonNamed(container, m.desktop_connections_connect_machine()));
+        await settle();
+        const code = document.body.querySelector<HTMLInputElement>('input[aria-label="Pairing code"]');
+        expect(code).not.toBeNull();
+        expect(root.ui.settingsOpen).toBe(false);
+
+        await type(code!, 'ABCD2345');
+        await press(buttonNamed(document.body, m.desktop_connections_connect()));
+        await settle();
+        expect(container.querySelector('[role="alert"]')?.textContent).toBe('Could not add device to Space');
+        await press(buttonNamed(container, m.web_try_again()));
+        await settle();
+
+        expect(container.textContent).not.toContain(m.desktop_first_device_title());
+        const device = container.querySelector('[data-device-header="enrolled:cloud:first_device"]');
+        expect(device?.textContent).toContain('MacBook');
+        expect(device?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
+    });
+
+    it('keeps the browser signed in and lets the user retry after an expired pairing code', async () => {
         await act(async () => {
-            addDevice!.click();
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await root.selectedProject?.load();
         });
-        expect(root.ui.settingsOpen).toBe(true);
-        expect(root.ui.settingsPage).toBe('machines');
+
+        await press(buttonNamed(container, m.desktop_connections_connect_machine()));
+        await settle();
+        const code = document.body.querySelector<HTMLInputElement>(
+            `input[aria-label="${m.desktop_connections_pairing_code()}"]`
+        )!;
+
+        await type(code, 'EXPD2345');
+        await press(buttonNamed(document.body, m.desktop_connections_connect()));
+        await settle();
+
+        expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+            'The pairing code is invalid or expired'
+        );
+        expect(code.isConnected).toBe(true);
+
+        await type(code, 'ABCD2345');
+        await press(buttonNamed(document.body, m.desktop_connections_connect()));
+        await settle();
+
+        expect(container.querySelector('[data-device-header="enrolled:cloud:first_device"]')?.textContent).toContain(
+            'MacBook'
+        );
     });
 
     it('omits desktop-only Settings pages and This computer section in cloudOnly mode', async () => {
@@ -164,7 +338,7 @@ describe('cloudOnly workspace UI', () => {
         expect(container.textContent).toContain('Add a machine to configure providers, skills, and tools');
     });
 
-    it('shows the disabled composer with machineStatusError instead of daemon unreachable when auto-ensure fails', async () => {
+    it('shows a retryable device error without a composer when auto-ensure fails', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -253,7 +427,7 @@ describe('cloudOnly workspace UI', () => {
         expect(container.textContent).toContain('Machine is busy');
         expect(container.textContent).not.toContain(m.desktop_unreachable());
 
-        // Renders machine error in a dedicated Retry strip outside the composer footer chip line.
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
         const retryBtn = Array.from(container.querySelectorAll('button')).find(btn =>
             btn.textContent?.includes(m.web_try_again())
         );
@@ -587,10 +761,10 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        // Phase 2: Space loaded, machines directory still loading -> shows Connecting to your devices, never "Add a device".
+        // Phase 2: The first-device screen waits for the machine directory.
         expect(root.phase).toBe('ready');
         expect(container.textContent).toContain(m.desktop_connecting_to_devices());
-        expect(container.textContent).not.toContain('Add a device to start chats in this Space');
+        expect(container.textContent).not.toContain(m.desktop_first_device_title());
 
         await act(async () => {
             releaseMachines();
@@ -1092,5 +1266,295 @@ describe('cloudOnly workspace UI', () => {
         await vi.waitFor(() => {
             expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
         });
+    });
+
+    it('switches cloud spaces via horizontal sidebar swipe and renders ProjectDots in cloudOnly mode', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/machines': [
+                {
+                    id: 'mach_1',
+                    name: 'MacBook',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: false,
+                    spaceIds: ['spc_personal', 'spc_1'],
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [
+                { id: 'spc_personal', name: 'Personal', teamId: 'team_1', personal: true, createdAt: 1 },
+                { id: 'spc_1', name: 'Cloud App', teamId: 'team_1', createdAt: 2 },
+            ],
+            '/v1/spaces/spc_personal/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_personal/folders': [],
+            '/v1/spaces/spc_personal/assignees': [],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.refreshSharedSpaces(true);
+
+        const [personal, shared] = root.navigationProjects;
+        expect(personal.personal).toBe(true);
+        expect(root.selectedProjectId).toBe(personal.id);
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+
+        const sidebar = container.querySelector<HTMLElement>('[data-project-sidebar]')!;
+        expect(sidebar).not.toBeNull();
+
+        // Swipe on the default `tabs` mode: wheel right (`deltaX > 0`) advances to the next space (`Cloud App`),
+        // and wheel left (`deltaX < 0`) returns to `Personal`.
+        await act(async () => {
+            sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true, cancelable: true }));
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(root.selectedProjectId).toBe(shared.id);
+
+        // Wait out WHEEL_TAIL (400ms), then swipe back to Personal.
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 450));
+            sidebar.dispatchEvent(new WheelEvent('wheel', { deltaX: -120, bubbles: true, cancelable: true }));
+            await new Promise(resolve => setTimeout(resolve, 450));
+        });
+        expect(root.selectedProjectId).toBe(personal.id);
+
+        // Switching to `selector` mode renders ProjectDots for all cloud spaces (remount without desktop MobX babel plugin).
+        const previousMode = spaceSwitcher.mode;
+        try {
+            await act(async () => {
+                spaceSwitcher.setMode('selector');
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <Shell key="selector" />
+                    </RootStoreProvider>
+                );
+            });
+            expect(container.querySelectorAll('button[data-project-dot]')).toHaveLength(2);
+        } finally {
+            await act(async () => spaceSwitcher.setMode(previousMode));
+        }
+
+        // Resists swiping to a neighbor whose enrolled peer state is still loading, then switches cleanly once ready.
+        const peerLoading = { status: 'loading' } as unknown as ReturnType<RootStore['projectState']>;
+        const activeSpy = vi.spyOn(root, 'activePlaceBinding').mockImplementation(projectId =>
+            projectId === shared.id
+                ? ({
+                      daemonId: 'enrolled:conn:mach_1',
+                      isLocal: false,
+                      projectId: 'p-remote',
+                      project: shared,
+                      status: 'connected',
+                      state: peerLoading,
+                  } as unknown as ReturnType<RootStore['activePlaceBinding']>)
+                : undefined
+        );
+        try {
+            await act(async () => {
+                await new Promise(resolve => setTimeout(resolve, 450));
+                container
+                    .querySelector<HTMLElement>('[data-project-sidebar]')!
+                    .dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 450));
+            });
+            expect(root.selectedProjectId).toBe(personal.id);
+
+            activeSpy.mockRestore();
+            await act(async () => {
+                await new Promise(resolve => setTimeout(resolve, 450));
+                container
+                    .querySelector<HTMLElement>('[data-project-sidebar]')!
+                    .dispatchEvent(new WheelEvent('wheel', { deltaX: 120, bubbles: true, cancelable: true }));
+                await new Promise(resolve => setTimeout(resolve, 450));
+            });
+            expect(root.selectedProjectId).toBe(shared.id);
+        } finally {
+            activeSpy.mockRestore();
+        }
+    });
+
+    it('shows known offline Space devices in the left sidebar when zero machines are online and alongside online machines', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        const remoteTransport = new FixtureTransport();
+        const remoteRootSnap = await remoteTransport.getRootSnapshot();
+        const remoteProjectId = remoteRootSnap.projects.find(p => !p.personal)!.id;
+        const remoteProjectSnap = await remoteTransport.getProjectSnapshot(remoteProjectId);
+        vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
+            ...remoteRootSnap,
+            spaceLinks: [{ projectId: remoteProjectId, backendId: 'backend_cloud', spaceId: 'spc_online' }],
+        });
+
+        let machines: unknown[] = [
+            {
+                id: 'mach_offline_mac',
+                name: 'MacBook',
+                platform: 'darwin',
+                ownerUserId: 'usr_1',
+                online: false,
+                lastSeenAt: Date.now() - 2 * 60 * 60 * 1000,
+                spaceIds: ['spc_offline', 'spc_online'],
+                createdAt: 1,
+                workspace: { access: 'owner' },
+            },
+        ];
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [
+                { id: 'spc_offline', name: 'clowdy', teamId: 'team_1', createdAt: 1 },
+                { id: 'spc_online', name: 'Studio', teamId: 'team_1', createdAt: 2 },
+            ],
+            '/v1/spaces/spc_offline/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_offline/folders': [],
+            '/v1/spaces/spc_offline/assignees': [],
+            '/v1/spaces/spc_online/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_online/folders': [],
+            '/v1/spaces/spc_online/assignees': [],
+            '/v1/machines/mach_online/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_online/spaces/spc_online/ensure': {
+                spaceId: 'spc_online',
+                projectId: remoteProjectId,
+                folders: [],
+            },
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            if (url.pathname === '/v1/machines') return Response.json(machines);
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: () => remoteTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.refreshSharedSpaces(true);
+        await root.selectedProject?.load();
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+
+        // 1. An offline device keeps its sidebar entry while the center explains why chats cannot start.
+        const macHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]');
+        expect(macHeader).not.toBeNull();
+        expect(macHeader?.getAttribute('data-device-platform')).toBe('darwin');
+        expect(macHeader?.textContent).toContain('MacBook');
+        expect(macHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
+        expect(container.textContent).toContain(m.desktop_conversation_no_machine_is_available_for_this_space_yet());
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
+        expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
+
+        // 2. Switching to a Space that has both an online and an offline machine shows both device headers in the sidebar.
+        machines = [
+            ...machines,
+            {
+                id: 'mach_online',
+                name: 'Studio Linux',
+                platform: 'linux',
+                ownerUserId: 'usr_1',
+                online: true,
+                spaceIds: ['spc_online'],
+                createdAt: 2,
+                workspace: { access: 'owner' },
+            },
+        ];
+        await act(async () => {
+            await backends.refresh();
+        });
+        const studioSpace = root.navigationProjects.find(p => p.name === 'Studio')!;
+        act(() => root.selectProject(studioSpace.id, { instant: true }));
+        await vi.waitFor(() => {
+            expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
+        });
+
+        const onlineHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_online"]');
+        expect(onlineHeader?.getAttribute('data-device-platform')).toBe('linux');
+        expect(onlineHeader?.querySelector('[data-status]')).toBeNull();
+        const offlinePeerHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]');
+        expect(offlinePeerHeader?.getAttribute('data-device-platform')).toBe('darwin');
+        expect(offlinePeerHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(
+            m.desktop_conversation_offline()
+        );
     });
 });

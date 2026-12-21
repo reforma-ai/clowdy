@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BACKEND_WORKSPACE_CONFIRMATION, INTERACTIVE_SUBPROTOCOL, INTERACTIVE_VERSION } from '@clowdy/protocol';
 
+import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendMachines } from '../src/backend/machines';
 import { BackendStore } from '../src/backend/store';
 import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
@@ -15,6 +16,22 @@ afterEach(closeFixtures);
 
 async function setupSharedMember(f: Awaited<ReturnType<typeof fixture>>) {
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+    // Bob confirms his own account client independently of the machine owner's share.
+    await f.store.db.write(async tx => {
+        const trust = new BackendClientTrust(f.store);
+        const pairing = await f.machines.createPairing(tx, bob.credential.principal);
+        const ownHost = await f.machines.pair(tx, {
+            code: pairing.code,
+            machineKey: crypto.randomUUID(),
+            name: 'Bob host',
+            platform: 'linux',
+            arch: 'x64',
+        });
+        const id = await f.store.credentialId(tx, bob.credential.token);
+        const pending = await trust.request(tx, bob.user.id, id);
+        const code = await trust.physicalCode(tx, ownHost.credential.token, pending.id);
+        expect(await trust.confirm(tx, bob.user.id, id, pending.id, code.code)).toBe(true);
+    });
     const carol = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Carol'));
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, carol.user.id, 'member'));

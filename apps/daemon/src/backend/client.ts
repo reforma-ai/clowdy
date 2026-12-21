@@ -1,7 +1,9 @@
+import { hostname } from 'node:os';
 import { BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/protocol';
+import { z } from 'zod';
 
 import { CommandError } from '../errors';
-import { WorkerStore } from './worker/store';
+import { type WorkerMembership, WorkerStore } from './worker/store';
 
 import type {
     BackendTaskAttachment,
@@ -9,6 +11,8 @@ import type {
     MemoryNote,
     MemoryNoteInput,
     MemoryNoteSummary,
+    WorkerPhysicalClientTrustCode,
+    WorkerPhysicalClientTrustRequests,
 } from '@clowdy/protocol';
 
 /** A daemon project whose tasks live on a collaboration backend Space, reached with this machine's membership there. */
@@ -214,6 +218,79 @@ async function backendFetch<T>(
         );
     }
     return result as T;
+}
+
+const physicalClientTrustRequests = z.object({
+    available: z.boolean().optional(),
+    requests: z.array(
+        z.object({ id: z.string(), clientId: z.string(), name: z.string(), expiresAt: z.number().int() })
+    ),
+});
+const physicalClientTrustCode = z.object({ code: z.string().regex(/^[A-Za-z0-9-]+$/), expiresAt: z.number().int() });
+
+/** Shared by the native daemon and the command run on the enrolled host. */
+export class BackendPhysicalClientTrust {
+    constructor(
+        private readonly store: WorkerStore,
+        private readonly backendId: string
+    ) {}
+
+    list(): Promise<WorkerPhysicalClientTrustRequests> {
+        return this.#send(physicalClientTrustRequests, '/v1/client-trust/physical-requests');
+    }
+
+    showCode(requestId: string): Promise<WorkerPhysicalClientTrustCode> {
+        return this.#send(physicalClientTrustCode, '/v1/client-trust/physical-code', { requestId });
+    }
+
+    async confirmDesktop(input: {
+        backendUrl: string;
+        backendCa: string | null;
+        machineId: string;
+        desktopToken: string;
+    }): Promise<{ confirmed: boolean }> {
+        const membership = this.store.membership(this.backendId);
+        // Send the desktop credential only to the same saved, directly reachable backend.
+        if (
+            !membership ||
+            membership.machineId !== input.machineId ||
+            membership.url !== input.backendUrl ||
+            membership.ca !== input.backendCa
+        )
+            return { confirmed: false };
+
+        return this.#send(
+            z.object({ confirmed: z.boolean() }),
+            '/v1/client-trust/physical-confirm-desktop',
+            { desktopToken: input.desktopToken, name: hostname() },
+            membership
+        );
+    }
+
+    async #send<S extends z.ZodType>(
+        schema: S,
+        path: string,
+        body?: Record<string, string>,
+        membership: WorkerMembership | null = this.store.membership(this.backendId)
+    ): Promise<z.output<S>> {
+        if (!membership) throw new CommandError('invalid', 'This computer is not paired with that backend');
+
+        const result = await backendFetch<unknown>(
+            membership,
+            path,
+            {},
+            {
+                method: body === undefined ? 'GET' : 'POST',
+                contentType: 'application/json',
+                payload: body === undefined ? undefined : JSON.stringify(body),
+                unreachable: 'The collaboration backend did not answer',
+            }
+        );
+        const parsed = schema.safeParse(result);
+        if (!parsed.success)
+            throw new CommandError('unavailable', 'The backend returned an invalid confirmation response');
+        return parsed.data;
+    }
 }
 
 /**

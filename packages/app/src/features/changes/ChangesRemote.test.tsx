@@ -237,6 +237,14 @@ describe('the sync button in the sidebar', () => {
         await settle();
     };
 
+    it('keeps the default branch and excludes the current feature branch from comparison choices', async () => {
+        await start();
+        await openBaseTab();
+        const option = (name: string) => document.querySelector(`[role="option"][data-key="${name}"]`);
+        expect(option('main')).not.toBeNull();
+        expect(option(branch)).toBeNull();
+    });
+
     it('changes the comparison to a branch held elsewhere without switching the worktree', async () => {
         await start({ branches: ['held', 'remote'] });
         const switchBranch = vi.spyOn(transport, 'switchGitBranch');

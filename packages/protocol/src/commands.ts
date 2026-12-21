@@ -1232,7 +1232,7 @@ export const commandSchema = z.discriminatedUnion('type', [
     /** Removes an agent that was added; the built-in ones can only be switched off. */
     z.object({ ...base, type: z.literal('agent.remove'), id: z.string().min(1) }),
     /** Looks for the agents' programs again, for after the user installed one, and reads accounts and usage anew. */
-    z.object({ ...base, type: z.literal('agents.refresh') }),
+    z.object({ ...base, type: z.literal('agents.refresh'), failedOnly: z.boolean().optional() }),
     z.object({
         ...base,
         type: z.literal('agents.setSharedSetting'),

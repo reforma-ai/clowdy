@@ -248,6 +248,17 @@ export class BackendStore {
         } | null;
         return row?.id ?? null;
     }
+    async revokeClientTrust(tx: BackendTransaction, userId: string, id: string): Promise<void> {
+        await tx.execute(
+            `DELETE FROM client_trust_requests WHERE "clientId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2) OR "issuerId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2)`,
+            [id, userId]
+        );
+        // Deleting the unique request invalidates its code. Advance the epoch only when revoking an approval.
+        await tx.execute(
+            `UPDATE client_trust SET "approvedAt"=NULL,epoch=epoch+1 WHERE id=$1 AND "userId"=$2 AND "approvedAt" IS NOT NULL`,
+            [id, userId]
+        );
+    }
     async isActiveUser(tx: BackendTransaction, userId: string): Promise<boolean> {
         return !!(await appOne(tx, 'SELECT 1 FROM users WHERE id=$1 AND "disabledAt" IS NULL', [userId]));
     }

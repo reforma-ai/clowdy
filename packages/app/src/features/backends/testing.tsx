@@ -160,17 +160,20 @@ export interface MockDaemon {
     linkProjectToBackend: Mock;
 }
 
-/** The daemon's backend routes over `state`: pairing adds a membership, the rest answer as the daemon does. */
+/** The daemon's backend routes over `state`: pairing adds or replaces a membership for the same backend. */
 export function mockDaemon(state: WorkerBackendState = { memberships: [], links: [] }): MockDaemon {
     const current = { memberships: [...state.memberships], links: [...state.links] };
     const daemon = {
         getBackendWorker: vi.fn(async () => structuredClone(current)),
-        pairBackendWorker: vi.fn(async (request: { url: string }) => {
+        pairBackendWorker: vi.fn(async (request: { url: string; ca?: string }) => {
+            current.memberships = current.memberships.filter(
+                membership => membership.backendId !== TEAM_BACKEND.backendId
+            );
             current.memberships.push({
                 backendId: TEAM_BACKEND.backendId!,
                 url: request.url,
                 machineId: 'machine_me',
-                pinnedCa: false,
+                pinnedCa: request.ca !== undefined,
             });
 
             return {

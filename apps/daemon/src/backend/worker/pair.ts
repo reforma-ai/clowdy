@@ -43,7 +43,7 @@ export async function readCapped(response: Response): Promise<unknown> {
  */
 export async function pairWithBackend(
     store: WorkerStore,
-    input: { url: string; code: string; name?: string; ca?: string; fetch?: typeof fetch }
+    input: { url: string; code: string; name?: string; ca?: string; remoteAccess?: boolean; fetch?: typeof fetch }
 ): Promise<{ backendId: BackendId; machine: BackendMachine }> {
     const url = input.url.replace(/\/+$/, '');
     if (!validBackendUrl(url)) throw new Error('A backend URL is https, or http on this machine only');
@@ -59,6 +59,7 @@ export async function pairWithBackend(
             name: input.name ?? hostname(),
             platform,
             arch: process.arch,
+            ...(input.remoteAccess === true && { remoteAccess: true }),
         }),
         signal: AbortSignal.timeout(15_000),
         // A redirect would carry the code and the machine key to an address nobody checked.

@@ -139,6 +139,8 @@ import type {
     WorkerBackendPairRequest,
     WorkerBackendPairResult,
     WorkerBackendState,
+    WorkerPhysicalClientTrustCode,
+    WorkerPhysicalClientTrustRequests,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -1552,6 +1554,22 @@ export class HttpTransport implements Transport {
 
     getBackendWorker(): Promise<WorkerBackendState> {
         return this.#read(ROUTES.backendWorker);
+    }
+
+    async listPhysicalClientTrustRequests(backendId: string): Promise<WorkerPhysicalClientTrustRequests> {
+        this.#requireLocalClientTrust();
+        return this.#read(ROUTES.backendWorkerClientTrust(backendId));
+    }
+
+    async showPhysicalClientTrustCode(backendId: string, requestId: string): Promise<WorkerPhysicalClientTrustCode> {
+        this.#requireLocalClientTrust();
+        return this.#write(ROUTES.backendWorkerClientTrustCode(backendId), { requestId });
+    }
+
+    #requireLocalClientTrust(): void {
+        if (!this.#isLocal || this.#backendTunnel) {
+            throw new TransportError('Open Clowdy on the enrolled machine to confirm this client', 403);
+        }
     }
 
     pairBackendWorker(request: WorkerBackendPairRequest): Promise<WorkerBackendPairResult> {

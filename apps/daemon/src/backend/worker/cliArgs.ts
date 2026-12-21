@@ -1,9 +1,9 @@
 import { DEFAULT_CLOUD_BACKEND_URL } from '@clowdy/protocol';
 
 export const WORKER_CLI_USAGE =
-    'Expected pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>] [--json], remote [--url <url>] [--name <name>] [--ca <pem>] [--json], memberships [--json], leave <backend>, link <project> <backend> <space>, map-folder <backend> <space> <folder> <path>';
+    'Expected pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>] [--json], remote [--url <url>] [--name <name>] [--ca <pem>] [--json], memberships [--json], client-trust <backend> [request], leave <backend>, link <project> <backend> <space>, map-folder <backend> <space> <folder> <path>';
 
-const KNOWN_FLAGS = new Set(['--ca', '--url', '--host', '--code', '--name', '--json']);
+const KNOWN_FLAGS = new Set(['--ca', '--url', '--host', '--code', '--name', '--json', '--remote-access']);
 
 export type WorkerCliCommand =
     | {
@@ -17,11 +17,13 @@ export type WorkerCliCommand =
           command: 'pair-code';
           url: string;
           code: string;
+          remoteAccess?: true;
           name?: string;
           caPath?: string;
           json: boolean;
       }
     | { command: 'memberships'; json: boolean }
+    | { command: 'client-trust'; backendId: string; requestId?: string }
     | { command: 'leave'; backendId: string }
     | { command: 'link'; projectId: string; backendId: string; spaceId: string }
     | { command: 'map-folder'; backendId: string; spaceId: string; folderId: string; path: string };
@@ -76,6 +78,14 @@ export function normalizeCliBackendUrl(raw: string | undefined): string | undefi
 
 /** Parses `apps/daemon/src/backend/worker/cli.ts` arguments with unified `pair` / `remote` handling. */
 export function parseWorkerCliArgs(argv: readonly string[], defaultUrl = DEFAULT_CLOUD_BACKEND_URL): WorkerCliCommand {
+    if (argv[0] === 'client-trust') {
+        const [, backendId, requestId] = argv;
+        if (!backendId || argv.length > 3 || argv.slice(1).some(arg => !arg || arg.startsWith('-'))) {
+            throw new Error('Expected client-trust <backend> [request]');
+        }
+        return { command: 'client-trust', backendId, requestId };
+    }
+
     const args = [...argv];
     const caPath = takeOption(args, ['--ca']);
     const urlOption = takeOption(args, ['--url', '--host']);
@@ -87,6 +97,7 @@ export function parseWorkerCliArgs(argv: readonly string[], defaultUrl = DEFAULT
     switch (command) {
         case 'pair':
         case 'remote': {
+            const remoteAccess = takeFlag(rest, '--remote-access');
             const unknownFlag = rest.find(isUnknownFlag);
             if (unknownFlag) throw new Error(`${command}: unknown option ${unknownFlag}`);
 
@@ -105,7 +116,7 @@ export function parseWorkerCliArgs(argv: readonly string[], defaultUrl = DEFAULT
             const name = nameOption ?? positionalName;
 
             if (code !== undefined) {
-                return { command: 'pair-code', url, code, name, caPath, json };
+                return { command: 'pair-code', url, code, name, caPath, json, ...(remoteAccess && { remoteAccess }) };
             }
             return { command: 'pair-interactive', url, name, caPath, json };
         }

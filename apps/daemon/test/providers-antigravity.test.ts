@@ -8,10 +8,13 @@ import { PROVIDERS } from '../src/providers/builtin';
 import { PullRequestDescriptionError } from '../src/providers/descriptionError';
 import { COMPARISON_PROMPT_LIMIT } from '../src/providers/pullRequestRecipe';
 import { GenerateFailure } from '../src/providers/recipe';
+import { ProvidersService } from '../src/providers/service';
 import { updateCommand } from '../src/providers/updater';
 import { FAKE_AGENT } from './acp-helpers';
-import { cleanTempDirs, tempDir } from './helpers';
+import { cleanTempDirs, tempDir, waitFor } from './helpers';
 
+import type { AgentInfo } from '@clowdy/protocol';
+import type { AgentRegistry } from '../src/engine/acp/registry';
 import type { ProbeContext } from '../src/providers/types';
 
 afterAll(cleanTempDirs);
@@ -231,10 +234,203 @@ describe('Antigravity provider', () => {
     test('does not call a failure that is not about signing in a sign-out', async () => {
         expect(await antigravity.read!(agy('echo "Error: could not reach the server" >&2\nexit 1'))).toMatchObject({
             signIn: { status: 'unknown', detail: expect.any(String) },
+            usage: { state: 'error' },
         });
         expect(await antigravity.read!({ ...agy('exit 0'), program: '/nonexistent/agy' })).toMatchObject({
             signIn: { status: 'unknown' },
+            usage: { state: 'error' },
         });
+    });
+
+    test('uses agy login --status to distinguish real sign-out from network or credential-verification failures', async () => {
+        const genuinelySignedOut = agy(
+            [
+                'case "$1" in',
+                'usage) echo "Error: Please sign in to view account usage." >&2; exit 1 ;;',
+                'login) echo "Error: not signed in; run \'agy login\' to sign in" >&2; exit 1 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        expect(await antigravity.read!(genuinelySignedOut)).toMatchObject({
+            signIn: { status: 'signed-out' },
+            usage: { state: 'unavailable' },
+        });
+
+        // When Wi-Fi drops while signed in, usage may fail (or fall back to a sign-in message) while login --status cannot reach oauth2.
+        const offlineWithCredentials = agy(
+            [
+                'case "$1" in',
+                'usage) echo "Error: Please sign in to view account usage." >&2; exit 1 ;;',
+                'login) echo "Error: could not verify saved credentials: Post \\"https://oauth2.googleapis.com/token\\": dial tcp: lookup oauth2.googleapis.com: no such host" >&2; exit 1 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        expect(await antigravity.read!(offlineWithCredentials)).toMatchObject({
+            signIn: { status: 'unknown', detail: 'Antigravity could not read its quota' },
+            usage: { state: 'error', windows: [] },
+        });
+
+        // When usage fails transiently right as the network recovers, login --status keeps the session signed in.
+        const usageFailedStillSignedIn = agy(
+            [
+                'case "$1" in',
+                'usage) echo "Error: retrieving quota summary: connection reset" >&2; exit 1 ;;',
+                'login) echo "Signed in as user@example.com (Google OAuth)." ; exit 0 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        expect(await antigravity.read!(usageFailedStillSignedIn)).toMatchObject({
+            signIn: { status: 'signed-in' },
+            usage: { state: 'error', windows: [] },
+        });
+
+        // Older CLIs without `login --status` still refuse to call a network failure a sign-out even if the text mentions sign in.
+        const legacyOffline = agy(
+            [
+                'case "$1" in',
+                'usage) echo "Error: failed to sign in: Post \\"https://oauth2.googleapis.com/token\\": connection refused" >&2; exit 1 ;;',
+                'login) echo "Error: unknown flag: --status" >&2; exit 2 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        expect(await antigravity.read!(legacyOffline)).toMatchObject({
+            signIn: { status: 'unknown' },
+            usage: { state: 'error' },
+        });
+
+        // Plural `flags provided but not defined` triggers the `agy usage` fallback and older-CLI sign-out check.
+        const pluralFlagsSignedOut = agy(
+            [
+                'case "$1" in',
+                'usage) if [ "$2" = "--json" ]; then echo "Error: flags provided but not defined: -json" >&2; exit 2; fi; echo "Error: Please sign in to view account usage. Visit https://antigravity.google" >&2; exit 1 ;;',
+                'login) echo "Error: flags provided but not defined: -status" >&2; exit 2 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        expect(await antigravity.read!(pluralFlagsSignedOut)).toMatchObject({
+            signIn: { status: 'signed-out' },
+            usage: { state: 'unavailable' },
+        });
+
+        // Older CLIs without a `login` subcommand print `unexpected argument "login"` and fall back to `usage` output.
+        const noLoginSubcommand = agy(
+            [
+                'case "$1" in',
+                'usage) echo "Error: Please sign in to view usage." >&2; exit 1 ;;',
+                'login) echo "Error: unexpected argument \\"login\\"." >&2; exit 2 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        expect(await antigravity.read!(noLoginSubcommand)).toMatchObject({
+            signIn: { status: 'signed-out' },
+            usage: { state: 'unavailable' },
+        });
+
+        // Aborted `login --status` or `not signed in` mixed with a network error stays `unknown`.
+        const aborted = new AbortController();
+        const abortedAfterUsage = agy(
+            [
+                'case "$1" in',
+                'usage) echo "Error: Please sign in to view usage." >&2; exit 1 ;;',
+                'login) sleep 5 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        setTimeout(() => aborted.abort(), 150);
+        expect(await antigravity.read!({ ...abortedAfterUsage, signal: aborted.signal })).toMatchObject({
+            signIn: { status: 'unknown' },
+            usage: { state: 'error' },
+        });
+
+        const mixedVerifyAndNotSignedIn = agy(
+            [
+                'case "$1" in',
+                'usage) echo "Error: Please sign in to view usage." >&2; exit 1 ;;',
+                'login) echo "Error: not signed in: could not verify saved credentials" >&2; exit 1 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        expect(await antigravity.read!(mixedVerifyAndNotSignedIn)).toMatchObject({
+            signIn: { status: 'unknown' },
+            usage: { state: 'error' },
+        });
+    });
+
+    test('ProvidersService preserves Antigravity quota across an offline blip and recovers via failedOnly refresh', async () => {
+        const dir = tempDir('clowdy-agy-service');
+        const stateFile = join(dir, 'state.txt');
+        writeFileSync(stateFile, 'online');
+        const bin = agy(
+            [
+                `STATE=$(cat "${stateFile}")`,
+                'case "$1:$STATE" in',
+                `usage:online) printf '%s' '${USAGE.replace(/\n$/, '')}' ;;`,
+                'usage:offline) echo "Error: Please sign in to view account usage." >&2; exit 1 ;;',
+                'login:offline) echo "Error: could not verify saved credentials: Post \\"https://oauth2.googleapis.com/token\\": connection reset" >&2; exit 1 ;;',
+                '*) exit 2 ;;',
+                'esac',
+            ].join('\n')
+        );
+        const info: AgentInfo = {
+            id: 'antigravity',
+            name: 'Antigravity',
+            custom: false,
+            enabled: true,
+            status: 'ready',
+            launch: bin.program,
+        };
+        let now = 1_000_000;
+        const service = new ProvidersService({
+            registry: {
+                probeTarget: async (id: string) =>
+                    id === 'antigravity' ? { program: bin.program, env: bin.env } : undefined,
+                list: async () => [info],
+                nameOf: () => 'Antigravity',
+            } as unknown as AgentRegistry,
+            providers: [antigravity],
+            announce: () => undefined,
+            now: () => now,
+            cwd: dir,
+        });
+
+        try {
+            await service.readNow('antigravity');
+            expect(service.decorate([info])[0]).toMatchObject({
+                signIn: { status: 'signed-in' },
+                usage: { state: 'ok', windows: [{ id: 'weekly', usedPercent: 9 }] },
+            });
+
+            writeFileSync(stateFile, 'offline');
+            now += 10 * 60_000 + 1;
+            await service.readNow('antigravity');
+            expect(service.decorate([info])[0]).toMatchObject({
+                signIn: { status: 'unknown' },
+                usage: { state: 'error', windows: [{ id: 'weekly', usedPercent: 9 }] },
+            });
+
+            writeFileSync(stateFile, 'online');
+            // Even before the 30 s retry backoff elapses, a failedOnly refresh recovers to signed-in + ok.
+            now += 1_000;
+            service.refresh({ failedOnly: true });
+            const recovered = await waitFor(() => {
+                const current = service.decorate([info])[0];
+                return current?.signIn?.status === 'signed-in' && current.usage?.state === 'ok' ? current : undefined;
+            }, 'Antigravity failedOnly recovery');
+            expect(recovered).toMatchObject({
+                signIn: { status: 'signed-in' },
+                usage: { state: 'ok', windows: [{ id: 'weekly', usedPercent: 9 }] },
+            });
+        } finally {
+            service.stop();
+        }
     });
 
     test('lists the model of a session it opens, with its thinking levels, and deletes the conversation that session made', async () => {

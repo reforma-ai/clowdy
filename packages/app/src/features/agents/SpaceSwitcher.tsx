@@ -19,7 +19,7 @@ import { railLabels } from '../sidePanel/railLabelsPreference';
 import { archivedChatsOf, SpaceArchivePopover, SpaceMenuItems } from './SpaceMenu';
 import styles from './SpaceSwitcher.module.css';
 
-import type { ProjectId } from '@clowdy/protocol';
+import type { Project, ProjectId } from '@clowdy/protocol';
 
 /** Space navigation stays in the same order as the selector and swipe gesture. */
 export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
@@ -47,6 +47,11 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
     const archiveError =
         archiveProject?.status === 'failed' ? archiveProject.error || "Couldn't load archived chats" : undefined;
     const overlayOpen = contextMenu.isOpen || archiveProjectId !== null || root.ui.settingsOpen;
+
+    const spaceName = (project: Project) => {
+        const shared = root.sharedSpaces.find(item => keyOf(item) === project.id);
+        return shared ? `${project.name} — ${connectionName(shared.connection)}` : project.name;
+    };
 
     useEffect(() => closeContextMenu, [closeContextMenu]);
 
@@ -140,10 +145,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                         root.activity.status === 'ready'
                             ? root.activity.spaces.find(space => space.projectId === project.id)
                             : undefined;
-                    const shared = root.sharedSpaces.find(item => keyOf(item) === project.id);
-                    const name = shared ? `${project.name} — ${connectionName(shared.connection)}` : project.name;
                     const label = [
-                        name,
+                        spaceName(project),
                         activity?.working && m.desktop_conversation_agents_working(),
                         activity?.unread && m.desktop_conversation_unseen_completed_chats(),
                         activity?.attention && m.desktop_conversation_waiting_for_you(),
@@ -171,7 +174,7 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                                     }
                                     showLabel={railLabels.shown}
                                     current={project.id === root.selectedProjectId}
-                                    tooltip={shared ? name : null}
+                                    tooltip={null}
                                     onPress={() => root.selectProject(project.id)}
                                 />
                             </div>
@@ -188,8 +191,6 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                             isPressed={project.id === root.selectedProjectId}
                             aria-label={label}
                             aria-current={project.id === root.selectedProjectId ? 'page' : undefined}
-                            tooltip={shared ? name : undefined}
-                            tooltipPlacement="bottom"
                             onPress={() => root.selectProject(project.id)}
                         >
                             <ProjectIcon project={project} />
@@ -237,7 +238,8 @@ export function SpaceSwitcher({ vertical = false }: { vertical?: boolean }) {
                     return project ? (
                         <ProjectCard
                             project={project}
-                            slot={slotOfProject(root.projects, project)}
+                            name={spaceName(project)}
+                            slot={slotOfProject(root.navigationProjects, project)}
                             row={cardRow}
                             anchor={rail.current}
                             placement={vertical ? 'right' : 'bottom'}

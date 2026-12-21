@@ -460,6 +460,12 @@ export async function placeStatus(place: Place, options: BaseOptions = {}): Prom
               ? { kind: 'unborn', name: branch }
               : { kind: 'branch', name: branch, commit };
     const mainWorktree = place.workspace && head.kind === 'branch' ? await compareMainWorktree(place, head) : undefined;
+    const atDefaultBase =
+        head.kind === 'branch' &&
+        base.state === 'ready' &&
+        base.ahead === 0 &&
+        base.behind === 0 &&
+        (await isDefaultComparison(place, head.name, base.name));
     const truncated = status.truncated || entries.length > MAX_GIT_STATUS_ENTRIES;
 
     return {
@@ -474,8 +480,26 @@ export async function placeStatus(place: Place, options: BaseOptions = {}): Prom
         ...(merging && { merging }),
         ...(rebasing && { rebasing: true as const }),
         base,
+        ...(atDefaultBase && { atDefaultBase: true as const }),
         ...(mainWorktree && { mainWorktree }),
     };
+}
+
+/** An origin tracking ref can stand for the default comparison of the same name. */
+async function isDefaultComparison(place: Place, branch: string, base: string): Promise<boolean> {
+    const tracking = `origin/${branch}`;
+    if (base !== branch && base !== tracking) return false;
+
+    try {
+        const defaultBranch = await baseOf({ ...place.folder, path: place.path });
+        if (defaultBranch === branch && base === branch) return true;
+        if (defaultBranch !== branch && defaultBranch !== tracking) return false;
+
+        // A local branch can also be named origin/<branch>; keep the comparison visible if that name is ambiguous.
+        return (await commitAt(place.path, `refs/heads/${tracking}`)) === undefined;
+    } catch {
+        return false;
+    }
 }
 
 /** Compare the pinned worktree HEAD with the branch actually checked out in the folder. */

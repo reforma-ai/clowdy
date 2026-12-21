@@ -25,7 +25,8 @@ import { SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
-import { type GitPlaceKey, gitFactsOf, placeRef } from './gitFacts';
+import { type GitPlaceKey, gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
+import { type RemoteActions, remoteActionsOf } from './RemoteActions';
 import { enqueueRepoAction } from './repoQueue';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
@@ -38,7 +39,6 @@ import type {
     GitBranchMergeStrategy,
     GitSyncProgress,
 } from '@clowdy/protocol';
-import type { RemoteActions } from './RemoteActions';
 
 type MergeDirection = GitBranchMergeSelection['direction'];
 type DialogStrategy = Exclude<GitBranchMergeStrategy, 'fast-forward-only'>;
@@ -71,12 +71,44 @@ interface MergeChoice extends PickerOption {
     remote?: true;
 }
 
+/** The same destination preference for a merge opened from Changes or Info. */
+export function branchMergeOptions(
+    facts: PlaceFacts,
+    transport: Transport,
+    mainBranch?: string
+): Omit<MergeOptions, 'direction'> | undefined {
+    const status = facts.status.value;
+    if (status?.isRepository !== true || status.head.kind !== 'branch') return undefined;
+
+    return {
+        transport,
+        remote: remoteActionsOf(facts, transport, () => gitFactsOf(transport).refresh(facts.key)),
+        placeKey: facts.key,
+        current: status.head.name,
+        hasOrigin: status.origin,
+        mainBranch: status.mainWorktree?.branch ?? mainBranch,
+        comparisonBase: status.base.state === 'ready' ? status.base.name : undefined,
+    };
+}
+
 const localChoice = (name: string): MergeChoice => ({ id: `refs/heads/${name}`, label: name, branch: name });
 
-function choicesOf(listing: GitBranches | undefined, current: string, includeOrigin: boolean): MergeChoice[] {
+function choicesOf(
+    listing: GitBranches | undefined,
+    current: string,
+    includeOrigin: boolean,
+    mainBranch?: string
+): MergeChoice[] {
     if (!listing?.isRepository) return [];
 
     const local = listing.local.filter(branch => branch.name !== current).map(({ name }) => localChoice(name));
+    if (
+        listing.truncated &&
+        mainBranch &&
+        mainBranch !== current &&
+        !local.some(choice => choice.branch === mainBranch)
+    )
+        local.push(localChoice(mainBranch));
     const origin = includeOrigin
         ? listing.remote.map(({ name }) => ({
               id: `refs/remotes/origin/${name}`,
@@ -278,12 +310,12 @@ function BranchMergeDialog({
     const includeOrigin = direction === 'from' && hasOrigin;
     const fetchOrigin = includeOrigin && smartMode;
     const choices = useMemo(() => {
-        const candidates = choicesOf(listing, current, includeOrigin && !fetchFailed);
+        const candidates = choicesOf(listing, current, includeOrigin && !fetchFailed, mainBranch);
         if (checkoutBranch && !candidates.some(choice => !choice.remote && choice.branch === checkoutBranch))
             candidates.push(localChoice(checkoutBranch));
 
         return candidates;
-    }, [listing, current, includeOrigin, fetchFailed, checkoutBranch]);
+    }, [listing, current, includeOrigin, fetchFailed, checkoutBranch, mainBranch]);
     const { projectId } = placeKey;
     const choice = choices.find(candidate => candidate.id === selected);
     const selection = choice && {
@@ -329,19 +361,21 @@ function BranchMergeDialog({
         if (initialResult) return;
         let active = true;
 
-        const apply = (branches: GitBranches, originAvailable: boolean) => {
+        const apply = (branches: GitBranches, originAvailable: boolean, fresh: boolean) => {
             if (!active) return;
             setListing(branches);
             setLoading(false);
             if (checkoutBranch || selectionMade.current) return;
-            const candidates = choicesOf(branches, current, originAvailable);
-            const preferred = mainBranch && mainBranch !== current ? mainBranch : comparisonBase;
-            const findChoice = (name: string | undefined) =>
-                candidates.find(candidate => candidate.label === name) ??
-                (name?.startsWith('origin/')
-                    ? candidates.find(candidate => !candidate.remote && candidate.label === name.slice(7))
-                    : undefined);
-            const picked = findChoice(preferred) ?? findChoice(comparisonBase);
+            const candidates = choicesOf(branches, current, originAvailable, mainBranch);
+            const preferred = mainBranch && mainBranch !== current ? mainBranch : undefined;
+            const main = candidates.find(candidate => !candidate.remote && candidate.branch === preferred);
+            const base =
+                (fresh || preferred === undefined) &&
+                (candidates.find(candidate => candidate.label === comparisonBase) ??
+                    (comparisonBase?.startsWith('origin/')
+                        ? candidates.find(candidate => !candidate.remote && candidate.label === comparisonBase.slice(7))
+                        : undefined));
+            const picked = main ?? base;
             if (picked) {
                 selectionMade.current = true;
                 setSelected(picked.id);
@@ -351,7 +385,7 @@ function BranchMergeDialog({
         const load = async () => {
             try {
                 const cached = cachedBranchListing(transport, placeKey);
-                if (cached) apply(cached, includeOrigin);
+                if (cached) apply(cached, includeOrigin, false);
                 let originAvailable = includeOrigin;
                 if (fetchOrigin) {
                     const fetching = remote.run('fetch', { report: false });
@@ -359,7 +393,7 @@ function BranchMergeDialog({
                     // Local choices stay available while origin is being fetched, even on the first opening.
                     const local = await readBranchListing(transport, placeKey).catch(() => undefined);
                     if (!active) return;
-                    if (!cached && local?.isRepository) apply({ ...local, remote: [] }, false);
+                    if (!cached && local?.isRepository) apply({ ...local, remote: [] }, false, false);
 
                     const fetch = await fetching;
 
@@ -376,7 +410,7 @@ function BranchMergeDialog({
 
                 const branches = await readBranchListing(transport, placeKey);
                 const compared = lastComparison.current;
-                apply(branches, originAvailable);
+                apply(branches, originAvailable, true);
                 if (
                     originAvailable &&
                     compared?.picked.remote &&

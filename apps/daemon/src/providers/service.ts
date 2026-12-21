@@ -200,13 +200,30 @@ export class ProvidersService {
         });
     }
 
-    /** Reads every agent again now, for the Refresh button and for after a sign-in. */
-    refresh(): void {
-        this.releases.refresh();
+    /** Reads every agent again now (or only failed/unknown entries when `failedOnly` is set), for Refresh and network recovery. */
+    refresh(options?: { failedOnly?: boolean }): void {
+        const failedOnly = options?.failedOnly === true;
+
+        if (!failedOnly) {
+            this.releases.refresh();
+        }
+
         for (const [id, entry] of this.entries) {
+            if (
+                failedOnly &&
+                entry.failures === 0 &&
+                entry.signIn?.status !== 'unknown' &&
+                entry.usage?.state !== 'error'
+            ) {
+                continue;
+            }
             entry.nextAt = 0;
             entry.failures = 0;
             this.ensure(id);
+        }
+
+        if (failedOnly) {
+            return;
         }
 
         void this.options.registry.list().then(infos => {

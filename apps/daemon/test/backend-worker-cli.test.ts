@@ -111,3 +111,19 @@ test('rejects duplicate values, missing/empty option values, and unknown options
     expect(() => parseWorkerCliArgs(['pair', '--unknown=1'])).toThrow(/unknown option --unknown=1/);
     expect(normalizeCliBackendUrl('cloud.clowdy.app/')).toBe('https://cloud.clowdy.app');
 });
+
+test('client-trust requires an enrolled backend ID and accepts an explicit request ID', () => {
+    expect(parseWorkerCliArgs(['client-trust', 'backend_test'])).toEqual({
+        command: 'client-trust',
+        backendId: 'backend_test',
+        requestId: undefined,
+    });
+    expect(parseWorkerCliArgs(['client-trust', 'backend_test', 'request_test'])).toEqual({
+        command: 'client-trust',
+        backendId: 'backend_test',
+        requestId: 'request_test',
+    });
+    for (const args of [[], ['--url=https://other.invalid'], ['backend_test', '--code=OTHER']]) {
+        expect(() => parseWorkerCliArgs(['client-trust', ...args])).toThrow('Expected client-trust');
+    }
+});

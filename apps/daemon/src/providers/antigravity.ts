@@ -9,14 +9,19 @@ import { RpcError } from './appserver';
 import type { AgentModels, AgentUsage, AgentUsageWindow, MessageDescriptor } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead } from './types';
 
-const SIGN_IN_PROMPT = /sign in/i;
+const SIGN_IN_PROMPT = /please sign in\b|\bnot signed in\b/i;
+const NOT_SIGNED_IN = /\bnot signed in\b/i;
+const NETWORK_OR_VERIFY_ERROR =
+    /\b(?:could not (?:reach|verify|connect)|failed to verify|unable to verify|connection refused|connection reset|proxyconnect|timed out|i\/o timeout|context deadline exceeded|no such host|temporary failure in name resolution|server misbehaving|no route to host|network is down|network is unreachable|dial tcp|tls|eof)\b|(?:Post|Get|Head|Put|Delete|Patch)\s+"https?:\/\//i;
+const UNSUPPORTED_SUBCOMMAND = /unexpected argument|unknown command/i;
+const USAGE_HELP = /^Usage(?:\s+of\b|:)/im;
 
 /** `agy acp` answers a session with `-32000 Authentication required` until somebody has signed in (1.5.22). */
 const AUTHENTICATION_REQUIRED = -32000;
 
 const SESSION_MINUTES = 5 * 60;
 const WEEK_MINUTES = 7 * 24 * 60;
-const UNKNOWN_FLAG = /unknown flag|flag provided but not defined/i;
+const UNKNOWN_FLAG = /unknown flag|flags? provided but not defined/i;
 
 type AntigravityWindowKind = '5h' | 'weekly' | 'other';
 
@@ -207,8 +212,43 @@ export function readAntigravityUsage(output: string): AgentUsageWindow[] {
 }
 
 /**
+ * Cross-checks `agy login --status` when `agy usage` fails, so a transient network or token-refresh failure is not mistaken
+ * for a sign-out. Older `agy` versions or test stubs that lack `--status` fall back to `usageOutput`.
+ */
+async function checkAntigravitySignIn(
+    context: ProbeContext,
+    usageOutput: string
+): Promise<'signed-in' | 'signed-out' | 'unknown'> {
+    const statusRun = await runProgram(context.program, ['login', '--status'], {
+        env: context.env,
+        cwd: context.cwd,
+        timeoutMs: 15_000,
+        signal: context.signal,
+    });
+
+    if (statusRun.error || statusRun.timedOut) return 'unknown';
+    if (statusRun.code === 0) return 'signed-in';
+
+    const statusOutput = `${statusRun.stdout}\n${statusRun.stderr}`;
+    const statusSupported =
+        statusOutput.trim().length > 0 &&
+        !UNKNOWN_FLAG.test(statusOutput) &&
+        !UNSUPPORTED_SUBCOMMAND.test(statusOutput) &&
+        !USAGE_HELP.test(statusOutput);
+
+    if (statusSupported) {
+        return NOT_SIGNED_IN.test(statusOutput) && !NETWORK_OR_VERIFY_ERROR.test(statusOutput)
+            ? 'signed-out'
+            : 'unknown';
+    }
+
+    return SIGN_IN_PROMPT.test(usageOutput) && !NETWORK_OR_VERIFY_ERROR.test(usageOutput) ? 'signed-out' : 'unknown';
+}
+
+/**
  * Whether somebody is signed in to Antigravity, and what is left of the quota, from `agy usage --json` (falling back to `agy usage` if an older CLI rejects `--json`).
  * Signed out it printed `Error: Please sign in to view ...` and exited 1; signed in it returned the quota groups and exited 0.
+ * When `usage` fails, `agy login --status` confirms whether credentials are actually absent (`not signed in`) or only unreachable (`could not verify saved credentials`).
  */
 async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
     const unavailable = (detail: string, _details?: unknown, detailMessage?: MessageDescriptor): AgentUsage => ({
@@ -216,6 +256,12 @@ async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
         windows: [],
         detail,
         detailMessage,
+    });
+    const readError = (detail: string, detailMessage?: MessageDescriptor): AgentUsage => ({
+        state: 'error',
+        windows: [],
+        detail,
+        ...(detailMessage && { detailMessage }),
     });
     let run = await runProgram(context.program, ['usage', '--json'], {
         env: context.env,
@@ -236,7 +282,7 @@ async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
     if (run.error || run.timedOut) {
         const detail = run.timedOut ? 'Antigravity did not answer in time' : 'Could not start Antigravity';
 
-        return { signIn: { status: 'unknown', detail }, usage: unavailable(detail) };
+        return { signIn: { status: 'unknown', detail }, usage: readError(detail) };
     }
 
     if (run.code === 0) {
@@ -251,19 +297,25 @@ async function readAntigravity(context: ProbeContext): Promise<ProviderRead> {
         };
     }
 
-    return SIGN_IN_PROMPT.test(`${run.stdout}\n${run.stderr}`)
-        ? {
-              signIn: { status: 'signed-out' },
-              usage: unavailable('Sign in to see the quota', undefined, { key: 'daemon_79d63fd4d0b1' }),
-          }
-        : {
-              signIn: {
-                  status: 'unknown',
-                  detail: 'Antigravity could not read its quota',
-                  detailMessage: { key: 'daemon_0416bc73b707' },
-              },
-              usage: unavailable('Antigravity could not read its quota', undefined, { key: 'daemon_0416bc73b707' }),
-          };
+    const signInStatus = await checkAntigravitySignIn(context, `${run.stdout}\n${run.stderr}`);
+
+    if (signInStatus === 'signed-out') {
+        return {
+            signIn: { status: 'signed-out' },
+            usage: unavailable('Sign in to see the quota', undefined, { key: 'daemon_79d63fd4d0b1' }),
+        };
+    }
+
+    const quotaDetail = 'Antigravity could not read its quota';
+    const quotaDetailMessage: MessageDescriptor = { key: 'daemon_0416bc73b707' };
+
+    return {
+        signIn:
+            signInStatus === 'signed-in'
+                ? { status: 'signed-in' }
+                : { status: 'unknown', detail: quotaDetail, detailMessage: quotaDetailMessage },
+        usage: readError(quotaDetail, quotaDetailMessage),
+    };
 }
 
 /**

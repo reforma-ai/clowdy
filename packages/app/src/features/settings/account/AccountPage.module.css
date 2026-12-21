@@ -52,3 +52,23 @@
     gap: var(--spacing-xxs);
     min-width: 0;
 }
+
+.sessionCards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
+.sessionEntry {
+    background: var(--color-secondary-muted-light);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    padding: var(--spacing-xxs);
+}
+
+.sessionCard {
+    background: var(--color-secondary-muted-light);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    padding: var(--spacing-md);
+}
