@@ -1065,6 +1065,11 @@ export class RootStore {
         return daemonId ? this.enrolled.get(daemonId) : undefined;
     }
 
+    /** Returns the device behind a transport, including an enrolled peer's gated transport. */
+    daemonIdForTransport(transport: Transport): string | undefined {
+        return this.#peerForTransport(transport)?.daemonId ?? this.daemons.daemonIdOf(transport);
+    }
+
     #gatedTransport(daemonId: string): Transport {
         const daemons = this.daemons;
         return new Proxy({} as Transport, {

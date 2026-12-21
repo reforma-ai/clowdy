@@ -1022,12 +1022,3 @@ export function ModelPicker({
         </PopoverTrigger>
     );
 }
-
-/** The pill of a composer with no provider to pick from: off, and the caller says why (see `Unavailable` in the composer). */
-export function ModelPickerOff() {
-    return (
-        <ComposerPill className={styles.trigger} isDisabled aria-label={m.desktop_conversation_no_provider()}>
-            <Text truncate>{m.desktop_conversation_no_provider()}</Text>
-        </ComposerPill>
-    );
-}

@@ -708,6 +708,7 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         });
         await root.load();
         const peer = await root.openEnrolledDaemon({ connectionId: 'conn_iso', machineId: 'mach_iso' });
+        expect(root.daemonIdForTransport(peer.gatedTransport)).toBe(peer.daemonId);
 
         // Take enrolled peer offline so transportOf returns an unavailable transport.
         root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'Offline peer' });

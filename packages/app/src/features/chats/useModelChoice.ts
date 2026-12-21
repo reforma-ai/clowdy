@@ -19,9 +19,6 @@ import {
 import type { Chat, Run } from '@clowdy/protocol';
 import type { PickerProvider } from './ModelPicker';
 
-/** Why the new-chat page cannot send: no agent is switched on and installed. */
-export const NO_PROVIDER_HINT = 'Set up a provider in Settings > Providers';
-
 /** What a chat, or an orchestrator run, says it runs on. A chat from before chats had a choice of their own says nothing: its run does. */
 function choiceOf(source: Pick<Chat, 'engine' | 'model' | 'effort' | 'fast'> | undefined): ModelChoice | undefined {
     return source?.engine
