@@ -158,6 +158,7 @@ export interface ConnectMachineDialogProps {
     store: Backends;
     connectionId?: string;
     sshBridge?: RemoteBridge;
+    sshOnly?: boolean;
     initialTab?: ConnectTab;
     onConnected?: (machine: BackendMachineView, connection: BackendConnection) => void;
 }
@@ -186,13 +187,14 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
     store,
     connectionId,
     sshBridge,
+    sshOnly,
     initialTab,
     onConnected,
 }: ConnectMachineDialogProps) {
     const { modal } = useModalContext();
     const formId = useId();
     const cloud = connectionId ? store.connectionOf(connectionId) : store.activeRemote;
-    const hasPairing = Boolean(store.bridge && cloud);
+    const hasPairing = !sshOnly && Boolean(store.bridge && cloud);
     const hasSsh = Boolean(sshBridge);
     const defaultTab: ConnectTab =
         initialTab && ((initialTab === 'ssh' && hasSsh) || (initialTab !== 'ssh' && hasPairing))

@@ -68,42 +68,51 @@ function ClientTrustDialog({
     );
 }
 
-export function WebMachineAccess({
+export function MachineAccess({
     store,
     connection,
     children,
 }: {
     store: Backends;
     connection: BackendConnection;
-    children: ReactNode;
+    children: (locked: boolean) => ReactNode;
 }) {
     const { status, failed, refresh } = useClientTrustStatus(store, connection.id);
 
-    if (!failed && (status === null || status?.trusted)) return children;
-    if (!status && !failed) return null;
+    const locked = failed || (status !== null && !status?.trusted);
     return (
-        <SettingsLayout.Card>
-            <SettingsLayout.Row
-                icon={<Shield aria-hidden />}
-                title={
-                    failed
-                        ? m.web_couldn_t_check_access_to_your_machines()
-                        : m.web_confirm_this_browser_to_access_your_machines()
-                }
-                description={failed ? undefined : m.web_find_the_code_on_one_of_your_devices()}
-            >
-                <Button
-                    size="sm"
-                    color="contrast"
-                    onPress={() => {
-                        if (failed) void refresh().catch(() => {});
-                        else openClientTrustConfirmation(store, connection, () => void refresh().catch(() => {}));
-                    }}
-                >
-                    {failed ? m.common_retry() : m.web_enter_confirmation_code()}
-                </Button>
-            </SettingsLayout.Row>
-        </SettingsLayout.Card>
+        <>
+            {locked && (status || failed) && (
+                <SettingsLayout.Card>
+                    <SettingsLayout.Row
+                        icon={<Shield aria-hidden />}
+                        title={
+                            failed
+                                ? m.web_couldn_t_check_access_to_your_machines()
+                                : m.web_confirm_this_device_to_access_your_machines()
+                        }
+                        description={failed ? undefined : m.web_find_the_code_on_one_of_your_devices()}
+                    >
+                        <Button
+                            size="sm"
+                            color="contrast"
+                            onPress={() => {
+                                if (failed) void refresh().catch(() => {});
+                                else
+                                    openClientTrustConfirmation(
+                                        store,
+                                        connection,
+                                        () => void refresh().catch(() => {})
+                                    );
+                            }}
+                        >
+                            {failed ? m.common_retry() : m.web_enter_confirmation_code()}
+                        </Button>
+                    </SettingsLayout.Row>
+                </SettingsLayout.Card>
+            )}
+            {children(locked)}
+        </>
     );
 }
 

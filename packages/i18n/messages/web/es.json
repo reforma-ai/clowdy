@@ -129,7 +129,7 @@
     "web_browser_client": "Navegador",
     "web_new_clowdy_sign_in": "Nuevo inicio de sesión en Clowdy",
     "web_confirm_this_client": "Confirma este cliente",
-    "web_confirm_this_browser_to_access_your_machines": "Confirma este navegador para acceder a tus máquinas",
+    "web_confirm_this_device_to_access_your_machines": "Confirma este dispositivo para acceder a tus máquinas",
     "web_find_the_code_on_one_of_your_devices": "Busca el código en Clowdy en uno de los dispositivos que añadiste",
     "web_couldn_t_check_access_to_your_machines": "No se pudo comprobar el acceso a tus máquinas",
     "web_review_sign_in": "Revisar",

@@ -131,7 +131,7 @@
     "web_browser_client": "Браузер",
     "web_new_clowdy_sign_in": "Новый вход в Clowdy",
     "web_confirm_this_client": "Подтвердите этот клиент",
-    "web_confirm_this_browser_to_access_your_machines": "Подтвердите этот браузер для доступа к своим машинам",
+    "web_confirm_this_device_to_access_your_machines": "Подтвердите это устройство для доступа к своим машинам",
     "web_find_the_code_on_one_of_your_devices": "Код можно посмотреть в Clowdy на одном из добавленных устройств",
     "web_couldn_t_check_access_to_your_machines": "Не удалось проверить доступ к вашим машинам",
     "web_review_sign_in": "Проверить",
