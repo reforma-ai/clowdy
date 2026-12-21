@@ -129,7 +129,9 @@ export class BackendClientTrust {
                     approvedAt: databaseNumber(client.approvedAt as number),
                     epoch: databaseNumber(client.epoch as number),
                 });
-        return { id, trusted, requests, clients };
+        const bootstrapMachineId =
+            !trusted && id.startsWith('desktop:') ? await this.firstDesktopAnchor(tx, userId) : undefined;
+        return { id, trusted, requests, clients, ...(bootstrapMachineId && { bootstrapMachineId }) };
     }
     async request(tx: BackendTransaction, userId: string, credentialId: string | null, body: { name?: unknown } = {}) {
         const id = await this.current(tx, userId, credentialId);
@@ -207,7 +209,7 @@ export class BackendClientTrust {
             `SELECT r.id,r."clientId",c.name,r."expiresAt" FROM client_trust_requests r JOIN client_trust c ON c.id=r."clientId" WHERE c."userId"=$1 AND r."expiresAt">$2 AND r."clientEpoch"=c.epoch AND c."approvedAt" IS NULL`,
             [machine.ownerUserId, Date.now()]
         );
-        return { requests: rows.map(row => ({ ...row, expiresAt: databaseNumber(row.expiresAt) })) };
+        return { available: true, requests: rows.map(row => ({ ...row, expiresAt: databaseNumber(row.expiresAt) })) };
     }
     async physicalCode(tx: BackendTransaction, workerToken: string, requestId: unknown) {
         const actor = await this.store.authenticate(tx, workerToken);
@@ -234,6 +236,37 @@ export class BackendClientTrust {
             `worker:${actor.machineId}:${digest(workerToken)}`,
             null
         );
+    }
+    private async firstDesktopAnchor(tx: BackendTransaction, userId: string) {
+        const row = await tx.one<{ machineId: string }>(
+            `SELECT a."machineId" FROM client_trust_anchors a JOIN machines m ON m.id=a."machineId"
+             JOIN credentials c ON c.hash=a."credentialHash" WHERE a."userId"=$1 AND m."ownerUserId"=$1
+             AND m."revokedAt" IS NULL AND NOT EXISTS (
+                 SELECT 1 FROM client_trust WHERE "userId"=$1 AND ("approvedAt" IS NOT NULL OR epoch>0)
+             )`,
+            [userId]
+        );
+        return row?.machineId;
+    }
+    /** Require both credentials in the same transaction. A revoked client must confirm explicitly again. */
+    async confirmLocalDesktop(tx: BackendTransaction, workerToken: string, desktopToken: unknown, name: unknown) {
+        if (typeof desktopToken !== 'string' || desktopToken.length > 512) return deny();
+        const worker = await this.store.authenticate(tx, workerToken);
+        const desktop = await this.store.authenticate(tx, desktopToken);
+        if (worker.kind !== 'worker' || desktop.kind !== 'client') return deny();
+        const credentialId = await this.store.credentialId(tx, desktopToken);
+        const id = await this.current(tx, desktop.userId, credentialId);
+        const anchor = await tx.one(
+            `SELECT 1 FROM client_trust_anchors WHERE "userId"=$1 AND "machineId"=$2 AND "credentialHash"=$3`,
+            [desktop.userId, worker.machineId, digest(workerToken)]
+        );
+        if (!id.startsWith('desktop:') || !anchor) return deny();
+        if (await clientTrustApproved(tx, desktop.userId, credentialId)) return { confirmed: true };
+        if ((await this.firstDesktopAnchor(tx, desktop.userId)) !== worker.machineId) return { confirmed: false };
+
+        const request = await this.request(tx, desktop.userId, credentialId, { name });
+        await this.approve(tx, id, request.id);
+        return { confirmed: true };
     }
     private async hasLiveTrusted(tx: BackendTransaction, userId: string) {
         const rows = await tx.all<{ id: string }>(
@@ -310,21 +343,17 @@ export class BackendClientTrust {
             await tx.execute(`DELETE FROM client_trust_anchors WHERE "userId"=$1`, [userId]);
             await this.pinAnchor(tx, userId);
         }
-        await tx.execute(`DELETE FROM client_trust_requests WHERE id=$1`, [row.id]);
-        await tx.execute(`UPDATE client_trust SET "approvedAt"=$1 WHERE id=$2`, [Date.now(), id]);
+        await this.approve(tx, id, row.id);
         return true;
+    }
+    private async approve(tx: BackendTransaction, id: string, requestId: string) {
+        await tx.execute(`DELETE FROM client_trust_requests WHERE id=$1`, [requestId]);
+        await tx.execute(`UPDATE client_trust SET "approvedAt"=$1 WHERE id=$2`, [Date.now(), id]);
     }
     async revoke(tx: BackendTransaction, userId: string, credentialId: string | null, targetId: unknown) {
         const id = await this.current(tx, userId, credentialId);
         if (typeof targetId !== 'string') throw new BackendError('invalid');
         if (id !== targetId && !(await clientTrustApproved(tx, userId, credentialId))) return deny();
-        await tx.execute(
-            `DELETE FROM client_trust_requests WHERE "clientId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2) OR "issuerId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2)`,
-            [targetId, userId]
-        );
-        await tx.execute(`UPDATE client_trust SET "approvedAt"=NULL,epoch=epoch+1 WHERE id=$1 AND "userId"=$2`, [
-            targetId,
-            userId,
-        ]);
+        await this.store.revokeClientTrust(tx, userId, targetId);
     }
 }

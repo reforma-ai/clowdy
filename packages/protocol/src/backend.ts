@@ -28,6 +28,8 @@ export interface BackendTrustedClient {
 export interface BackendClientTrustStatus {
     id: string;
     trusted: boolean;
+    /** Machine eligible to confirm the first native desktop session. */
+    bootstrapMachineId?: string;
     requests: BackendClientTrustRequest[];
     clients: BackendTrustedClient[];
 }
@@ -785,10 +787,16 @@ export interface BackendRoutes {
     'POST /v1/client-trust/confirm': { body: { requestId: string; code: string }; response: { ok: true } };
     'POST /v1/client-trust/recovery': { body: { requestId: string }; response: { ok: true; expiresAt: number } };
     /** Enrolled worker bearer only; expose through a local presentation path only. */
-    'GET /v1/client-trust/physical-requests': { response: { requests: BackendClientTrustRequest[] } };
+    'GET /v1/client-trust/physical-requests': {
+        response: { requests: BackendClientTrustRequest[]; available?: boolean };
+    };
     'POST /v1/client-trust/physical-code': {
         body: { requestId: string };
         response: { code: string; expiresAt: number };
+    };
+    'POST /v1/client-trust/physical-confirm-desktop': {
+        body: { desktopToken: string; name: string };
+        response: { confirmed: boolean };
     };
     'DELETE /v1/client-trust/:id': { response: { ok: true } };
     'GET /v1/credentials': { response: BackendAccountSession[] };

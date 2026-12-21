@@ -2,8 +2,6 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { formatTime } from './time';
-
 /** A button's name as it reads now: the label `ConfirmButton` keeps hidden for its other state does not count. */
 function visibleName(element: Element) {
     const copy = element.cloneNode(true) as Element;
@@ -139,12 +137,12 @@ it('says a wrong code is wrong and keeps the browser signed in', async () => {
 });
 
 it.each([
-    ['Sign out', '/auth/logout', ''],
-    ['Revoke this browser', '/auth/revoke', 'browser-session'],
-    [`Revoke browser session until ${formatTime(2)}`, '/auth/revoke', 'other-session'],
-    ['Revoke desktop sign-in with no expiry', '/auth/credential-revoke', 'desktop-credential'],
-    ['Confirm', '/auth/revoke-all', ''],
-])('performs the requested access operation: %s', async (label, path, id) => {
+    ['Account', '/auth/logout', ''],
+    ['Current browser', '/auth/logout', ''],
+    ['Other browser', '/auth/revoke', 'other-session'],
+    ['Desktop', '/auth/credential-revoke', 'desktop-credential'],
+    ['Other sessions', '/auth/revoke-others', ''],
+])('performs the requested session sign-out: %s', async (source, path, id) => {
     window.history.replaceState(null, '', '/account');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const writes: string[] = [];
@@ -163,11 +161,11 @@ it.each([
                     ? { backendId: 'backend', userId: 'account', csrf: 'proof', expiresAt: 1 }
                     : url === '/auth/sessions'
                       ? [
-                            { id: 'other-session', expiresAt: 2 },
-                            { id: 'browser-session', expiresAt: 1, current: true },
+                            { id: 'other-session', name: 'Other browser', expiresAt: 2 },
+                            { id: 'browser-session', name: 'Current browser', expiresAt: 1, current: true },
                         ]
                       : url === '/auth/credentials'
-                        ? [{ id: 'desktop-credential', expiresAt: null }]
+                        ? [{ id: 'desktop-credential', name: 'Desktop', expiresAt: null }]
                         : url === '/auth/social/identities'
                           ? { password: true, identities: [] }
                           : { ok: true }
@@ -183,8 +181,8 @@ it.each([
     await act(async () => {
         root.render(<App />);
     });
-    const press = async (name: string) => {
-        const button = Array.from(document.body.querySelectorAll('button')).find(
+    const press = async (name: string, within: ParentNode = document.body) => {
+        const button = Array.from(within.querySelectorAll('button')).find(
             element => (element.getAttribute('aria-label') ?? visibleName(element)) === name
         );
         expect(button).toBeDefined();
@@ -192,7 +190,18 @@ it.each([
             button?.click();
         });
     };
-    if (path !== '/auth/logout') await press('Manage sessions');
+    if (source !== 'Account') {
+        const entry = document.body.querySelector('[data-key="sessions"]') as HTMLElement;
+        expect(entry).not.toBeNull();
+        await act(async () => {
+            const pointer = { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true };
+            entry.dispatchEvent(new PointerEvent('pointerdown', pointer));
+            entry.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+            entry.dispatchEvent(new PointerEvent('pointerup', pointer));
+            entry.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+            entry.click();
+        });
+    }
     const labels = Array.from(document.body.querySelectorAll('[aria-label]'), element =>
         element.getAttribute('aria-label')
     );
@@ -200,12 +209,21 @@ it.each([
         expect(document.body.textContent).not.toContain(secret);
         expect(labels.join(' ')).not.toContain(secret);
     }
-    if (path === '/auth/revoke-all') {
-        await press('Sign out everywhere');
+    if (source === 'Account') {
+        await press('Sign out');
+    } else {
+        const label = source === 'Other sessions' ? 'Sign out others' : 'Sign out';
+        const row =
+            source === 'Other sessions'
+                ? document.body
+                : Array.from(document.body.querySelectorAll('[role="row"]')).find(item =>
+                      item.textContent?.includes(source)
+                  );
+        expect(row).toBeDefined();
+        await press(label, row);
         expect(writes).toEqual([]);
+        await press(label, row);
     }
-    await press(label);
-    if (path === '/auth/revoke' || path === '/auth/credential-revoke') await press(label);
     expect(writes).toEqual([path]);
     if (id) expect(bodies[0]).toContain(id);
 });

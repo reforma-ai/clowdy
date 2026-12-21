@@ -56,6 +56,57 @@ test('only the enrolled anchor can bootstrap; codes bind to the requesting ident
     ).rejects.toThrow();
 });
 
+test('only the same account on the first anchored worker can silently confirm a native desktop session', async () => {
+    const { store, trust, auth, machines, local, userId, credentialId, paired } = await fixture();
+    const anotherMachine = await store.db.write(async tx => {
+        const pairing = await machines.createPairing(tx, local.client.principal);
+        return machines.pair(tx, {
+            code: pairing.code,
+            machineKey: crypto.randomUUID(),
+            name: 'Other machine',
+            platform: 'darwin',
+            arch: 'arm64',
+        });
+    });
+    const anotherUser = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Other account'));
+    const browser = await store.db.write(tx => auth.openSession(tx, userId, 'https://example.test'));
+    const browserId = await store.db.read(tx => store.credentialId(tx, browser.apiToken));
+    const confirm = (machineToken: string, desktopToken: string) =>
+        store.db.write(tx => trust.confirmLocalDesktop(tx, machineToken, desktopToken, 'This desktop'));
+
+    expect(await store.db.read(tx => trust.status(tx, userId, credentialId))).toMatchObject({
+        bootstrapMachineId: paired.machine.id,
+        trusted: false,
+    });
+    expect(await store.db.read(tx => trust.status(tx, userId, browserId))).not.toHaveProperty('bootstrapMachineId');
+    expect(await store.db.read(tx => trust.physicalRequests(tx, paired.credential.token))).toEqual({
+        available: true,
+        requests: [],
+    });
+    await expect(confirm(anotherMachine.credential.token, local.client.token)).rejects.toThrow();
+    await expect(confirm(paired.credential.token, anotherUser.credential.token)).rejects.toThrow();
+    await expect(confirm(paired.credential.token, browser.apiToken)).rejects.toThrow();
+    await expect(confirm(local.client.token, local.client.token)).rejects.toThrow();
+
+    const browserRequest = await store.db.write(tx => trust.request(tx, userId, browserId));
+    await store.db.write(tx => trust.revoke(tx, userId, browserId, browserRequest.clientId));
+    await store.db.write(tx => trust.request(tx, userId, browserId));
+    await store.db.write(tx => auth.revoke(tx, userId, browser.id));
+    await store.db.write(tx => trust.request(tx, userId, credentialId));
+    expect(await confirm(paired.credential.token, local.client.token)).toEqual({ confirmed: true });
+    expect(await confirm(paired.credential.token, local.client.token)).toEqual({ confirmed: true });
+    const status = await store.db.read(tx => trust.status(tx, userId, credentialId));
+    expect(status).toMatchObject({ requests: [], trusted: true });
+    const next = await store.db.write(tx => store.issue(tx, local.client.principal));
+    expect(await confirm(paired.credential.token, next.token)).toEqual({ confirmed: false });
+    await store.db.write(tx => trust.revoke(tx, userId, credentialId, status.id));
+    expect(await confirm(paired.credential.token, local.client.token)).toEqual({ confirmed: false });
+    expect(await confirm(paired.credential.token, next.token)).toEqual({ confirmed: false });
+    const request = await store.db.write(tx => trust.request(tx, userId, credentialId));
+    const code = await store.db.write(tx => trust.physicalCode(tx, paired.credential.token, request.id));
+    expect(await store.db.write(tx => trust.confirm(tx, userId, credentialId, request.id, code.code))).toBe(true);
+});
+
 test('browser trust survives bearer renewal and revocation invalidates outstanding approvals and epochs', async () => {
     const { store, auth, trust, userId, paired } = await fixture();
     const session = await store.db.write(tx => auth.openSession(tx, userId, 'https://example.test'));

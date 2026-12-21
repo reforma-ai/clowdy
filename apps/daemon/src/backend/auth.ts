@@ -267,18 +267,8 @@ export class BackendAuth {
         return token;
     }
     /** Deletes all browser session Bearer tokens bound to `sessionId`. */
-    private async revokeClientTrust(tx: BackendTransaction, userId: string, id: string): Promise<void> {
-        await tx.execute(`UPDATE client_trust SET "approvedAt"=NULL,epoch=epoch+1 WHERE id=$1 AND "userId"=$2`, [
-            id,
-            userId,
-        ]);
-        await tx.execute(
-            `DELETE FROM client_trust_requests WHERE "clientId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2) OR "issuerId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2)`,
-            [id, userId]
-        );
-    }
     async revokeSessionTokens(tx: BackendTransaction, userId: string, sessionId: string): Promise<void> {
-        await this.revokeClientTrust(tx, userId, `browser:${sessionId}`);
+        await this.store.revokeClientTrust(tx, userId, `browser:${sessionId}`);
         await tx.execute(
             `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id LIKE $2 ESCAPE '!')`,
             [userId, `${SESSION_TOKEN_PREFIX}${escapeLike(sessionId)}:%`]
@@ -401,7 +391,7 @@ export class BackendAuth {
             await this.revoke(tx, userId, identity.id);
             return;
         }
-        await this.revokeClientTrust(tx, userId, `desktop:${identity.id}`);
+        await this.store.revokeClientTrust(tx, userId, `desktop:${identity.id}`);
         await tx.execute(
             tx.dialect === 'postgres'
                 ? `DELETE FROM credentials WHERE hash=$1 AND principal::jsonb->>'kind'='client' AND principal::jsonb->>'userId'=$2`
@@ -431,7 +421,7 @@ export class BackendAuth {
         }));
     }
     async revokeCredential(tx: BackendTransaction, userId: string, id: string) {
-        await this.revokeClientTrust(tx, userId, `desktop:${id}`);
+        await this.store.revokeClientTrust(tx, userId, `desktop:${id}`);
         await tx.execute(
             `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id=$2 AND id NOT LIKE 'bs:%')`,
             [userId, id]

@@ -1,9 +1,11 @@
 import {
     BACKEND_PROTOCOL_VERSION,
+    type BackendClientTrustStatus,
     type BackendIdentity,
     type BackendUser,
     MAX_ATTACHMENT_BYTES,
     PROTOCOL_VERSION,
+    ROUTES,
 } from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME, LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
@@ -61,6 +63,7 @@ const REFUSED_PATHS = new Set([
     '/v1/worker/connect',
     '/v1/client-trust/physical-requests',
     '/v1/client-trust/physical-code',
+    '/v1/client-trust/physical-confirm-desktop',
 ]);
 
 /**
@@ -1318,6 +1321,18 @@ export class BackendService implements BackendsBridge {
         });
         await this.#recordOutcome(connectionId, response, this.#checkSeq);
 
+        if (response.ok && method === 'GET' && path === '/v1/client-trust') {
+            const status = response.body as Partial<BackendClientTrustStatus> | null;
+            if (
+                status?.trusted === false &&
+                typeof status.bootstrapMachineId === 'string' &&
+                (await this.#confirmLocalDesktop(connectionId, resolved.target, status.bootstrapMachineId))
+            ) {
+                const after = await this.#call(resolved.target, { method, path });
+                if (after.ok) return after as BackendResponse<T>;
+            }
+        }
+
         if (
             response.ok &&
             method === 'POST' &&
@@ -1331,6 +1346,27 @@ export class BackendService implements BackendsBridge {
         }
 
         return response as BackendResponse<T>;
+    }
+
+    async #confirmLocalDesktop(connectionId: string, target: BackendTarget, machineId: string): Promise<boolean> {
+        if (connectionId === LOCAL_BACKEND_CONNECTION_ID || !target.token) return false;
+        const stored =
+            connectionId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(connectionId);
+        if (!stored?.backendId || stored.ssh || stored.url !== target.url) return false;
+
+        try {
+            const daemon = await this.#daemon();
+            const result = await daemon?.('POST', ROUTES.backendWorkerClientTrustConfirmDesktop(stored.backendId), {
+                backendUrl: target.url,
+                backendCa: target.ca ?? null,
+                machineId,
+                desktopToken: target.token,
+            });
+            return result?.status === 200 && (result.body as { confirmed?: unknown } | null)?.confirmed === true;
+        } catch {
+            // Old daemons and unreachable memberships leave the interactive code flow available.
+            return false;
+        }
     }
 
     async readBinary(request: Omit<BackendRequest, 'body' | 'binary'>): Promise<BackendBinaryResponse> {

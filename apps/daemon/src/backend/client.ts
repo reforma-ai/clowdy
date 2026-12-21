@@ -1,8 +1,9 @@
+import { hostname } from 'node:os';
 import { BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { CommandError } from '../errors';
-import { WorkerStore } from './worker/store';
+import { type WorkerMembership, WorkerStore } from './worker/store';
 
 import type {
     BackendTaskAttachment,
@@ -220,6 +221,7 @@ async function backendFetch<T>(
 }
 
 const physicalClientTrustRequests = z.object({
+    available: z.boolean().optional(),
     requests: z.array(
         z.object({ id: z.string(), clientId: z.string(), name: z.string(), expiresAt: z.number().int() })
     ),
@@ -241,8 +243,36 @@ export class BackendPhysicalClientTrust {
         return this.#send(physicalClientTrustCode, '/v1/client-trust/physical-code', { requestId });
     }
 
-    async #send<S extends z.ZodType>(schema: S, path: string, body?: { requestId: string }): Promise<z.output<S>> {
+    async confirmDesktop(input: {
+        backendUrl: string;
+        backendCa: string | null;
+        machineId: string;
+        desktopToken: string;
+    }): Promise<{ confirmed: boolean }> {
         const membership = this.store.membership(this.backendId);
+        // Send the desktop credential only to the same saved, directly reachable backend.
+        if (
+            !membership ||
+            membership.machineId !== input.machineId ||
+            membership.url !== input.backendUrl ||
+            membership.ca !== input.backendCa
+        )
+            return { confirmed: false };
+
+        return this.#send(
+            z.object({ confirmed: z.boolean() }),
+            '/v1/client-trust/physical-confirm-desktop',
+            { desktopToken: input.desktopToken, name: hostname() },
+            membership
+        );
+    }
+
+    async #send<S extends z.ZodType>(
+        schema: S,
+        path: string,
+        body?: Record<string, string>,
+        membership: WorkerMembership | null = this.store.membership(this.backendId)
+    ): Promise<z.output<S>> {
         if (!membership) throw new CommandError('invalid', 'This computer is not paired with that backend');
 
         const result = await backendFetch<unknown>(

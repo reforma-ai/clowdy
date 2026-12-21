@@ -24,7 +24,12 @@ import {
 } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
-import type { BackendMachineView, SleepMode, WorkerBackendMembership } from '@clowdy/protocol';
+import type {
+    BackendClientTrustRequest,
+    BackendMachineView,
+    SleepMode,
+    WorkerBackendMembership,
+} from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -730,6 +735,105 @@ describe('Machines page', () => {
             await settle();
             expect(daemon.transport.setSleepMode).toHaveBeenCalledWith('while-working');
             expect(awakeSwitch.checked).toBe(false);
+        } finally {
+            rootStore.dispose();
+        }
+    });
+
+    it('lets the enrolled machine show, refresh and copy a confirmation code from its header', async () => {
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
+        );
+        const expiresAt = Date.now() + 60_000;
+        const requests: BackendClientTrustRequest[] = [];
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        daemon.transport.listPhysicalClientTrustRequests = vi.fn(async () => ({ requests, available: true }));
+        const issue = vi
+            .fn()
+            .mockResolvedValueOnce({ code: 'ABCD-EFGH', expiresAt })
+            .mockResolvedValueOnce({ code: 'JKLM-NPQR', expiresAt });
+        daemon.transport.showPhysicalClientTrustCode = issue;
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+
+        const rootStore = new RootStore(daemon.transport);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            const showCode = buttonNamed(container, m.web_show_confirmation_code());
+            expect(showCode?.getAttribute('data-variant')).toBe('filled');
+            await press(showCode);
+            expect(issue).not.toHaveBeenCalled();
+            expect(toasts.info).toHaveBeenCalledWith({
+                message: m.desktop_connections_request_code_on_the_device_you_want_to_confirm(),
+            });
+
+            requests.push({ id: 'request', clientId: 'client', name: 'Requesting device', expiresAt });
+            await press(showCode);
+            expect(issue).toHaveBeenCalledWith('backend_cloud', 'request');
+            expect(text(container)).not.toContain('Requesting device');
+            expect(buttonNamed(container, m.web_hide_sign_in())).toBeUndefined();
+            expect(buttonNamed(container, m.web_show_confirmation_code())).toBeUndefined();
+
+            const reload = buttonNamed(container, m.common_reload());
+            const code = buttonNamed(container, 'ABCD-EFGH');
+            expect(reload?.getAttribute('data-variant')).toBe('filling');
+            expect(code?.getAttribute('data-variant')).toBe('filled');
+            expect(reload?.nextElementSibling).toBe(code);
+            await press(reload);
+            await press(buttonNamed(container, 'JKLM-NPQR'));
+            expect(issue).toHaveBeenCalledTimes(2);
+            expect(writeText).toHaveBeenCalledExactlyOnceWith('JKLM-NPQR');
+        } finally {
+            vi.unstubAllGlobals();
+            rootStore.dispose();
+        }
+    });
+
+    it('keeps Show code available after approval and uses the trusted account to issue a code', async () => {
+        const expiresAt = Date.now() + 60_000;
+        const requests: BackendClientTrustRequest[] = [];
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
+            {
+                'GET /v1/client-trust': () => ok({ id: 'desktop:current', trusted: true, requests, clients: [] }),
+                'POST /v1/client-trust/code': ok({ code: 'ABCD-EFGH', expiresAt }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        const listPhysical = vi.fn(async () => ({ requests: [] }));
+        daemon.transport.listPhysicalClientTrustRequests = listPhysical;
+        const rootStore = new RootStore(daemon.transport);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            const showCode = buttonNamed(container, m.web_show_confirmation_code());
+            expect(showCode).toBeDefined();
+
+            requests.push({ id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt });
+            await press(showCode);
+            expect(bridge.request).toHaveBeenCalledWith({
+                connectionId: 'cloud',
+                method: 'POST',
+                path: '/v1/client-trust/code',
+                body: { requestId: 'other-request' },
+            });
+            expect(buttonNamed(container, 'ABCD-EFGH')).toBeDefined();
+            expect(listPhysical).not.toHaveBeenCalled();
         } finally {
             rootStore.dispose();
         }

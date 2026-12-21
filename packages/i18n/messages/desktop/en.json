@@ -1210,6 +1210,7 @@
     "desktop_connections_copy_pairing_code": "Copy pairing code",
     "desktop_connections_generate_new_pairing_code": "Generate new pairing code",
     "desktop_connections_new_code": "New code",
+    "desktop_connections_request_code_on_the_device_you_want_to_confirm": "Request a code in Clowdy on the device you want to confirm",
     "desktop_connections_connect_to_another_machine": "Control another device",
     "desktop_connections_enter_the_server_address": "Enter the server address",
     "desktop_connections_enter_an_address_such_as_https_server_example": "Enter an address such as https://server.example",

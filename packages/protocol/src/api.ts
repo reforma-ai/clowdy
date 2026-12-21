@@ -239,6 +239,8 @@ export const ROUTES = {
     backendWorkerClientTrust: (backendId: string) => `/v1/backend-worker/client-trust/${encodeURIComponent(backendId)}`,
     backendWorkerClientTrustCode: (backendId: string) =>
         `/v1/backend-worker/client-trust/${encodeURIComponent(backendId)}/code`,
+    backendWorkerClientTrustConfirmDesktop: (backendId: string) =>
+        `/v1/backend-worker/client-trust/${encodeURIComponent(backendId)}/confirm-desktop`,
     browserSettings: '/v1/browser-settings',
     gitAutoSync: '/v1/git-auto-sync',
     pullRequestAttribution: '/v1/pull-request-attribution',

@@ -249,6 +249,7 @@ describe('checkBackendPath', () => {
         '/V1/pair'.replace('V', 'v'),
         '/v1/worker/connect',
         '/v1/worker/connect?x=1',
+        '/v1/client-trust/physical-confirm-desktop',
         'http://evil.example/v1/identity',
     ])('refuses %j', path => {
         expect(() => checkBackendPath(path)).toThrow(BackendInputError);
@@ -397,6 +398,44 @@ describe('BackendService', () => {
         expect(JSON.stringify(await instance.list())).not.toContain(CLIENT);
         expect(await readFile(store.file, 'utf8')).not.toContain(CLIENT);
         expect(await readFile(path.join(dir, 'secrets', `${added.id}.secret`))).not.toEqual(Buffer.from(CLIENT));
+    });
+
+    test('silently confirms the first desktop through the local daemon and falls back to a code when unavailable', async () => {
+        const remote = await backend();
+        const daemon = fakeDaemon();
+        const original = daemon.call;
+        const pending = {
+            id: 'desktop:current',
+            trusted: false,
+            bootstrapMachineId: 'anchor',
+            requests: [],
+            clients: [],
+        };
+        const trusted = { id: pending.id, trusted: true, requests: [], clients: [] };
+        let result = { status: 404, body: {} };
+        const confirmPath = '/v1/backend-worker/client-trust/remote-backend/confirm-desktop';
+        const call = vi.spyOn(daemon, 'call').mockImplementation(async (method, url, body) => {
+            if (url !== confirmPath) return original(method, url, body);
+            if (result.status === 200) remote.answer = { status: 200, body: trusted };
+            return result;
+        });
+        const { instance } = await service(undefined, undefined, daemon);
+        const { id: connectionId } = await instance.addRemote({ name: 'Remote', url: remote.url, token: CLIENT });
+        remote.answer = { status: 200, body: pending };
+        const getStatus = () => instance.request({ connectionId, method: 'GET', path: '/v1/client-trust' });
+
+        expect(await getStatus()).toMatchObject({ ok: true, body: pending });
+        expect(call).toHaveBeenCalledWith('POST', confirmPath, {
+            backendUrl: remote.url,
+            backendCa: null,
+            machineId: 'anchor',
+            desktopToken: CLIENT,
+        });
+        result = { status: 200, body: { confirmed: true } };
+        expect(await getStatus()).toMatchObject({ ok: true, body: trusted });
+        call.mockClear();
+        expect(await getStatus()).toMatchObject({ ok: true, body: trusted });
+        expect(call).not.toHaveBeenCalled();
     });
 
     test('rejects http beyond this computer, a non-member credential, a wrong credential and a duplicate', async () => {

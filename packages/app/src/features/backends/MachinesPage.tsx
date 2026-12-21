@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { CopyButton } from '@clowdy/components/CopyButton';
+import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
@@ -13,9 +13,10 @@ import { Desktop, EditPen, More, Mug, Plug, Plus, Refresh, Sliders, Trash } from
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
+import { useNow } from '../../shared/useNow';
 import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
@@ -24,21 +25,20 @@ import styles from './Backends.module.css';
 import { CloudSection } from './BackendsPage';
 import { disableRemoteControl, enableRemoteControl, unpairMachine } from './backendActions';
 import { BackendRequestError, backends } from './backendsStore';
-import {
-    expiryLabel,
-    isConnected,
-    isThisComputer,
-    localPlatform,
-    machineDescription,
-    platformLabel,
-} from './backendsView';
+import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
 import { openClientTrustConfirmation } from './ClientTrustNotice';
 import { openMachineSharingDialog } from './MachineSharingDialog';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
 
-import type { BackendClientTrustRequest, BackendMachineView, SleepMode } from '@clowdy/protocol';
+import type {
+    BackendClientTrustRequest,
+    BackendClientTrustStatus,
+    BackendMachineView,
+    SleepMode,
+    WorkerPhysicalClientTrustRequests,
+} from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { ComputerInfo } from '../../bridge/bridge';
 import type { Transport } from '../../daemon/transport';
@@ -73,23 +73,62 @@ function splitModel(model: string | undefined): { title?: string; detail?: strin
     return { title: match[1]?.trim(), ...(detail && { detail }) };
 }
 
-function PhysicalClientConfirmation({ backendId, transport }: { backendId: string; transport: Transport }) {
-    const [requests, setRequests] = useState<BackendClientTrustRequest[]>([]);
-    const [hidden, setHidden] = useState<string[]>([]);
-    const [issued, setIssued] = useState<{ requestId: string; code: string; expiresAt: number }>();
+function firstPendingConfirmation(requests: BackendClientTrustRequest[] | undefined, now: number) {
+    return requests?.filter(item => item.expiresAt > now).sort((a, b) => a.expiresAt - b.expiresAt)[0];
+}
+
+type DeviceConfirmation = WorkerPhysicalClientTrustRequests & { source: 'trusted' | 'physical' };
+
+function DeviceClientConfirmation({
+    backendId,
+    connectionId,
+    transport,
+}: {
+    backendId: string;
+    connectionId: string;
+    transport: Transport;
+}) {
+    const [confirmation, setConfirmation] = useState<DeviceConfirmation>();
+    const [issued, setIssued] = useState<{
+        requestId: string;
+        code: string;
+        expiresAt: number;
+        source: DeviceConfirmation['source'];
+    }>();
     const [opening, setOpening] = useState(false);
+    const read = useRef(0);
+    const now = useNow(1000);
+
+    const readConfirmation = useCallback(async (): Promise<DeviceConfirmation> => {
+        const status = await backends
+            .request<BackendClientTrustStatus>(connectionId, 'GET', '/v1/client-trust')
+            .catch(error => {
+                if (error instanceof BackendRequestError && error.status === 404) return undefined;
+                throw error;
+            });
+        if (status?.trusted) {
+            return {
+                source: 'trusted',
+                available: true,
+                requests: status.requests.filter(item => item.clientId !== status.id),
+            };
+        }
+        const physical = await transport.listPhysicalClientTrustRequests(backendId);
+        return { ...physical, source: 'physical' };
+    }, [backendId, connectionId, transport]);
 
     useEffect(() => {
         let active = true;
         let timer: ReturnType<typeof setTimeout>;
         const poll = async () => {
-            try {
-                if (document.visibilityState === 'visible') {
-                    const { requests } = await transport.listPhysicalClientTrustRequests(backendId);
-                    if (active) setRequests([...requests].sort((a, b) => a.expiresAt - b.expiresAt));
+            if (document.visibilityState === 'visible') {
+                const attempt = ++read.current;
+                try {
+                    const result = await readConfirmation();
+                    if (active && attempt === read.current) setConfirmation(result);
+                } catch {
+                    if (active && attempt === read.current) setConfirmation(undefined);
                 }
-            } catch {
-                if (active) setRequests([]);
             }
             if (active) timer = setTimeout(poll, POLL_MS);
         };
@@ -98,17 +137,36 @@ function PhysicalClientConfirmation({ backendId, transport }: { backendId: strin
             active = false;
             clearTimeout(timer);
         };
-    }, [backendId, transport]);
+    }, [readConfirmation]);
 
-    const request = requests.find(item => item.expiresAt > Date.now() && !hidden.includes(item.id));
-    if (!request) return null;
-    const code = issued?.requestId === request.id && issued.expiresAt > Date.now() ? issued : undefined;
+    const request = firstPendingConfirmation(confirmation?.requests, now);
+    if (!request && !confirmation?.available) return null;
+    const code =
+        issued && issued.source === confirmation?.source && issued.requestId === request?.id && issued.expiresAt > now
+            ? issued
+            : undefined;
 
     const showCode = async () => {
+        ++read.current;
         setOpening(true);
         try {
-            const result = await transport.showPhysicalClientTrustCode(backendId, request.id);
-            setIssued({ ...result, requestId: request.id });
+            const status = await readConfirmation();
+            setConfirmation(status);
+            const pending = firstPendingConfirmation(status.requests, Date.now());
+            if (!pending) {
+                toast.info({ message: m.desktop_connections_request_code_on_the_device_you_want_to_confirm() });
+                return;
+            }
+            const result =
+                status.source === 'trusted'
+                    ? await backends.request<{ code: string; expiresAt: number }>(
+                          connectionId,
+                          'POST',
+                          '/v1/client-trust/code',
+                          { requestId: pending.id }
+                      )
+                    : await transport.showPhysicalClientTrustCode(backendId, pending.id);
+            setIssued({ ...result, requestId: pending.id, source: status.source });
         } catch (error) {
             toast.error({ message: reasonOf(error) });
         } finally {
@@ -118,47 +176,36 @@ function PhysicalClientConfirmation({ backendId, transport }: { backendId: strin
 
     return (
         <div className={styles.localConfirmation}>
-            <div className={styles.localConfirmationActions}>
-                {code ? (
-                    <>
-                        <Text as="code" select="all">
-                            {code.code}
-                        </Text>
-                        <CopyButton
-                            value={code.code}
-                            size="sm"
-                            aria-label={m.desktop_connections_copy_pairing_code()}
-                        />
-                        <Button
-                            variant="filling"
-                            size="sm"
-                            iconOnly
-                            aria-label={m.desktop_connections_generate_new_pairing_code()}
-                            isPending={opening}
-                            onPress={() => void showCode()}
-                        >
-                            <Refresh aria-hidden />
-                        </Button>
-                    </>
-                ) : (
-                    <Button variant="filling" size="sm" isPending={opening} onPress={() => void showCode()}>
-                        {m.web_show_confirmation_code()}
-                    </Button>
-                )}
-            </div>
-            <div className={styles.localConfirmationActions}>
-                <Text variant="xs" color="secondary" truncate role="status">
-                    {request.name}
-                </Text>
-                <Button variant="ghost" size="xs" onPress={() => setHidden(current => [...current, request.id])}>
-                    {m.web_hide_sign_in()}
-                </Button>
-            </div>
             {code && (
-                <Text variant="xs" color="secondary" role="status">
-                    {expiryLabel(code.expiresAt, Date.now())}
-                </Text>
+                <Button
+                    variant="filling"
+                    size="sm"
+                    iconOnly
+                    aria-label={m.common_reload()}
+                    tooltip={m.desktop_connections_new_code()}
+                    isPending={opening}
+                    onPress={() => void showCode()}
+                >
+                    <Refresh aria-hidden />
+                </Button>
             )}
+            <Button
+                variant="filled"
+                size="sm"
+                isPending={opening && !code}
+                isDisabled={opening && Boolean(code)}
+                tooltip={m.common_copy()}
+                tooltipDisabled={!code}
+                onPress={() => {
+                    if (code && code.expiresAt > Date.now()) {
+                        copyWithFeedback(code.code, () => toast.success({ message: m.common_copied() }));
+                    } else {
+                        void showCode();
+                    }
+                }}
+            >
+                {code?.code ?? m.web_show_confirmation_code()}
+            </Button>
         </div>
     );
 }
@@ -386,13 +433,23 @@ export const MachinesPage = observer(function MachinesPage() {
                                         {subtitle}
                                     </Text>
                                 </div>
-                                {cloudMachine && cloud?.backendId && root?.transport && (
-                                    <PhysicalClientConfirmation
-                                        key={JSON.stringify([cloud.backendId, cloudMachine?.id])}
-                                        backendId={cloud.backendId}
-                                        transport={root.transport}
-                                    />
-                                )}
+                                {cloudMachine &&
+                                    cloud?.backendId &&
+                                    cloud.user?.id === cloudMachine.ownerUserId &&
+                                    root?.transport && (
+                                        <DeviceClientConfirmation
+                                            key={JSON.stringify([
+                                                cloud.id,
+                                                cloud.url,
+                                                cloud.backendId,
+                                                cloud.user.id,
+                                                cloudMachine.id,
+                                            ])}
+                                            backendId={cloud.backendId}
+                                            connectionId={cloud.id}
+                                            transport={root.transport}
+                                        />
+                                    )}
                             </div>
                             {backends.bridge && cloud && (
                                 <>

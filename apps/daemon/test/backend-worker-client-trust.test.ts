@@ -26,6 +26,10 @@ test('physical client confirmation uses the enrolled credential only for direct 
             if (pathname === '/v1/client-trust/physical-requests') {
                 return Response.json({ requests: [{ ...pending, token }] });
             }
+            if (pathname === '/v1/client-trust/physical-confirm-desktop') {
+                expect(await request.json()).toMatchObject({ desktopToken: 'desktop-test-credential' });
+                return Response.json({ confirmed: true, token });
+            }
             expect(pathname).toBe('/v1/client-trust/physical-code');
             expect(await request.json()).toEqual({ requestId: pending.id });
             return Response.json({ ...code, token });
@@ -43,19 +47,34 @@ test('physical client confirmation uses the enrolled credential only for direct 
         });
         const listPath = ROUTES.backendWorkerClientTrust(backendId);
         const codePath = ROUTES.backendWorkerClientTrustCode(backendId);
+        const confirmPath = ROUTES.backendWorkerClientTrustConfirmDesktop(backendId);
         const url = `http://127.0.0.1:${local.port}`;
         const codeInput = {
             method: 'POST',
             body: JSON.stringify({ requestId: pending.id }),
             headers: { 'content-type': 'application/json', authorization: `Bearer ${h.config.token}` },
         };
+        const confirmInput = (backendUrl: string, machineId: string, backendCa: string | null = null) => ({
+            ...codeInput,
+            body: JSON.stringify({ backendUrl, backendCa, machineId, desktopToken: 'desktop-test-credential' }),
+        });
 
         expect(classifyBackendWorkspaceRoute('GET', listPath, 'http')).toBeNull();
         expect(classifyBackendWorkspaceRoute('POST', codePath, 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', confirmPath, 'http')).toBeNull();
         expect((await fetch(`${url}${listPath}`)).status).toBe(401);
         for (const actor of [LOCAL_OWNER_ACTOR, memberActor(backendId, 'member_test')]) {
             expect((await local.dispatch(new Request(`${url}${listPath}`), actor)).status).toBe(403);
             expect((await local.dispatch(new Request(`${url}${codePath}`, codeInput), actor)).status).toBe(403);
+            const input = confirmInput(upstream.url.origin, 'machine_test');
+            expect((await local.dispatch(new Request(`${url}${confirmPath}`, input), actor)).status).toBe(403);
+        }
+        for (const input of [
+            confirmInput(url, 'machine_test'),
+            confirmInput(upstream.url.origin, 'other_machine'),
+            confirmInput(upstream.url.origin, 'machine_test', 'different CA'),
+        ]) {
+            expect(await (await fetch(`${url}${confirmPath}`, input)).json()).toEqual({ confirmed: false });
         }
         expect(calls).toEqual([]);
 
@@ -65,6 +84,9 @@ test('physical client confirmation uses the enrolled credential only for direct 
         const shown = await fetch(`${url}${codePath}`, codeInput);
         expect(shown.headers.get('cache-control')).toBe('no-store');
         expect(await shown.json()).toEqual(code);
+        const confirmed = await fetch(`${url}${confirmPath}`, confirmInput(upstream.url.origin, 'machine_test'));
+        expect(confirmed.headers.get('cache-control')).toBe('no-store');
+        expect(await confirmed.json()).toEqual({ confirmed: true });
 
         const cli = async (...args: string[]) => {
             const entry = fileURLToPath(new URL('../src/backend/worker/cli.ts', import.meta.url));
@@ -88,6 +110,7 @@ test('physical client confirmation uses the enrolled credential only for direct 
         expect(calls).toEqual([
             'GET /v1/client-trust/physical-requests',
             'POST /v1/client-trust/physical-code',
+            'POST /v1/client-trust/physical-confirm-desktop',
             'GET /v1/client-trust/physical-requests',
             'POST /v1/client-trust/physical-code',
         ]);

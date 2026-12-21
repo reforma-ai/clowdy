@@ -118,6 +118,10 @@ function ClientTrustControl({
     }, [onStatus, status]);
 
     useEffect(() => {
+        if (!inAccount && status?.trusted) void store.refreshDirectory(connection);
+    }, [connection, inAccount, status?.trusted, store]);
+
+    useEffect(() => {
         let active = true;
         let timer: ReturnType<typeof setTimeout>;
         const poll = async () => {
@@ -198,7 +202,7 @@ function ClientTrustControl({
                         request={pending}
                         onConfirmed={() => {
                             setOpen(false);
-                            void store.refreshDirectory(connection);
+                            if (inAccount) void store.refreshDirectory(connection);
                             void refresh().catch(() => undefined);
                         }}
                         onCanceled={() => {

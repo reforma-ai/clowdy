@@ -824,6 +824,15 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             },
         ],
         [
+            'POST',
+            /^\/v1\/client-trust\/physical-confirm-desktop$/,
+            ({ tx, actor, token, body }) => {
+                if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                browserAuth.limiter.consume(`physical-trust:${actor.machineId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                return clientTrust.confirmLocalDesktop(tx, token, body.desktopToken, body.name);
+            },
+        ],
+        [
             'DELETE',
             /^\/v1\/client-trust\/([^/]+)$/,
             async ({ tx, actor, credentialId, params: [id] }) => {

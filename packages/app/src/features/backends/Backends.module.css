@@ -231,17 +231,9 @@
 
 .localConfirmation {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: var(--spacing-xxs);
-    margin-inline-start: auto;
-    min-width: 0;
-}
-
-.localConfirmationActions {
-    display: flex;
     align-items: center;
     gap: var(--spacing-sm);
+    margin-inline-start: auto;
 }
 
 .pairedRow {
