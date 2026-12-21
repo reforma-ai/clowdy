@@ -389,7 +389,8 @@ describe('Machines page', () => {
         expect(text(document.body)).not.toContain('Skip if already installed');
         expect(text(document.body)).toContain('~/.local/bin/clowdy-server pair --code=K7QX-92MD');
         expect(text(document.body)).not.toContain('Waiting for connection…');
-        expect(buttonNamed(document.body, 'Check connection')).toBeDefined();
+        expect(buttonNamed(document.body, 'Cancel')).toBeUndefined();
+        expect(buttonNamed(document.body, 'Check connection')?.getAttribute('data-full-width')).toBe('true');
 
         await press(buttonNamed(document.body, 'Check connection'));
         await settle();
@@ -512,7 +513,9 @@ describe('Machines page', () => {
         await settle();
         expect(text(document.body)).toContain('Control another device');
         expect(document.body.querySelectorAll('[data-box]')).toHaveLength(8);
-        await press(buttonNamed(document.body, 'Cancel'));
+        expect(buttonNamed(document.body, 'Cancel')).toBeUndefined();
+        expect(buttonNamed(document.body, 'Connect')?.getAttribute('data-full-width')).toBe('true');
+        await press(buttonNamed(document.body, 'Close'));
         await settle();
 
         await press(buttonNamed(section, 'Connect device'));
@@ -524,6 +527,8 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'SSH'));
         await settle();
+        expect(buttonNamed(document.body, 'Cancel')).toBeUndefined();
+        expect(buttonNamed(document.body, 'Connect')?.getAttribute('data-full-width')).toBe('true');
         expect(text(document.body)).toContain('Connect directly over SSH');
         expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
         expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
@@ -598,9 +603,14 @@ describe('Machines page', () => {
                     expect(text(container)).toContain(m.desktop_connections_this_device());
                     expect(container.querySelector('li[aria-label="Build server"]')).not.toBeNull();
                     await press(buttonNamed(container, m.desktop_connections_connect_machine()));
-                    expect(document.body.querySelector('input[aria-label="Host"]')).not.toBeNull();
-                    expect(buttonNamed(document.body, 'Desktop')).toBeUndefined();
-                    await press(buttonNamed(document.body, m.common_cancel()));
+                    const dialog = document.body.querySelector('[role="dialog"]')!;
+                    expect(dialog.querySelector('input[aria-label="Host"]')).not.toBeNull();
+                    expect(buttonNamed(dialog, 'Desktop')).toBeUndefined();
+                    expect(buttonNamed(dialog, m.common_cancel())).toBeUndefined();
+                    expect(buttonNamed(dialog, m.desktop_connections_connect())?.getAttribute('data-full-width')).toBe(
+                        'true'
+                    );
+                    await press(buttonNamed(dialog, m.common_close()));
                 }
 
                 await press(buttonNamed(container, enterCode));
