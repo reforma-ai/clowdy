@@ -26,7 +26,7 @@ import { CloudSection } from './BackendsPage';
 import { disableRemoteControl, enableRemoteControl, unpairMachine } from './backendActions';
 import { BackendRequestError, backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
-import { openClientTrustConfirmation } from './ClientTrustNotice';
+import { openClientTrustConfirmation, WebMachineAccess } from './ClientTrustNotice';
 import { openMachineSharingDialog } from './MachineSharingDialog';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
@@ -39,12 +39,34 @@ import type {
     SleepMode,
     WorkerPhysicalClientTrustRequests,
 } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { ComputerInfo } from '../../bridge/bridge';
 import type { Transport } from '../../daemon/transport';
 
 const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 const POLL_MS = 10_000;
+
+function RemoteDevicesSection({ connection, children }: { connection?: BackendConnection; children: ReactNode }) {
+    return (
+        <SettingsLayout.Section
+            title={m.desktop_connections_remote_machines()}
+            description={m.desktop_connections_connect_to_another_computer_or_server_remotely()}
+        >
+            {connection?.user && isConnected(connection) ? (
+                <WebMachineAccess
+                    key={JSON.stringify([connection.id, connection.url, connection.backendId, connection.user.id])}
+                    store={backends}
+                    connection={connection}
+                >
+                    {children}
+                </WebMachineAccess>
+            ) : (
+                children
+            )}
+        </SettingsLayout.Section>
+    );
+}
 
 function findMachineOn(connection: BackendConnection | undefined): BackendMachineView | undefined {
     if (!connection || !isConnected(connection)) return undefined;
@@ -514,10 +536,7 @@ export const MachinesPage = observer(function MachinesPage() {
                 </SettingsLayout.Section>
             )}
             {(hasPairing || hasSsh) && (
-                <SettingsLayout.Section
-                    title={m.desktop_connections_remote_machines()}
-                    description={m.desktop_connections_connect_to_another_computer_or_server_remotely()}
-                >
+                <RemoteDevicesSection connection={root?.cloudOnly ? cloud : undefined}>
                     {remoteEnvironments.readFailed && sshEnvironments.length === 0 && (
                         <Text variant="xs" color="danger" role="alert">
                             {m.desktop_connections_couldn_t_read_saved_ssh_machines()}
@@ -686,7 +705,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             </Button>
                         </SettingsLayout.ListActions>
                     )}
-                </SettingsLayout.Section>
+                </RemoteDevicesSection>
             )}
         </SettingsLayout.Page>
     );

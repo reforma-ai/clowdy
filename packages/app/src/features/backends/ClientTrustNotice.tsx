@@ -21,26 +21,38 @@ import styles from './ClientTrustNotice.module.css';
 import { describeClientAgent } from './clientDevice';
 
 import type { BackendClientTrustRequest, BackendClientTrustStatus } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { Backends } from './backendsStore';
 
 const POLL_MS = 5000;
 
-export function openClientTrustConfirmation(store: Backends, connection: BackendConnection) {
+export function openClientTrustConfirmation(store: Backends, connection: BackendConnection, onConfirmed?: () => void) {
     openFormDialog({
         width: 420,
         ariaLabel: m.web_confirm_this_client(),
-        component: <ClientTrustDialog store={store} connection={connection} />,
+        component: <ClientTrustDialog store={store} connection={connection} onConfirmed={onConfirmed} />,
     });
 }
 
-function ClientTrustDialog({ store, connection }: { store: Backends; connection: BackendConnection }) {
+function ClientTrustDialog({
+    store,
+    connection,
+    onConfirmed,
+}: {
+    store: Backends;
+    connection: BackendConnection;
+    onConfirmed?: () => void;
+}) {
     const { modal } = useModalContext();
     const onStatus = useCallback(
         (status: BackendClientTrustStatus) => {
-            if (status.trusted) modal.close(true);
+            if (status.trusted) {
+                onConfirmed?.();
+                modal.close(true);
+            }
         },
-        [modal]
+        [modal, onConfirmed]
     );
     return (
         <DialogLayout title={m.web_confirm_this_client()}>
@@ -50,8 +62,48 @@ function ClientTrustDialog({ store, connection }: { store: Backends; connection:
                 clientName={window.desktop ? thisComputerName() : m.web_browser_client()}
                 inAccount
                 onStatus={onStatus}
+                onCanceled={() => modal.close(false)}
             />
         </DialogLayout>
+    );
+}
+
+export function WebMachineAccess({
+    store,
+    connection,
+    children,
+}: {
+    store: Backends;
+    connection: BackendConnection;
+    children: ReactNode;
+}) {
+    const { status, failed, refresh } = useClientTrustStatus(store, connection.id);
+
+    if (!failed && (status === null || status?.trusted)) return children;
+    if (!status && !failed) return null;
+    return (
+        <SettingsLayout.Card>
+            <SettingsLayout.Row
+                icon={<Shield aria-hidden />}
+                title={
+                    failed
+                        ? m.web_couldn_t_check_access_to_your_machines()
+                        : m.web_confirm_this_browser_to_access_your_machines()
+                }
+                description={failed ? undefined : m.web_find_the_code_on_one_of_your_devices()}
+            >
+                <Button
+                    size="sm"
+                    color="contrast"
+                    onPress={() => {
+                        if (failed) void refresh().catch(() => {});
+                        else openClientTrustConfirmation(store, connection, () => void refresh().catch(() => {}));
+                    }}
+                >
+                    {failed ? m.common_retry() : m.web_enter_confirmation_code()}
+                </Button>
+            </SettingsLayout.Row>
+        </SettingsLayout.Card>
     );
 }
 
@@ -85,41 +137,28 @@ export const ClientTrustNotice = observer(function ClientTrustNotice({
     );
 });
 
-function ClientTrustControl({
-    store,
-    connection,
-    clientName,
-    inAccount,
-    onStatus,
-}: {
-    store: Backends;
-    connection: BackendConnection;
-    clientName: string;
-    inAccount: boolean;
-    onStatus?: (status: BackendClientTrustStatus) => void;
-}) {
-    const [status, setStatus] = useState<BackendClientTrustStatus>();
-    const [open, setOpen] = useState(false);
-    const [requesting, setRequesting] = useState(false);
-    const [error, setError] = useState('');
-    const [hidden, setHidden] = useState<string[]>([]);
-    const prompted = useRef(false);
+function useClientTrustStatus(store: Backends, connectionId: string) {
+    const [status, setStatus] = useState<BackendClientTrustStatus | null>();
+    const [failed, setFailed] = useState(false);
     const read = useRef(0);
-    const connectionId = connection.id;
 
     const refresh = useCallback(async () => {
         const attempt = ++read.current;
-        const next = await store.request<BackendClientTrustStatus>(connectionId, 'GET', '/v1/client-trust');
-        if (attempt === read.current && next?.id) setStatus(next);
+        try {
+            const next = await store.request<BackendClientTrustStatus>(connectionId, 'GET', '/v1/client-trust');
+            if (attempt === read.current) {
+                if (next?.id) setStatus(next);
+                setFailed(!next?.id);
+            }
+        } catch (error) {
+            if (attempt === read.current) {
+                const unavailable = error instanceof BackendRequestError && error.status === 404;
+                if (unavailable) setStatus(null);
+                setFailed(!unavailable);
+            }
+            throw error;
+        }
     }, [store, connectionId]);
-
-    useEffect(() => {
-        if (status) onStatus?.(status);
-    }, [onStatus, status]);
-
-    useEffect(() => {
-        if (!inAccount && status?.trusted) void store.refreshDirectory(connection);
-    }, [connection, inAccount, status?.trusted, store]);
 
     useEffect(() => {
         let active = true;
@@ -139,6 +178,40 @@ function ClientTrustControl({
             clearTimeout(timer);
         };
     }, [refresh]);
+
+    return { status, failed, refresh };
+}
+
+function ClientTrustControl({
+    store,
+    connection,
+    clientName,
+    inAccount,
+    onStatus,
+    onCanceled,
+}: {
+    store: Backends;
+    connection: BackendConnection;
+    clientName: string;
+    inAccount: boolean;
+    onStatus?: (status: BackendClientTrustStatus) => void;
+    onCanceled?: () => void;
+}) {
+    const { status, refresh } = useClientTrustStatus(store, connection.id);
+    const [open, setOpen] = useState(false);
+    const [requesting, setRequesting] = useState(false);
+    const [error, setError] = useState('');
+    const [hidden, setHidden] = useState<string[]>([]);
+    const prompted = useRef(false);
+    const connectionId = connection.id;
+
+    useEffect(() => {
+        if (status) onStatus?.(status);
+    }, [onStatus, status]);
+
+    useEffect(() => {
+        if (!inAccount && status?.trusted) void store.refreshDirectory(connection);
+    }, [connection, inAccount, status?.trusted, store]);
 
     const pending = status?.requests.find(request => request.clientId === status.id && request.expiresAt > Date.now());
     const next = status?.requests
@@ -207,7 +280,8 @@ function ClientTrustControl({
                         }}
                         onCanceled={() => {
                             setOpen(false);
-                            void refresh().catch(() => undefined);
+                            if (onCanceled) onCanceled();
+                            else void refresh().catch(() => undefined);
                         }}
                     />
                 ) : (

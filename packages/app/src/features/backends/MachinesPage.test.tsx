@@ -529,6 +529,80 @@ describe('Machines page', () => {
         expect(document.body.querySelector('input[aria-label="Identity file"]')).not.toBeNull();
     });
 
+    it('locks the web device list behind one browser confirmation and reveals it after entering the code', async () => {
+        const browserId = 'browser:current';
+        const request = {
+            id: 'browser-request',
+            clientId: browserId,
+            name: 'Browser',
+            expiresAt: Date.now() + 60_000,
+        };
+        let pending = true;
+        let trusted = false;
+        let checkingFailed = true;
+        await draw([CLOUD_IN], [MINE, OTHER], [], {
+            'GET /v1/client-trust': () =>
+                checkingFailed
+                    ? { ok: false, status: 503, error: 'unavailable' }
+                    : ok({ id: browserId, trusted, requests: pending && !trusted ? [request] : [], clients: [] }),
+            'DELETE /v1/client-trust/browser%3Acurrent': () => {
+                pending = false;
+                return ok({ ok: true });
+            },
+            'POST /v1/client-trust/request': () => {
+                pending = true;
+                return ok(request);
+            },
+            'POST /v1/client-trust/confirm': req => {
+                expect(req.body).toEqual({ requestId: request.id, code: 'ABCDEFGH' });
+                trusted = true;
+                return ok({ ok: true });
+            },
+        });
+        const rootStore = new RootStore(daemon.transport, { cloudOnly: true, backends: store() });
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+
+            const gate = m.web_confirm_this_browser_to_access_your_machines();
+            const enterCode = m.web_enter_confirmation_code();
+            expect(text(container)).toContain(m.web_couldn_t_check_access_to_your_machines());
+            expect(container.querySelector('li[aria-label="Build box"]')).toBeNull();
+            checkingFailed = false;
+            await press(buttonNamed(container, m.common_retry()));
+            expect(text(container)).toContain(gate);
+            expect(text(container)).toContain(m.web_find_the_code_on_one_of_your_devices());
+            expect(container.querySelectorAll('li[aria-label="Build box"], li[aria-label="Studio Mac"]')).toHaveLength(
+                0
+            );
+            expect(buttonNamed(container, m.desktop_connections_connect_machine())).toBeUndefined();
+
+            await press(buttonNamed(container, enterCode));
+            await press(buttonNamed(document.body, m.common_cancel()));
+            expect(Modal.opened).toHaveLength(0);
+            expect(text(container)).toContain(gate);
+            await press(buttonNamed(container, enterCode));
+            expect(Modal.opened).toHaveLength(1);
+            await press(buttonNamed(document.body, m.web_request_confirmation_code()));
+            const input = document.body.querySelector<HTMLInputElement>(`input[aria-label="${enterCode}"]`)!;
+            type(input, 'ABCDEFGH');
+            await press(buttonNamed(document.body, m.common_confirm()));
+            await settle();
+
+            expect(text(container)).not.toContain(gate);
+            expect(container.querySelectorAll('li[aria-label="Build box"], li[aria-label="Studio Mac"]')).toHaveLength(
+                2
+            );
+        } finally {
+            rootStore.dispose();
+        }
+    });
+
     it('lets you remove an offline paired machine from its actions menu', async () => {
         const offlinePaired = machine({
             id: 'machine_other',
