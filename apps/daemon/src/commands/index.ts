@@ -8,6 +8,7 @@ import {
     isWorkspaceVisible,
     LOCAL_OWNER_ACTOR,
 } from '../actor';
+import { workerStoreFor } from '../backend/client';
 import {
     writeAutopilotProfiles,
     writeBranchPrefix,
@@ -95,8 +96,9 @@ const isAsync = (command: Command): boolean =>
     command.type in asyncHandlers &&
     ((waitsWhen as Record<string, ((command: Command) => boolean) | undefined>)[command.type]?.(command) ?? true);
 
-/** Whether the command waits (`AsyncHandlers`) for an agent or for git: its answer may take longer than the server's idle timeout lets a silent connection live. */
-export const waitsForAgent = (command: Command): boolean => isAsync(command);
+/** A network command can wait for an agent, git, or a task on the collaboration backend. */
+export const waitsForAgent = (command: Command): boolean =>
+    isAsync(command) || (command.type === 'chat.create' && command.taskId !== undefined);
 
 /** The async commands being run, by actor and request id: a repeat before completion shares the flight; another actor stays isolated. */
 const flights = new WeakMap<Store, Map<string, Promise<CommandResult>>>();
@@ -143,7 +145,11 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
         }
     }
 
-    if ('taskId' in command && typeof command.taskId === 'string') {
+    if (
+        'taskId' in command &&
+        typeof command.taskId === 'string' &&
+        !(command.type === 'chat.create' && workerStoreFor(services.config.dataDir).linkOf(command.projectId))
+    ) {
         const task = getTask(store.db, command.taskId);
         if (task) assertProjectAccess(actor, task.projectId);
     }
@@ -245,7 +251,7 @@ export async function executeCommandAsync(
     command: Command,
     actor: ActorContext = LOCAL_OWNER_ACTOR
 ): Promise<CommandResult> {
-    if (!isAsync(command)) {
+    if (!waitsForAgent(command)) {
         return executeCommand(services, command, actor);
     }
 

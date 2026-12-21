@@ -2,13 +2,11 @@ import * as m from '@clowdy/i18n/messages';
 import { capitalize } from '@clowdy/lib';
 
 import { clowdyCommand } from './clowdyActivity';
-import { type GitIcon, gitCommand } from './gitActivity';
 import { isImageView } from './imageViews';
 import { shellActivity } from './shellActivity';
-import { browserOperations, classifyTool, describeTool, isBrowserCall, isComputerSurface } from './toolView';
+import { browserOperations, classifyTool, isBrowserCall, isComputerSurface } from './toolView';
 
 import type { StreamItemBody } from '@clowdy/protocol';
-import type { ToolIcon } from './toolView';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -118,25 +116,6 @@ function clowdyClause(call: ToolBody): ClowdyClause | undefined {
     return Object.hasOwn(topic.operations, operation) ? topic.operations[operation] : topic.fallback;
 }
 
-/** The group of Clowdy commands every call belongs to (`thread`), when they all do, and the same one: the icon of that group is the icon of the run. */
-export function clowdyGroupOf(calls: readonly ToolBody[]): string | undefined {
-    const groups = new Set(calls.map(call => clowdyCommand(call.name, call.input)?.group));
-
-    return groups.size === 1 ? [...groups][0] : undefined;
-}
-
-/** The Git icon of a run when every call in it is a Git command: their shared icon if uniform, else the VCS icon. */
-export function gitGroupIcon(calls: readonly ToolBody[]): GitIcon | undefined {
-    if (!calls.length) return undefined;
-    const icons = new Set<GitIcon>();
-    for (const call of calls) {
-        const git = gitCommand(call.name, call.input);
-        if (!git) return undefined;
-        icons.add(git.icon);
-    }
-    return icons.size === 1 ? [...icons][0] : 'status';
-}
-
 /**
  * What the browser's calls did, in the words of a summary: `clicked`, `clicked 3 times`. A call lists the operations it did (`input.operations`), and each is counted once for it;
  * `read` (a look at the page) is what most calls end with, so it speaks only for a call that did nothing else. A call that does not say what it did is `used the browser`.
@@ -177,30 +156,6 @@ function classifyActivity(call: ToolBody) {
     if (action?.kind === 'search' || action?.kind === 'find') return { activity: 'search' as const };
     if (action?.kind === 'read') return { activity: 'read' as const, target: action.path };
     return classification;
-}
-
-/** Use a shared activity icon only when all calls describe the same kind of work. */
-export function toolGroupIcon(calls: readonly ToolBody[]): ToolIcon {
-    if (!calls.length) return 'tool';
-    // Each browser/computer call has the icon of what it did, so a pure Computer Use group keeps the app icon and browser keeps the globe.
-    if (calls.every(call => isBrowserCall(call.name)))
-        return calls.every(call => isComputerSurface(call.input)) ? 'app' : 'web';
-    // Real commands and Clowdy's own (the same shell tool) are different work, and so are the groups of Clowdy commands.
-    if (new Set(calls.map(call => clowdyCommand(call.name, call.input)?.group)).size > 1) return 'tool';
-    const first = calls[0];
-    const activity = classifyActivity(first).activity;
-    const icon = describeTool(first.name, first.input, first.output, first).icon;
-    const name = first.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return calls.every(call => {
-        const current = classifyActivity(call).activity;
-        return (
-            current === activity &&
-            describeTool(call.name, call.input, call.output, call).icon === icon &&
-            (activity !== 'other' || call.name.toLowerCase().replace(/[^a-z0-9]/g, '') === name)
-        );
-    })
-        ? icon
-        : 'tool';
 }
 
 /**

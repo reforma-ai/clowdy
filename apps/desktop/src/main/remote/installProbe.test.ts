@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -44,6 +44,27 @@ describe.skipIf(process.platform === 'win32')('installation probe', () => {
 
     it('refuses an existing service', () => {
         execFileSync('sh', ['-c', `printf '#!/bin/sh\necho loaded\n' > "$1/bin/systemctl"`, 'sh', dir]);
+        expect(probe().status).toBe(41);
+    });
+
+    it('succeeds when systemctl --user cannot connect to a session bus', () => {
+        execFileSync('sh', ['-c', `printf '#!/bin/sh\nexit 1\n' > "$1/bin/systemctl"`, 'sh', dir]);
+        const result = probe();
+        expect([result.status, result.stdout]).toEqual([0, 'x64']);
+    });
+
+    it('succeeds when systemctl is missing from PATH', () => {
+        rmSync(path.join(dir, 'bin', 'systemctl'));
+        symlinkSync('/bin/sh', path.join(dir, 'bin', 'sh'));
+        const result = probe({ PATH: `${dir}/bin` });
+        expect([result.status, result.stdout]).toEqual([0, 'x64']);
+    });
+
+    it('still refuses stale daemon data when systemctl is unavailable', () => {
+        execFileSync('sh', ['-c', `printf '#!/bin/sh\nexit 1\n' > "$1/bin/systemctl"`, 'sh', dir]);
+        const data = path.join(dir, '.local/share/clowdy/daemon');
+        mkdirSync(data, { recursive: true });
+        writeFileSync(path.join(data, 'daemon.json'), '{}');
         expect(probe().status).toBe(41);
     });
 });

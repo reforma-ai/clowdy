@@ -31,6 +31,17 @@
     min-height: 0;
 }
 
+.leadingRail {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: var(--side-rail-width);
+}
+
+.leadingRail > nav {
+    flex: 1;
+}
+
 /* The content plate: paper over the window's translucent chrome, rounded at every corner, with room at the window's left edge and bottom. Its right edge is the rail's. */
 .outlet {
     display: flex;
@@ -47,7 +58,7 @@
     overflow: hidden;
 }
 
-.body[data-space-rail] .outlet {
+.body[data-leading-rail] .outlet {
     margin-left: 0;
 }
 
@@ -85,6 +96,6 @@
     border: 1px solid transparent;
 }
 
-.bare[data-reserve-rails][data-space-rail-reserved] {
+.bare[data-reserve-rails][data-leading-rail-reserved] {
     margin-left: var(--side-rail-width);
 }

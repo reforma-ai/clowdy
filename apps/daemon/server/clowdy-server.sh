@@ -28,6 +28,9 @@ EXIT_ROLLED_BACK=4
 EXIT_ROLLBACK_FAILED=5
 
 HEALTH_WAIT=30
+STOP_WAIT=${CLOWDY_SERVER_STOP_WAIT:-15}
+LAST_DAEMON_BG_PID=
+LAST_BACKEND_BG_PID=
 
 die() {
     printf '%s: %s\n' "$PROG" "$*" >&2
@@ -201,11 +204,11 @@ need_daemon_role() {
     has_role daemon || die "this host runs the $(roles_get) role only: the daemon is not one of its roles (\`$PROG roles set daemon,$(roles_get)\` adds it)"
 }
 
-# ---- systemd ----------------------------------------------------------------------------------------------------------------------------------
+# ---- systemd and background fallback ----------------------------------------------------------------------------------------------------------
 
 # A shell that was not started by a login (su, a cron job) lacks the variables that point systemctl --user at the user's manager.
-if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
-    XDG_RUNTIME_DIR=/run/user/$(id -u)
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "${CLOWDY_SERVER_RUNTIME_BASE:-/run/user}/$(id -u)" ]; then
+    XDG_RUNTIME_DIR=${CLOWDY_SERVER_RUNTIME_BASE:-/run/user}/$(id -u)
     export XDG_RUNTIME_DIR
 fi
 
@@ -214,20 +217,44 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ 
     export DBUS_SESSION_BUS_ADDRESS
 fi
 
+# When systemd is PID 1 but the current shell has no user session bus yet (root, docker exec, su, cloud-init), enable lingering for this account
+# and wait briefly for the user runtime bus before falling back to detached background mode.
+bootstrap_systemd_user() {
+    [ "${CLOWDY_SERVER_NO_LINGER_BOOTSTRAP:-0}" = 0 ] || return 1
+    [ -d "${CLOWDY_SERVER_SYSTEMD_RUN_DIR:-/run/systemd/system}" ] || return 1
+    command -v loginctl >/dev/null 2>&1 || return 1
+    local uid user runtime_dir i=0
+    uid=$(id -u)
+    user=$(id -un)
+    runtime_dir=${CLOWDY_SERVER_RUNTIME_BASE:-/run/user}/$uid
+    loginctl enable-linger "$user" >/dev/null 2>&1 || true
+    while [ "$i" -lt 10 ]; do
+        [ -S "$runtime_dir/bus" ] && break
+        sleep 0.2 2>/dev/null || { sleep 1; i=$((i + 4)); }
+        i=$((i + 1))
+    done
+    if [ -d "$runtime_dir" ]; then
+        XDG_RUNTIME_DIR=$runtime_dir
+        export XDG_RUNTIME_DIR
+    fi
+    if [ -S "$runtime_dir/bus" ]; then
+        DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime_dir/bus
+        export DBUS_SESSION_BUS_ADDRESS
+    fi
+    systemctl --user show-environment >/dev/null 2>&1
+}
+
 SYSTEMD_STATE=
 have_systemd() {
     if [ -z "$SYSTEMD_STATE" ]; then
-        if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+        if command -v systemctl >/dev/null 2>&1 &&
+            { systemctl --user show-environment >/dev/null 2>&1 || bootstrap_systemd_user; }; then
             SYSTEMD_STATE=yes
         else
             SYSTEMD_STATE=no
         fi
     fi
     [ "$SYSTEMD_STATE" = yes ]
-}
-
-need_systemd() {
-    have_systemd || die "no systemd user manager here (no systemctl, or no user session bus): run the daemon in the foreground with \`$PROG run\` under your own supervisor"
 }
 
 sc() {
@@ -241,39 +268,191 @@ sc_start() {
     sc "$1" "$unit"
 }
 
+daemon_log_file() {
+    printf '%s/logs/daemon.log' "$(data_dir)"
+}
+
+backend_log_file() {
+    printf '%s/logs/backend.log' "$(backend_data_dir)"
+}
+
+# Launches the daemon detached from the terminal when no systemd user manager is available; output goes to <data>/logs/daemon.log.
+start_daemon_bg() {
+    local dir="${1:-}" logs_dir log_file
+    if [ -z "$dir" ]; then
+        if [ -d "$SERVER_DIR/current" ]; then
+            dir=$SERVER_DIR/current
+        else
+            dir=$RELEASE_DIR
+        fi
+    fi
+    check_release_dir "$dir"
+    secure_data_dir
+    logs_dir=$(data_dir)/logs
+    mkdir -p "$logs_dir"
+    chmod 700 "$logs_dir" || die "could not make $logs_dir private (0700)"
+    log_file=$logs_dir/daemon.log
+    (
+        cd "$HOME" 2>/dev/null || true
+        CLOWDY_SYSTEM_SKILLS_DIR=$dir/system-skills
+        CLOWDY_RG=$dir/rg
+        CLOWDY_RTK=$dir/rtk-bin/rtk
+        PATH=$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/.claude/local:$PATH
+        export CLOWDY_SYSTEM_SKILLS_DIR CLOWDY_RG CLOWDY_RTK PATH
+        load_env_file
+        if command -v setsid >/dev/null 2>&1; then
+            exec setsid "$dir/bun/bun" "$dir/daemon/main.js"
+        elif command -v nohup >/dev/null 2>&1; then
+            exec nohup "$dir/bun/bun" "$dir/daemon/main.js"
+        else
+            exec "$dir/bun/bun" "$dir/daemon/main.js"
+        fi
+    ) </dev/null >>"$log_file" 2>&1 9>&- &
+    LAST_DAEMON_BG_PID=$!
+}
+
+# Launches the backend detached from the terminal when no systemd user manager is available; output goes to <backend data>/logs/backend.log.
+start_backend_bg() {
+    local dir="${1:-}" logs_dir log_file
+    if [ -z "$dir" ]; then
+        if [ -d "$SERVER_DIR/current" ]; then
+            dir=$SERVER_DIR/current
+        else
+            dir=$RELEASE_DIR
+        fi
+    fi
+    check_release_dir "$dir"
+    secure_backend_data_dir
+    logs_dir=$(backend_data_dir)/logs
+    mkdir -p "$logs_dir"
+    chmod 700 "$logs_dir" || die "could not make $logs_dir private (0700)"
+    log_file=$logs_dir/backend.log
+    (
+        cd "$HOME" 2>/dev/null || true
+        CLOWDY_BACKEND_DATA_DIR=$(backend_data_dir)
+        export CLOWDY_BACKEND_DATA_DIR
+        load_env_file "$BACKEND_ENV_FILE"
+        if command -v setsid >/dev/null 2>&1; then
+            exec setsid "$dir/bun/bun" "$dir/daemon/backend.js"
+        elif command -v nohup >/dev/null 2>&1; then
+            exec nohup "$dir/bun/bun" "$dir/daemon/backend.js"
+        else
+            exec "$dir/bun/bun" "$dir/daemon/backend.js"
+        fi
+    ) </dev/null >>"$log_file" 2>&1 9>&- &
+    LAST_BACKEND_BG_PID=$!
+}
+
+# True while `pid` is live and not an unreaped zombie (in containers without an init reaper, exited background processes stay in state Z).
+pid_alive() {
+    local stat
+    kill -0 "$1" 2>/dev/null || return 1
+    if [ -r "/proc/$1/stat" ]; then
+        stat=$(cat "/proc/$1/stat" 2>/dev/null || true)
+        case ${stat##*) } in Z*) return 1 ;; esac
+    elif command -v ps >/dev/null 2>&1; then
+        stat=$(ps -o stat= -p "$1" 2>/dev/null || true)
+        case $stat in *Z*) return 1 ;; esac
+    fi
+    return 0
+}
+
+# Sends SIGTERM to `pid`, waits up to `limit` seconds for it to exit, then falls back to SIGKILL and waits briefly.
+stop_pid() {
+    local pid="$1" limit="${2:-$STOP_WAIT}" i=0 max_ticks
+    case $pid in '' | *[!0-9]*) return 1 ;; esac
+    pid_alive "$pid" || return 0
+    kill -TERM "$pid" 2>/dev/null || true
+    max_ticks=$((limit * 5))
+    while [ "$i" -lt "$max_ticks" ]; do
+        pid_alive "$pid" || return 0
+        sleep 0.2 2>/dev/null || { sleep 1; i=$((i + 4)); }
+        i=$((i + 1))
+    done
+    pid_alive "$pid" || return 0
+    kill -KILL "$pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 25 ]; do
+        pid_alive "$pid" || return 0
+        sleep 0.2 2>/dev/null || { sleep 1; i=$((i + 4)); }
+        i=$((i + 1))
+    done
+    ! pid_alive "$pid"
+}
+
+stop_daemon_bg() {
+    local pid=''
+    if read_health; then
+        pid=$(health_value pid)
+    fi
+    [ -n "$pid" ] || return 0
+    stop_pid "$pid"
+}
+
+stop_backend_bg() {
+    local pid=''
+    if read_backend_health; then
+        pid=$(backend_value pid)
+    fi
+    [ -n "$pid" ] || return 0
+    stop_pid "$pid"
+}
+
 backend_active() {
-    have_systemd && [ "$(sc is-active "$BACKEND_UNIT" 2>/dev/null || true)" = active ]
+    if have_systemd; then
+        [ "$(sc is-active "$BACKEND_UNIT" 2>/dev/null || true)" = active ]
+    else
+        read_backend_health
+    fi
 }
 
 # The backend is meant to run: running, starting, restarting after a crash or failed too often; everything but stopped. Such a unit may start
 # again by itself, so its database is touched only after it is stopped.
 backend_wanted() {
-    have_systemd || return 1
-    case $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true) in
-    inactive | unknown | '') return 1 ;;
-    esac
+    if have_systemd; then
+        case $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true) in
+        inactive | unknown | '') return 1 ;;
+        esac
+        return 0
+    fi
+    read_backend_health
 }
 
-# Stops the backend and confirms it: true only when systemd reports the unit stopped (or failed, which also means no process), so its database
-# can be replaced.
+# Stops the backend and confirms it: true only when systemd reports the unit stopped (or failed, which also means no process) or the background
+# process has exited, so its database can be replaced.
 stop_backend() {
-    sc stop "$BACKEND_UNIT" || true
-    case $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true) in
-    inactive | failed) return 0 ;;
-    esac
-    return 1
+    if have_systemd; then
+        sc stop "$BACKEND_UNIT" || true
+        case $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true) in
+        inactive | failed) return 0 ;;
+        esac
+        return 1
+    fi
+    stop_backend_bg || return 1
+    if [ -n "${LAST_BACKEND_BG_PID:-}" ]; then
+        stop_pid "$LAST_BACKEND_BG_PID" || return 1
+        LAST_BACKEND_BG_PID=
+    fi
+    return 0
 }
 
 service_active() {
-    have_systemd && [ "$(sc is-active "$UNIT" 2>/dev/null || true)" = active ]
+    if have_systemd; then
+        [ "$(sc is-active "$UNIT" 2>/dev/null || true)" = active ]
+    else
+        read_health
+    fi
 }
 
 # The service is meant to run: running, or on its way (restarting after a crash, failed too often): everything but stopped.
 service_wanted() {
-    have_systemd || return 1
-    case $(sc is-active "$UNIT" 2>/dev/null || true) in
-    inactive | unknown | '') return 1 ;;
-    esac
+    if have_systemd; then
+        case $(sc is-active "$UNIT" 2>/dev/null || true) in
+        inactive | unknown | '') return 1 ;;
+        esac
+        return 0
+    fi
+    read_health
 }
 
 # ---- one command at a time -------------------------------------------------------------------------------------------------------------------
@@ -287,7 +466,11 @@ cleanup() {
     [ -z "$STAGING" ] || rm -rf "$STAGING"
     if [ -n "$BACKEND_HELD" ]; then
         if [ "$(current_version || true)" = "$BACKEND_HELD" ]; then
-            sc_start start "$BACKEND_UNIT" >/dev/null 2>&1 || warn "$BACKEND_UNIT is stopped: \`$PROG backend start\`"
+            if have_systemd; then
+                sc_start start "$BACKEND_UNIT" >/dev/null 2>&1 || warn "$BACKEND_UNIT is stopped: \`$PROG backend start\`"
+            else
+                start_backend_bg "$SERVER_DIR/releases/$BACKEND_HELD" >/dev/null 2>&1 || warn "the backend is stopped: \`$PROG backend start\`"
+            fi
         else
             warn "$BACKEND_UNIT is stopped, and \`current\` no longer points at $BACKEND_HELD: see \`$PROG status\` before you start it"
         fi
@@ -359,10 +542,7 @@ assert_fresh_install() {
         done
         ;;
     esac
-    if ! have_systemd; then
-        [ "${1:-0}" = 1 ] && return 0
-        die 'first installation refused: cannot inspect the user service manager'
-    fi
+    have_systemd || return 0
     state=$(sc show "$UNIT" -p LoadState --value 2>/dev/null) || die 'first installation refused: cannot inspect the daemon service'
     [ "$state" = not-found ] || die 'first installation refused: daemon service exists or its state is unknown'
     state=$(sc show "$UNIT" -p ActiveState --value 2>/dev/null) || die 'first installation refused: cannot inspect the daemon service'
@@ -683,44 +863,69 @@ report_backend_healthy() {
     say "data:       $(backend_data_dir)"
 }
 
-# Writes, enables and starts the units of `roles` from the release at `dir`, then checks that each answers. Exit 1 when one does not.
+# Starts `roles` from the release at `dir` (systemd user units when available, detached background processes otherwise), then checks that each answers.
 start_roles() {
-    local roles="$1" dir="$2" unit_changed=0
-    case " $roles " in
-    *" daemon "*)
-        write_unit "$dir" && unit_changed=1
-        sc daemon-reload
-        sc cat "$UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$UNIT"
-        sc enable "$UNIT" >/dev/null 2>&1 || die "could not enable $UNIT"
-        if service_active; then
-            if [ "$unit_changed" = 1 ]; then
-                sc_start restart || die "could not restart $UNIT"
-                say "service:    $UNIT restarted with the new unit"
+    local roles="$1" dir="$2" unit_changed=0 run_dir
+    if have_systemd; then
+        case " $roles " in
+        *" daemon "*)
+            write_unit "$dir" && unit_changed=1
+            sc daemon-reload
+            sc cat "$UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$UNIT"
+            sc enable "$UNIT" >/dev/null 2>&1 || die "could not enable $UNIT"
+            if service_active; then
+                if [ "$unit_changed" = 1 ]; then
+                    sc_start restart || die "could not restart $UNIT"
+                    say "service:    $UNIT restarted with the new unit"
+                else
+                    say "service:    $UNIT is running already"
+                fi
             else
-                say "service:    $UNIT is running already"
+                sc_start start || die "could not start $UNIT (see: $PROG logs)"
+                say "service:    $UNIT started"
             fi
-        else
-            sc_start start || die "could not start $UNIT (see: $PROG logs)"
-            say "service:    $UNIT started"
-        fi
-        ;;
-    esac
-    case " $roles " in
-    *" backend "*)
-        unit_changed=0
-        write_backend_unit "$dir" && unit_changed=1
-        sc daemon-reload
-        sc cat "$BACKEND_UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$BACKEND_UNIT"
-        sc enable "$BACKEND_UNIT" >/dev/null 2>&1 || die "could not enable $BACKEND_UNIT"
-        if backend_active && [ "$unit_changed" = 0 ]; then
-            say "service:    $BACKEND_UNIT is running already"
-        else
-            sc_start restart "$BACKEND_UNIT" || die "could not start $BACKEND_UNIT (see: $PROG backend logs)"
-            say "service:    $BACKEND_UNIT started"
-        fi
-        ;;
-    esac
-    ensure_linger
+            ;;
+        esac
+        case " $roles " in
+        *" backend "*)
+            unit_changed=0
+            write_backend_unit "$dir" && unit_changed=1
+            sc daemon-reload
+            sc cat "$BACKEND_UNIT" >/dev/null 2>&1 || die "systemd does not see $UNIT_DIR/$BACKEND_UNIT"
+            sc enable "$BACKEND_UNIT" >/dev/null 2>&1 || die "could not enable $BACKEND_UNIT"
+            if backend_active && [ "$unit_changed" = 0 ]; then
+                say "service:    $BACKEND_UNIT is running already"
+            else
+                sc_start restart "$BACKEND_UNIT" || die "could not start $BACKEND_UNIT (see: $PROG backend logs)"
+                say "service:    $BACKEND_UNIT started"
+            fi
+            ;;
+        esac
+        ensure_linger
+    else
+        run_dir=$SERVER_DIR/current
+        [ -d "$run_dir" ] || run_dir=$dir
+        case " $roles " in
+        *" daemon "*)
+            if service_active; then
+                say "service:    daemon is running already (background process)"
+            else
+                start_daemon_bg "$run_dir" || die "could not start the daemon (see: $PROG logs)"
+                say "service:    background process (no systemd user manager)"
+            fi
+            ;;
+        esac
+        case " $roles " in
+        *" backend "*)
+            if backend_active; then
+                say "service:    backend is running already (background process)"
+            else
+                start_backend_bg "$run_dir" || die "could not start the backend (see: $PROG backend logs)"
+                say "service:    backend background process (no systemd user manager)"
+            fi
+            ;;
+        esac
+    fi
     case " $roles " in
     *" daemon "*)
         if wait_healthy "$HEALTH_WAIT"; then
@@ -821,9 +1026,9 @@ Commands:
   roles                        The roles of this host and their services
   roles set <list> [--force]   Start the roles added and stop the roles left out (their data stays)
   status                       The service, and what the running daemon answers (version, protocol, active runs)
-  start | stop | restart       Control the service
-  logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon)
-  run                          Run the daemon in the foreground, for a host without systemd or a container
+  start | stop | restart       Control the service (systemd user unit, or background process without systemd)
+  logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon, or <data>/logs/daemon.log)
+  run                          Run the daemon in the foreground, under your own supervisor
   upgrade <tarball> [--force] [--sha256 <hex>] [--allow-unverified-package]
                                Install a newer package beside this one and switch to it, with database backups first;
                                refused (exit 3) while runs are active, or when health is unknown; with the backend role an
@@ -953,8 +1158,7 @@ cmd_install() {
         ;;
     esac
 
-    if [ "$no_service" = 1 ] || ! have_systemd; then
-        [ "$no_service" = 1 ] || warn "no systemd user manager here: the service is not installed"
+    if [ "$no_service" = 1 ]; then
         case " $roles " in *" daemon "*) say "Run the daemon in the foreground with:  $BIN_DIR/clowdy-server run" ;; esac
         case " $roles " in *" backend "*) say "Run the backend in the foreground with:  $BIN_DIR/clowdy-server backend run" ;; esac
         return 0
@@ -969,7 +1173,7 @@ report_healthy() {
 }
 
 cmd_status() {
-    local current previous state enabled linger failed=0
+    local current previous state enabled linger failed=0 healthy=0
     current=$(current_version || true)
     previous=$(state_get previous)
     say "Clowdy server ${current:-$(cat "$RELEASE_DIR/VERSION" 2>/dev/null || echo unknown)}  (linux-$(host_arch))"
@@ -980,15 +1184,20 @@ cmd_status() {
     fi
     has_role daemon || return "$failed"
     say "data:     $(data_dir)"
+    if read_health; then
+        healthy=1
+    fi
     if have_systemd; then
         state=$(sc is-active "$UNIT" 2>/dev/null || true)
         enabled=$(sc is-enabled "$UNIT" 2>/dev/null || true)
         linger=$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null | sed 's/^Linger=//' || true)
         say "service:  ${state:-unknown}, ${enabled:-not installed}, lingering ${linger:-unknown}"
+    elif [ "$healthy" = 1 ]; then
+        say "service:  background process (no systemd user manager)"
     else
         say "service:  no systemd user manager here"
     fi
-    if read_health; then
+    if [ "$healthy" = 1 ]; then
         say "daemon:   healthy"
         say "  pid $(health_value pid), port $(health_value port) (127.0.0.1), protocol $(health_value protocol), version $(health_value version)"
         say "  started $(health_value started), active runs $(health_value activeRuns)"
@@ -1001,14 +1210,21 @@ cmd_status() {
 
 # The backend's lines of `status`, and of `backend status`; false when it does not answer.
 backend_status() {
-    local state enabled
+    local state enabled healthy=0
     say "backend data: $(backend_data_dir)"
+    if read_backend_health; then
+        healthy=1
+    fi
     if have_systemd; then
         state=$(sc is-active "$BACKEND_UNIT" 2>/dev/null || true)
         enabled=$(sc is-enabled "$BACKEND_UNIT" 2>/dev/null || true)
         say "backend service: ${state:-unknown}, ${enabled:-not installed}"
+    elif [ "$healthy" = 1 ]; then
+        say "backend service: background process (no systemd user manager)"
+    else
+        say "backend service: no systemd user manager here"
     fi
-    if read_backend_health; then
+    if [ "$healthy" = 1 ]; then
         say "backend:  healthy, pid $(backend_value pid), $(backend_value url), id $(backend_value backendId)"
     else
         say "backend:  not answering ($(describe_backend_failure))"
@@ -1024,8 +1240,15 @@ warn_active_runs() {
 
 cmd_start() {
     need_daemon_role
-    need_systemd
-    sc_start start || die "could not start $UNIT (is it installed? run \`$PROG install\`)"
+    if have_systemd; then
+        sc_start start || die "could not start $UNIT (is it installed? run \`$PROG install\`)"
+    else
+        if read_health; then
+            report_healthy
+            return 0
+        fi
+        start_daemon_bg || die "could not start the daemon (see: $PROG logs)"
+    fi
     if wait_healthy "$HEALTH_WAIT"; then
         report_healthy
     else
@@ -1036,19 +1259,26 @@ cmd_start() {
 
 cmd_stop() {
     need_daemon_role
-    need_systemd
     warn_active_runs
-    sc stop "$UNIT"
+    if have_systemd; then
+        sc stop "$UNIT"
+    else
+        stop_daemon_bg || die "could not stop the daemon process (pid $(health_value pid))"
+    fi
     say "stopped"
 }
 
 cmd_restart() {
     local old_pid=''
     need_daemon_role
-    need_systemd
     warn_active_runs
     old_pid=$(health_value pid)
-    sc_start restart || die "could not restart $UNIT"
+    if have_systemd; then
+        sc_start restart || die "could not restart $UNIT"
+    else
+        stop_daemon_bg || die "could not stop the daemon process (pid $old_pid)"
+        start_daemon_bg || die "could not start the daemon (see: $PROG logs)"
+    fi
     if wait_healthy "$HEALTH_WAIT" "" "$old_pid"; then
         report_healthy
     else
@@ -1058,7 +1288,7 @@ cmd_restart() {
 }
 
 cmd_logs() {
-    local follow=0 lines=200
+    local follow=0 lines=200 log_file
     while [ $# -gt 0 ]; do
         case $1 in
         -f | --follow) follow=1 ;;
@@ -1072,12 +1302,20 @@ cmd_logs() {
         shift
     done
     case $lines in '' | *[!0-9]*) usage_error 'logs: -n needs a number' ;; esac
-    need_systemd
-    command -v journalctl >/dev/null 2>&1 || die 'journalctl is missing'
-    if [ "$follow" = 1 ]; then
-        exec journalctl --user -u "$UNIT" -n "$lines" -f
+    if have_systemd; then
+        command -v journalctl >/dev/null 2>&1 || die 'journalctl is missing'
+        if [ "$follow" = 1 ]; then
+            exec journalctl --user -u "$UNIT" -n "$lines" -f
+        fi
+        journalctl --user -u "$UNIT" -n "$lines" --no-pager
+        return
     fi
-    journalctl --user -u "$UNIT" -n "$lines" --no-pager
+    log_file=$(daemon_log_file)
+    [ -f "$log_file" ] || die "no log file yet at $log_file"
+    if [ "$follow" = 1 ]; then
+        exec tail -n "$lines" -f "$log_file"
+    fi
+    tail -n "$lines" "$log_file"
 }
 
 # The daemon in this process, with the environment the unit gives it. For a container, a host without systemd, or a supervisor of your own.
@@ -1116,7 +1354,7 @@ need_backend_role() {
 }
 
 cmd_backend() {
-    local sub="${1:-}" old_pid='' dest dir follow=0 lines=200
+    local sub="${1:-}" old_pid='' dest dir follow=0 lines=200 log_file
     [ $# -eq 0 ] || shift
     case $sub in
     prepare-data)
@@ -1135,8 +1373,15 @@ cmd_backend() {
         backend_status
         ;;
     start)
-        need_systemd
-        sc_start start "$BACKEND_UNIT" || die "could not start $BACKEND_UNIT (is it installed? run \`$PROG roles\`)"
+        if have_systemd; then
+            sc_start start "$BACKEND_UNIT" || die "could not start $BACKEND_UNIT (is it installed? run \`$PROG roles\`)"
+        else
+            if read_backend_health; then
+                report_backend_healthy
+                return 0
+            fi
+            start_backend_bg || die "could not start the backend (see: $PROG backend logs)"
+        fi
         if wait_backend_healthy "$HEALTH_WAIT"; then
             report_backend_healthy
         else
@@ -1145,14 +1390,23 @@ cmd_backend() {
         fi
         ;;
     stop)
-        need_systemd
-        sc stop "$BACKEND_UNIT"
+        if have_systemd; then
+            sc stop "$BACKEND_UNIT"
+        else
+            stop_backend_bg || die "could not stop the backend process (pid $(backend_value pid))"
+        fi
         say "stopped; paired machines reconnect when it starts again"
         ;;
     restart)
-        need_systemd
-        read_backend_health && old_pid=$(backend_value pid)
-        sc_start restart "$BACKEND_UNIT" || die "could not restart $BACKEND_UNIT"
+        if read_backend_health; then
+            old_pid=$(backend_value pid)
+        fi
+        if have_systemd; then
+            sc_start restart "$BACKEND_UNIT" || die "could not restart $BACKEND_UNIT"
+        else
+            stop_backend_bg || die "could not stop the backend process (pid $old_pid)"
+            start_backend_bg || die "could not start the backend (see: $PROG backend logs)"
+        fi
         if wait_backend_healthy "$HEALTH_WAIT" "$old_pid"; then
             report_backend_healthy
         else
@@ -1174,10 +1428,16 @@ cmd_backend() {
             shift
         done
         case $lines in '' | *[!0-9]*) usage_error 'backend logs: -n needs a number' ;; esac
-        need_systemd
-        command -v journalctl >/dev/null 2>&1 || die 'journalctl is missing'
-        [ "$follow" = 0 ] || exec journalctl --user -u "$BACKEND_UNIT" -n "$lines" -f
-        journalctl --user -u "$BACKEND_UNIT" -n "$lines" --no-pager
+        if have_systemd; then
+            command -v journalctl >/dev/null 2>&1 || die 'journalctl is missing'
+            [ "$follow" = 0 ] || exec journalctl --user -u "$BACKEND_UNIT" -n "$lines" -f
+            journalctl --user -u "$BACKEND_UNIT" -n "$lines" --no-pager
+        else
+            log_file=$(backend_log_file)
+            [ -f "$log_file" ] || die "no log file yet at $log_file"
+            [ "$follow" = 0 ] || exec tail -n "$lines" -f "$log_file"
+            tail -n "$lines" "$log_file"
+        fi
         ;;
     run)
         [ $# -eq 0 ] || usage_error 'backend run takes no arguments'
@@ -1241,6 +1501,17 @@ cmd_roles() {
         if have_systemd; then
             say "daemon service:  $(sc is-active "$UNIT" 2>/dev/null || true), $(sc is-enabled "$UNIT" 2>/dev/null || echo not installed)"
             say "backend service: $(sc is-active "$BACKEND_UNIT" 2>/dev/null || true), $(sc is-enabled "$BACKEND_UNIT" 2>/dev/null || echo not installed)"
+        else
+            if read_health; then
+                say "daemon service:  background process (no systemd user manager)"
+            else
+                say "daemon service:  no systemd user manager here"
+            fi
+            if read_backend_health; then
+                say "backend service: background process (no systemd user manager)"
+            else
+                say "backend service: no systemd user manager here"
+            fi
         fi
         return 0
     fi
@@ -1270,8 +1541,8 @@ cmd_roles() {
         return 0
     fi
     case " $removed " in *" daemon "*) refuse_active_runs "$force" 'removing the daemon role' ;; esac
-    if have_systemd; then
-        for role in $removed; do
+    for role in $removed; do
+        if have_systemd; then
             if [ "$role" = daemon ]; then
                 sc disable --now "$UNIT" >/dev/null 2>&1 || true
                 rm -f "$UNIT_DIR/$UNIT"
@@ -1279,19 +1550,25 @@ cmd_roles() {
                 sc disable --now "$BACKEND_UNIT" >/dev/null 2>&1 || true
                 rm -f "$UNIT_DIR/$BACKEND_UNIT"
             fi
-            say "stopped:    the $role role (its data and settings stay)"
-        done
-        [ -z "$removed" ] || sc daemon-reload
+        else
+            if [ "$role" = daemon ]; then
+                stop_daemon_bg || warn "could not stop the daemon process"
+                rm -f "$UNIT_DIR/$UNIT"
+            else
+                stop_backend_bg || warn "could not stop the backend process"
+                rm -f "$UNIT_DIR/$BACKEND_UNIT"
+            fi
+        fi
+        say "stopped:    the $role role (its data and settings stay)"
+    done
+    if have_systemd && [ -n "$removed" ]; then
+        sc daemon-reload
     fi
     roles_set "$wanted"
     say "roles:      $wanted"
     case " $added " in *" daemon "*) write_env_template; secure_data_dir ;; esac
     case " $added " in *" backend "*) write_backend_env_template; secure_backend_data_dir ;; esac
     if [ -z "$added" ]; then
-        return 0
-    fi
-    if ! have_systemd; then
-        warn "no systemd user manager here: run the roles in the foreground (\`$PROG run\`, \`$PROG backend run\`)"
         return 0
     fi
     # shellcheck disable=SC2086
@@ -1408,7 +1685,11 @@ abort_upgrade() {
     local message="$1" new_ver="$2" placed="$3"
     if [ "$BACKEND_STOPPED" = 1 ]; then
         BACKEND_HELD=
-        sc_start start "$BACKEND_UNIT" || warn "could not start $BACKEND_UNIT again: \`$PROG backend start\`"
+        if have_systemd; then
+            sc_start start "$BACKEND_UNIT" || warn "could not start $BACKEND_UNIT again: \`$PROG backend start\`"
+        else
+            start_backend_bg "$SERVER_DIR/current" || warn "could not start the backend again: \`$PROG backend start\`"
+        fi
     fi
     [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
     die "$message"
@@ -1562,7 +1843,42 @@ upgrade_from_dir() {
             say "backend:   was not running, left stopped (start it with \`$PROG backend start\`; $new_ver upgrades its database at that start if its schema is newer)"
         fi
     else
-        say "No systemd here: restart the roles in the foreground to use the new release (\`$PROG run\`, \`$PROG backend run\`)"
+        if [ "$daemon_role" = 0 ]; then
+            :
+        elif [ "$was_active" = 1 ]; then
+            if ! stop_daemon_bg; then
+                warn "the old daemon (pid $old_pid) did not stop cleanly"
+                roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed"
+                exit $?
+            fi
+            start_daemon_bg "$SERVER_DIR/current" || true
+            if wait_healthy "$HEALTH_WAIT" "$new_ver" "$old_pid"; then
+                say "daemon:    healthy as $new_ver (pid $(health_value pid), protocol $(health_value protocol))"
+            else
+                warn "the new daemon did not become healthy within ${HEALTH_WAIT}s ($(describe_wait_failure))"
+                roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed"
+                exit $?
+            fi
+        else
+            say "service:   was not running, left stopped (start it with \`$PROG start\`)"
+        fi
+        if [ "$BACKEND_WAS_ACTIVE" = 1 ]; then
+            if [ "$BACKEND_STOPPED" = 0 ]; then
+                stop_backend || true
+            fi
+            BACKEND_RESTARTED=1
+            BACKEND_HELD=
+            start_backend_bg "$SERVER_DIR/current" || true
+            if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
+                say "backend:   healthy on $new_ver (pid $(backend_value pid))"
+            else
+                warn "the new backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure))"
+                roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed"
+                exit $?
+            fi
+        elif [ "$backend_role" = 1 ]; then
+            say "backend:   was not running, left stopped (start it with \`$PROG backend start\`; $new_ver upgrades its database at that start if its schema is newer)"
+        fi
     fi
     BACKEND_HELD=
     prune_releases
@@ -1616,7 +1932,7 @@ roll_back_failed_upgrade() {
     else
         backend_backup_state_clear
     fi
-    if [ "$unit_changed" = 1 ] || [ "$BACKEND_UNIT_CHANGED" = 1 ]; then
+    if have_systemd && { [ "$unit_changed" = 1 ] || [ "$BACKEND_UNIT_CHANGED" = 1 ]; }; then
         [ "$unit_changed" = 0 ] || write_unit "$SERVER_DIR/releases/$old_ver" || true
         [ "$BACKEND_UNIT_CHANGED" = 0 ] || write_backend_unit "$SERVER_DIR/releases/$old_ver" || true
         sc daemon-reload
@@ -1630,7 +1946,11 @@ roll_back_failed_upgrade() {
         warn "the backend is not started again on $old_ver: see \`$PROG backend logs\` and the copies in $(backend_data_dir)/backups"
         BACKEND_WAS_ACTIVE=failed
     elif [ "$BACKEND_RESTARTED" = 1 ] || [ "$BACKEND_STOPPED" = 1 ]; then
-        sc_start start "$BACKEND_UNIT" || true
+        if have_systemd; then
+            sc_start start "$BACKEND_UNIT" || true
+        else
+            start_backend_bg "$SERVER_DIR/current" || true
+        fi
         if wait_backend_healthy "$HEALTH_WAIT"; then
             say "backend:   healthy again on $old_ver"
         else
@@ -1644,7 +1964,18 @@ roll_back_failed_upgrade() {
         say "The upgrade to $new_ver failed and $old_ver is in place as before"
         return "$EXIT_ROLLED_BACK"
     fi
-    sc_start restart || true
+    if have_systemd; then
+        sc_start restart || true
+    else
+        stop_daemon_bg || true
+        if [ -n "${LAST_DAEMON_BG_PID:-}" ]; then
+            stop_pid "$LAST_DAEMON_BG_PID" || true
+            LAST_DAEMON_BG_PID=
+        fi
+        if ! wait_healthy 0 "$old_ver"; then
+            start_daemon_bg "$SERVER_DIR/current" || true
+        fi
+    fi
     if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
         [ "$BACKEND_WAS_ACTIVE" != failed ] || return "$EXIT_ROLLBACK_FAILED"
         [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
@@ -1655,9 +1986,21 @@ roll_back_failed_upgrade() {
     fi
     if [ -n "$backup_file" ] && [ -f "$backup_file" ]; then
         warn "$old_ver does not start either: restoring the database copy $backup_file"
-        sc stop "$UNIT" || true
+        if have_systemd; then
+            sc stop "$UNIT" || true
+        else
+            stop_daemon_bg || true
+            if [ -n "${LAST_DAEMON_BG_PID:-}" ]; then
+                stop_pid "$LAST_DAEMON_BG_PID" || true
+                LAST_DAEMON_BG_PID=
+            fi
+        fi
         restore_database "$backup_file" "$data"
-        sc_start start || true
+        if have_systemd; then
+            sc_start start || true
+        else
+            start_daemon_bg "$SERVER_DIR/current" || true
+        fi
         if wait_healthy "$HEALTH_WAIT" "$old_ver"; then
             [ "$BACKEND_WAS_ACTIVE" != failed ] || return "$EXIT_ROLLBACK_FAILED"
             [ "$placed" = 0 ] || rm -rf "$SERVER_DIR/releases/$new_ver"
@@ -1792,26 +2135,37 @@ cmd_rollback() {
     fi
     if [ "$restore_backend" = 1 ]; then
         # Stopped first, and copied aside while nothing writes: the database replaced here stays recoverable as it was.
-        if have_systemd && ! stop_backend; then
-            die "$BACKEND_UNIT did not stop, so its database was not replaced and nothing was rolled back"
+        if ! stop_backend; then
+            if have_systemd; then
+                die "$BACKEND_UNIT did not stop, so its database was not replaced and nothing was rolled back"
+            fi
+            die "the backend did not stop, so its database was not replaced and nothing was rolled back"
         fi
         if [ -f "$backend_data/backend.sqlite" ]; then
             kept=$(backup_name "$backend_data/backups" before-rollback "from-$current")
             if ! ctl backup "$backend_data" "$kept" --file backend.sqlite; then
-                [ "$backend_was_active" = 0 ] || sc_start start "$BACKEND_UNIT" || true
+                if [ "$backend_was_active" = 1 ]; then
+                    if have_systemd; then sc_start start "$BACKEND_UNIT" || true; else start_backend_bg "$SERVER_DIR/current" || true; fi
+                fi
                 die "the backend database could not be copied first, so it was not replaced and nothing was rolled back"
             fi
             say "kept:      $kept (the backend database as it was; what was written since the upgrade is only in it)"
         fi
         if ! put_back_database "$backend_backup" "$backend_data" backend.sqlite; then
-            [ "$backend_was_active" = 0 ] || sc_start start "$BACKEND_UNIT" || true
+            if [ "$backend_was_active" = 1 ]; then
+                if have_systemd; then sc_start start "$BACKEND_UNIT" || true; else start_backend_bg "$SERVER_DIR/current" || true; fi
+            fi
             die "the backend's database copy was not put back, and nothing was rolled back"
         fi
         say "database:  restored the backend's from $backend_backup"
     fi
     if [ "$restore_daemon" = 1 ]; then
         # Stopped first, also when it is restarting after a crash: nothing may hold the database while it is replaced.
-        ! have_systemd || sc stop "$UNIT" || true
+        if have_systemd; then
+            sc stop "$UNIT" || true
+        elif [ "$was_active" = 1 ]; then
+            stop_daemon_bg || die "the daemon did not stop, so its database was not replaced and nothing was rolled back"
+        fi
         mkdir -p "$data/backups"
         # What is there now stays recoverable too.
         if [ -f "$data/clowdy.db" ]; then
@@ -1832,26 +2186,50 @@ cmd_rollback() {
         backup_state_clear
         backend_backup_state_clear
     fi
-    if have_systemd && has_role backend; then
-        if write_backend_unit "$SERVER_DIR/releases/$target"; then
-            sc daemon-reload
-        fi
-        if [ "$restore_backend" = 1 ] && [ "$backend_was_active" = 1 ]; then
-            sc_start start "$BACKEND_UNIT" || true
-            if wait_backend_healthy "$HEALTH_WAIT"; then
-                say "backend:   healthy on $target (pid $(backend_value pid))"
-            else
-                warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
-                backend_failed=1
+    if has_role backend; then
+        if have_systemd; then
+            if write_backend_unit "$SERVER_DIR/releases/$target"; then
+                sc daemon-reload
             fi
-        elif [ "$switch" = 1 ] && backend_active; then
-            read_backend_health && backend_pid=$(backend_value pid)
-            sc_start restart "$BACKEND_UNIT" || true
-            if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
-                say "backend:   healthy on $target (pid $(backend_value pid))"
-            else
-                warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
-                backend_failed=1
+            if [ "$restore_backend" = 1 ] && [ "$backend_was_active" = 1 ]; then
+                sc_start start "$BACKEND_UNIT" || true
+                if wait_backend_healthy "$HEALTH_WAIT"; then
+                    say "backend:   healthy on $target (pid $(backend_value pid))"
+                else
+                    warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+                    backend_failed=1
+                fi
+            elif [ "$switch" = 1 ] && backend_active; then
+                read_backend_health && backend_pid=$(backend_value pid)
+                sc_start restart "$BACKEND_UNIT" || true
+                if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
+                    say "backend:   healthy on $target (pid $(backend_value pid))"
+                else
+                    warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+                    backend_failed=1
+                fi
+            fi
+        else
+            if [ "$restore_backend" = 1 ] && [ "$backend_was_active" = 1 ]; then
+                start_backend_bg "$SERVER_DIR/current" || true
+                if wait_backend_healthy "$HEALTH_WAIT"; then
+                    say "backend:   healthy on $target (pid $(backend_value pid))"
+                else
+                    warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+                    backend_failed=1
+                fi
+            elif [ "$switch" = 1 ] && [ "$backend_was_active" = 1 ]; then
+                if read_backend_health; then
+                    backend_pid=$(backend_value pid)
+                fi
+                stop_backend_bg || true
+                start_backend_bg "$SERVER_DIR/current" || true
+                if wait_backend_healthy "$HEALTH_WAIT" "$backend_pid"; then
+                    say "backend:   healthy on $target (pid $(backend_value pid))"
+                else
+                    warn "the backend did not become healthy within ${HEALTH_WAIT}s ($(describe_backend_failure)); see: $PROG backend logs"
+                    backend_failed=1
+                fi
             fi
         fi
     fi
@@ -1881,7 +2259,23 @@ cmd_rollback() {
             say "service:   was not running, left stopped"
         fi
     else
-        say "Start the daemon with \`$PROG run\`"
+        if [ "$was_active" = 1 ]; then
+            if [ "$restore_daemon" = 0 ]; then
+                stop_daemon_bg || die "could not stop the daemon process (pid $old_pid)"
+            fi
+            start_daemon_bg "$SERVER_DIR/current" || true
+            if wait_healthy "$HEALTH_WAIT" "$target" "$old_pid"; then
+                say "daemon:    healthy as $target (pid $(health_value pid))"
+            else
+                warn "the daemon did not become healthy within ${HEALTH_WAIT}s ($(describe_wait_failure)); see: $PROG logs"
+                if [ "$restore" = 0 ] && [ -n "$backup_file" ] && [ -f "$backup_file" ] && [ "$backup_from" = "$target" ]; then
+                    warn "if it cannot open the database, \`$PROG rollback --restore-backup\` puts back the copy taken before the upgrade"
+                fi
+                exit 1
+            fi
+        else
+            say "service:   was not running, left stopped"
+        fi
     fi
     [ "$backend_failed" = 0 ] || exit 1
     if [ "$switch" = 1 ]; then
@@ -1952,14 +2346,15 @@ cmd_uninstall() {
     fi
 
     [ ! -d "$SERVER_DIR" ] || acquire_lock
+    warn_active_runs
     if have_systemd; then
-        warn_active_runs
         sc disable --now "$UNIT" >/dev/null 2>&1 || true
         sc reset-failed "$UNIT" >/dev/null 2>&1 || true
-    fi
-    if have_systemd; then
         sc disable --now "$BACKEND_UNIT" >/dev/null 2>&1 || true
         sc reset-failed "$BACKEND_UNIT" >/dev/null 2>&1 || true
+    else
+        stop_daemon_bg >/dev/null 2>&1 || warn "could not stop the daemon process"
+        stop_backend_bg >/dev/null 2>&1 || warn "could not stop the backend process"
     fi
     for answer in "$UNIT" "$BACKEND_UNIT"; do
         if [ -f "$UNIT_DIR/$answer" ]; then

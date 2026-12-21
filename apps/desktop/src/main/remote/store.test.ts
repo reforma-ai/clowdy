@@ -345,4 +345,22 @@ describe('the store', () => {
         const enabled = await reloaded.save({ ...disabled, autoConnect: true });
         expect(enabled.autoConnect).toBeUndefined();
     });
+
+    test('validates and persists detected Linux distro across reloads', async () => {
+        expect(parseEnvironmentInput({ ...GOOD, distro: 'Debian' }).distro).toBe('debian');
+        expect(() => parseEnvironmentInput({ ...GOOD, distro: 'bad distro!' })).toThrow(RemoteInputError);
+
+        const dir = newFolder();
+        const store = new EnvironmentStore(dir);
+        const saved = await store.save(GOOD);
+
+        expect(await store.setDistro(saved.id, 'Fedora')).toBe(true);
+        expect(await store.setDistro(saved.id, 'fedora')).toBe(false);
+        expect(await store.setDistro(saved.id, 'bad distro!')).toBe(false);
+        expect(store.get(saved.id)?.distro).toBe('fedora');
+
+        const reloaded = new EnvironmentStore(dir);
+        await reloaded.load();
+        expect(reloaded.get(saved.id)?.distro).toBe('fedora');
+    });
 });

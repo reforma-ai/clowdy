@@ -29,7 +29,7 @@ import { isConnected, isThisComputer, localPlatform, machineDescription, platfor
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
 import { openMachineSharingDialog } from './MachineSharingDialog';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
-import { RemoteMachineSshRow } from './RemoteMachineSshRow';
+import { linuxDistroIcon, RemoteMachineSshRow } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
 
 import type {
@@ -328,7 +328,8 @@ export const MachinesPage = observer(function MachinesPage() {
     const computerPhrase = thisComputerInSentence();
     const name = machine?.name ?? computerTitle;
     const platform = machine?.platform ?? localPlatform();
-    const PlatformIcon = PLATFORM_ICONS[platform];
+    const localDistro = computerInfo?.distro ?? cloudMachine?.capabilities?.distro ?? machine?.capabilities?.distro;
+    const PlatformIcon = platform === 'linux' ? linuxDistroIcon(localDistro) : PLATFORM_ICONS[platform];
     const osSummary = machine?.arch ? `${platformLabel(platform)} (${machine.arch})` : platformLabel(platform);
     const { title: modelTitle, detail: modelDetail } = splitModel(computerInfo?.model);
     const headline = modelTitle ?? name;
@@ -608,7 +609,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                 {hasMachines && (
                                     <ul className={styles.machinesList}>
                                         {visibleMachines.map(({ connection, machine: item, teamName }) => {
-                                            const ItemIcon = PLATFORM_ICONS[item.platform];
+                                            const ItemIcon =
+                                                item.platform === 'linux'
+                                                    ? linuxDistroIcon(item.capabilities?.distro)
+                                                    : PLATFORM_ICONS[item.platform];
                                             const access = item.workspace?.access;
                                             const canControl = access === 'owner' || access === 'granted';
                                             const isOwner = Boolean(

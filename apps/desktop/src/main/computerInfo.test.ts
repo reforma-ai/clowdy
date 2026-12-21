@@ -1,3 +1,4 @@
+import { parseOsReleaseDistro } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -40,10 +41,10 @@ describe('computerInfo helpers', () => {
         expect(parsed).toBe('macOS 27.3');
     });
 
-    it('extracts PRETTY_NAME from /etc/os-release', () => {
-        expect(parseOsReleasePrettyName('NAME="Ubuntu"\nPRETTY_NAME="Ubuntu 24.04.1 LTS"\n')).toBe(
-            'Ubuntu 24.04.1 LTS'
-        );
+    it('extracts PRETTY_NAME and distro from /etc/os-release', () => {
+        const content = 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu 24.04.1 LTS"\n';
+        expect(parseOsReleasePrettyName(content)).toBe('Ubuntu 24.04.1 LTS');
+        expect(parseOsReleaseDistro(content)).toBe('ubuntu');
     });
 
     it('reads non-empty specs from the current host and caches the promise', async () => {

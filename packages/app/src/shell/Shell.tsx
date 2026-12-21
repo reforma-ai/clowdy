@@ -17,6 +17,7 @@ import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
+import { CornerMascot } from '../features/sidePanel/CornerMascot';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { Screen as TasksScreen } from '../features/tasks';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
@@ -32,16 +33,17 @@ import { TitleBand } from './TitleBand';
 import { Unreachable } from './Unreachable';
 
 /**
- * The window: the rail at the right edge, as tall as the window (the panel's button, its tabs and Settings), which is there whether the panel is open or not, and the rest
- * of the window beside it: the title band across the top and under it the Agents screen (the list of chats and the chat beside it) with the side panel beside it while a
- * project's panel is open. Settings is a window over all this.
+ * The right rail spans the window beside the title band and workspace. Below the title band, the optional space switcher
+ * on the left shares its rail with the Windows mascot.
  */
 export const Shell = observer(function Shell() {
     useAppLocale();
     const root = useRootStore();
     const panel = useSidePanel();
+    const mascotOnLeft = window.desktop?.platform === 'win32';
+    const hasLeadingRail = mascotOnLeft || spaceSwitcher.mode === 'rail';
 
-    useWindowFitsHalf();
+    useWindowFitsHalf(mascotOnLeft);
     useEffect(() => {
         const timer = setInterval(() => {
             if (document.visibilityState === 'visible') void root.refreshSharedSpaces();
@@ -63,17 +65,20 @@ export const Shell = observer(function Shell() {
     );
 
     const reserveRails = !root.cloudOnly && root.phase !== 'ready';
+    const showLeadingRail = panel.railShown && hasLeadingRail;
 
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window} data-side-rail-compact={!railLabels.shown || undefined}>
                 {(!root.cloudOnly || root.phase === 'ready') && <TitleBand />}
-                <div
-                    className={styles.body}
-                    data-space-rail={(root.phase === 'ready' && spaceSwitcher.mode === 'rail') || undefined}
-                >
-                    {root.phase === 'ready' && spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
-                    <SidePanelLayout>
+                <div className={styles.body} data-leading-rail={showLeadingRail || undefined}>
+                    {showLeadingRail && (
+                        <div className={styles.leadingRail}>
+                            {mascotOnLeft && <CornerMascot side="left" />}
+                            {spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
+                        </div>
+                    )}
+                    <SidePanelLayout hasLeadingRail={showLeadingRail}>
                         <main
                             className={cn(
                                 styles.outlet,
@@ -82,14 +87,14 @@ export const Shell = observer(function Shell() {
                                 panel.expanded && styles.covered
                             )}
                             data-reserve-rails={reserveRails || undefined}
-                            data-space-rail-reserved={(reserveRails && spaceSwitcher.mode === 'rail') || undefined}
+                            data-leading-rail-reserved={(reserveRails && hasLeadingRail) || undefined}
                         >
                             <Outlet />
                         </main>
                     </SidePanelLayout>
                 </div>
             </div>
-            <SidePanelRail />
+            <SidePanelRail showMascot={!mascotOnLeft} />
             <BrowserLinks />
             <BrowserDownloads />
             <FloatingSideChats />

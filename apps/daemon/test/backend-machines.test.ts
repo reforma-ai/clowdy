@@ -839,6 +839,40 @@ test('exposes spaceIds filtered by user access when workspace access is granted 
     expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toEqual([b.space.id]);
 });
 
+test('worker hello reports optional Linux distro in capabilities and backend sanitizes it', async () => {
+    const b = await backend();
+    const dataDir = directory('clowdy-machines-distro-worker-');
+    const store = new WorkerStore(dataDir);
+    const instance = new BackendWorker(store, { distro: 'Ubuntu', rescanMs: 50, backoffMs: 50, maxBackoffMs: 200 });
+    cleanup.push(async () => {
+        instance.stop();
+        try {
+            await store.close();
+        } catch {}
+    });
+    const { body } = await b.call(b.alice.token, 'POST', 'pairings', {});
+    const { machine } = await pairWithBackend(store, { url: b.url, code: body.code, name: 'Ubuntu box' });
+    instance.start();
+
+    const view = await until(
+        async () => (await machineOf(b, b.alice.token, machine.id)).body,
+        candidate => candidate.online
+    );
+    expect(view.capabilities).toMatchObject({ ops: ['machine.ping'], distro: 'ubuntu' });
+
+    // Invalid distro values in a raw hello message are dropped rather than stored.
+    await b.store.db.write(tx =>
+        new BackendMachines(b.store).hello(tx, machine.id, {
+            type: 'hello',
+            platform: 'linux',
+            arch: 'x64',
+            capabilities: { version: '1.0.0', ops: ['machine.ping'], distro: 'bad distro;rm -rf /' },
+        })
+    );
+    const sanitized = (await machineOf(b, b.alice.token, machine.id)).body;
+    expect(sanitized.capabilities?.distro).toBeUndefined();
+});
+
 /** Separate connection for legacy fixture writes and retention/history internals. */
 function rawBackend(store: BackendStore): Database {
     const db = new Database(join(store.directory, 'backend.sqlite'));

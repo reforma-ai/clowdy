@@ -140,6 +140,9 @@ export class RemoteService implements RemoteActions {
                     'Direct connections have been retired. Enroll the machine through a backend'
                 );
             const rawInput = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : input;
+            const validated = store.validate(rawInput);
+            const sameTarget =
+                before !== undefined && connectionKey({ ...validated, id: before.id }) === connectionKey(before);
             const preserved: Record<string, unknown> =
                 typeof rawInput === 'object' && rawInput !== null
                     ? {
@@ -151,6 +154,11 @@ export class RemoteService implements RemoteActions {
                           ...(before?.remoteMachineIds &&
                               (rawInput as { remoteMachineIds?: unknown }).remoteMachineIds === undefined && {
                                   remoteMachineIds: before.remoteMachineIds,
+                              }),
+                          ...(sameTarget &&
+                              before?.distro &&
+                              (rawInput as { distro?: unknown }).distro === undefined && {
+                                  distro: before.distro,
                               }),
                       }
                     : (rawInput as Record<string, unknown>);
@@ -574,7 +582,17 @@ export class RemoteService implements RemoteActions {
                 if (status.state === 'idle') this.#statuses.delete(environment.id);
                 else this.#statuses.set(environment.id, status);
                 this.#emit();
-                if (status.state === 'connected') this.#onConnected(environment, connection);
+                if (status.state === 'connected') {
+                    if (status.distro && this.#deps.store.get(environment.id)?.distro !== status.distro) {
+                        void this.#deps.store
+                            .setDistro(environment.id, status.distro)
+                            .then(changed => {
+                                if (changed && !this.#disposed) this.#emit();
+                            })
+                            .catch(() => undefined);
+                    }
+                    this.#onConnected(environment, connection);
+                }
             },
             address: (address: DaemonAddress) => {
                 if (!connection || this.#connections.get(environment.id) !== connection) return;
