@@ -523,6 +523,8 @@
     "desktop_conversation_documents": "Documents",
     "desktop_conversation_github_repository_access": "GitHub repository access",
     "desktop_conversation_show_fewer_commits": "Show fewer commits",
+    "desktop_conversation_show_all_agents": "Show all {count} agents",
+    "desktop_conversation_show_fewer_agents": "Show fewer agents",
     "desktop_conversation_folder_actions": "Folder actions",
     "desktop_conversation_no_changes_until_the_worktree_is_made": "No changes until the worktree is made",
     "desktop_conversation_reading_the_changes": "Reading the changes",

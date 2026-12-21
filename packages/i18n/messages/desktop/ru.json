@@ -530,6 +530,8 @@
     "desktop_conversation_documents": "Документы",
     "desktop_conversation_github_repository_access": "Доступ к репозиторию GitHub",
     "desktop_conversation_show_fewer_commits": "Показать меньше коммитов",
+    "desktop_conversation_show_all_agents": "Показать всех агентов ({count})",
+    "desktop_conversation_show_fewer_agents": "Показать меньше агентов",
     "desktop_conversation_folder_actions": "Действия с папкой",
     "desktop_conversation_no_changes_until_the_worktree_is_made": "Изменения появятся после создания worktree",
     "desktop_conversation_reading_the_changes": "Чтение изменений",

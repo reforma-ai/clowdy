@@ -5,7 +5,7 @@ import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Robot2, Terminal } from '@clowdy/icons/14';
+import { ChevronDown, Robot2, Terminal } from '@clowdy/icons/14';
 import { isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 import { use, useState } from 'react';
 
@@ -31,10 +31,12 @@ import {
     backgroundItemText,
     canStopAlone,
     drawnRows,
+    MAX_AGENT_ROWS,
     type StripRow,
     summaryWork,
     workInProgress,
 } from './runningAgentRows';
+import listStyles from './SummaryBranchLists.module.css';
 import { SummaryGroup, SummaryStack } from './SummaryRow';
 import { ComposerBannerVariantContext, useCloseSummary } from './summaryContext';
 import { useStopRun } from './useStopRun';
@@ -350,10 +352,22 @@ export function RunningAgents({ chat }: { chat: Chat }) {
     const ui = useProjectUi();
     const now = useNow(1000);
     const [commandsExpanded, setCommandsExpanded] = useState(false);
+    const [allAgents, setAllAgents] = useState(false);
     const variant = use(ComposerBannerVariantContext);
     const { rows, orchestrator, background } = workInProgress(project, chat);
     const summary = summaryWork(project, chat);
-    const summaryMotion = useSummaryListMotion(summary.rows, row => row.id);
+    let remaining = MAX_AGENT_ROWS;
+    const recentAgents = summary.rows.filter(({ run }) => {
+        const status = run && shownRunStatus(run);
+        if (status === 'running' || status === 'waiting_background' || status === 'waiting_user') return true;
+        if (remaining === 0) return false;
+        remaining -= 1;
+        return true;
+    });
+    const summaryMotion = useSummaryListMotion(allAgents ? summary.rows : recentAgents, row => row.id);
+    const agentsToggleLabel = allAgents
+        ? m.desktop_conversation_show_fewer_agents()
+        : m.desktop_conversation_show_all_agents({ count: summary.rows.length });
     const folded = ui.agentsFolded(chat.id) && rows.length > 0;
     // A fold hides what goes on, not what waits for the person.
     const waiting = drawnRows(rows, true);
@@ -390,6 +404,32 @@ export function RunningAgents({ chat }: { chat: Chat }) {
                                             motion={{ key, phase }}
                                         />
                                     )
+                                )}
+                                {summary.rows.length > recentAgents.length && (
+                                    <GridListItem
+                                        id="show-all-agents"
+                                        plateless="always"
+                                        className={listStyles.reveal}
+                                        aria-label={agentsToggleLabel}
+                                        aria-expanded={allAgents}
+                                        textValue={agentsToggleLabel}
+                                        onAction={() => setAllAgents(value => !value)}
+                                        icon={
+                                            <ChevronDown
+                                                className={listStyles.chevron}
+                                                data-expanded={allAgents || undefined}
+                                            />
+                                        }
+                                    >
+                                        <Text
+                                            slot="label"
+                                            variant="xs"
+                                            color="secondary"
+                                            className={listStyles.revealLabel}
+                                        >
+                                            {agentsToggleLabel}
+                                        </Text>
+                                    </GridListItem>
                                 )}
                             </ComposerBannerList>
                         </Collapsible>

@@ -517,6 +517,8 @@
     "desktop_conversation_documents": "Documentos",
     "desktop_conversation_github_repository_access": "Acceso al repositorio de GitHub",
     "desktop_conversation_show_fewer_commits": "Mostrar menos commits",
+    "desktop_conversation_show_all_agents": "Mostrar los {count} agentes",
+    "desktop_conversation_show_fewer_agents": "Mostrar menos agentes",
     "desktop_conversation_folder_actions": "Acciones de la carpeta",
     "desktop_conversation_no_changes_until_the_worktree_is_made": "No habrá cambios hasta crear el worktree",
     "desktop_conversation_reading_the_changes": "Leyendo los cambios",

@@ -966,6 +966,53 @@ describe('the summary agents', () => {
         expect(labels.at(-1)).toContain('Update the booking form');
     });
 
+    it('shows five recent history rows and every working agent, and can reveal and collapse the full list', async () => {
+        const project = store.selectedProject!;
+        const chat = project.chats.get('c-1')!;
+        const template = runs().get('r-na-03')!;
+        for (const { run } of summaryWork(project, chat).rows) {
+            if (run) put({ ...run, status: 'succeeded', createdAt: 0 });
+        }
+        for (let index = 1; index <= 7; index++) {
+            put({
+                ...template,
+                id: `r-history-${index}`,
+                summary: `History ${index}`,
+                createdAt: 100 + index,
+                status: 'succeeded',
+            });
+            put({
+                ...template,
+                id: `r-working-${index}`,
+                summary: `Working ${index}`,
+                createdAt: index,
+                status: index === 7 ? 'waiting_background' : 'running',
+                awaitingUser: index === 1,
+            });
+        }
+        await renderSummary('c-1');
+
+        const list = container.querySelector('[role="grid"][aria-label="Agents"]')!;
+        const agentNames = () =>
+            [...list.querySelectorAll('[role="row"][aria-label^="Open"]:not([aria-hidden="true"])')].map(
+                row => row.getAttribute('aria-label')?.split('.')[0]
+            );
+        const toggleAll = () => list.querySelector<HTMLElement>('[data-key="show-all-agents"]')!;
+        const visible = [
+            ...[7, 6, 5, 4, 3].map(index => `Open History ${index}`),
+            ...[7, 6, 5, 4, 3, 2, 1].map(index => `Open Working ${index}`),
+        ];
+        expect(agentNames()).toEqual(visible);
+        expect(toggleAll().textContent).toBe(`Show all ${summaryWork(project, chat).rows.length} agents`);
+
+        await act(async () => toggleAll().click());
+        expect(agentNames()).toHaveLength(summaryWork(project, chat).rows.length);
+        expect(toggleAll().textContent).toBe('Show fewer agents');
+
+        await act(async () => toggleAll().click());
+        expect(agentNames()).toEqual(visible);
+    });
+
     it('opens a running thread without offering Stop in the summary', async () => {
         await renderSummary('c-6');
         const row = container.querySelector<HTMLElement>('[role="row"][aria-label^="Open Fix the price rounding"]')!;
