@@ -482,7 +482,12 @@ describe('a chat on an ACP v2 agent that works in the background, through the re
         };
 
         const bridge = new ToolBridge();
-        const engine = new AcpEngine('fake-acp', { registry: agents, bridge, backgroundHandoffMs: 300 });
+        const engine = new AcpEngine('fake-acp', {
+            registry: agents,
+            bridge,
+            backgroundHandoffMs: 300,
+            backgroundReportMs: 2000,
+        });
         const engines: EngineRegistry = {
             has: id => id === 'fake-acp',
             get: id => (id === 'fake-acp' ? engine : undefined),
@@ -577,6 +582,23 @@ describe('a chat on an ACP v2 agent that works in the background, through the re
         expect(h.run(runId).result).toBe('the command finished');
         await waitFor(() => pid(runId) === null && !alive(agent as number), 'the agent process to be gone', 15_000);
     }, 30_000);
+
+    test.each([
+        ['alone', ''],
+        ['with a command that outlasts it', '\nbackground terminal 900 Build the project'],
+    ])('keeps reading the report when a background sub-agent finishes during a reply (%s)', async (_, command) => {
+        const { h, chat, say, stream } = await setupV2();
+        const runId = say(`background subagent 600 Review the diff${command}\ngap 1400\nreport say Review applied`);
+
+        await waitFor(() => h.run(runId).status === 'waiting_background', 'the first reply to end');
+        h.ok('chat.send', { chatId: chat.id, text: 'sleep 1050\nsay Still reviewing', mode: 'steer' });
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the run to settle');
+
+        const lines = stream(runId);
+        expect(lines).toContain('note: Background sub-agent finished: Review the diff');
+        expect(lines.slice(-2)).toEqual(['< Still reviewing', '< Review applied']);
+        expect(h.run(runId).result).toBe('Review applied');
+    });
 
     test('a sub-agent told over v2 starts its stream with the prompt its parent sent, as a message from the chat, before its own calls', async () => {
         const { h, chat, say } = await setupV2();

@@ -86,6 +86,7 @@ import type { Config } from '../config';
 import type { RunWork } from '../db/runs';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type {
+    EngineEvent,
     EngineRegistry,
     EngineSession,
     LatePromptSuggestion,
@@ -1739,7 +1740,7 @@ export class RunDriver {
                             runs.setContext(run.id, context, true);
                         }
 
-                        if (!(await this.onDone(run, live, session, writer, native, event.result))) {
+                        if (!(await this.onDone(run, live, session, writer, native, event))) {
                             return event.result;
                         }
 
@@ -1905,7 +1906,7 @@ export class RunDriver {
         session: EngineSession,
         writer: TurnWriter,
         native: NativeAgents,
-        result: string | undefined
+        { result, awaitingBackgroundReport }: Extract<EngineEvent, { type: 'done' }>
     ): Promise<boolean> {
         this.deps.runs.withdrawQuestion(run.id);
         writer.end();
@@ -1921,7 +1922,7 @@ export class RunDriver {
             const current = this.deps.runs.require(run.id);
 
             if (current.status === 'waiting_background') {
-                this.deps.store.tx(() => this.turnEnded(current, live, result));
+                this.deps.store.tx(() => this.turnEnded(current, live, result, awaitingBackgroundReport));
             }
 
             return true;
@@ -1939,7 +1940,7 @@ export class RunDriver {
             run.chatId !== undefined &&
             !live.ended?.aborted &&
             typeof session.send === 'function' &&
-            (live.background?.length ?? 0) > 0;
+            ((live.background?.length ?? 0) > 0 || awaitingBackgroundReport);
 
         if (!waits) {
             const chat = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
@@ -2108,11 +2109,8 @@ export class RunDriver {
             }
 
             if (lingers) {
-                this.turnEnded(
-                    runs.setStatus(runId, 'waiting_background', { reason: BACKGROUND_REASON }),
-                    live,
-                    result
-                );
+                const run = runs.setStatus(runId, 'waiting_background', { reason: BACKGROUND_REASON });
+                this.turnEnded(run, live, result, !run.background?.length);
 
                 return true;
             }
@@ -2147,8 +2145,14 @@ export class RunDriver {
      * and leaves nothing open has nothing to tell, unless the turn told before it left work open: the thread is done then, with no report. The agent's
      * compact command only compacted the context: it is not told.
      */
-    private turnEnded(run: Run, live: LiveRun, result: string | undefined): void {
+    private turnEnded(run: Run, live: LiveRun, result: string | undefined, awaitingBackgroundReport = false): void {
         const { store } = this.deps;
+
+        // The next report or the session's end will tell the parent. An empty list here would look like a finished thread.
+        if (awaitingBackgroundReport) {
+            if (live.told) live.told.open = true;
+            return;
+        }
 
         if (this.isCompactCommand(run.engine, live.prompt)) {
             return;

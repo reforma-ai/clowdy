@@ -310,7 +310,14 @@ export type EngineEvent =
      * a command that outlived its turn running for as long as the command does, so the turn's end must not fail it. Absent when there are none.
      */
     | { type: 'background'; items: BackgroundItem[]; calls?: string[] }
-    | { type: 'done'; result?: string; promptSuggestion?: string; latePromptSuggestion?: LatePromptSuggestion }
+    | {
+          type: 'done';
+          result?: string;
+          /** The last background item finished, but its report may start after this reply. Keep consuming the session. */
+          awaitingBackgroundReport?: boolean;
+          promptSuggestion?: string;
+          latePromptSuggestion?: LatePromptSuggestion;
+      }
     /** A failure that ends the turn. `code` is a stable identifier of the cause (`not_logged_in`, `usage_limit`, ...). */
     | { type: 'error'; message: string; retryable?: boolean; code?: string; resetsAt?: number };
 
