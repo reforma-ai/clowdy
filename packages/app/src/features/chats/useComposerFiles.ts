@@ -18,10 +18,65 @@ import {
 } from './composerFiles';
 
 import type { ProjectId } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 
 /** What a tile says of a file the daemon no longer has. */
 export const MISSING_FILE = 'The file is no longer on the server';
 const MISSING_ACTION = 'Remove it from the message or attach it again';
+
+/** Uploads one already-admitted draft file to the daemon and patches its entry in `composerFiles`. */
+export async function uploadDraftFile(
+    key: string,
+    fileKey: string,
+    source: File,
+    projectId: ProjectId | undefined,
+    transport: Transport
+) {
+    if (!projectId) return;
+
+    try {
+        const attachment = await transport.uploadAttachment(projectId, source);
+
+        // Taken off while it was going up: nobody will send it, so the daemon need not keep it.
+        if (!patchFile(key, fileKey, { status: 'ready', error: undefined, attachment }))
+            void transport.deleteAttachment(projectId, attachment.id).catch(() => undefined);
+    } catch (error) {
+        const reason = error instanceof Error ? error.message : 'The file could not be uploaded';
+
+        if (patchFile(key, fileKey, { status: 'error', error: reason }))
+            toast.error({
+                title: m.desktop_conversation_name_was_not_uploaded({ name: source.name }),
+                message: reason,
+            });
+    }
+}
+
+/** Admits incoming files into `targetKey` and starts uploading them through `transport`. */
+export function addDraftFiles(
+    targetKey: string,
+    incoming: readonly File[],
+    projectId: ProjectId | undefined,
+    transport: Transport,
+    setHasFiles?: (value: boolean) => void
+) {
+    const { accepted, refusals } = admitFiles(filesOf(targetKey), incoming);
+
+    for (const message of refusals) toast.warning({ title: m.desktop_conversation_file_not_attached(), message });
+
+    const added = accepted.map(draftFileOf);
+
+    if (added.length === 0) return;
+
+    const saved = setFiles(targetKey, [...filesOf(targetKey), ...added]);
+    setHasFiles?.(true);
+    if (!saved) {
+        for (const file of added)
+            patchFile(targetKey, file.key, { status: 'error', error: 'Could not save the attachment' });
+        return;
+    }
+    for (const file of added) void uploadDraftFile(targetKey, file.key, file.source!, projectId, transport);
+    return { key: targetKey, files: added };
+}
 
 /**
  * The files of one message box: picking, uploading at once, trying again, taking one off. The uploads outlive the component
@@ -95,51 +150,15 @@ export function useComposerFiles(
     }, [files, key, projectId, transport]);
 
     const upload = useCallback(
-        async (fileKey: string, source: File, targetKey = key) => {
-            if (!projectId) return;
-
-            try {
-                const attachment = await transport.uploadAttachment(projectId, source);
-
-                // Taken off while it was going up: nobody will send it, so the daemon need not keep it.
-                if (!patchFile(targetKey, fileKey, { status: 'ready', error: undefined, attachment }))
-                    void transport.deleteAttachment(projectId, attachment.id).catch(() => undefined);
-            } catch (error) {
-                const reason = error instanceof Error ? error.message : 'The file could not be uploaded';
-
-                if (patchFile(targetKey, fileKey, { status: 'error', error: reason }))
-                    toast.error({
-                        title: m.desktop_conversation_name_was_not_uploaded({ name: source.name }),
-                        message: reason,
-                    });
-            }
-        },
+        (fileKey: string, source: File, targetKey = key) =>
+            uploadDraftFile(targetKey, fileKey, source, projectId, transport),
         [transport, projectId, key]
     );
 
     const add = useCallback(
-        (incoming: readonly File[]) => {
-            const targetKey = resolveKey?.() ?? key;
-            const { accepted, refusals } = admitFiles(filesOf(targetKey), incoming);
-
-            for (const message of refusals)
-                toast.warning({ title: m.desktop_conversation_file_not_attached(), message });
-
-            const added = accepted.map(draftFileOf);
-
-            if (added.length === 0) return;
-
-            const saved = setFiles(targetKey, [...filesOf(targetKey), ...added]);
-            setHasFiles?.(true);
-            if (!saved) {
-                for (const file of added)
-                    patchFile(targetKey, file.key, { status: 'error', error: 'Could not save the attachment' });
-                return;
-            }
-            for (const file of added) void upload(file.key, file.source!, targetKey);
-            return { key: targetKey, files: added };
-        },
-        [key, upload, setHasFiles, resolveKey]
+        (incoming: readonly File[]) =>
+            addDraftFiles(resolveKey?.() ?? key, incoming, projectId, transport, setHasFiles),
+        [key, projectId, transport, setHasFiles, resolveKey]
     );
 
     const remove = useCallback(
