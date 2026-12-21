@@ -29,6 +29,7 @@ case "$cmd" in
         done
         # A user manager that outlives the ssh session (what the installer asks for itself, which a bare container may refuse).
         docker exec "$name" loginctl enable-linger clowdy
+        docker exec "$name" loginctl enable-linger root || true
         rm -f "$dir/known_hosts"
         echo "host:        clowdy@127.0.0.1 port $port"
         echo "identity:    $dir/id_ed25519"

@@ -12,7 +12,7 @@ Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm
 
 ## What the host needs
 
-- Linux with glibc and a systemd user manager: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. Musl distributions (Alpine) and hosts without systemd are not tested; `clowdy-server run` starts the daemon in the foreground there, under whatever supervisor you have.
+- Linux with glibc: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. A systemd user manager is used when available (including automatic `loginctl enable-linger` bootstrapping for `root`, `docker exec`, `su` and cloud-init shells on systemd hosts). On hosts or containers without a systemd user manager, `clowdy-server` runs the daemon and backend as detached background processes (`setsid` or `nohup`) with logs under `<data>/logs/daemon.log` and `<backend data>/logs/backend.log`. Musl distributions (Alpine) are not tested; `clowdy-server run` starts the daemon in the foreground under whatever supervisor you have.
 - `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed, updated and signed in from the app's Providers page, on this host and as the same account (see Agents on the server); you can also install them yourself. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
 - Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
@@ -76,8 +76,8 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | Command | What it does |
 | --- | --- |
 | `clowdy-server status` | The service state, and what the running daemon answers: process, port, protocol, version, active runs. Exit code 0 when the daemon is healthy. It never prints the token. |
-| `clowdy-server start`, `stop`, `restart` | Control the systemd service. `stop` and `restart` warn when runs are active, because they are interrupted. |
-| `clowdy-server logs [-f] [-n <lines>]` | The daemon's output, from `journalctl --user -u clowdy-daemon`. |
+| `clowdy-server start`, `stop`, `restart` | Control the systemd service, or the detached background process on hosts without a systemd user manager. `stop` and `restart` warn when runs are active, because they are interrupted. |
+| `clowdy-server logs [-f] [-n <lines>]` | The daemon's output, from `journalctl --user -u clowdy-daemon`, or `<data>/logs/daemon.log` without systemd. |
 | `clowdy-server run` | The daemon in the foreground, with the environment the unit gives it. Refuses while the service runs. |
 | `clowdy-server upgrade <tarball> [--force]` | Install a newer package beside this one and switch to it. See below. |
 | `clowdy-server rollback [--restore-backup] [--force]` | Switch to the previous release, putting back the pre-upgrade databases with `--restore-backup`. |
@@ -336,8 +336,8 @@ Hosted backends can set `CLOWDY_BACKEND_ATTACHMENT_QUOTA_BYTES` and `CLOWDY_BACK
 | `~/.local/share/clowdy/server/state` | The previous release, and the last upgrade's database copies with the release each was taken under and the backend's schema version, for `rollback` |
 | `~/.local/share/clowdy/server/.lock` | The lock of the commands above |
 | `~/.local/share/clowdy/server/roles` | The roles of this host |
-| `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backend-worker.sqlite` (pairings, 0600), `backups/` |
-| `~/.local/share/clowdy/backend/` | The backend's data: `backend.sqlite`, `endpoint.json`, `local-credentials.json` (0600), `backups/`, and private `backend.v*.sqlite` copies for schema upgrades |
+| `~/.local/share/clowdy/daemon/` | The daemon's data: `clowdy.db`, `daemon.json` (port and token, 0600), `backend-worker.sqlite` (pairings, 0600), `backups/`, `logs/daemon.log` (when running without systemd) |
+| `~/.local/share/clowdy/backend/` | The backend's data: `backend.sqlite`, `endpoint.json`, `local-credentials.json` (0600), `backups/`, `logs/backend.log` (when running without systemd), and private `backend.v*.sqlite` copies for schema upgrades |
 | `~/.config/systemd/user/clowdy-daemon.service`, `clowdy-backend.service` | The units |
 | `~/.config/clowdy/server.env`, `backend.env` | Your settings, one file per role |
 
