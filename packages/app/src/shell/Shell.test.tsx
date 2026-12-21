@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,6 +30,30 @@ afterEach(() => {
     store?.dispose();
     spaceSwitcher.setMode('tabs');
     railLabels.setShown(true);
+    vi.unstubAllGlobals();
+});
+
+describe('Shell mascot placement', () => {
+    it.each([
+        { platform: 'win32', position: Node.DOCUMENT_POSITION_FOLLOWING },
+        { platform: 'darwin', position: Node.DOCUMENT_POSITION_PRECEDING },
+    ])('places one mascot beside the workspace on $platform', async ({ platform, position }) => {
+        vi.stubGlobal('desktop', { platform, onFindCommand: () => () => undefined });
+        store = new RootStore(new FixtureTransport(), { storage: undefined });
+        await store.load();
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+        });
+
+        const pokes = container.querySelectorAll(`button[aria-label="${m.desktop_workspace_poke_mascot()}"]`);
+        expect(pokes).toHaveLength(1);
+        const workspace = container.querySelector('main')!;
+        expect(pokes[0]!.compareDocumentPosition(workspace)).toBe(position);
+    });
 });
 
 describe('Shell loading rail reservation', () => {
@@ -61,7 +86,7 @@ describe('Shell loading rail reservation', () => {
         expect(store.phase).toBe('loading');
         expect(shell.hasAttribute('data-side-rail-shown')).toBe(false);
         expect(main.hasAttribute('data-reserve-rails')).toBe(true);
-        expect(main.hasAttribute('data-space-rail-reserved')).toBe(false);
+        expect(main.hasAttribute('data-leading-rail-reserved')).toBe(false);
 
         await act(async () => {
             releaseSnapshot();
@@ -71,7 +96,7 @@ describe('Shell loading rail reservation', () => {
         expect(store.phase).toBe('ready');
         expect(shell.hasAttribute('data-side-rail-shown')).toBe(true);
         expect(main.hasAttribute('data-reserve-rails')).toBe(false);
-        expect(main.hasAttribute('data-space-rail-reserved')).toBe(false);
+        expect(main.hasAttribute('data-leading-rail-reserved')).toBe(false);
     });
 
     it('mirrors compact rail and vertical space switcher preferences before ready', async () => {
@@ -90,7 +115,7 @@ describe('Shell loading rail reservation', () => {
         const main = container.querySelector('main')!;
         expect(container.querySelector('[data-side-rail-compact]')).not.toBeNull();
         expect(main.hasAttribute('data-reserve-rails')).toBe(true);
-        expect(main.hasAttribute('data-space-rail-reserved')).toBe(true);
+        expect(main.hasAttribute('data-leading-rail-reserved')).toBe(true);
     });
 
     it('does not reserve desktop rails while loading in cloudOnly mode', async () => {
@@ -106,6 +131,6 @@ describe('Shell loading rail reservation', () => {
 
         const main = container.querySelector('main')!;
         expect(main.hasAttribute('data-reserve-rails')).toBe(false);
-        expect(main.hasAttribute('data-space-rail-reserved')).toBe(false);
+        expect(main.hasAttribute('data-leading-rail-reserved')).toBe(false);
     });
 });

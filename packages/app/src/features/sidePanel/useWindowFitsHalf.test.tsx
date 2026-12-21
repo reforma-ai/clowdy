@@ -17,8 +17,8 @@ import { useWindowFitsHalf } from './useWindowFitsHalf';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function Probe() {
-    useWindowFitsHalf();
+function Probe({ mascotOnLeft }: { mascotOnLeft: boolean }) {
+    useWindowFitsHalf(mascotOnLeft);
 
     return null;
 }
@@ -74,11 +74,11 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-const mount = () =>
+const mount = (mascotOnLeft = false) =>
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
-                <Probe />
+                <Probe mascotOnLeft={mascotOnLeft} />
             </RootStoreProvider>
         )
     );
@@ -137,5 +137,16 @@ describe('useWindowFitsHalf', () => {
         expect(store.ui.windowFitsHalf).toBe(true);
         act(() => spaceSwitcher.setMode('rail'));
         expect(store.ui.windowFitsHalf).toBe(false);
+    });
+
+    it('reserves one left rail for the Windows mascot with or without vertical space navigation', () => {
+        const window = fakeWindow(HALF_MIN_WINDOW_WIDTH);
+        mount(true);
+        expect(store.ui.windowFitsHalf).toBe(false);
+
+        window.resize(HALF_MIN_WINDOW_WIDTH + SIDE_RAIL_WIDTH);
+        expect(store.ui.windowFitsHalf).toBe(true);
+        act(() => spaceSwitcher.setMode('rail'));
+        expect(store.ui.windowFitsHalf).toBe(true);
     });
 });

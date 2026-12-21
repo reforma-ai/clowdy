@@ -13,6 +13,7 @@ import {
     SIDE_PANEL_MIN_WIDTH,
     TREE_PANEL_MIN_WIDTH,
     WINDOW_MIN_WIDTH,
+    WINDOW_MIN_WIDTH_WITH_LEADING_RAIL,
     writeSidePanelWidth,
 } from './panelWidth';
 import { SidePanel } from './SidePanel';
@@ -27,7 +28,13 @@ import type { PanelWidthKind } from './panelWidth';
  * can be dragged (or moved with the arrow keys while it has focus), and the width is remembered for the whole window. The page is the same element whether
  * the panel is open or not, so opening it moves nothing: no page is built again, and no draft or scroll position is lost.
  */
-export function SidePanelLayout({ children }: { children: ReactNode }) {
+export function SidePanelLayout({
+    children,
+    hasLeadingRail = false,
+}: {
+    children: ReactNode;
+    hasLeadingRail?: boolean;
+}) {
     const { open, tab, tabHasTree, expanded } = useSidePanel();
     const kind = tab;
     const group = useRef<HTMLDivElement>(null);
@@ -73,10 +80,11 @@ export function SidePanelLayout({ children }: { children: ReactNode }) {
     }, []);
 
     const sideMinimum = tabHasTree && !expanded ? TREE_PANEL_MIN_WIDTH : SIDE_PANEL_MIN_WIDTH;
-    const desiredMinimum = WINDOW_MIN_WIDTH + Math.max(0, sidebarWidth - SIDEBAR_MIN_WIDTH);
+    const pageMinimum = hasLeadingRail ? WINDOW_MIN_WIDTH_WITH_LEADING_RAIL : WINDOW_MIN_WIDTH;
+    const desiredMinimum = pageMinimum + Math.max(0, sidebarWidth - SIDEBAR_MIN_WIDTH);
     const windowMinimum =
         open && groupWidth > 0
-            ? Math.max(WINDOW_MIN_WIDTH, Math.min(desiredMinimum, groupWidth - sideMinimum))
+            ? Math.max(pageMinimum, Math.min(desiredMinimum, groupWidth - sideMinimum))
             : desiredMinimum;
 
     return (
