@@ -156,6 +156,8 @@ export interface Route {
     pattern: RegExp;
     /** Only the health check is open. */
     open?: boolean;
+    /** Requires a direct loopback HTTP request with the daemon bearer. */
+    localOnly?: boolean;
     /** The most bytes of request body the route takes; `JSON_BODY_LIMIT` when absent. Only an upload asks for more. */
     maxBody?: number;
     handle(request: Request, url: URL, params: string[]): Response | Promise<Response>;

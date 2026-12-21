@@ -1090,6 +1090,41 @@ describe('HttpTransport over the interactive socket', () => {
         ]);
     });
 
+    it('sends physical confirmation requests directly over the local daemon HTTP connection', async () => {
+        const { transport, sockets, http } = setup();
+        await transport.listPhysicalClientTrustRequests('backend/test');
+        await transport.showPhysicalClientTrustCode('backend/test', 'request-test');
+
+        expect(sockets).toHaveLength(0);
+        expect(http.map(call => new URL(call.url).pathname)).toEqual([
+            '/v1/backend-worker/client-trust/backend%2Ftest',
+            '/v1/backend-worker/client-trust/backend%2Ftest/code',
+        ]);
+        expect(http[1]?.init).toMatchObject({ method: 'POST', body: '{"requestId":"request-test"}' });
+    });
+
+    it.each([{ isLocal: false }, { backendTunnel: true }])(
+        'refuses physical confirmation through a remote transport (%j)',
+        async options => {
+            const fetchImpl = vi.fn<typeof fetch>();
+            const { open, sockets } = scriptedSockets();
+            const remote = new HttpTransport({
+                url: 'http://daemon',
+                token: 'secret',
+                fetch: fetchImpl,
+                openSocket: open,
+                ...options,
+            });
+
+            await expect(remote.listPhysicalClientTrustRequests('backend')).rejects.toMatchObject({ status: 403 });
+            await expect(remote.showPhysicalClientTrustCode('backend', 'request')).rejects.toMatchObject({
+                status: 403,
+            });
+            expect(fetchImpl).not.toHaveBeenCalled();
+            expect(sockets).toHaveLength(0);
+        }
+    );
+
     it('gives a route refusal on the socket the same error as over HTTP', async () => {
         const { transport, sockets } = setup();
         const detail = transport.getTaskDetailByKey('p1', 'CAR-999');

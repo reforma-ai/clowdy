@@ -845,11 +845,13 @@ The backend role (the collaboration backend: accounts, Organizations, Spaces, ta
                                audit [<org>], pairing-create <user>, machines, machine-grant <machine> <space>, ...
 
 The daemon's machine connection (pairs this host with backends, as an execution machine):
-  pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>]
+  pair [--code <code>] [--remote-access] [--url <url>] [--name <name>] [--ca <pem>]
                                Pair with a code, or authorize via browser and print an XXXX-XXXX pairing code
   remote [--url <url>] [--name <name>] [--ca <pem>]
                                Alias for `pair` without --code
   machine pair | remote | memberships | leave <backend> | link <project> <backend> <space> | unlink <project>
+  machine client-trust <backend> [request]
+                               List pending client confirmations, or show the code for the selected request
 
 Commands without a role name (start, stop, restart, logs, run, backup) act on the daemon.
 
@@ -1213,7 +1215,7 @@ cmd_backend() {
 # Pairs this host's daemon with backends and links its projects to Spaces (`src/backend/worker/cli.ts`), on the daemon's data folder; the
 # running daemon picks a change up within seconds.
 cmd_machine() {
-    [ $# -gt 0 ] || usage_error 'machine needs a command: pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>], remote [--url <url>] [--name <name>] [--ca <pem>], memberships, leave <backend>, link <project> <backend> <space>, unlink <project>'
+    [ $# -gt 0 ] || usage_error 'machine needs a command: pair [--code <code>] [--url <url>] [--name <name>] [--ca <pem>], remote [--url <url>] [--name <name>] [--ca <pem>], memberships, client-trust <backend> [request], leave <backend>, link <project> <backend> <space>, unlink <project>'
     need_daemon_role
     CLOWDY_DATA_DIR=$(data_dir)
     export CLOWDY_DATA_DIR

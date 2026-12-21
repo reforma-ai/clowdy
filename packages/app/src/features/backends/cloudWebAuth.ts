@@ -62,7 +62,14 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
             if (route === 'directory') return call('GET', '/v1/directory');
             if (route === 'profile') return call('GET', '/v1/profile');
             if (route === 'credentials') return call('GET', '/v1/credentials');
-            if (route === 'sessions') return [] as unknown as T;
+            if (route === 'sessions') {
+                try {
+                    return await call('GET', '/v1/sessions');
+                } catch (error) {
+                    if ((error as { status?: number })?.status === 404) return [] as unknown as T;
+                    throw error;
+                }
+            }
             if (route === 'account') {
                 const dir = await store.request<{ account: { id: string; name: string; email?: string | null } }>(
                     connectionId,
@@ -114,6 +121,8 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
             const id = requireParam(payload.id, 'invitation id');
             return call('POST', `/v1/invitations/${encodeURIComponent(id)}/decline`, {});
         }
+        if (route === 'revoke') return call('POST', '/v1/sessions/revoke', payload);
+        if (route === 'revoke-others') return call('POST', '/v1/sessions/revoke-others', {});
         if (route === 'credential-revoke') return call('POST', '/v1/credentials/revoke', payload);
         if (route === 'logout') {
             await store.bridge?.signOut(connectionId);
@@ -141,9 +150,8 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
             externalAccountUrl: `${baseUrl}/account`,
         },
         request,
-        onSignedOut: () => {
-            void store.bridge?.signOut(connectionId);
-        },
+        // The desktop logout request already signs out through the bridge and publishes the updated connection.
+        onSignedOut: () => undefined,
         onAccountChange: () => {
             void store.refresh();
         },

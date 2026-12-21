@@ -9,6 +9,7 @@ import { AddProjectForm } from '../../shell/AddProjectForm';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { createWebBackendsBridge } from '../backends/webBackends';
+import { buttonNamed, press } from '../remote/testing';
 import { SettingsWindow } from './SettingsWindow';
 
 import type { WebAuthBridge } from '../../bridge/webAuth';
@@ -69,6 +70,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         authUserMismatch = false;
         identitiesFixture = { password: true, identities: [{ provider: 'github', email: 'ada@github.test' }] };
         let profileName = 'Ada Lovelace';
+        let otherSessionsSignedOut = false;
         let aiMembers: Array<{ id: string; name: string; role: string; instructions: string; archived?: boolean }> = [];
         spacesState = [{ id: 'spc_1', teamId: 'org_1', name: 'Core Cloud', createdAt: 1 }];
         orgsState = [{ id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin' }];
@@ -134,7 +136,11 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                           return [{ id: 'sess_1', current: true, expiresAt: Date.now() + 3600_000 }];
                       }
                       if (path === 'credentials') {
-                          return [{ id: 'cred_1', expiresAt: null }];
+                          return otherSessionsSignedOut ? [] : [{ id: 'cred_1', expiresAt: null }];
+                      }
+                      if (path === 'revoke-others') {
+                          otherSessionsSignedOut = true;
+                          return { ok: true };
                       }
                       if (path === 'credential-revoke' || path === 'logout') {
                           return { ok: true };
@@ -335,18 +341,22 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             true
         );
 
-        const sessionsBtn = Array.from(container.querySelectorAll('button')).find(btn =>
-            btn.textContent?.includes('Manage sessions')
-        );
-        await act(async () => {
-            sessionsBtn!.click();
-            await flush();
-        });
-        expect(container.textContent).toContain('Sign out everywhere');
+        const sessionsEntry = container.querySelector('[data-key="sessions"]');
+        expect(sessionsEntry).not.toBeNull();
+        await press(sessionsEntry);
+        await act(flush);
+        expect(container.textContent).toContain('Current session');
 
-        const signOutBtn = Array.from(container.querySelectorAll('button')).find(
-            btn => btn.getAttribute('aria-label') === 'Sign out'
-        );
+        const signOutOthers = buttonNamed(container, 'Sign out others');
+        expect(signOutOthers).toBeDefined();
+        await press(signOutOthers);
+        await press(signOutOthers);
+        await act(flush);
+        expect(requests.some(r => r.path === 'revoke-others')).toBe(true);
+        expect(container.textContent).toContain('Current session');
+        expect(onSignedOut).not.toHaveBeenCalled();
+
+        const signOutBtn = buttonNamed(container, 'Sign out');
         await act(async () => {
             signOutBtn!.click();
             await flush();
@@ -648,7 +658,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(navText).toContain('Account');
         expect(navText).toContain('Organization');
         expect(container.textContent).toContain('Manage in browser');
-        expect(container.textContent).toContain('Signed-in devices');
+        expect(container.textContent).toContain('Active sessions');
 
         await act(async () => {
             root.ui.showSettingsPage('organization');

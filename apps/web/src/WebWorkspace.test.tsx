@@ -97,7 +97,7 @@ it('mounts the shared @clowdy/app Shell after authentication, keeps apiToken out
     await act(async () => {
         root.render(<App />);
     });
-    await waitUntil(() => (host.textContent ?? '').includes('Add a device to start chats in this Space'), 5000);
+    await waitUntil(() => (host.textContent ?? '').includes('Connect a device to start chatting'), 5000);
 
     // Bearer token lives strictly in memory and is never persisted to storage.
     expect(JSON.stringify(window.localStorage)).not.toContain('in-memory-api-token');
@@ -105,8 +105,7 @@ it('mounts the shared @clowdy/app Shell after authentication, keeps apiToken out
 
     expect(apiHeadersSeen.map(e => e.path)).toContain('/v1/spaces');
     expect(apiHeadersSeen.some(entry => entry.auth === 'Bearer in-memory-api-token' && entry.proto === '1')).toBe(true);
-    expect(host.textContent).toContain('Cloud Space');
-    expect(host.textContent).toContain('Add a device to start chats in this Space');
+    expect(host.textContent).toContain('Connect a device to start chatting');
 }, 15_000);
 
 it('deep-links /o/:shortId/people straight into Settings > People inside Shell', async () => {

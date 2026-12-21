@@ -40,7 +40,13 @@ test('existing accounts gain a nullable preference and keep a private v27 backup
         let raw = new Database(join(directory, 'backend.sqlite'));
         raw.exec('ALTER TABLE users DROP COLUMN preferred_locale');
         raw.exec('ALTER TABLE pending_signups DROP COLUMN preferred_locale');
-        raw.exec('PRAGMA user_version=27');
+        raw.exec(`
+            DROP TABLE client_trust_requests;
+            DROP TABLE client_trust;
+            DROP TABLE client_trust_anchors;
+            DROP TABLE session_metadata;
+            PRAGMA user_version=27;
+        `);
         raw.close();
         await store.close();
         store = await BackendStore.openSqlite(directory);

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { BACKEND_MACHINE_OPS, BACKEND_MACHINE_PLATFORMS, BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { normalizeVerificationCode, verificationCode } from './auth';
+import { BackendClientTrust, clientTrustApproved } from './clientTrust';
 import { databaseNumber } from './database';
 import { BackendError, digest, nameOf } from './store';
 
@@ -112,25 +113,16 @@ export class BackendMachines {
         );
         this.nextCleanup = now + MACHINE_CLEANUP_INTERVAL_MS;
     }
-    constructor(private readonly store: BackendStore) {}
+    constructor(
+        private readonly store: BackendStore,
+        private readonly local = false
+    ) {}
     private async row(tx: BackendTransaction, machineId: string): Promise<MachineRow | null> {
         return (await machineOne(tx, 'SELECT * FROM machines WHERE id=$1 AND "revokedAt" IS NULL', [
             machineId,
         ])) as MachineRow | null;
     }
-    private async hasActiveController(
-        tx: BackendTransaction,
-        machineId: string,
-        credentialId?: string | null
-    ): Promise<boolean> {
-        if (!credentialId) return false;
-        return !!(await machineOne(
-            tx,
-            'SELECT 1 FROM machine_controllers mc\n                JOIN credential_lifecycle cl ON cl.id=mc."credentialId"\n                JOIN users u ON u.id=mc."userId"\n                WHERE mc."machineId"=$1 AND mc."credentialId"=$2 AND mc."revokedAt" IS NULL\n                AND u."disabledAt" IS NULL AND (cl."expiresAt" IS NULL OR cl."expiresAt" > $3)',
-            [machineId, credentialId, Date.now()]
-        ));
-    }
-    /** The owner always; an approved controller when code approval is enabled; otherwise team members allowed on the machine. */
+    /** Scoped machine visibility: the owner or eligible Organization members, independently of remote client trust. */
     private async canUse(
         tx: BackendTransaction,
         machine: MachineRow,
@@ -140,7 +132,6 @@ export class BackendMachines {
         // A machine acts for its owner: a disabled owner's machine serves nobody until the account is enabled again.
         if (!(await this.store.isActiveUser(tx, machine.ownerUserId))) return false;
         if (machine.ownerUserId === userId) return true;
-        if (machine.controllerRequired && (await this.hasActiveController(tx, machine.id, credentialId))) return true;
         if (!machine.teamId || !(await this.store.isMember(tx, machine.teamId, userId))) return false;
         return (
             !machine.restricted ||
@@ -193,12 +184,15 @@ export class BackendMachines {
         credentialId?: string | null
     ): Promise<BackendMachineWorkspaceAccess> {
         if (!(await this.canUse(tx, machine, userId, credentialId))) return 'none';
-        if (machine.controllerRequired) {
-            if (credentialId === undefined && machine.ownerUserId === userId) return 'owner';
-            if (await this.hasActiveController(tx, machine.id, credentialId)) return 'owner';
-            if (machine.ownerUserId === userId) return 'none';
-        } else if (machine.ownerUserId === userId) {
-            return 'owner';
+        if (this.local && machine.ownerUserId === userId) return 'owner';
+        // Undefined context is reserved for internal worker authorization, never remote callers.
+        if (
+            credentialId !== undefined &&
+            (!machine.controllerRequired || !(await clientTrustApproved(tx, userId, credentialId)))
+        )
+            return 'none';
+        if (machine.ownerUserId === userId) {
+            return credentialId === undefined || machine.controllerRequired ? 'owner' : 'none';
         }
         const grant = (await machineOne(
             tx,
@@ -233,13 +227,6 @@ export class BackendMachines {
                     ? 'Approve this device with a pairing code to control this machine'
                     : 'You have no workspace access to this machine'
             );
-        if (credentialId && (await this.hasActiveController(tx, machine.id, credentialId))) {
-            const now = Date.now();
-            await tx.execute(
-                'UPDATE machine_controllers SET "lastSeenAt"=$1 WHERE "machineId"=$2 AND "credentialId"=$3 AND "revokedAt" IS NULL AND ("lastSeenAt" IS NULL OR "lastSeenAt"<$4)',
-                [now, machine.id, credentialId, now - 60000]
-            );
-        }
         return { machineId: machine.id, ownerUserId: machine.ownerUserId, userId, access };
     }
     /** The owner's member credential only: the server administrator manages machines, but never confers workspace trust. */
@@ -470,6 +457,8 @@ export class BackendMachines {
             throw new BackendError('invalid', 'The platform must be linux, darwin or windows');
         const platform = body.platform as BackendMachinePlatform;
         const arch = printable(body.arch, 'arch', 40);
+        if (body.remoteAccess !== undefined && typeof body.remoteAccess !== 'boolean')
+            throw new BackendError('invalid', 'remoteAccess must be a boolean');
         return await (async () => {
             const pairing = (await machineOne(
                 tx,
@@ -516,12 +505,23 @@ export class BackendMachines {
                     [machineId, machineKey, name, owner, platform, arch, Date.now()]
                 );
             }
+            if (body.remoteAccess !== undefined)
+                await tx.execute('UPDATE machines SET "controllerRequired"=$1 WHERE id=$2', [
+                    body.remoteAccess ? 1 : 0,
+                    machineId,
+                ]);
             await this.dropCredentials(tx, machineId);
             await tx.execute('DELETE FROM pairings WHERE hash=$1', [digest(code)]);
+            const credential = await this.store.issue(tx, {
+                backendId: this.store.backendId,
+                kind: 'worker',
+                machineId,
+            });
+            await new BackendClientTrust(this.store).pinAnchor(tx, owner);
             return {
                 backendId: this.store.backendId,
                 machine: { id: machineId, name, ownerUserId: owner, platform, arch },
-                credential: await this.store.issue(tx, { backendId: this.store.backendId, kind: 'worker', machineId }),
+                credential,
             };
         })();
     }

@@ -56,7 +56,12 @@ const SIGNED_OUT_DETAIL = 'Sign in to use this backend';
 export class BackendInputError extends Error {}
 
 /** Routes that are not a member's: pairing redeems a code without a credential, and the worker socket is the machines'. */
-const REFUSED_PATHS = new Set(['/v1/pair', '/v1/worker/connect']);
+const REFUSED_PATHS = new Set([
+    '/v1/pair',
+    '/v1/worker/connect',
+    '/v1/client-trust/physical-requests',
+    '/v1/client-trust/physical-code',
+]);
 
 /**
  * The path of a request the page asks main to forward: `/v1/…` with an optional query, on the backend the connection names.

@@ -17,6 +17,7 @@ import { isLoopbackHost } from '../http/guard';
 import { InteractiveSession } from '../http/interactive-session';
 import { BackendAuth } from './auth';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, AUTH_RATE_WINDOW_MS, BackendAuthHttp } from './authHttp';
+import { BackendClientTrust } from './clientTrust';
 import { BackendGitHub } from './github';
 import { EphemeralGitChannel, validRemoteBranchName } from './githubChannel';
 import { createTeamPullRequest } from './githubOperations';
@@ -140,6 +141,7 @@ type Route = (context: {
     token: string;
     actor: BackendPrincipal;
     credentialId: string | null;
+    machines: BackendMachines;
     params: string[];
     body: Body;
     query: URLSearchParams;
@@ -168,6 +170,8 @@ function header(request: Request, name: string): string | undefined {
 }
 
 export interface BackendServeOptions {
+    /** Internal embedded deployment mode from CLOWDY_BACKEND_LOCAL, never inferred from request or bind address. */
+    local?: boolean;
     port?: number;
     githubIssuer?: TeamGitHubIssuer;
     /** `127.0.0.1` unless set. Any other address needs `tls`. */
@@ -425,6 +429,7 @@ export function isLocalPeer(address: string | undefined, interfaces = networkInt
 export function startBackend(store: BackendStore, options: BackendServeOptions | number = {}) {
     const {
         port = 0,
+        local = false,
         hostname = '127.0.0.1',
         tls,
         allowedHosts = [],
@@ -449,7 +454,9 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const github = new BackendGitHub(store);
     const invitations = new BackendInvitations(store);
     const profiles = new BackendProfiles(store);
-    const machines = new BackendMachines(store);
+    const machines = new BackendMachines(store, local);
+    const hostedMachines = new BackendMachines(store);
+    const clientTrust = new BackendClientTrust(store);
     const tasks = new BackendTasks(store, machines);
     const retention = new BackendTaskRetention(store, tasks);
     const settings = new BackendSettingsService(store);
@@ -760,10 +767,106 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         [
             'GET',
-            /^\/v1\/credentials$/,
-            ({ tx, actor }) => {
+            /^\/v1\/client-trust$/,
+            ({ tx, actor, credentialId }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');
-                return auth.credentials(tx, actor.userId);
+                return clientTrust.status(tx, actor.userId, credentialId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/request$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                browserAuth.limiter.consume(`client-trust:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const result = await clientTrust.request(tx, actor.userId, credentialId, body);
+
+                return result;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/code$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                browserAuth.limiter.consume(`client-trust:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const result = await clientTrust.code(tx, actor.userId, credentialId, body.requestId);
+
+                return result;
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/confirm$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                browserAuth.limiter.consume(`client-trust:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const result = await clientTrust.confirm(tx, actor.userId, credentialId, body.requestId, body.code);
+                if (!result) throw new BackendError('invalid');
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/client-trust\/physical-requests$/,
+            ({ tx, actor, token }) => {
+                if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                return clientTrust.physicalRequests(tx, token);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/physical-code$/,
+            ({ tx, actor, token, body }) => {
+                if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                browserAuth.limiter.consume(`physical-trust:${actor.machineId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                return clientTrust.physicalCode(tx, token, body.requestId);
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/client-trust\/([^/]+)$/,
+            async ({ tx, actor, credentialId, params: [id] }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                await clientTrust.revoke(tx, actor.userId, credentialId, id);
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/sessions$/,
+            async ({ tx, actor, token }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const identity = await auth.clientIdentity(tx, actor.userId, token);
+                return auth.sessions(tx, actor.userId, identity.kind === 'browser' ? identity.id : undefined);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/sessions\/revoke$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                if (typeof body.id !== 'string' || !body.id) throw new BackendError('invalid');
+                await auth.revoke(tx, actor.userId, body.id);
+                return { ok: true };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/sessions\/revoke-others$/,
+            async ({ tx, actor, token }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                await auth.revokeOthers(tx, actor.userId, await auth.clientIdentity(tx, actor.userId, token));
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/credentials$/,
+            async ({ tx, actor, token }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const identity = await auth.clientIdentity(tx, actor.userId, token);
+                return auth.credentials(tx, actor.userId, identity.kind === 'desktop' ? identity.id : undefined);
             },
         ],
         [
@@ -896,42 +999,27 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     limit: query.get('limit'),
                 }),
         ],
-        ['POST', /^\/v1\/pairings$/, ({ tx, actor, body }) => machines.createPairing(tx, actor, body.ownerUserId)],
         [
             'POST',
-            /^\/v1\/machines\/([^/]+)\/controller-pairings$/,
-            ({ tx, actor, params: [machine] }) => machines.createControllerPairing(tx, actor, machine),
-        ],
-        [
-            'POST',
-            /^\/v1\/controller-pairings\/redeem$/,
-            ({ tx, actor, credentialId, body }) =>
-                machines.redeemControllerPairing(tx, actor, credentialId, body, hub.online),
-        ],
-        [
-            'DELETE',
-            /^\/v1\/machines\/([^/]+)\/controllers\/([^/]+)$/,
-            async ({ tx, actor, params: [machine, controller] }) => {
-                await machines.revokeController(tx, actor, machine, controller);
-                return { ok: true };
-            },
+            /^\/v1\/pairings$/,
+            ({ machines, tx, actor, body }) => machines.createPairing(tx, actor, body.ownerUserId),
         ],
         [
             'GET',
             /^\/v1\/machines$/,
-            ({ tx, actor, credentialId }) => machines.list(tx, actor, hub.online, credentialId),
+            ({ machines, tx, actor, credentialId }) => machines.list(tx, actor, hub.online, credentialId),
         ],
         [
             'GET',
             /^\/v1\/machines\/([^/]+)$/,
-            ({ tx, actor, credentialId, params: [machine] }) =>
+            ({ machines, tx, actor, credentialId, params: [machine] }) =>
                 machines.get(tx, actor, machine, hub.online(machine), credentialId),
             'write',
         ],
         [
             'PATCH',
             /^\/v1\/machines\/([^/]+)$/,
-            async ({ tx, actor, credentialId, params: [machine], body }) => {
+            async ({ machines, tx, actor, credentialId, params: [machine], body }) => {
                 const view = await machines.update(tx, actor, machine, body, hub.online(machine), credentialId);
                 // Requests of users who lost the machine fail now rather than at the next delivery.
                 return new AfterBackendCommit(async () => {
@@ -943,7 +1031,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'DELETE',
             /^\/v1\/machines\/([^/]+)$/,
-            async ({ tx, actor, params: [machine] }) => {
+            async ({ machines, tx, actor, params: [machine] }) => {
                 await machines.revoke(tx, actor, machine);
                 return new AfterBackendCommit(() => {
                     hub.disconnect(machine);
@@ -954,7 +1042,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'POST',
             /^\/v1\/machines\/([^/]+)\/spaces$/,
-            async ({ tx, actor, params: [machine], body }) => {
+            async ({ machines, tx, actor, params: [machine], body }) => {
                 await machines.setSpaceGrant(tx, actor, machine, body.spaceId, body.granted);
                 return { ok: true };
             },
@@ -962,12 +1050,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'PUT',
             /^\/v1\/machines\/([^/]+)\/workspace-grants\/([^/]+)$/,
-            ({ tx, actor, params: [machine, user], body }) => machines.grantWorkspace(tx, actor, machine, user, body),
+            ({ machines, tx, actor, params: [machine, user], body }) =>
+                machines.grantWorkspace(tx, actor, machine, user, body),
         ],
         [
             'DELETE',
             /^\/v1\/machines\/([^/]+)\/workspace-grants\/([^/]+)$/,
-            async ({ tx, actor, params: [machine, user] }) => {
+            async ({ machines, tx, actor, params: [machine, user] }) => {
                 await machines.revokeWorkspace(tx, actor, machine, user);
                 return { ok: true };
             },
@@ -975,7 +1064,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'POST',
             /^\/v1\/machines\/([^/]+)\/requests$/,
-            async ({ tx, token, actor, params: [machine], body }) => {
+            async ({ machines, tx, token, actor, params: [machine], body }) => {
                 const request = await machines.createRequest(tx, actor, machine, body);
                 return new AfterBackendCommit(async () => {
                     await hub.flush(machine);
@@ -988,7 +1077,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         [
             'GET',
             /^\/v1\/machines\/([^/]+)\/requests\/([^/]+)$/,
-            ({ tx, actor, params: [machine, request] }) => machines.getRequest(tx, actor, machine, request),
+            ({ machines, tx, actor, params: [machine, request] }) => machines.getRequest(tx, actor, machine, request),
             'write',
         ],
         ['GET', /^\/v1\/spaces$/, ({ tx, actor, query }) => store.spaces(tx, actor, query.get('archived') === '1')],
@@ -1338,7 +1427,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         }
     };
 
-    const dispatch = async (request: Request, token: string): Promise<Response> => {
+    const dispatch = async (request: Request, token: string, machines: BackendMachines): Promise<Response> => {
         const url = new URL(request.url);
         const executionHeaders = (): BackendExecution => ({
             chatId: header(request, 'x-clowdy-chat'),
@@ -1466,6 +1555,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         token,
                         actor: await store.authenticate(tx, token),
                         credentialId: await store.credentialId(tx, token),
+                        machines,
                         params,
                         body,
                         query: url.searchParams,
@@ -1497,7 +1587,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         hostname: string,
         port: number,
         tls: BackendServeOptions['tls'],
-        allowedHosts: string[]
+        allowedHosts: string[],
+        machines: BackendMachines
     ): Server<WorkerSocketData> => {
         const hosts = new Set(
             [...allowedHosts, ...(LOOPBACK.has(hostname) ? [] : [hostname])].map(host => host.toLowerCase())
@@ -1817,7 +1908,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         const checkAccess = async (tx: BackendTransaction) => {
                             const actor = await store.authenticate(tx, token);
                             if (actor.kind !== 'client') throw new BackendError('forbidden');
-                            const access = await machines.authorizeWorkspace(tx, actor, machineId);
+                            const access = await machines.authorizeWorkspace(
+                                tx,
+                                actor,
+                                machineId,
+                                await store.credentialId(tx, token)
+                            );
                             if (!(await store.access.canUseSpace(tx, spaceId, access.userId)))
                                 throw new BackendError('not_found');
                             const { space } = await store.spaceFor(
@@ -1968,13 +2064,20 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                     );
                                 }
                             }
-                            return tunnel.ensureSpace(token, machineId, {
-                                spaceId,
-                                spaceName: space.name,
-                                folders,
-                                ...(scopedIdentities &&
-                                    Object.keys(scopedIdentities).length > 0 && { gitIdentities: scopedIdentities }),
-                            });
+                            return tunnel.ensureSpace(
+                                token,
+                                machineId,
+                                {
+                                    spaceId,
+                                    spaceName: space.name,
+                                    folders,
+                                    ...(scopedIdentities &&
+                                        Object.keys(scopedIdentities).length > 0 && {
+                                            gitIdentities: scopedIdentities,
+                                        }),
+                                },
+                                machines
+                            );
                         });
                         tunnel.sweep();
                         return Response.json(ensured);
@@ -2019,7 +2122,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                     rest,
                                     url.search,
                                     () => {},
-                                    true
+                                    true,
+                                    machines
                                 );
                                 request.signal.removeEventListener('abort', disconnected);
                                 if (request.signal.aborted) {
@@ -2051,8 +2155,15 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             request.method === 'POST' ||
                             request.method === 'DELETE'
                         ) {
-                            return await tunnel.request(token, machineId, request, rest, url.search, idle =>
-                                server.timeout(request, idle)
+                            return await tunnel.request(
+                                token,
+                                machineId,
+                                request,
+                                rest,
+                                url.search,
+                                idle => server.timeout(request, idle),
+                                false,
+                                machines
                             );
                         }
                         throw new BackendError('invalid');
@@ -2111,7 +2222,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                                 AUTH_RATE_ACCOUNT_LIMIT
                                             );
                                         }
-                                        return await dispatch(req, token);
+                                        return await dispatch(req, token, machines);
                                     } catch (error) {
                                         return Response.json(
                                             { error: error instanceof BackendError ? error.code : 'internal' },
@@ -2146,6 +2257,23 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             `principal:${actor.kind === 'client' ? actor.userId : digest(token)}`,
                             AUTH_RATE_ACCOUNT_LIMIT
                         );
+                    if (request.method === 'POST' && url.pathname === '/v1/client-trust/recovery') {
+                        if (!publicAuth?.mailer) throw new BackendError('forbidden');
+                        const body = await readBody(request, MAX_JSON_BODY);
+                        const mail = await store.db.write(async tx => {
+                            const current = await store.authenticate(tx, token);
+                            if (current.kind !== 'client') throw new BackendError('forbidden');
+                            browserAuth.limiter.consume(`trust-recovery:${current.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                            return clientTrust.recovery(
+                                tx,
+                                current.userId,
+                                await store.credentialId(tx, token),
+                                body.requestId
+                            );
+                        });
+                        await publicAuth.mailer.send(mail);
+                        return Response.json({ ok: true, expiresAt: mail.expiresAt });
+                    }
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
                         if (suppliedOrigin !== null) throw new BackendError('forbidden');
                         await store.db.write(async tx => {
@@ -2172,7 +2300,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             return;
                         throw new BackendError('invalid', 'Expected a WebSocket upgrade');
                     }
-                    const answer = await dispatch(request, token);
+                    const answer = await dispatch(request, token, machines);
                     // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
                     if (request.method !== 'GET') tunnel.sweep();
                     return answer;
@@ -2197,11 +2325,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             },
         });
     };
-    const server = listen(hostname, port, tls, allowedHosts);
+    const server = listen(hostname, port, tls, allowedHosts, machines);
     try {
         if (network && (!LOOPBACK.has(hostname) || tls || !network.tls))
             throw new Error('An additional network listener requires a plain loopback primary listener');
-        const networkServer = network && listen(network.hostname, network.port, network.tls, network.allowedHosts);
+        const networkServer =
+            network && listen(network.hostname, network.port, network.tls, network.allowedHosts, hostedMachines);
         const stop = server.stop.bind(server);
         retention.start(withTaskFileEffects, sweepAttachmentDeletions);
         return Object.assign(server, {

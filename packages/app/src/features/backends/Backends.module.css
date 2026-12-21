@@ -198,6 +198,7 @@
 .computerHeader {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: var(--spacing-md);
     min-width: 0;
 }
@@ -228,30 +229,19 @@
     margin-top: var(--spacing-lg);
 }
 
-.pairedSection {
+.localConfirmation {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
+    align-items: flex-end;
+    gap: var(--spacing-xxs);
+    margin-inline-start: auto;
+    min-width: 0;
 }
 
-.pairedHeader {
+.localConfirmationActions {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md);
-}
-
-.pairedTitle {
-    display: flex;
-    align-items: baseline;
     gap: var(--spacing-sm);
-}
-
-.devicesActions {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-xs);
-    flex-shrink: 0;
 }
 
 .pairedRow {

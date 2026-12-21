@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
+import { CopyButton } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
@@ -8,7 +9,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, EditPen, Laptop, More, Mug, Plug, Plus, Refresh, Sliders, Trash } from '@clowdy/icons/14';
+import { Desktop, EditPen, More, Mug, Plug, Plus, Refresh, Sliders, Trash } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -19,26 +20,28 @@ import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
-import { formatAgo } from '../tasks/taskView';
 import styles from './Backends.module.css';
 import { CloudSection } from './BackendsPage';
+import { disableRemoteControl, enableRemoteControl, unpairMachine } from './backendActions';
+import { BackendRequestError, backends } from './backendsStore';
 import {
-    createControllerPairing,
-    disableRemoteControl,
-    enableRemoteControl,
-    revokeControllerDevice,
-    unpairMachine,
-} from './backendActions';
-import { backends } from './backendsStore';
-import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
+    expiryLabel,
+    isConnected,
+    isThisComputer,
+    localPlatform,
+    machineDescription,
+    platformLabel,
+} from './backendsView';
+import { openClientTrustConfirmation } from './ClientTrustNotice';
 import { openMachineSharingDialog } from './MachineSharingDialog';
-import { openConnectMachineDialog, openRemoteControlDialog } from './RemoteControlDialogs';
+import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import { RemoteMachineSshRow } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
 
-import type { BackendMachineController, BackendMachineView, SleepMode } from '@clowdy/protocol';
+import type { BackendClientTrustRequest, BackendMachineView, SleepMode } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { ComputerInfo } from '../../bridge/bridge';
+import type { Transport } from '../../daemon/transport';
 
 const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 const POLL_MS = 10_000;
@@ -61,10 +64,6 @@ function findFallbackLocalMachine(): BackendMachineView | undefined {
     return undefined;
 }
 
-function controllerDetails(controller: BackendMachineController): string {
-    return `${platformLabel(controller.platform)}, ${controller.userName}`;
-}
-
 function splitModel(model: string | undefined): { title?: string; detail?: string } {
     if (!model) return {};
     const trimmed = model.trim();
@@ -72,6 +71,96 @@ function splitModel(model: string | undefined): { title?: string; detail?: strin
     if (!match) return { title: trimmed };
     const detail = match[2]?.split(',')[0]?.trim();
     return { title: match[1]?.trim(), ...(detail && { detail }) };
+}
+
+function PhysicalClientConfirmation({ backendId, transport }: { backendId: string; transport: Transport }) {
+    const [requests, setRequests] = useState<BackendClientTrustRequest[]>([]);
+    const [hidden, setHidden] = useState<string[]>([]);
+    const [issued, setIssued] = useState<{ requestId: string; code: string; expiresAt: number }>();
+    const [opening, setOpening] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        const poll = async () => {
+            try {
+                if (document.visibilityState === 'visible') {
+                    const { requests } = await transport.listPhysicalClientTrustRequests(backendId);
+                    if (active) setRequests([...requests].sort((a, b) => a.expiresAt - b.expiresAt));
+                }
+            } catch {
+                if (active) setRequests([]);
+            }
+            if (active) timer = setTimeout(poll, POLL_MS);
+        };
+        void poll();
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
+    }, [backendId, transport]);
+
+    const request = requests.find(item => item.expiresAt > Date.now() && !hidden.includes(item.id));
+    if (!request) return null;
+    const code = issued?.requestId === request.id && issued.expiresAt > Date.now() ? issued : undefined;
+
+    const showCode = async () => {
+        setOpening(true);
+        try {
+            const result = await transport.showPhysicalClientTrustCode(backendId, request.id);
+            setIssued({ ...result, requestId: request.id });
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setOpening(false);
+        }
+    };
+
+    return (
+        <div className={styles.localConfirmation}>
+            <div className={styles.localConfirmationActions}>
+                {code ? (
+                    <>
+                        <Text as="code" select="all">
+                            {code.code}
+                        </Text>
+                        <CopyButton
+                            value={code.code}
+                            size="sm"
+                            aria-label={m.desktop_connections_copy_pairing_code()}
+                        />
+                        <Button
+                            variant="filling"
+                            size="sm"
+                            iconOnly
+                            aria-label={m.desktop_connections_generate_new_pairing_code()}
+                            isPending={opening}
+                            onPress={() => void showCode()}
+                        >
+                            <Refresh aria-hidden />
+                        </Button>
+                    </>
+                ) : (
+                    <Button variant="filling" size="sm" isPending={opening} onPress={() => void showCode()}>
+                        {m.web_show_confirmation_code()}
+                    </Button>
+                )}
+            </div>
+            <div className={styles.localConfirmationActions}>
+                <Text variant="xs" color="secondary" truncate role="status">
+                    {request.name}
+                </Text>
+                <Button variant="ghost" size="xs" onPress={() => setHidden(current => [...current, request.id])}>
+                    {m.web_hide_sign_in()}
+                </Button>
+            </div>
+            {code && (
+                <Text variant="xs" color="secondary" role="status">
+                    {expiryLabel(code.expiresAt, Date.now())}
+                </Text>
+            )}
+        </div>
+    );
 }
 
 function machineSubtitle(
@@ -89,14 +178,11 @@ function machineSubtitle(
 }
 
 /**
- * Settings > Connections: shows this computer, lets you attach other devices to control it through Clowdy Cloud,
- * and lists every approved device that can control it.
+ * Settings > Cloud & Devices shows this computer and the machines it can reach.
  */
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
-    const [openingPairing, setOpeningPairing] = useState(false);
     const [togglingRemote, setTogglingRemote] = useState(false);
-    const [refreshing, setRefreshing] = useState(false);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
     const [sleepMode, setSleepMode] = useState<SleepMode>();
     const [savingSleep, setSavingSleep] = useState(false);
@@ -158,7 +244,6 @@ export const MachinesPage = observer(function MachinesPage() {
     const headline = modelTitle ?? name;
     const subtitle = machineSubtitle(osSummary, computerInfo, modelDetail);
     const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
-    const controllers = cloudMachine?.controllers ?? [];
     const remoteConnections = [
         ...(cloud && isConnected(cloud) ? [cloud] : []),
         ...backends.connected.filter(c => c.kind !== 'local' && c.id !== CLOUD_BACKEND_CONNECTION_ID),
@@ -182,12 +267,13 @@ export const MachinesPage = observer(function MachinesPage() {
     const hasSsh = Boolean(sshBridge);
     const hasMachines = remoteMachines.length > 0 || sshEnvironments.length > 0;
 
-    const connectOtherMachine = () => {
+    const connectOtherMachine = (connectionId?: string) => {
         openConnectMachineDialog({
             store: backends,
             sshBridge,
+            connectionId,
             onConnected: (targetMachine, connection) => {
-                if (targetMachine.online && root?.openEnrolledDaemon) {
+                if (targetMachine.online && targetMachine.workspace?.access !== 'none' && root?.openEnrolledDaemon) {
                     void root
                         .openEnrolledDaemon({
                             connectionId: connection.id,
@@ -200,92 +286,58 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
-    const openPairingCode = async () => {
-        if (!cloud || !cloudMachine || openingPairing || togglingRemote) return;
-        setOpeningPairing(true);
-        try {
-            const pairing = await createControllerPairing(backends, cloud, cloudMachine.id);
-            openRemoteControlDialog({ store: backends, initialPairing: { machineId: cloudMachine.id, pairing } });
-        } catch (error) {
-            toast.error({ message: reasonOf(error) });
-        } finally {
-            setOpeningPairing(false);
+    const confirmClient = async (connection: BackendConnection) => {
+        if (!root) {
+            connectOtherMachine(connection.id);
+            return;
         }
-    };
-
-    const refreshDevices = async () => {
-        if (!backends.bridge || refreshing) return;
-        setRefreshing(true);
         try {
-            await backends.refresh();
-        } finally {
-            setRefreshing(false);
-        }
-    };
-
-    const confirmTurnOffRemoteControl = async () => {
-        if (!cloud || !cloudMachine || togglingRemote) return;
-        if (controllers.length === 0) {
-            setTogglingRemote(true);
-            try {
-                await disableRemoteControl(backends, cloud, cloudMachine);
-            } catch (error) {
-                toast.error({ message: reasonOf(error) });
-            } finally {
-                setTogglingRemote(false);
+            await backends.request(connection.id, 'GET', '/v1/client-trust');
+            if (connection.id === backends.activeRemote?.id) {
+                root.ui.showSettingsPage('account');
+                root.ui.setSettingsAccountSection('sessions');
+            } else {
+                openClientTrustConfirmation(backends, connection);
             }
-            return;
+        } catch (error) {
+            if (error instanceof BackendRequestError && error.status === 404) connectOtherMachine(connection.id);
+            else toast.error({ message: reasonOf(error) });
         }
-        openConfirmModal({
-            title: m.desktop_connections_turn_off_remote_connections_to_v0({ v0: computerPhrase }),
-            message: m.desktop_connections_connected_devices_will_lose_remote_access_to_v0_immediately({
-                v0: computerPhrase,
-            }),
-            confirmLabel: m.desktop_connections_turn_off(),
-            destructive: true,
-            errorIn: 'dialog',
-            onConfirm: async () => {
-                await disableRemoteControl(backends, cloud, cloudMachine);
-            },
-        });
     };
 
-    const onToggleRemoteControl = async (next: boolean) => {
-        if (!next) {
-            void confirmTurnOffRemoteControl();
-            return;
-        }
-        if (!cloud || !isConnected(cloud)) {
-            openRemoteControlDialog({ store: backends });
-            return;
-        }
-        if (togglingRemote || openingPairing) return;
+    const turnOnRemoteControl = async (connection: BackendConnection) => {
         setTogglingRemote(true);
         try {
-            const enabled = await enableRemoteControl(backends, cloud);
-            openRemoteControlDialog({ store: backends, initialPairing: enabled });
-        } catch (error) {
-            toast.error({ message: reasonOf(error) });
+            await enableRemoteControl(backends, connection);
         } finally {
             setTogglingRemote(false);
         }
     };
 
-    const confirmRevokeController = (controller: BackendMachineController) => {
-        if (!cloud || !cloudMachine) return;
-        openConfirmModal({
-            title: m.desktop_connections_confirm_remove({ v0: controller.name }),
-            message: m.desktop_connections__v0_will_no_longer_be_able_to_control_v1({
-                v0: controller.name,
-                v1: computerPhrase,
-            }),
-            confirmLabel: m.common_remove(),
-            destructive: true,
-            errorIn: 'dialog',
-            onConfirm: async () => {
-                await revokeControllerDevice(backends, cloud, cloudMachine.id, controller.id);
-            },
-        });
+    const onToggleRemoteControl = async (next: boolean) => {
+        if (!cloud || togglingRemote) return;
+        if (next && !isConnected(cloud)) {
+            openCloudSignInDialog({
+                store: backends,
+                description: m.desktop_connections_sign_in_to_clowdy_cloud_so_other_devices_can_connect_to_v0({
+                    v0: computerPhrase,
+                }),
+                onSignedIn: turnOnRemoteControl,
+            });
+            return;
+        }
+        try {
+            if (next) {
+                await turnOnRemoteControl(cloud);
+            } else if (cloudMachine) {
+                setTogglingRemote(true);
+                await disableRemoteControl(backends, cloud, cloudMachine);
+            }
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setTogglingRemote(false);
+        }
     };
 
     const confirmRemoveMachine = (connection: BackendConnection, item: BackendMachineView) => {
@@ -334,6 +386,13 @@ export const MachinesPage = observer(function MachinesPage() {
                                         {subtitle}
                                     </Text>
                                 </div>
+                                {cloudMachine && cloud?.backendId && root?.transport && (
+                                    <PhysicalClientConfirmation
+                                        key={JSON.stringify([cloud.backendId, cloudMachine?.id])}
+                                        backendId={cloud.backendId}
+                                        transport={root.transport}
+                                    />
+                                )}
                             </div>
                             {backends.bridge && cloud && (
                                 <>
@@ -345,7 +404,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                         >
                                             <Switch
                                                 size="sm"
-                                                isDisabled={openingPairing}
                                                 isPending={togglingRemote}
                                                 isSelected={remoteControlOn}
                                                 onChange={next => void onToggleRemoteControl(next)}
@@ -392,111 +450,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 </SettingsLayout.Row>
                                             )}
                                     </SettingsLayout.Card>
-
-                                    {remoteControlOn &&
-                                        (controllers.length === 0 ? (
-                                            <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
-                                                <Laptop size={20} className={styles.pairEmptyIcon} aria-hidden />
-                                                <Text variant="md" weight="medium">
-                                                    {m.desktop_machine_devices_can_control({
-                                                        computer: computerPhrase,
-                                                    })}
-                                                </Text>
-                                                <Text variant="xs" color="secondary">
-                                                    {m.desktop_machine_use_pairing_code()}
-                                                </Text>
-                                                <Button
-                                                    variant="ghost"
-                                                    color="secondary"
-                                                    size="sm"
-                                                    className={styles.pairEmptyAction}
-                                                    isPending={openingPairing}
-                                                    onPress={() => void openPairingCode()}
-                                                >
-                                                    {m.desktop_machine_get_pairing_code()}
-                                                </Button>
-                                            </SettingsLayout.Card>
-                                        ) : (
-                                            <div className={styles.pairedSection}>
-                                                <div className={styles.pairedHeader}>
-                                                    <div className={styles.pairedTitle}>
-                                                        <Text variant="heading-5">
-                                                            {m.desktop_connections_paired_devices()}
-                                                        </Text>
-                                                        <Text variant="sm" color="secondary">
-                                                            {controllers.length}
-                                                        </Text>
-                                                    </div>
-                                                    <div className={styles.devicesActions}>
-                                                        <Button
-                                                            variant="filling"
-                                                            color="secondary"
-                                                            size="xs"
-                                                            iconOnly
-                                                            aria-label={m.desktop_connections_refresh_devices()}
-                                                            isPending={refreshing}
-                                                            onPress={() => void refreshDevices()}
-                                                        >
-                                                            <Refresh size={14} aria-hidden />
-                                                        </Button>
-                                                        <Button
-                                                            variant="filling"
-                                                            color="secondary"
-                                                            size="sm"
-                                                            isPending={openingPairing}
-                                                            onPress={() => void openPairingCode()}
-                                                        >
-                                                            <Plus size={14} aria-hidden />
-                                                            {m.desktop_connections_pair_device()}
-                                                        </Button>
-                                                    </div>
-                                                </div>
-                                                <SettingsLayout.Card as="ul" divided>
-                                                    {controllers.map(controller => {
-                                                        const ControllerIcon = PLATFORM_ICONS[controller.platform];
-                                                        return (
-                                                            <li key={controller.id} className={styles.pairedRow}>
-                                                                <div className={styles.pairedDevice}>
-                                                                    <div className={styles.pairedBadge} aria-hidden>
-                                                                        <ControllerIcon size={16} />
-                                                                    </div>
-                                                                    <div className={styles.pairedIdentity}>
-                                                                        <Text variant="sm" weight="medium" truncate>
-                                                                            {controller.name}
-                                                                        </Text>
-                                                                        <Text variant="xs" color="secondary" truncate>
-                                                                            {controllerDetails(controller)}
-                                                                        </Text>
-                                                                    </div>
-                                                                </div>
-                                                                <div className={styles.pairedMeta}>
-                                                                    {controller.lastSeenAt !== null && (
-                                                                        <Text variant="xs" color="secondary">
-                                                                            {m.desktop_connections_last_seen_v0({
-                                                                                v0: formatAgo(
-                                                                                    controller.lastSeenAt,
-                                                                                    backends.now
-                                                                                ),
-                                                                            })}
-                                                                        </Text>
-                                                                    )}
-                                                                    <Button
-                                                                        variant="bordered"
-                                                                        color="secondary"
-                                                                        size="sm"
-                                                                        onPress={() =>
-                                                                            confirmRevokeController(controller)
-                                                                        }
-                                                                    >
-                                                                        {m.desktop_connections_revoke_access()}
-                                                                    </Button>
-                                                                </div>
-                                                            </li>
-                                                        );
-                                                    })}
-                                                </SettingsLayout.Card>
-                                            </div>
-                                        ))}
                                 </>
                             )}
                         </SettingsLayout.Block>
@@ -543,11 +496,11 @@ export const MachinesPage = observer(function MachinesPage() {
                                 const access = item.workspace?.access;
                                 const canControl = access === 'owner' || access === 'granted';
                                 const isOwner = Boolean(connection.user && item.ownerUserId === connection.user.id);
-                                const needsCode = Boolean(item.controllerRequired && !canControl);
+                                const needsCode = Boolean(isOwner && item.controllerRequired && !canControl);
                                 const details = [
                                     machineDescription(item, backends.now),
                                     teamName,
-                                    needsCode ? m.desktop_connections_pairing_code_required() : undefined,
+                                    needsCode ? m.web_confirm_this_client() : undefined,
                                 ]
                                     .filter(Boolean)
                                     .join(', ');
@@ -589,9 +542,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     variant="bordered"
                                                     color="secondary"
                                                     size="sm"
-                                                    onPress={() => connectOtherMachine()}
+                                                    onPress={() => void confirmClient(connection)}
                                                 >
-                                                    {m.desktop_connections_enter_code()}
+                                                    {m.web_enter_confirmation_code()}
                                                 </Button>
                                             )}
                                             {isOwner && (

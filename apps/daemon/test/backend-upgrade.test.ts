@@ -23,6 +23,12 @@ const V9_CHAT_SCHEMA = `
 import type { BackendPrincipal } from '@clowdy/protocol';
 
 const cleanup: (() => unknown)[] = [];
+const DROP_ACCOUNT_CLIENT_TRUST = `
+    DROP TABLE client_trust_requests;
+    DROP TABLE client_trust;
+    DROP TABLE client_trust_anchors;
+    DROP TABLE session_metadata;
+`;
 afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
 });
@@ -233,6 +239,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 32, to: 33, backup: expect.stringMatching(/^backend\.v32-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 33, to: 34, backup: expect.stringMatching(/^backend\.v33-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -285,7 +296,7 @@ test('populated v10 upgrades through v16 with a recoverable v10 copy and legacy 
     await current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; DROP TABLE account_passwords; DROP TABLE account_links; DROP TABLE browser_sessions; DROP TABLE desktop_authorizations; DROP TABLE credential_lifecycle; DROP TABLE login_attempts; PRAGMA user_version=10'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; DROP TABLE account_passwords; DROP TABLE account_links; DROP TABLE browser_sessions; DROP TABLE desktop_authorizations; DROP TABLE credential_lifecycle; DROP TABLE login_attempts; PRAGMA user_version=10`
     );
     await previous.close();
     const store = await BackendStore.openSqlite(directory);
@@ -304,7 +315,7 @@ test('populated v11 upgrades transactionally with a private recoverable backup a
     await (await BackendStore.openSqlite(directory)).close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; PRAGMA user_version=11'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; DROP TABLE invitations; PRAGMA user_version=11`
     );
     previous.run("INSERT INTO account_passwords VALUES ('usr_ada','ada','synthetic-password-hash')");
     await previous.close();
@@ -337,7 +348,7 @@ test('populated v12 preserves Space identity history profiles and settings with 
     await current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; PRAGMA user_version=12'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; ALTER TABLE spaces DROP COLUMN archivedAt; PRAGMA user_version=12`
     );
     await previous.close();
     const store = await BackendStore.openSqlite(directory);
@@ -378,7 +389,7 @@ test('populated v14 gains verified emails with a recoverable private copy and ke
     await current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; PRAGMA user_version=14'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; DROP TABLE organization_creators; DROP TABLE email_links; DROP TABLE account_emails; PRAGMA user_version=14`
     );
     await previous.close();
     const store = await BackendStore.openSqlite(directory);
@@ -409,7 +420,7 @@ test('populated v15 gains social identities with a recoverable private copy and 
     await current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; PRAGMA user_version=15'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; DROP TABLE pending_signups; DROP TABLE social_handoffs; DROP TABLE social_flows; DROP TABLE account_identities; PRAGMA user_version=15`
     );
     await previous.close();
     const store = await BackendStore.openSqlite(directory);
@@ -436,7 +447,7 @@ test('v17 upgrade keeps a private recoverable copy and Personal identity survive
     await current.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; PRAGMA user_version=17'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; DROP TABLE personal_organizations; PRAGMA user_version=17`
     );
     await previous.close();
 
@@ -477,7 +488,7 @@ test('v18 profile migration has a private recoverable backup and profile updates
     await initial.close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; PRAGMA user_version=18'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; DROP TABLE user_profiles; PRAGMA user_version=18`
     );
     await previous.close();
     const store = await BackendStore.openSqlite(directory);
@@ -508,7 +519,7 @@ test('v19 assigns unique stable browser routes and preserves a private recoverab
     const second = await current.db.write(tx => current.createTeam(tx, admin, 'Second'));
     withSqlite(current, db =>
         db.exec(
-            'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; PRAGMA user_version=19'
+            `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes; PRAGMA user_version=19`
         )
     );
     await current.close();
@@ -559,6 +570,7 @@ test('failed v20 migration rolls back route assignments and leaves a recoverable
     const current = await BackendStore.openSqlite(directory);
     withSqlite(current, db =>
         db.exec(`
+        ${DROP_ACCOUNT_CLIENT_TRUST}
         DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; DROP TABLE organization_routes;
         PRAGMA user_version=19;
         CREATE TRIGGER reject_upgrade BEFORE INSERT ON audit_events
@@ -585,7 +597,7 @@ test('v20 gains empty workspace grants with a private recoverable copy; scoped s
     await (await BackendStore.openSqlite(directory)).close();
     const previous = new Database(join(directory, 'backend.sqlite'));
     previous.exec(
-        'DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; PRAGMA user_version=20'
+        `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants; PRAGMA user_version=20`
     );
     await previous.close();
 
@@ -627,6 +639,7 @@ test('a failed v21 migration leaves the v20 database untouched beside its backup
     const current = await BackendStore.openSqlite(directory);
     withSqlite(current, db =>
         db.exec(`
+        ${DROP_ACCOUNT_CLIENT_TRUST}
         DROP TRIGGER workspace_user_disabled; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; DROP TABLE machine_workspace_grants;
         PRAGMA user_version=20;
         CREATE TRIGGER reject_upgrade BEFORE INSERT ON audit_events
@@ -649,7 +662,7 @@ test('v21 upgrades workspace invalidation state with a private backup', async ()
     const previous = await BackendStore.openSqlite(directory);
     withSqlite(previous, db =>
         db.exec(
-            'DROP TRIGGER workspace_user_disabled; DROP TRIGGER workspace_grant_deleted; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; PRAGMA user_version=21'
+            `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TRIGGER workspace_grant_deleted; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; PRAGMA user_version=21`
         )
     );
     await previous.close();
@@ -668,7 +681,7 @@ test('v22 migration failure leaves v21 intact', async () => {
     const previous = await BackendStore.openSqlite(directory);
     withSqlite(previous, db =>
         db.exec(
-            'DROP TRIGGER workspace_user_disabled; DROP TRIGGER workspace_grant_deleted; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; CREATE TABLE workspace_user_epochs (unexpected TEXT); PRAGMA user_version=21'
+            `${DROP_ACCOUNT_CLIENT_TRUST} DROP TRIGGER workspace_user_disabled; DROP TRIGGER workspace_grant_deleted; DROP TABLE workspace_user_epochs; DROP TABLE workspace_grant_epochs; CREATE TABLE workspace_user_epochs (unexpected TEXT); PRAGMA user_version=21`
         )
     );
     await previous.close();

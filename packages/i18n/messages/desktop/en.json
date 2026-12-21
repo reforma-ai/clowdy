@@ -601,7 +601,7 @@
     "desktop_conversation_this_remote_machine_is_offline": "This remote machine is offline",
     "desktop_conversation_no_machine_is_available_for_this_space_yet": "No machine is available for this Space yet",
     "desktop_first_device_title": "Connect a device to start chatting",
-    "desktop_first_device_instructions": "On the computer you want to connect, open Clowdy Desktop and turn on {access} under {settings}. Then enter the pairing code here.",
+    "desktop_first_device_instructions": "On the computer you want to connect, open Clowdy Desktop and turn on {access} under {settings}. Then choose the device here.",
     "desktop_conversation_remote": "Remote",
     "desktop_conversation_local": "Local",
     "desktop_conversation_default": "Default",

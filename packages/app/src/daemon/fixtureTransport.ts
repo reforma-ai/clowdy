@@ -193,6 +193,8 @@ import type {
     WorkerBackendPairRequest,
     WorkerBackendPairResult,
     WorkerBackendState,
+    WorkerPhysicalClientTrustCode,
+    WorkerPhysicalClientTrustRequests,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
@@ -2792,6 +2794,14 @@ export class FixtureTransport implements Transport {
 
     async getBackendWorker(): Promise<WorkerBackendState> {
         return structuredClone(this.#backendWorker);
+    }
+
+    async listPhysicalClientTrustRequests(): Promise<WorkerPhysicalClientTrustRequests> {
+        return { requests: [] };
+    }
+
+    async showPhysicalClientTrustCode(): Promise<WorkerPhysicalClientTrustCode> {
+        throw new TransportError('No pending client confirmation request', 404);
     }
 
     async pairBackendWorker(request: WorkerBackendPairRequest): Promise<WorkerBackendPairResult> {

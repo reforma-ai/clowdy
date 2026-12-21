@@ -8,7 +8,7 @@ import { SQL } from 'bun';
 
 import { importSqliteSnapshot } from '../src/backend/postgres/importSqlite';
 import { migratePostgres } from '../src/backend/postgres/schema';
-import { openBackendSqlite } from '../src/backend/sqlite';
+import { openBackendSqlite, SCHEMA_VERSION } from '../src/backend/sqlite';
 
 // Require an explicit local PostgreSQL instance. Each case owns a scratch database.
 const testUrl = process.env.CLOWDY_TEST_POSTGRES_URL;
@@ -58,7 +58,14 @@ postgres('PostgreSQL snapshot import', () => {
         const source = join(directory, 'source');
         let { db } = openBackendSqlite(source);
         if (evolved) {
-            db.exec('DROP TABLE task_attachments; PRAGMA user_version=28');
+            db.exec(`
+                DROP TABLE client_trust_requests;
+                DROP TABLE client_trust;
+                DROP TABLE client_trust_anchors;
+                DROP TABLE session_metadata;
+                DROP TABLE task_attachments;
+                PRAGMA user_version=28;
+            `);
             db.close();
             ({ db } = openBackendSqlite(source));
         }
@@ -320,6 +327,7 @@ postgres('PostgreSQL snapshot import', () => {
     test('upgrades a v32 attachment store in place and keeps the existing attachment', async () => {
         fixture();
         await importSqliteSnapshot(sql, snapshot);
+        await sql`DROP TABLE client_trust_requests, client_trust, client_trust_anchors, session_metadata`;
         await sql`DROP TABLE task_attachment_deletions`;
         await sql`UPDATE clowdy_postgres_schema SET version=32`;
         await migratePostgres(sql);
@@ -327,7 +335,11 @@ postgres('PostgreSQL snapshot import', () => {
             attachment: Array.from(await sql`SELECT id, size FROM task_attachments`),
             pending: Array.from(await sql`SELECT id FROM task_attachment_deletions`),
             schema: Array.from(await sql`SELECT version FROM clowdy_postgres_schema`),
-        }).toEqual({ attachment: [{ id: 'attachment', size: 4n }], pending: [], schema: [{ version: 33n }] });
+        }).toEqual({
+            attachment: [{ id: 'attachment', size: 4n }],
+            pending: [],
+            schema: [{ version: BigInt(SCHEMA_VERSION) }],
+        });
     });
 
     test('refuses an initialized database with a missing application table', async () => {

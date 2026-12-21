@@ -5,8 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { Backends } from '../features/backends/backendsStore';
+import { CLOUD_IN, mockBackends, ok } from '../features/backends/testing';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
+import { buttonNamed, press, settle, type } from '../features/remote/testing';
 import { useCommands } from '../hotkeys';
 import { RootStore, RootStoreProvider } from '../stores';
 import { TitleBand } from './TitleBand';
@@ -117,4 +120,100 @@ describe('the search button of the title band', () => {
         expect((searchButton() as HTMLButtonElement).disabled).toBe(true);
         expect(container.querySelector('header')).not.toBeNull();
     });
+});
+
+it('shows one approval request at a time and moves to the next when it is hidden', async () => {
+    const backends = new Backends();
+    const expiresAt = Date.now() + 60_000;
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': ok({
+            id: 'desktop:trusted',
+            trusted: true,
+            requests: [
+                { id: 'request', clientId: 'browser:new', name: 'New browser', expiresAt },
+                { id: 'next', clientId: 'desktop:new', name: 'Next desktop', expiresAt: expiresAt + 1000 },
+            ],
+            clients: [],
+        }),
+        'POST /v1/client-trust/code': ok({ code: 'ABCD-2345', expiresAt }),
+    });
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        await draw();
+        await settle();
+
+        await press(buttonNamed(container, 'New sign-in to Clowdy'));
+        await settle();
+        expect(document.body.textContent).toContain('New browser');
+        expect(document.body.textContent).not.toContain('Next desktop');
+        expect(document.body.textContent).not.toContain('ABCD-2345');
+
+        await press(buttonNamed(document.body, 'Show code'));
+        await settle();
+        expect(document.body.querySelector('code')?.textContent).toBe('ABCD-2345');
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'POST',
+                path: '/v1/client-trust/code',
+                body: { requestId: 'request' },
+            })
+        );
+
+        await press(buttonNamed(document.body, 'Hide'));
+        await settle();
+        expect(document.body.textContent).toContain('Next desktop');
+        expect(document.body.textContent).not.toContain('New browser');
+        expect(document.body.textContent).not.toContain('ABCD-2345');
+    } finally {
+        started.stop();
+    }
+});
+
+it('prompts a newly signed-in client to request and enter the account confirmation code', async () => {
+    const backends = new Backends();
+    const request = { id: 'one-request', clientId: 'desktop:new', name: 'My Mac', expiresAt: Date.now() + 60_000 };
+    let requested = false;
+    let trusted = false;
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': () =>
+            ok({
+                id: request.clientId,
+                trusted,
+                requests: requested && !trusted ? [request] : [],
+                clients: [],
+            }),
+        'POST /v1/client-trust/request': () => {
+            requested = true;
+            return ok(request);
+        },
+        'POST /v1/client-trust/confirm': ({ body }) => {
+            expect(body).toEqual({ requestId: request.id, code: 'ABCD2345' });
+            trusted = true;
+            return ok({ ok: true });
+        },
+    });
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        await draw();
+        await settle();
+
+        const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Enter code"]');
+        expect(input).not.toBeNull();
+        await type(input!, 'ABCD2345');
+        await press(buttonNamed(document.body, 'Confirm'));
+        await settle();
+
+        expect(trusted).toBe(true);
+        expect(buttonNamed(container, 'Confirm this client')).toBeUndefined();
+    } finally {
+        started.stop();
+    }
 });

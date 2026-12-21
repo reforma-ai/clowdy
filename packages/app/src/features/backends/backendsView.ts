@@ -181,13 +181,23 @@ export const isThisComputer = (
 export function pairCommand(
     url: string,
     code: string,
-    { name, pinnedCa = false, form = 'server' }: { name?: string; pinnedCa?: boolean; form?: 'server' | 'source' } = {}
+    {
+        name,
+        pinnedCa = false,
+        form = 'server',
+        remoteAccess = false,
+    }: {
+        name?: string;
+        pinnedCa?: boolean;
+        form?: 'server' | 'source';
+        remoteAccess?: boolean;
+    } = {}
 ): string {
     const program = form === 'server' ? 'clowdy-server pair' : 'bun src/backend/worker/cli.ts pair';
     const normalizedUrl = url.replace(/\/+$/, '');
     const urlFlag = normalizedUrl === DEFAULT_CLOUD_BACKEND_URL ? '' : ` --url=${normalizedUrl}`;
     const named = name === undefined ? '' : ` --name='${name.replaceAll("'", "'\\''")}'`;
-    const command = `${program}${urlFlag} --code=${code}${named}`;
+    const command = `${program}${urlFlag} --code=${code}${named}${remoteAccess ? ' --remote-access' : ''}`;
 
     return pinnedCa ? `${command} --ca ca.pem` : command;
 }

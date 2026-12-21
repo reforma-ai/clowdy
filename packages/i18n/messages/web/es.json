@@ -112,6 +112,34 @@
     "web_couldn_t_complete_this_request": "No se pudo completar esta solicitud",
     "web_sign_out": "Cerrar sesión",
     "web_active_sessions": "Sesiones activas",
+    "web_sign_out_others": "Cerrar las demás sesiones",
+    "web_devices_that_can_access_your_account": "Dispositivos con acceso a tu cuenta",
+    "web_active_sessions_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} sesión",
+                "category=*": "{count} sesiones"
+            }
+        }
+    ],
+    "web_last_active": "Última actividad: {time}",
+    "web_unknown_device": "Dispositivo desconocido",
+    "web_browser_client": "Navegador",
+    "web_new_clowdy_sign_in": "Nuevo inicio de sesión en Clowdy",
+    "web_confirm_this_client": "Confirma este cliente",
+    "web_review_sign_in": "Revisar",
+    "web_enter_confirmation_code": "Introduce el código",
+    "web_use_code_from_trusted_client": "Usa el código que muestra Clowdy en un cliente de confianza. Para tu primer cliente, abre Nube y dispositivos en el ordenador que añadiste.",
+    "web_request_confirmation_code": "Solicitar un código",
+    "web_show_confirmation_code": "Mostrar código",
+    "web_hide_sign_in": "Ocultar",
+    "web_confirmation_code_sent_by_email": "Busca el código en tu correo verificado",
+    "web_send_code_to_verified_email": "Enviar código por correo",
+    "web_trusted_for_remote_access": "Con acceso remoto",
+    "web_remote_machine_appears_in_account": "El ordenador aparece en la lista de dispositivos de la cuenta de Clowdy con la que iniciaste sesión",
+    "web_pairing_code_from_previous_version": "Introduce un código de vinculación existente del ordenador o actualiza el servidor para usar la confirmación de la cuenta",
     "web_manage_browsers_and_clowdy_desktop_sign_ins": "Gestiona las sesiones abiertas en navegadores y en la app de Clowdy",
     "web_manage_sessions": "Gestionar sesiones",
     "web_your_verified_email_is_used_for_account_recovery": "Tu correo verificado se usa para recuperar la cuenta",

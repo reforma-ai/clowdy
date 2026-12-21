@@ -1,5 +1,29 @@
-/** Schema 33 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 34 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
+    {
+        type: 'table',
+        name: 'client_trust',
+        tbl_name: 'client_trust',
+        sql: 'CREATE TABLE client_trust (\n    id TEXT PRIMARY KEY, "userId" TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,\n    "createdAt" INTEGER NOT NULL, "approvedAt" INTEGER, epoch INTEGER NOT NULL DEFAULT 0\n)',
+    },
+    {
+        type: 'table',
+        name: 'client_trust_anchors',
+        tbl_name: 'client_trust_anchors',
+        sql: 'CREATE TABLE client_trust_anchors (\n    "userId" TEXT PRIMARY KEY REFERENCES users(id), "machineId" TEXT NOT NULL, "credentialHash" TEXT\n)',
+    },
+    {
+        type: 'table',
+        name: 'client_trust_requests',
+        tbl_name: 'client_trust_requests',
+        sql: 'CREATE TABLE client_trust_requests (\n    id TEXT PRIMARY KEY, "clientId" TEXT NOT NULL UNIQUE REFERENCES client_trust(id),\n    "expiresAt" INTEGER NOT NULL, "clientEpoch" INTEGER NOT NULL,\n    hash TEXT, "issuerId" TEXT, "issuerEpoch" INTEGER, recovery INTEGER NOT NULL DEFAULT 0, "recoveryEmail" TEXT\n)',
+    },
+    {
+        type: 'table',
+        name: 'session_metadata',
+        tbl_name: 'session_metadata',
+        sql: 'CREATE TABLE session_metadata (id TEXT PRIMARY KEY, "userAgent" TEXT, name TEXT, "updatedAt" INTEGER NOT NULL)',
+    },
     {
         type: 'index',
         name: 'account_identities_user',
@@ -2463,6 +2487,132 @@ export const TABLES: {
             },
             {
                 name: 'epoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'client_trust',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'approvedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'epoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'client_trust_anchors',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            { name: 'credentialHash', type: 'TEXT', pk: 0 },
+        ],
+    },
+    {
+        name: 'client_trust_requests',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'clientId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'clientEpoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'hash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'issuerId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'issuerEpoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'recovery',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'recoveryEmail',
+                type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'session_metadata',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'userAgent',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'name',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
                 type: 'INTEGER',
                 pk: 0,
             },

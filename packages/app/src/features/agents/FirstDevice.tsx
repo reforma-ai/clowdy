@@ -47,7 +47,7 @@ export function FirstDevice({ store, space }: { store: Backends; space: { backen
                 });
                 await store.refreshDirectory(connection);
             }
-            if (machine.online) {
+            if (machine.online && machine.workspace?.access !== 'none') {
                 await root.openEnrolledDaemon({
                     connectionId: connection.id,
                     machineId: machine.id,
@@ -63,6 +63,7 @@ export function FirstDevice({ store, space }: { store: Backends; space: { backen
     const connect = () => {
         openConnectMachineDialog({
             store,
+            connectionId: store.connectionOfBackend(space.backendId)?.id,
             initialTab: 'desktop',
             onConnected: (machine, connection) => void attach(machine, connection),
         });

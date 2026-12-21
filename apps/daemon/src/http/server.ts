@@ -18,7 +18,7 @@ import { ALLOWED_HEADERS, isAllowedOrigin, isLoopbackHost, protocolMismatch, tok
 import { InteractiveSession } from './interactive-session';
 import { daemonInteractiveHost, openInteractiveSocket } from './interactive-socket';
 import { bodyTooLarge, failure, forbidden, unauthorized } from './responses';
-import { createRoutes } from './routes';
+import { createRoutes, type Route } from './routes';
 import { openTerminalStream, terminalRoutes, terminalSocket, terminalStreamId } from './terminals';
 
 import type { Server, ServerWebSocket } from 'bun';
@@ -71,9 +71,9 @@ export function startServer({
         },
         actorOf: (request: Request) => requestActors.get(request) ?? LOCAL_OWNER_ACTOR,
     };
-    const routes = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
+    const routes: Route[] = [...createRoutes(context), ...fsRoutes(context), ...terminalRoutes(context)];
 
-    /** `authenticated` when the caller already holds the bearer: an interactive socket, which checked it when it opened. */
+    /** `authenticated` for in-process dispatch and interactive sockets that checked the bearer when they opened. */
     async function route(request: Request, authenticated = false): Promise<Response> {
         const url = new URL(request.url);
         const candidates = routes.filter(candidate => candidate.pattern.test(url.pathname));
@@ -101,6 +101,10 @@ export function startServer({
 
         if (!match.open && !authenticated && !tokenMatches(request.headers.get('authorization'), token)) {
             return unauthorized();
+        }
+
+        if (match.localOnly && authenticated) {
+            return forbidden('Client confirmation codes are available only on the enrolled machine');
         }
 
         // What the lists of worktrees kept of the trees (`forgetTreeReads`) is not good after a request that changes something: the list the person asks for next shows the change.

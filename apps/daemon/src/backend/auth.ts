@@ -147,6 +147,11 @@ export class BackendAuth {
         return token;
     }
     async revokeAll(tx: BackendTransaction, userId: string): Promise<void> {
+        await tx.execute(
+            `DELETE FROM client_trust_requests WHERE "clientId" IN (SELECT id FROM client_trust WHERE "userId"=$1) OR "issuerId" IN (SELECT id FROM client_trust WHERE "userId"=$1)`,
+            [userId]
+        );
+        await tx.execute(`UPDATE client_trust SET "approvedAt"=NULL,epoch=epoch+1 WHERE "userId"=$1`, [userId]);
         await tx.execute(`DELETE FROM browser_sessions WHERE "userId"=$1`, [userId]);
         await tx.execute(
             tx.dialect === 'postgres'
@@ -262,7 +267,18 @@ export class BackendAuth {
         return token;
     }
     /** Deletes all browser session Bearer tokens bound to `sessionId`. */
+    private async revokeClientTrust(tx: BackendTransaction, userId: string, id: string): Promise<void> {
+        await tx.execute(`UPDATE client_trust SET "approvedAt"=NULL,epoch=epoch+1 WHERE id=$1 AND "userId"=$2`, [
+            id,
+            userId,
+        ]);
+        await tx.execute(
+            `DELETE FROM client_trust_requests WHERE "clientId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2) OR "issuerId" IN (SELECT id FROM client_trust WHERE id=$1 AND "userId"=$2)`,
+            [id, userId]
+        );
+    }
     async revokeSessionTokens(tx: BackendTransaction, userId: string, sessionId: string): Promise<void> {
+        await this.revokeClientTrust(tx, userId, `browser:${sessionId}`);
         await tx.execute(
             `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id LIKE $2 ESCAPE '!')`,
             [userId, `${SESSION_TOKEN_PREFIX}${escapeLike(sessionId)}:%`]
@@ -311,11 +327,68 @@ export class BackendAuth {
         if (!row || !(await this.store.isActiveUser(tx, row.userId))) return deny();
         return row;
     }
-    async sessions(tx: BackendTransaction, userId: string) {
-        return await all(tx, `SELECT id,"expiresAt" FROM browser_sessions WHERE "userId"=$1 AND "expiresAt">$2`, [
-            userId,
-            Date.now(),
-        ]);
+    /** Derives the requesting identity only from a live, server-issued credential. */
+    async clientIdentity(tx: BackendTransaction, userId: string, token: string) {
+        const row = await one<{ id: string }>(
+            tx,
+            `SELECT l.id FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash WHERE l.hash=$1 AND l."userId"=$2 AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
+            [digest(token), userId, Date.now()]
+        );
+        if (!row) return deny();
+        if (!row.id.startsWith(SESSION_TOKEN_PREFIX)) return { id: row.id, kind: 'desktop' as const };
+        const id = row.id.slice(SESSION_TOKEN_PREFIX.length).split(':')[0]!;
+        if (
+            !(await one(tx, `SELECT id FROM browser_sessions WHERE id=$1 AND "userId"=$2 AND "expiresAt">$3`, [
+                id,
+                userId,
+                Date.now(),
+            ]))
+        )
+            return deny();
+        return { id, kind: 'browser' as const };
+    }
+    async recordSessionActivity(tx: BackendTransaction, id: string, userAgent?: string | null) {
+        await tx.execute(
+            `INSERT INTO session_metadata (id,"userAgent",name,"updatedAt") VALUES ($1,$2,NULL,$3)
+            ON CONFLICT(id) DO UPDATE SET "userAgent"=COALESCE(excluded."userAgent",session_metadata."userAgent"),"updatedAt"=excluded."updatedAt"`,
+            [id, userAgent?.slice(0, 512) || null, Date.now()]
+        );
+    }
+    async sessions(tx: BackendTransaction, userId: string, currentId?: string) {
+        const rows = await all<{
+            id: string;
+            expiresAt: number;
+            userAgent: string | null;
+            name: string | null;
+            updatedAt: number | null;
+        }>(
+            tx,
+            `SELECT s.id,s."expiresAt",m."userAgent",m.name,m."updatedAt" FROM browser_sessions s LEFT JOIN session_metadata m ON m.id=s.id WHERE s."userId"=$1 AND s."expiresAt">$2`,
+            [userId, Date.now()]
+        );
+        return rows.map(({ userAgent, name, updatedAt, ...row }) => ({
+            ...row,
+            current: row.id === currentId,
+            ...(userAgent && { userAgent }),
+            ...(name && { name }),
+            ...(updatedAt !== null && { updatedAt }),
+        }));
+    }
+    /** One transaction preserves the caller and ends every other browser and desktop session. */
+    async revokeOthers(tx: BackendTransaction, userId: string, current: { id: string; kind: 'browser' | 'desktop' }) {
+        const sessions = await this.sessions(tx, userId);
+        for (const session of sessions) {
+            if (current.kind !== 'browser' || session.id !== current.id) await this.revoke(tx, userId, session.id);
+        }
+        const credentials = await this.credentials(tx, userId);
+        for (const credential of credentials) {
+            if (current.kind !== 'desktop' || credential.id !== current.id)
+                await this.revokeCredential(tx, userId, credential.id);
+        }
+        await tx.execute(`DELETE FROM desktop_authorizations WHERE "userId"=$1 OR "grantUserId"=$1`, [userId]);
+        await tx.execute(`DELETE FROM social_flows WHERE "userId"=$1`, [userId]);
+        await tx.execute(`DELETE FROM social_handoffs WHERE "userId"=$1`, [userId]);
+        await this.audit(tx, 'account.others-revoked', userId);
     }
     async revoke(tx: BackendTransaction, userId: string, id: string) {
         await tx.execute(`DELETE FROM browser_sessions WHERE "userId"=$1 AND id=$2`, [userId, id]);
@@ -323,6 +396,12 @@ export class BackendAuth {
         await this.audit(tx, 'session.revoked', userId);
     }
     async revokeToken(tx: BackendTransaction, userId: string, token: string): Promise<void> {
+        const identity = await this.clientIdentity(tx, userId, token);
+        if (identity.kind === 'browser') {
+            await this.revoke(tx, userId, identity.id);
+            return;
+        }
+        await this.revokeClientTrust(tx, userId, `desktop:${identity.id}`);
         await tx.execute(
             tx.dialect === 'postgres'
                 ? `DELETE FROM credentials WHERE hash=$1 AND principal::jsonb->>'kind'='client' AND principal::jsonb->>'userId'=$2`
@@ -331,14 +410,28 @@ export class BackendAuth {
         );
         await this.audit(tx, 'credential.revoked', userId);
     }
-    async credentials(tx: BackendTransaction, userId: string) {
-        return await all(
+    async credentials(tx: BackendTransaction, userId: string, currentId?: string) {
+        const rows = await all<{
+            id: string;
+            expiresAt: number | null;
+            userAgent: string | null;
+            name: string | null;
+            updatedAt: number | null;
+        }>(
             tx,
-            `SELECT id,"expiresAt" FROM credential_lifecycle WHERE "userId"=$1 AND id NOT LIKE 'bs:%'`,
-            [userId]
+            `SELECT l.id,l."expiresAt",m."userAgent",m.name,m."updatedAt" FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash LEFT JOIN session_metadata m ON m.id=l.id WHERE l."userId"=$1 AND l.id NOT LIKE 'bs:%' AND (l."expiresAt" IS NULL OR l."expiresAt">$2)`,
+            [userId, Date.now()]
         );
+        return rows.map(({ userAgent, name, updatedAt, ...row }) => ({
+            ...row,
+            current: row.id === currentId,
+            ...(userAgent && { userAgent }),
+            ...(name && { name }),
+            ...(updatedAt !== null && { updatedAt }),
+        }));
     }
     async revokeCredential(tx: BackendTransaction, userId: string, id: string) {
+        await this.revokeClientTrust(tx, userId, `desktop:${id}`);
         await tx.execute(
             `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id=$2 AND id NOT LIKE 'bs:%')`,
             [userId, id]

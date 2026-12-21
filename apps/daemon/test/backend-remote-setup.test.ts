@@ -10,13 +10,15 @@ import { BackendStore } from '../src/backend/store';
 import { type RemotePrompt, setupRemoteAccess } from '../src/backend/worker/remoteSetup';
 import { WorkerStore } from '../src/backend/worker/store';
 
+import type { BackendMailer, BackendMailMessage } from '../src/backend/mail';
+
 const cleanup: (() => unknown)[] = [];
 
 afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function setupServerAndUser() {
+async function setupServerAndUser(mailer?: BackendMailer) {
     const backendDir = mkdtempSync(join(tmpdir(), 'clowdy-remote-backend-'));
     const workerDir = mkdtempSync(join(tmpdir(), 'clowdy-remote-worker-'));
     cleanup.push(
@@ -34,7 +36,10 @@ async function setupServerAndUser() {
         'a long synthetic password'
     );
 
-    const server = startBackend(store, { web: { respond: () => undefined } });
+    const server = startBackend(store, {
+        web: { respond: () => undefined },
+        ...(mailer && { publicAuth: { config: { registration: false }, mailer } }),
+    });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
 
@@ -59,7 +64,7 @@ async function setupServerAndUser() {
     return { store, local, origin, browserHeaders, workerStore };
 }
 
-test('headless remote setup authorizes without loopback, pairs machine, enables remote access, revokes setup token, and issues redeemable controller code', async () => {
+test('headless enrollment enables remote access and confirms the first client from the Linux host', async () => {
     const { store, local, origin, browserHeaders, workerStore } = await setupServerAndUser();
     let seenPrompt: RemotePrompt | undefined;
 
@@ -96,7 +101,7 @@ test('headless remote setup authorizes without loopback, pairs machine, enables 
 
     expect(result.backendId).toBe(store.backendId);
     expect(result.machine.name).toBe('Build Linux Box');
-    expect(result.code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+    expect(result.code).toBeUndefined();
 
     const membership = workerStore.membership(store.backendId);
     expect(membership?.machineId).toBe(result.machine.id);
@@ -108,37 +113,36 @@ test('headless remote setup authorizes without loopback, pairs machine, enables 
     );
     expect(Number(remainingCreds!.n)).toBe(0);
 
-    // Another client device on the account can redeem the printed XXXX-XXXX controller code.
     const secondDevice = await store.db.write(tx =>
-        store.issue(tx, {
-            backendId: store.backendId,
-            kind: 'client',
-            userId: local.user.id,
-        })
+        store.issue(tx, { backendId: store.backendId, kind: 'client', userId: local.user.id })
     );
-    const redeemRes = await fetch(`${origin}/v1/controller-pairings/redeem`, {
-        method: 'POST',
-        headers: {
-            authorization: `Bearer ${secondDevice.token}`,
-            'content-type': 'application/json',
-            'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-        },
-        body: JSON.stringify({
-            code: result.code,
-            name: 'Travel MacBook',
-            platform: 'darwin',
-        }),
-    });
-    expect(redeemRes.status).toBe(200);
-    const redeemed = (await redeemRes.json()) as {
-        machine: { id: string; controllerRequired: boolean; workspace: { access: string } };
-    };
-    expect(redeemed.machine.id).toBe(result.machine.id);
-    expect(redeemed.machine.controllerRequired).toBe(true);
-    expect(redeemed.machine.workspace.access).toBe('owner');
+    const call = (path: string, token: string, body?: object) =>
+        fetch(`${origin}/v1/${path}`, {
+            method: body ? 'POST' : 'GET',
+            headers: {
+                authorization: `Bearer ${token}`,
+                'content-type': 'application/json',
+                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+            },
+            body: body && JSON.stringify(body),
+        });
+    const before = await call('machines', secondDevice.token);
+    expect(await before.json()).toMatchObject([
+        { id: result.machine.id, controllerRequired: true, workspace: { access: 'none' } },
+    ]);
+    const requested = await call('client-trust/request', secondDevice.token, { name: 'Travel MacBook' });
+    expect(requested.status).toBe(200);
+    const { id: requestId } = (await requested.json()) as { id: string };
+    const issued = await call('client-trust/physical-code', membership!.token, { requestId });
+    expect(issued.status).toBe(200);
+    const { code } = (await issued.json()) as { code: string };
+    const confirmed = await call('client-trust/confirm', secondDevice.token, { requestId, code });
+    expect(confirmed.status).toBe(200);
+    const after = await call('machines', secondDevice.token);
+    expect(await after.json()).toMatchObject([{ id: result.machine.id, workspace: { access: 'owner' } }]);
 });
 
-test('re-running remote setup reuses existing paired machine and worker credential while issuing a fresh code', async () => {
+test('re-running remote setup reuses the existing enrolled machine and its worker credential', async () => {
     const { store, origin, browserHeaders, workerStore } = await setupServerAndUser();
 
     const authorizeNext = (prompt: RemotePrompt) => {
@@ -172,7 +176,7 @@ test('re-running remote setup reuses existing paired machine and worker credenti
 
     expect(second.machine.id).toBe(first.machine.id);
     expect(second.machine.name).toBe('Server Renamed');
-    expect(second.code).not.toBe(first.code);
+    expect(second.code).toBeUndefined();
     expect(workerStore.membership(store.backendId)?.token).toBe(firstToken);
 });
 
@@ -206,4 +210,39 @@ test('cancelling remote setup aborts polling, drops the server authorization tra
         }),
     });
     expect(lateApprove.status).toBe(409);
+});
+
+test('client recovery emails the confirmed address and keeps the code out of the HTTP response', async () => {
+    const letters: BackendMailMessage[] = [];
+    const { store, local, origin } = await setupServerAndUser({ send: async letter => void letters.push(letter) });
+    const email = 'verified@example.test';
+    await store.db.write(tx =>
+        tx.execute('INSERT INTO account_emails VALUES ($1,$2,$3)', [local.user.id, email, Date.now()])
+    );
+    const client = await store.db.write(tx =>
+        store.issue(tx, { backendId: store.backendId, kind: 'client', userId: local.user.id })
+    );
+    const call = (path: string, body: object) =>
+        fetch(`${origin}/v1/client-trust/${path}`, {
+            method: 'POST',
+            headers: {
+                authorization: `Bearer ${client.token}`,
+                'content-type': 'application/json',
+                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+            },
+            body: JSON.stringify(body),
+        });
+
+    const requested = await call('request', { name: 'New browser' });
+    expect(requested.status).toBe(200);
+    const { id: requestId } = (await requested.json()) as { id: string };
+    const recovered = await call('recovery', { requestId, email: 'unverified@example.test' });
+    expect({ status: recovered.status, reply: await recovered.json() }).toEqual({
+        status: 200,
+        reply: { ok: true, expiresAt: expect.any(Number) },
+    });
+    expect(letters.map(letter => letter.to)).toEqual([email]);
+    const code = letters[0]?.text.match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0];
+    expect(code).toBeDefined();
+    expect((await call('confirm', { requestId, code })).status).toBe(200);
 });

@@ -10,7 +10,10 @@ export interface WebAuthSession {
 export interface WebAuthAccess {
     id: string;
     expiresAt: number | null;
-    /** True for the current browser cookie session. */
+    name?: string | null;
+    userAgent?: string | null;
+    updatedAt?: number | null;
+    /** Set by the backend for the authenticated browser or desktop identity. */
     current?: boolean;
 }
 

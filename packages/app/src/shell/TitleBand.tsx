@@ -6,6 +6,7 @@ import { observer } from 'mobx-react-lite';
 
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { ClientTrustNotice } from '../features/backends/ClientTrustNotice';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
@@ -62,6 +63,7 @@ export const TitleBand = observer(function TitleBand() {
                             <SpaceSwitcher />
                         </>
                     )}
+                    <ClientTrustNotice />
                     {notificationPreferences.effectiveIndicator() === 'header' && <ActivityStatus />}
                     <div className={styles.end}>
                         <UsageStatus />

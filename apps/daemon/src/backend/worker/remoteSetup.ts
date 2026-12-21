@@ -36,8 +36,8 @@ export interface RemoteSetupOptions {
 export interface RemoteSetupResult {
     backendId: BackendId;
     machine: { id: string; name: string };
-    code: string;
-    expiresAt: number;
+    code?: string;
+    expiresAt?: number;
 }
 
 function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
@@ -302,6 +302,15 @@ export async function setupRemoteAccess(
             }
             if (typeof updated.body.name === 'string') machine = { id: machine.id, name: updated.body.name };
         }
+
+        const trust = await callBackendJson(callFetch, url, '/v1/client-trust', {
+            method: 'GET',
+            token: clientToken,
+            ca: options.ca,
+            signal: options.signal,
+        });
+        if (trust.ok) return { backendId, machine };
+        if (trust.status !== 404) throw new Error(failureMessage(trust, 'Could not check remote access'));
 
         const created = await callBackendJson(
             callFetch,

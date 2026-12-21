@@ -112,6 +112,34 @@
     "web_couldn_t_complete_this_request": "Couldn’t complete this request",
     "web_sign_out": "Sign out",
     "web_active_sessions": "Active sessions",
+    "web_sign_out_others": "Sign out others",
+    "web_devices_that_can_access_your_account": "Devices that can access your account",
+    "web_active_sessions_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} session",
+                "category=*": "{count} sessions"
+            }
+        }
+    ],
+    "web_last_active": "Last active {time}",
+    "web_unknown_device": "Unknown device",
+    "web_browser_client": "Browser",
+    "web_new_clowdy_sign_in": "New sign-in to Clowdy",
+    "web_confirm_this_client": "Confirm this client",
+    "web_review_sign_in": "Review",
+    "web_enter_confirmation_code": "Enter code",
+    "web_use_code_from_trusted_client": "Use the code shown in Clowdy on a trusted client. For your first client, open Cloud & Devices on the computer you added.",
+    "web_request_confirmation_code": "Request a code",
+    "web_show_confirmation_code": "Show code",
+    "web_hide_sign_in": "Hide",
+    "web_confirmation_code_sent_by_email": "Check your verified email for the code",
+    "web_send_code_to_verified_email": "Send code by email",
+    "web_trusted_for_remote_access": "Trusted for remote access",
+    "web_remote_machine_appears_in_account": "The computer appears in the device list for the Clowdy account you signed in with",
+    "web_pairing_code_from_previous_version": "Enter an existing pairing code from the computer, or update the backend to use account confirmation",
     "web_manage_browsers_and_clowdy_desktop_sign_ins": "Manage browsers and Clowdy desktop sign-ins",
     "web_manage_sessions": "Manage sessions",
     "web_your_verified_email_is_used_for_account_recovery": "Your verified email is used for account recovery",

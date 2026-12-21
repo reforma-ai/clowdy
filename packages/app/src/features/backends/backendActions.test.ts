@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    disableRemoteControl,
     enableRemoteControl,
     linkProjectToBackend,
     migrateSpaceToBackend,
@@ -86,12 +87,11 @@ describe('pairing this computer', () => {
     });
 
     it('enables remote access using the current membership after the backend address changes', async () => {
-        const pairing = { code: 'ABCD-2345', expiresAt: 1 };
         const link = { projectId: 'project', backendId: 'backend_team', spaceId: 'space' };
         await start(
             {
-                'POST /v1/machines/machine_old/controller-pairings': refused('not_found', undefined, 404),
-                'POST /v1/machines/machine_me/controller-pairings': ok(pairing),
+                'PATCH /v1/machines/machine_old': refused('not_found', undefined, 404),
+                'PATCH /v1/machines/machine_me': ok({}),
             },
             {
                 memberships: [
@@ -106,7 +106,7 @@ describe('pairing this computer', () => {
             }
         );
 
-        await expect(enableRemoteControl(store, TEAM_BACKEND)).resolves.toEqual({ machineId: 'machine_me', pairing });
+        await expect(enableRemoteControl(store, TEAM_BACKEND)).resolves.toBeUndefined();
         expect(store.worker).toEqual({
             memberships: [
                 { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_me', pinnedCa: true },
@@ -116,11 +116,10 @@ describe('pairing this computer', () => {
     });
 
     it('enrolls again when the saved device was removed from the current backend', async () => {
-        const pairing = { code: 'ABCD-2345', expiresAt: 1 };
         await start(
             {
-                'POST /v1/machines/machine_old/controller-pairings': refused('not_found', undefined, 404),
-                'POST /v1/machines/machine_me/controller-pairings': ok(pairing),
+                'PATCH /v1/machines/machine_old': refused('not_found', undefined, 404),
+                'PATCH /v1/machines/machine_me': ok({}),
             },
             {
                 memberships: [
@@ -130,10 +129,30 @@ describe('pairing this computer', () => {
             }
         );
 
-        await expect(enableRemoteControl(store, TEAM_BACKEND)).resolves.toEqual({ machineId: 'machine_me', pairing });
+        await expect(enableRemoteControl(store, TEAM_BACKEND)).resolves.toBeUndefined();
     });
 
-    it('leaves an existing device paired when the controller pairing route is missing', async () => {
+    it('disables remote access without leaving the backend or dropping Space links', async () => {
+        const state: WorkerBackendState = {
+            memberships: [
+                { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'machine_me', pinnedCa: true },
+            ],
+            links: [{ projectId: 'project', backendId: 'backend_team', spaceId: 'space' }],
+        };
+        await start({ 'PATCH /v1/machines/machine_me': ok({}) }, state);
+        await disableRemoteControl(store, TEAM_BACKEND, { id: 'machine_me' });
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'PATCH',
+                path: '/v1/machines/machine_me',
+                body: { controllerRequired: false },
+            })
+        );
+        expect(daemon.leaveBackendWorker).not.toHaveBeenCalled();
+        expect(store.worker).toEqual(state);
+    });
+
+    it('leaves an existing device paired when the remote access update is unavailable', async () => {
         await start(
             { 'GET /v1/machines': ok([machine({ id: 'machine_me', name: 'My Mac' })]) },
             {

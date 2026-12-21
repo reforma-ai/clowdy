@@ -1,4 +1,4 @@
-import type { BackendId, BackendMachine } from './backend';
+import type { BackendId, BackendMachine, BackendRoutes } from './backend';
 
 /**
  * The execution daemon's own view of the collaboration backends it is paired with (`/v1/backend-worker`). Credentials never
@@ -23,6 +23,12 @@ export interface WorkerBackendState {
     memberships: WorkerBackendMembership[];
     links: WorkerBackendLink[];
 }
+
+/** The local owner's view of pending requests from the enrolled machine. */
+export type WorkerPhysicalClientTrustRequests = BackendRoutes['GET /v1/client-trust/physical-requests']['response'];
+
+/** The confirmation code shown only after the local owner selects a request. */
+export type WorkerPhysicalClientTrustCode = BackendRoutes['POST /v1/client-trust/physical-code']['response'];
 
 /** Body of `POST /v1/backend-worker/pair`: redeems a code a member made on the backend. */
 export interface WorkerBackendPairRequest {

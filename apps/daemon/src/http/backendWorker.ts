@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { assertMachineOwner, requestActor } from '../actor';
-import { workerStoreFor } from '../backend/client';
+import { BackendPhysicalClientTrust, workerStoreFor } from '../backend/client';
 import { pairWithBackend } from '../backend/worker/pair';
 import { getProject } from '../db/projects';
 import { invalid } from '../errors';
@@ -22,6 +22,7 @@ const pairBody = z.object({
         .optional(),
 });
 const linkBody = z.object({ backendId: z.string().min(1).max(200), spaceId: z.string().min(1).max(200) });
+const clientTrustCodeBody = z.strictObject({ requestId: z.string().min(1).max(200) });
 const mapFolderBody = z.object({
     backendId: z.string().min(1).max(200),
     spaceId: z.string().min(1).max(200),
@@ -52,6 +53,25 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
 
     const routes: Route[] = [
         { method: 'GET', pattern: /^\/v1\/backend-worker$/, handle: () => json(state()) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/backend-worker\/client-trust\/([^/]+)$/,
+            localOnly: true,
+            handle: async (_request, _url, [backendId]) => {
+                const result = await new BackendPhysicalClientTrust(workerStore(), backendId).list();
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/client-trust\/([^/]+)\/code$/,
+            localOnly: true,
+            handle: async (request, _url, [backendId]) => {
+                const { requestId } = await readJson(request, clientTrustCodeBody);
+                const result = await new BackendPhysicalClientTrust(workerStore(), backendId).showCode(requestId);
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
         {
             method: 'POST',
             pattern: /^\/v1\/backend-worker\/map-folder$/,

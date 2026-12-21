@@ -8,11 +8,13 @@ import { SettingsLayout, useSettingsLayout } from '@clowdy/components/SettingsLa
 import { Text } from '@clowdy/components/Text';
 import { formatDateTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
-import { Devices, Laptop, Logout } from '@clowdy/icons/16';
+import { Devices, Laptop, Mobile, Tablet } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
+import { ClientTrustNotice } from '../../backends/ClientTrustNotice';
+import { describeClientAgent } from '../../backends/clientDevice';
 import { UserAvatar } from '../../backends/UserAvatar';
 import styles from './AccountPage.module.css';
 
@@ -20,6 +22,7 @@ import type {
     BackendAccountSignIn,
     BackendBrowserAccount,
     BackendBrowserProfile,
+    BackendClientTrustStatus,
     BackendProfileAvatarUpdate,
 } from '@clowdy/protocol';
 import type { WebAuthAccess, WebAuthBridge } from '../../../bridge/webAuth';
@@ -319,6 +322,18 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
 }
 
 function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; onOpenSessions: () => void }) {
+    const [sessionCount, setSessionCount] = useState<number>();
+    useEffect(() => {
+        let active = true;
+        void loadSessions(webAuth)
+            .then(items => {
+                if (active) setSessionCount(items.length);
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, [webAuth]);
     const [account, setAccount] = useState<BackendBrowserAccount>();
     const [editingEmail, setEditingEmail] = useState(false);
     const [email, setEmail] = useState('');
@@ -481,19 +496,6 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                         </Button>
                     </SettingsLayout.Row>
                 )}
-
-                <SettingsLayout.Row
-                    title={browserAccount ? m.web_active_sessions() : 'Signed-in devices'}
-                    description={
-                        browserAccount
-                            ? m.web_manage_browsers_and_clowdy_desktop_sign_ins()
-                            : 'Manage signed-in Clowdy Desktop and CLI sessions'
-                    }
-                >
-                    <Button size="sm" onPress={onOpenSessions}>
-                        {browserAccount ? m.web_manage_sessions() : 'Manage devices'}
-                    </Button>
-                </SettingsLayout.Row>
             </SettingsLayout.Card>
 
             {browserAccount && (providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (
@@ -607,199 +609,212 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                     </SettingsLayout.Block>
                 </SettingsLayout.Card>
             )}
-
-            <SettingsLayout.Card>
-                <SettingsLayout.Row title={m.web_sign_out()}>
-                    <Button
-                        variant="ghost"
-                        color="danger"
-                        aria-label={m.web_sign_out()}
-                        isPending={pending}
-                        onPress={() =>
-                            void run(async () => {
-                                await webAuth.request('logout', {});
-                                webAuth.onSignedOut();
-                            })
-                        }
-                    >
-                        <Logout />
-                        {m.web_sign_out()}
-                    </Button>
-                </SettingsLayout.Row>
-            </SettingsLayout.Card>
+            <GridList className={styles.sessionEntry} aria-label={m.web_active_sessions()} selectionMode="none">
+                <GridListItem id="sessions" textValue={m.web_active_sessions()} onAction={onOpenSessions}>
+                    <div className={styles.rowContent}>
+                        <div className={styles.sessionDetails}>
+                            <Text variant="heading-5">{m.web_active_sessions()}</Text>
+                            <Text variant="sm" color="secondary">
+                                {m.web_devices_that_can_access_your_account()}
+                            </Text>
+                        </div>
+                        <Text variant="sm" color="secondary">
+                            {sessionCount === undefined ? '' : m.web_active_sessions_count({ count: sessionCount })} ›
+                        </Text>
+                    </div>
+                </GridListItem>
+            </GridList>
         </SettingsLayout.Section>
     );
 }
 
+type SessionItem = WebAuthAccess & { path: 'revoke' | 'credential-revoke' };
+
+async function loadSessions(webAuth: WebAuthBridge): Promise<SessionItem[]> {
+    const [browser, desktop] = await Promise.all([
+        webAuth.request<WebAuthAccess[]>('sessions'),
+        webAuth.request<WebAuthAccess[]>('credentials'),
+    ]);
+    return [
+        ...browser.map(item => ({ ...item, path: 'revoke' as const })),
+        ...desktop.map(item => ({ ...item, path: 'credential-revoke' as const })),
+    ].sort((a, b) => Number(!!b.current) - Number(!!a.current));
+}
+
+function deviceInfo(item: SessionItem) {
+    const ua = item.userAgent ?? '';
+    const icon = /iPhone|Android.*Mobile/.test(ua) ? Mobile : /iPad|Android/.test(ua) ? Tablet : ua ? Laptop : Devices;
+    const { browser, platform: detail } = describeClientAgent(ua);
+    return {
+        icon,
+        title:
+            item.name ||
+            browser ||
+            (item.path === 'credential-revoke' ? m.web_desktop_sign_in() : m.web_unknown_device()),
+        detail,
+    };
+}
+
 function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
-    const browserAccount = webAuth.capabilities.browserAccount !== false;
-    const [browser, setBrowser] = useState<WebAuthAccess[]>([]);
-    const [desktop, setDesktop] = useState<WebAuthAccess[]>([]);
-    const [loaded, setLoaded] = useState(false);
-    const { run, pending, setError, feedback } = useWebAction(webAuth);
-    const generation = useRef(0);
-
-    async function refresh() {
-        const current = ++generation.current;
-        const [b, d] = await Promise.all([
-            browserAccount ? webAuth.request<WebAuthAccess[]>('sessions') : Promise.resolve([]),
-            webAuth.request<WebAuthAccess[]>('credentials'),
-        ]);
-        if (current !== generation.current) return;
-        setBrowser(b);
-        setDesktop(d);
-        setLoaded(true);
-    }
-
+    const root = useRootStore();
+    const [items, setItems] = useState<SessionItem[]>();
+    const [trust, setTrust] = useState<BackendClientTrustStatus>();
+    const { run, pending, feedback } = useWebAction(webAuth);
     useEffect(() => {
-        const current = ++generation.current;
-        setLoaded(false);
-        setBrowser([]);
-        setDesktop([]);
-        setError('');
-        void Promise.all([
-            browserAccount ? webAuth.request<WebAuthAccess[]>('sessions') : Promise.resolve([]),
-            webAuth.request<WebAuthAccess[]>('credentials'),
-        ])
-            .then(([b, d]) => {
-                if (current !== generation.current) return;
-                setBrowser(b);
-                setDesktop(d);
-                setLoaded(true);
-            })
-            .catch(cause => {
-                if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
-                if (current === generation.current) {
-                    setError(cause instanceof Error ? cause.message : m.web_couldn_t_complete_this_request());
-                }
-            });
+        let active = true;
+        void run(async () => {
+            const loaded = await loadSessions(webAuth);
+            if (active) setItems(loaded);
+        });
         return () => {
-            ++generation.current;
+            active = false;
         };
-    }, [webAuth, webAuth.session.userId]);
+    }, [webAuth]);
 
     return (
         <SettingsLayout.Page>
             {feedback}
-            {!loaded && (
-                <Text role="status" color="secondary">
-                    {m.web_loading_sessions()}
-                </Text>
-            )}
-            {(browserAccount
-                ? [
-                      { title: m.web_browser_sessions(), items: browser, path: 'revoke' as const },
-                      { title: m.web_desktop_sign_ins(), items: desktop, path: 'credential-revoke' as const },
-                  ]
-                : [{ title: m.web_desktop_sign_ins(), items: desktop, path: 'credential-revoke' as const }]
-            ).map(group => (
-                <SettingsLayout.Section key={group.path} title={group.title}>
-                    <SettingsLayout.Card>
-                        <div className={styles.list}>
-                            <GridList
-                                aria-label={group.title}
-                                selectionMode="none"
-                                keyboardNavigationBehavior="tab"
-                                renderEmptyState={() => (loaded ? m.web_no_active_sessions() : '')}
-                            >
-                                {[...group.items]
-                                    .sort(
-                                        (a, b) =>
-                                            Number(!!b.current) - Number(!!a.current) ||
-                                            (b.expiresAt ?? Number.MAX_SAFE_INTEGER) -
-                                                (a.expiresAt ?? Number.MAX_SAFE_INTEGER)
-                                    )
-                                    .map(item => (
-                                        <GridListItem
-                                            key={item.id}
-                                            id={item.id}
-                                            textValue={item.current ? m.web_this_browser() : group.title}
-                                        >
-                                            <div className={styles.rowContent}>
-                                                <div className={styles.sessionIdentity}>
-                                                    {group.path === 'revoke' ? <Laptop /> : <Devices />}
-                                                    <div className={styles.sessionDetails}>
-                                                        <div className={styles.inlineActions}>
-                                                            <Text>
-                                                                {group.path === 'revoke'
-                                                                    ? m.web_browser_session()
-                                                                    : m.web_desktop_sign_in()}
-                                                            </Text>
-                                                            {item.current && (
-                                                                <Chip tone="accent">{m.web_current_session()}</Chip>
-                                                            )}
-                                                        </div>
-                                                        <Text variant="xs" color="secondary">
-                                                            {item.expiresAt
-                                                                ? m.web_expires({ time: formatTime(item.expiresAt) })
-                                                                : m.web_no_expiration()}
-                                                        </Text>
-                                                    </div>
-                                                </div>
-                                                <ConfirmButton
-                                                    size="sm"
-                                                    variant="bordered"
-                                                    confirmLabel={m.common_confirm()}
-                                                    aria-label={
-                                                        item.current
-                                                            ? m.web_revoke_this_browser()
-                                                            : m.web_revoke_session({
-                                                                  kind:
-                                                                      group.path === 'revoke'
-                                                                          ? m.web_browser_session()
-                                                                          : m.web_desktop_sign_in(),
-                                                                  expiry: item.expiresAt
-                                                                      ? m.web_until({
-                                                                            time: formatTime(item.expiresAt),
-                                                                        })
-                                                                      : m.web_with_no_expiry(),
-                                                              })
-                                                    }
-                                                    isDisabled={pending}
-                                                    onConfirm={() =>
-                                                        run(async () => {
-                                                            await webAuth.request(group.path, { id: item.id });
-                                                            if (item.current) webAuth.onSignedOut();
-                                                            else await refresh();
-                                                        })
-                                                    }
-                                                >
-                                                    {m.web_sign_out()}
-                                                </ConfirmButton>
-                                            </div>
-                                        </GridListItem>
-                                    ))}
-                            </GridList>
-                        </div>
-                    </SettingsLayout.Card>
-                </SettingsLayout.Section>
-            ))}
-            {browserAccount && (
-                <SettingsLayout.Section title={m.web_sign_out_everywhere()}>
-                    <SettingsLayout.Card>
-                        <SettingsLayout.Row
-                            title={m.web_sign_out_everywhere()}
-                            description={m.web_ends_every_browser_session_and_desktop_sign_in_including_this_browser()}
+            <ClientTrustNotice inAccount onStatus={setTrust} />
+            <SettingsLayout.Section
+                title={m.web_active_sessions()}
+                description={m.web_devices_that_can_access_your_account()}
+                action={
+                    items?.some(item => !item.current) && (
+                        <ConfirmButton
+                            color="danger"
+                            variant="bordered"
+                            size="sm"
+                            aria-label={m.web_sign_out_others()}
+                            isDisabled={pending}
+                            confirmLabel={m.web_sign_out_others()}
+                            onConfirm={() =>
+                                run(async () => {
+                                    await webAuth.request('revoke-others', {});
+                                    setItems(await loadSessions(webAuth));
+                                })
+                            }
                         >
-                            <ConfirmButton
-                                color="danger"
-                                size="sm"
-                                variant="bordered"
-                                isDisabled={pending}
-                                confirmLabel={m.common_confirm()}
-                                onConfirm={() =>
-                                    run(async () => {
-                                        await webAuth.request('revoke-all', {});
-                                        webAuth.onSignedOut();
-                                    })
-                                }
+                            {m.web_sign_out_others()}
+                        </ConfirmButton>
+                    )
+                }
+            >
+                {!items && <Text role="status">{m.web_loading_sessions()}</Text>}
+                <GridList
+                    aria-label={m.web_active_sessions()}
+                    selectionMode="none"
+                    className={styles.sessionCards}
+                    keyboardNavigationBehavior="tab"
+                    renderEmptyState={() => (items ? m.web_no_active_sessions() : '')}
+                >
+                    {(items ?? []).map(item => {
+                        const device = deviceInfo(item);
+                        const Icon = device.icon;
+                        const clientId = `${item.path === 'revoke' ? 'browser' : 'desktop'}:${item.id}`;
+                        const trusted = trust?.clients.some(client => client.id === clientId);
+                        return (
+                            <GridListItem
+                                key={`${item.path}:${item.id}`}
+                                id={`${item.path}:${item.id}`}
+                                textValue={device.title}
+                                className={styles.sessionCard}
                             >
-                                {m.web_sign_out_everywhere()}
-                            </ConfirmButton>
-                        </SettingsLayout.Row>
-                    </SettingsLayout.Card>
-                </SettingsLayout.Section>
-            )}
+                                <div className={styles.rowContent}>
+                                    <div className={styles.sessionIdentity}>
+                                        <Icon aria-hidden />
+                                        <div className={styles.sessionDetails}>
+                                            <div className={styles.inlineActions}>
+                                                <Text variant="sm" weight={500}>
+                                                    {device.title}
+                                                </Text>
+                                                {item.current && (
+                                                    <Chip size="xs" tone="accent" shape="pill">
+                                                        {m.web_current_session()}
+                                                    </Chip>
+                                                )}
+                                                {trusted && (
+                                                    <Chip size="xs" tone="neutral" shape="pill">
+                                                        {m.web_trusted_for_remote_access()}
+                                                    </Chip>
+                                                )}
+                                            </div>
+                                            {device.detail && (
+                                                <Text variant="xs" color="secondary">
+                                                    {device.detail}
+                                                </Text>
+                                            )}
+                                            {item.updatedAt && (
+                                                <Text variant="xs" color="secondary">
+                                                    {m.web_last_active({ time: formatTime(item.updatedAt) })}
+                                                </Text>
+                                            )}
+                                        </div>
+                                    </div>
+                                    <div className={styles.inlineActions}>
+                                        {trusted && (
+                                            <ConfirmButton
+                                                size="sm"
+                                                variant="ghost"
+                                                isDisabled={pending}
+                                                confirmLabel={m.desktop_connections_revoke_access()}
+                                                onConfirm={() =>
+                                                    run(async () => {
+                                                        const store = root.backends;
+                                                        const connection = store?.activeRemote;
+                                                        if (
+                                                            !store ||
+                                                            !connection ||
+                                                            connection.backendId !== webAuth.session.backendId ||
+                                                            connection.user?.id !== webAuth.session.userId
+                                                        )
+                                                            return;
+                                                        await store.request(
+                                                            connection.id,
+                                                            'DELETE',
+                                                            `/v1/client-trust/${encodeURIComponent(clientId)}`
+                                                        );
+                                                        setTrust(
+                                                            current =>
+                                                                current && {
+                                                                    ...current,
+                                                                    trusted: current.id !== clientId && current.trusted,
+                                                                    clients: current.clients.filter(
+                                                                        client => client.id !== clientId
+                                                                    ),
+                                                                }
+                                                        );
+                                                        void store.refreshDirectory(connection);
+                                                    })
+                                                }
+                                            >
+                                                {m.desktop_connections_revoke_access()}
+                                            </ConfirmButton>
+                                        )}
+                                        <ConfirmButton
+                                            size="sm"
+                                            variant="ghost"
+                                            isDisabled={pending}
+                                            confirmLabel={m.web_sign_out()}
+                                            onConfirm={() =>
+                                                run(async () => {
+                                                    await webAuth.request(
+                                                        item.current ? 'logout' : item.path,
+                                                        item.current ? {} : { id: item.id }
+                                                    );
+                                                    if (item.current) webAuth.onSignedOut();
+                                                    else setItems(await loadSessions(webAuth));
+                                                })
+                                            }
+                                        >
+                                            {m.web_sign_out()}
+                                        </ConfirmButton>
+                                    </div>
+                                </div>
+                            </GridListItem>
+                        );
+                    })}
+                </GridList>
+            </SettingsLayout.Section>
         </SettingsLayout.Page>
     );
 }
@@ -809,8 +824,7 @@ export const AccountPage = observer(function AccountPage() {
     const root = useRootStore();
     const { push, stack } = useSettingsLayout();
     const webAuth = root.webAuth;
-    const sessionsLabel =
-        webAuth?.capabilities.browserAccount === false ? 'Signed-in devices' : m.web_active_sessions();
+    const sessionsLabel = m.web_active_sessions();
 
     useEffect(() => {
         if (root.ui.settingsAccountSection === 'sessions') {
@@ -827,7 +841,16 @@ export const AccountPage = observer(function AccountPage() {
     return (
         <>
             <SettingsLayout.Pane paneKey={showingSessions ? 'sessions' : undefined}>
-                {showingSessions && <SessionsPane webAuth={webAuth} />}
+                {showingSessions && (
+                    <SessionsPane
+                        key={JSON.stringify([
+                            webAuth.session.backendId,
+                            webAuth.session.userId,
+                            root.backends?.activeRemote?.url,
+                        ])}
+                        webAuth={webAuth}
+                    />
+                )}
             </SettingsLayout.Pane>
             <SettingsLayout.Page description={m.web_choose_how_you_sign_in_to_clowdy()}>
                 <ProfileSection webAuth={webAuth} onRefreshBackends={() => void root.backends?.refresh()} />

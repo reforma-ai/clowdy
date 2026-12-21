@@ -169,6 +169,7 @@ try {
             )
         );
     server = startBackend(store, {
+        local,
         port,
         hostname,
         ...(cert && key && { tls: readBackendTLS(cert, key) }),

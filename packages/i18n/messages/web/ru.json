@@ -112,6 +112,36 @@
     "web_couldn_t_complete_this_request": "Не удалось выполнить запрос",
     "web_sign_out": "Выйти",
     "web_active_sessions": "Активные сеансы",
+    "web_sign_out_others": "Завершить другие сеансы",
+    "web_devices_that_can_access_your_account": "Устройства с доступом к вашему аккаунту",
+    "web_active_sessions_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} сеанс",
+                "category=few": "{count} сеанса",
+                "category=many": "{count} сеансов",
+                "category=*": "{count} сеанса"
+            }
+        }
+    ],
+    "web_last_active": "Последняя активность: {time}",
+    "web_unknown_device": "Неизвестное устройство",
+    "web_browser_client": "Браузер",
+    "web_new_clowdy_sign_in": "Новый вход в Clowdy",
+    "web_confirm_this_client": "Подтвердите этот клиент",
+    "web_review_sign_in": "Проверить",
+    "web_enter_confirmation_code": "Ввести код",
+    "web_use_code_from_trusted_client": "Введите код, который Clowdy показывает на доверенном клиенте. Для первого клиента откройте раздел «Облако и устройства» на добавленном компьютере.",
+    "web_request_confirmation_code": "Запросить код",
+    "web_show_confirmation_code": "Показать код",
+    "web_hide_sign_in": "Скрыть",
+    "web_confirmation_code_sent_by_email": "Код отправлен на подтверждённую почту",
+    "web_send_code_to_verified_email": "Отправить код на почту",
+    "web_trusted_for_remote_access": "Разрешён удалённый доступ",
+    "web_remote_machine_appears_in_account": "Компьютер появится в списке устройств того аккаунта Clowdy, в который вы вошли",
+    "web_pairing_code_from_previous_version": "Введите существующий код с компьютера или обновите сервер, чтобы подтверждать вход через аккаунт",
     "web_manage_browsers_and_clowdy_desktop_sign_ins": "Управляйте сеансами браузера и приложения Clowdy",
     "web_manage_sessions": "Управлять сеансами",
     "web_your_verified_email_is_used_for_account_recovery": "Подтверждённая почта используется для восстановления аккаунта",

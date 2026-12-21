@@ -7,6 +7,7 @@ import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
+import { confirmFixtureClient } from './backend-workspace-fixture';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
 
@@ -431,6 +432,10 @@ test('unpairing deletes every grant; the machine paired again is the owner’s a
 });
 test('the grant routes answer over HTTP with the same rules', async () => {
     const f = await fixture();
+    await confirmFixtureClient(f, f.bob.token);
+    await f.store.db.write(tx =>
+        f.machines.update(tx, f.olga.principal, f.machineId, { controllerRequired: true }, false)
+    );
     const server = startBackend(f.store, {});
     cleanup.push(() => server.stop(true));
     const call = async (token: string, method: string, path: string, body?: unknown) => {
@@ -459,7 +464,7 @@ test('the grant routes answer over HTTP with the same rules', async () => {
         access: 'none',
     });
     expect((await await call(f.olga.token, 'GET', `machines/${f.machineId}`)).body.workspace).toEqual({
-        access: 'owner',
+        access: 'none',
         grants: [],
     });
 });

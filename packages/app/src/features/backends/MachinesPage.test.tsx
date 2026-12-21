@@ -72,7 +72,6 @@ async function draw(
     ],
     extraRoutes: Record<string, Answer> = {}
 ) {
-    let pairingCounter = 0;
     let currentMachines = machines.map(item => ({ ...item }));
     let currentMemberships = [...memberships];
 
@@ -95,16 +94,6 @@ async function draw(
             return ok({ machine: redeemed });
         },
         'POST /v1/pairings': ok({ code: 'K7QX-92MD', expiresAt: Date.now() + 10 * 60_000 }),
-        'POST /v1/machines/machine_me/controller-pairings': () => {
-            pairingCounter += 1;
-            currentMachines = currentMachines.map(item =>
-                item.id === 'machine_me' ? { ...item, controllerRequired: true } : item
-            );
-            return ok({
-                code: pairingCounter === 1 ? 'GAW6-U78F' : 'W9KP-4M2N',
-                expiresAt: Date.now() + 10 * 60_000,
-            });
-        },
         'PATCH /v1/machines/machine_me': req => {
             if (req.body && typeof req.body === 'object' && 'controllerRequired' in req.body) {
                 const required = Boolean((req.body as { controllerRequired?: unknown }).controllerRequired);
@@ -115,14 +104,6 @@ async function draw(
                 );
             }
             return ok(currentMachines.find(item => item.id === 'machine_me') ?? MINE);
-        },
-        'DELETE /v1/machines/machine_me/controllers/ctrl_1': () => {
-            currentMachines = currentMachines.map(item =>
-                item.id === 'machine_me'
-                    ? { ...item, controllers: (item.controllers ?? []).filter(c => c.id !== 'ctrl_1') }
-                    : item
-            );
-            return ok({ ok: true });
         },
         'DELETE /v1/machines/machine_other': () => {
             currentMachines = currentMachines.filter(item => item.id !== 'machine_other');
@@ -241,9 +222,8 @@ describe('Machines page', () => {
         expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
     });
 
-    it('guides through Clowdy Cloud sign-in straight to pairing code generation when signed out', async () => {
+    it('enables remote access after cloud sign-in without opening a pairing dialog', async () => {
         await draw([LOCAL, CLOUD_OUT]);
-
         bridge.signIn.mockImplementation(async () => {
             bridge.send([LOCAL, CLOUD_IN]);
             return CLOUD_IN;
@@ -251,115 +231,57 @@ describe('Machines page', () => {
 
         await press(remoteSwitch());
         await settle();
-        expect(text(document.body)).toContain('Sign in to Clowdy Cloud');
-
         await press(buttonNamed(document.body, 'Sign in with browser'));
         await settle();
-        expect(text(document.body)).not.toContain('Allow devices to control this Mac?');
+
         expect(daemon.transport.pairBackendWorker).toHaveBeenCalledTimes(1);
-        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
-
-        await press(buttonNamed(document.body, 'Generate new pairing code'));
-        await settle();
-        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
-
-        await press(buttonNamed(document.body, 'Phone'));
-        await settle();
-        expect(text(document.body)).toContain('QR pairing will appear here');
+        expect(remoteSwitch().checked).toBe(true);
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(text(container)).not.toContain('Devices that can control this Mac appear here');
     });
 
-    it('opens the pairing code modal directly when already connected to Clowdy Cloud', async () => {
-        await draw([LOCAL, CLOUD_IN]);
-
-        await press(remoteSwitch());
-        await settle();
-        expect(text(document.body)).not.toContain('Allow devices to control this Mac?');
-        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
-    });
-
-    it('lists controlling devices inside the card, supports Get a pairing code and removal, and turns off with confirmation', async () => {
-        const now = Date.now();
+    it('turns remote access off and on without changing the saved machine enrollment', async () => {
         const enrolledMine = machine({
             id: 'machine_me',
             name: 'Studio Mac',
-            arch: 'arm64',
             controllerRequired: true,
-            controllers: [
-                {
-                    id: 'ctrl_1',
-                    userId: 'user_bob',
-                    userName: 'Bob',
-                    name: 'Travel MacBook',
-                    platform: 'darwin',
-                    createdAt: now - 600_000,
-                    lastSeenAt: now - 120_000,
-                },
-            ],
         });
-
         await draw(
             [LOCAL, CLOUD_IN],
             [enrolledMine, OTHER],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
-
-        const card = container.querySelector('section[aria-label="Studio Mac"]');
         expect(remoteSwitch().checked).toBe(true);
-        expect(text(card)).toContain('Remote access');
-        expect(text(card)).toContain('Paired devices');
-        expect(text(card)).toContain('1');
-        expect(text(card)).toContain('Travel MacBook');
-        expect(text(card)).toContain('macOS, Bob');
-        expect(text(card)).toContain('Last seen');
-        expect(text(card)).not.toContain('Connected');
-        expect(text(card)).not.toContain('Build box');
-
-        await press(buttonNamed(container, 'Pair device'));
-        await settle();
-        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('GAW6-U78F');
-        await press(buttonNamed(document.body, 'Done'));
-        await settle();
 
         await press(remoteSwitch());
-        const confirmBeforeRevoke = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
-        expect(confirmBeforeRevoke.title).toBe('Turn off remote connections to this Mac?');
-
-        await press(buttonNamed(container, 'Revoke access'));
-        const revokeModal = confirm.mock.calls[1]?.[0] as OpenConfirmModalOptions;
-        expect(revokeModal.title).toBe('Remove Travel MacBook?');
-        await act(async () => revokeModal.onConfirm?.());
         await settle();
-        expect(text(card)).toContain('Devices that can control this Mac appear here');
-        expect(text(card)).toContain('Use a pairing code to connect another device');
-
-        await press(buttonNamed(container, 'Get pairing code'));
-        await settle();
-        expect(document.body.querySelector('[data-controller-code]')?.textContent).toBe('W9KP-4M2N');
-        await press(buttonNamed(document.body, 'Done'));
-        await settle();
-
-        let resolveLeave!: (value: typeof CLOUD_IN) => void;
-        const previousLeave = bridge.leave.getMockImplementation();
-        bridge.leave.mockImplementationOnce(
-            id =>
-                new Promise(resolve => {
-                    resolveLeave = value => {
-                        void previousLeave?.(id).then(() => resolve(value));
-                    };
-                })
-        );
-
-        await press(remoteSwitch());
-        expect(remoteSwitch().closest('label')?.getAttribute('data-pending')).toBe('true');
-        const pairingButton = buttonNamed(container, 'Get pairing code')!;
-        expect(pairingButton.getAttribute('data-pending')).toBeNull();
-        expect(pairingButton.hasAttribute('disabled')).toBe(false);
-
-        await act(async () => resolveLeave(CLOUD_IN));
-        await settle();
-        expect(confirm).toHaveBeenCalledTimes(2);
-        expect(bridge.leave).toHaveBeenCalledWith('cloud');
         expect(remoteSwitch().checked).toBe(false);
+        expect(bridge.leave).not.toHaveBeenCalled();
+
+        await press(remoteSwitch());
+        await settle();
+        expect(remoteSwitch().checked).toBe(true);
+        expect(daemon.transport.pairBackendWorker).not.toHaveBeenCalled();
+    });
+
+    it('shows enrolled Macs and generates a Linux enrollment command with remote access on a trust-capable backend', async () => {
+        const mac = machine({
+            id: 'macbook',
+            name: 'MacBook Pro',
+            controllerRequired: true,
+        });
+        await draw([LOCAL, CLOUD_IN], [MINE, mac], [], {
+            'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }),
+        });
+
+        await press(buttonNamed(container, 'Connect device'));
+        await settle();
+        expect(document.body.querySelector('input[aria-label="Pairing code"]')).toBeNull();
+        expect(document.body.querySelector('[aria-label="Remote devices"]')?.textContent).toContain('MacBook Pro');
+
+        await press(buttonNamed(document.body, 'Linux server'));
+        await settle();
+        expect(text(document.body)).toContain('clowdy-server pair --code=K7QX-92MD --remote-access');
     });
 
     it('connects to another machine using the 8-character pairing code boxes after cloud sign-in', async () => {
@@ -454,7 +376,7 @@ describe('Machines page', () => {
         await settle();
         expect(text(document.body)).toContain('Settings > Cloud & Devices');
         expect(text(document.body)).toContain('Remote access');
-        expect(text(document.body)).toContain('Get pairing code');
+        expect(text(document.body)).toContain('Enter an existing pairing code');
 
         await press(buttonNamed(document.body, 'Linux server'));
         await settle();
@@ -580,7 +502,7 @@ describe('Machines page', () => {
         expect(text(sshRow)).toContain('Online');
 
         const remoteRow = section.querySelector('li[aria-label="Office Mac"]')!;
-        expect(text(remoteRow)).toContain('Pairing code required');
+        expect(text(remoteRow)).toContain('Confirm this client');
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
         expect(text(document.body)).toContain('Control another device');

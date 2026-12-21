@@ -236,6 +236,9 @@ export const ROUTES = {
     backendWorkerPair: '/v1/backend-worker/pair',
     backendWorkerMembership: (backendId: string) => `/v1/backend-worker/memberships/${encodeURIComponent(backendId)}`,
     backendWorkerLink: (projectId: string) => `/v1/backend-worker/links/${encodeURIComponent(projectId)}`,
+    backendWorkerClientTrust: (backendId: string) => `/v1/backend-worker/client-trust/${encodeURIComponent(backendId)}`,
+    backendWorkerClientTrustCode: (backendId: string) =>
+        `/v1/backend-worker/client-trust/${encodeURIComponent(backendId)}/code`,
     browserSettings: '/v1/browser-settings',
     gitAutoSync: '/v1/git-auto-sync',
     pullRequestAttribution: '/v1/pull-request-attribution',

@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 
 import { BackendAuth } from '../src/backend/auth';
+import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore, digest } from '../src/backend/store';
 import { loadBackendWeb } from '../src/backend/web';
+import { WorkerStore } from '../src/backend/worker/store';
 import { startHarness, waitFor } from './helpers';
 
 const cleanup: (() => unknown)[] = [];
@@ -434,8 +436,8 @@ test('the session list marks only the session of the request as current', async 
             body: JSON.stringify({ login: 'alice', password: 'a long synthetic password' }),
         });
         const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
-        const { proof } = (await login.json()) as { proof: string };
-        return { origin, cookie, 'x-clowdy-proof': proof };
+        const { proof, csrf } = (await login.json()) as { proof: string; csrf: string };
+        return { origin, cookie, 'x-clowdy-proof': proof, 'x-clowdy-csrf': csrf };
     };
     const list = async (headers: Record<string, string>) =>
         (await (await fetch(`${origin}/auth/sessions`, { headers })).json()) as Record<string, unknown>[];
@@ -449,7 +451,30 @@ test('the session list marks only the session of the request as current', async 
     expect(seenBySecond.filter(row => row.current)).toHaveLength(1);
     // Each browser sees its own session as current, and the two are different rows.
     expect(seenByFirst.find(row => row.current)!.id).not.toBe(seenBySecond.find(row => row.current)!.id);
-    expect(Object.keys(seenByFirst[0]!).sort()).toEqual(['current', 'expiresAt', 'id']);
+    expect(Object.keys(seenByFirst[0]!).sort()).toEqual(['current', 'expiresAt', 'id', 'updatedAt', 'userAgent']);
+    expect(
+        (
+            await fetch(`${origin}/auth/revoke-others`, {
+                method: 'POST',
+                headers: { ...first, 'x-clowdy-csrf': '', 'content-type': 'application/json' },
+                body: '{}',
+            })
+        ).status
+    ).toBe(403);
+    expect(await list(first)).toHaveLength(2);
+    expect(
+        (
+            await fetch(`${origin}/auth/revoke-others`, {
+                method: 'POST',
+                headers: { ...first, 'content-type': 'application/json' },
+                body: '{}',
+            })
+        ).status
+    ).toBe(200);
+    expect(await list(first)).toEqual([
+        expect.objectContaining({ current: true, id: seenByFirst.find(row => row.current)!.id }),
+    ]);
+    expect((await fetch(`${origin}/auth/sessions`, { headers: second })).status).toBe(401);
 });
 
 test('credential reset ends browser sessions and approved desktop authorizations', async () => {
@@ -798,6 +823,20 @@ test('browser WebSocket upgrades on /v1/interactive and tunneled daemon interact
     const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
     const { proof, csrf, apiToken } = (await login.json()) as { proof: string; csrf: string; apiToken: string };
 
+    const workerStore = new WorkerStore(h.config.dataDir);
+    const enrolledWorker = workerStore.membership(store.backendId)!;
+    workerStore.close();
+    const trust = new BackendClientTrust(store);
+    await store.db.write(async tx => {
+        await machines.update(tx, local.client.principal, machine.id, { controllerRequired: true }, true);
+        const credential = await tx.one<{ id: string }>('SELECT id FROM credential_lifecycle WHERE hash=$1', [
+            digest(apiToken),
+        ]);
+        const pending = await trust.request(tx, local.user.id, credential!.id, { name: 'Browser client' });
+        const issued = await trust.physicalCode(tx, enrolledWorker.token, pending.id);
+        expect(await trust.confirm(tx, local.user.id, credential!.id, pending.id, issued.code)).toBe(true);
+    });
+
     // Wait for the workspace tunnel to be ready using the browser apiToken.
     let tunnelReady = false;
     for (let i = 0; i < 150; i++) {
@@ -1026,4 +1065,80 @@ test('loadBackendWeb supports bundles over 16MB/200 files, serves SPA fallback s
     expect((await fetch(`${origin}/missing.css`)).status).toBe(426);
     expect((await fetch(`${origin}/missing.png`)).status).toBe(426);
     expect((await fetch(`${origin}/.env`)).status).toBe(426);
+});
+
+// Distinct from account-wide reset: preserve the requesting browser and its renewed bearers.
+test('sign out others preserves the current browser and ends other browser and desktop sessions atomically', async () => {
+    const { store, local, auth } = await fixture();
+    const origin = 'http://localhost:1234';
+    const first = await store.db.write(tx => auth.openSession(tx, local.user.id, origin));
+    const second = await store.db.write(tx => auth.openSession(tx, local.user.id, origin));
+    const refreshed = await store.db.write(tx => auth.issueSessionToken(tx, local.user.id, first.id, first.expiresAt));
+    const worker = await store.db.write(tx =>
+        store.issue(tx, { backendId: store.backendId, kind: 'worker', machineId: 'worker' })
+    );
+    await store.db.write(async tx => {
+        const current = await auth.clientIdentity(tx, local.user.id, refreshed);
+        expect(current).toEqual({ id: first.id, kind: 'browser' });
+        await auth.revokeOthers(tx, local.user.id, current);
+    });
+    expect(await store.db.write(tx => auth.sessions(tx, local.user.id, first.id))).toEqual([
+        { id: first.id, expiresAt: first.expiresAt, current: true },
+    ]);
+    expect((await store.db.write(tx => store.authenticate(tx, refreshed))).kind).toBe('client');
+    expect((await store.db.write(tx => store.authenticate(tx, first.apiToken))).kind).toBe('client');
+    await expect(store.db.write(tx => store.authenticate(tx, second.apiToken))).rejects.toThrow();
+    await expect(store.db.write(tx => store.authenticate(tx, local.client.token))).rejects.toThrow();
+    expect((await store.db.write(tx => store.authenticate(tx, worker.token))).kind).toBe('worker');
+});
+
+test('sign out others preserves the current desktop while ending browser sessions and sibling desktop credentials', async () => {
+    const { store, local, auth } = await fixture();
+    const browser = await store.db.write(tx => auth.openSession(tx, local.user.id, 'http://localhost:1234'));
+    const sibling = await store.db.write(tx => store.issue(tx, local.client.principal));
+    await store.db.write(async tx => {
+        const current = await auth.clientIdentity(tx, local.user.id, local.client.token);
+        expect(current.kind).toBe('desktop');
+        await auth.revokeOthers(tx, local.user.id, current);
+        expect(await auth.credentials(tx, local.user.id, current.id)).toEqual([
+            { id: current.id, expiresAt: null, current: true },
+        ]);
+    });
+    expect((await store.db.write(tx => store.authenticate(tx, local.client.token))).kind).toBe('client');
+    await expect(store.db.write(tx => store.authenticate(tx, sibling.token))).rejects.toThrow();
+    await expect(store.db.write(tx => store.authenticate(tx, browser.apiToken))).rejects.toThrow();
+});
+
+test('desktop session endpoints include browser sessions and scope individual and other-session revocation to the caller', async () => {
+    const { store, local, auth } = await fixture();
+    const server = startBackend(store);
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    const browser = await store.db.write(tx => auth.openSession(tx, local.user.id, origin));
+    const foreign = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Other account'));
+    const foreignBrowser = await store.db.write(tx => auth.openSession(tx, foreign.user.id, origin));
+    const call = (path: string, body?: unknown, token = local.client.token) =>
+        fetch(origin + path, {
+            method: body === undefined ? 'GET' : 'POST',
+            headers: {
+                authorization: `Bearer ${token}`,
+                'x-clowdy-backend-protocol': '1',
+                'content-type': 'application/json',
+            },
+            ...(body !== undefined && { body: JSON.stringify(body) }),
+        });
+    expect(await (await call('/v1/sessions')).json()).toEqual([
+        { id: browser.id, expiresAt: browser.expiresAt, current: false },
+    ]);
+    expect(await (await call('/v1/credentials')).json()).toEqual([expect.objectContaining({ current: true })]);
+    expect((await call('/v1/sessions', undefined, local.admin.token)).status).toBe(403);
+    expect((await call('/v1/sessions/revoke', { id: foreignBrowser.id })).status).toBe(200);
+    expect((await store.db.write(tx => store.authenticate(tx, foreignBrowser.apiToken))).kind).toBe('client');
+    expect((await call('/v1/sessions/revoke', { id: browser.id })).status).toBe(200);
+    await expect(store.db.write(tx => store.authenticate(tx, browser.apiToken))).rejects.toThrow();
+    const sibling = await store.db.write(tx => store.issue(tx, local.client.principal));
+    expect((await call('/v1/sessions/revoke-others', {})).status).toBe(200);
+    expect((await call('/v1/identity')).status).toBe(200);
+    await expect(store.db.write(tx => store.authenticate(tx, sibling.token))).rejects.toThrow();
+    expect((await store.db.write(tx => store.authenticate(tx, foreignBrowser.apiToken))).kind).toBe('client');
 });

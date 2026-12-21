@@ -12,6 +12,7 @@ import {
     parseBackendWorkspaceBody,
 } from '@clowdy/protocol';
 
+import { clientTrustEpoch } from '../clientTrust';
 import { type BackendTransaction, databaseNumber } from '../database';
 import { BackendError, type BackendStore } from '../store';
 import {
@@ -63,6 +64,7 @@ interface PeerInbox {
 }
 
 interface Pending {
+    policy: BackendMachines;
     token: string;
     userId: string;
     ownerUserId: string;
@@ -83,6 +85,7 @@ interface Pending {
 }
 
 interface PendingEnsure {
+    policy: BackendMachines;
     token: string;
     userId: string;
     ownerUserId: string;
@@ -183,7 +186,7 @@ export class BackendDaemonTunnel {
             const p = this.requests.get(chunk.id);
             if (!p) return;
             await this.store.db.write(tx =>
-                this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, peer)
+                this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
             );
             if (this.requests.get(chunk.id) !== p) return;
             if (p.peer !== peer || !p.started || !p.download.push(chunk.payload)) throw new Error();
@@ -218,7 +221,9 @@ export class BackendDaemonTunnel {
         const p = this.requests.get(m.id);
         if (!p) return;
         if (p.peer !== peer) throw new Error();
-        await this.store.db.write(tx => this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, peer));
+        await this.store.db.write(tx =>
+            this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
+        );
         if (this.requests.get(m.id) !== p) return;
         if (m.type === 'credit') {
             if (!p.upload.grant(m.bytes)) throw new Error();
@@ -251,11 +256,16 @@ export class BackendDaemonTunnel {
         }
     }
 
-    async ensureSpace(token: string, machineId: string, input: SpaceEnsureInput): Promise<BackendSpaceEnsureResult> {
+    async ensureSpace(
+        token: string,
+        machineId: string,
+        input: SpaceEnsureInput,
+        policy: BackendMachines = this.machines
+    ): Promise<BackendSpaceEnsureResult> {
         const { access, epochs } = await this.store.db.write(async tx => {
             const actor = await this.store.authenticate(tx, token);
             const credentialId = await this.store.credentialId(tx, token);
-            const access = await this.machines.authorizeWorkspace(tx, actor, machineId, credentialId);
+            const access = await policy.authorizeWorkspace(tx, actor, machineId, credentialId);
             return {
                 access,
                 epochs: await this.epochs(tx, machineId, access.userId, access.ownerUserId, credentialId),
@@ -274,7 +284,7 @@ export class BackendDaemonTunnel {
         if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
 
         await this.store.db.write(async tx => {
-            await this.validateContext(tx, token, machineId, access.ownerUserId, epochs, peer);
+            await this.validateContext(tx, token, machineId, access.ownerUserId, epochs, peer, policy);
             if (!(await this.store.access.canUseSpace(tx, input.spaceId, access.userId)))
                 throw new BackendError('not_found', 'Space not found');
             await this.store.spaceFor(
@@ -299,6 +309,7 @@ export class BackendDaemonTunnel {
         if (encoded.length > MAX_ENSURE_CONTROL) throw new BackendError('too_large');
         return new Promise<BackendSpaceEnsureResult>((resolve, reject) => {
             const pending: PendingEnsure = {
+                policy,
                 token,
                 userId: access.userId,
                 ownerUserId: access.ownerUserId,
@@ -329,12 +340,13 @@ export class BackendDaemonTunnel {
         rest: string,
         search: string,
         keepOpen: (idleSeconds: number) => void,
-        websocket = false
+        websocket = false,
+        policy: BackendMachines = this.machines
     ): Promise<Response> {
         const { access, epochs } = await this.store.db.write(async tx => {
             const actor = await this.store.authenticate(tx, token);
             const credentialId = await this.store.credentialId(tx, token);
-            const access = await this.machines.authorizeWorkspace(tx, actor, machineId, credentialId);
+            const access = await policy.authorizeWorkspace(tx, actor, machineId, credentialId);
             return {
                 access,
                 epochs: await this.epochs(tx, machineId, access.userId, access.ownerUserId, credentialId),
@@ -392,6 +404,7 @@ export class BackendDaemonTunnel {
         const onAbort = () => this.cancel(requestId);
         const response = new Promise<Response>((resolve, reject) => {
             const pending: Pending = {
+                policy,
                 token,
                 userId: access.userId,
                 ownerUserId: access.ownerUserId,
@@ -437,7 +450,7 @@ export class BackendDaemonTunnel {
                 }
                 if (!this.requests.has(requestId)) return;
                 const spaceIds = await this.store.db.write(async tx => {
-                    await this.validateContext(tx, token, machineId, access.ownerUserId, epochs, peer);
+                    await this.validateContext(tx, token, machineId, access.ownerUserId, epochs, peer, policy);
                     return access.access === 'owner'
                         ? (await this.store.access.spacesOf(tx, access.userId)).map(space => space.id)
                         : this.spaceIdsFor(tx, machineId, access.userId, access.ownerUserId);
@@ -491,7 +504,8 @@ export class BackendDaemonTunnel {
                     pending.machineId,
                     pending.ownerUserId,
                     pending.epochs,
-                    pending.peer
+                    pending.peer,
+                    pending.policy
                 );
                 if (!(await this.store.access.canUseSpace(tx, pending.spaceId, pending.userId)))
                     throw new BackendError('not_found', 'Space not found');
@@ -535,7 +549,7 @@ export class BackendDaemonTunnel {
                         const part = value.subarray(at, at + CHUNK);
                         if (!(await p.upload.take(part.length))) return;
                         await this.store.db.write(tx =>
-                            this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer)
+                            this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
                         );
                         if (
                             this.requests.get(requestId) !== p ||
@@ -547,7 +561,7 @@ export class BackendDaemonTunnel {
                     }
                 }
             await this.store.db.write(tx =>
-                this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer)
+                this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
             );
             if (this.requests.get(requestId) === p && this.peers.get(p.machineId) === p.peer && !this.stopped)
                 this.send(p.peer, { type: 'end', id: requestId });
@@ -567,7 +581,7 @@ export class BackendDaemonTunnel {
     ): Promise<void> {
         try {
             await this.store.db.write(tx =>
-                this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer)
+                this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
             );
         } catch {
             this.cancel(requestId);
@@ -591,7 +605,15 @@ export class BackendDaemonTunnel {
                         try {
                             const result = await reader.read();
                             await this.store.db.write(tx =>
-                                this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer)
+                                this.validateContext(
+                                    tx,
+                                    p.token,
+                                    p.machineId,
+                                    p.ownerUserId,
+                                    p.epochs,
+                                    p.peer,
+                                    p.policy
+                                )
                             );
                             if (
                                 this.requests.get(requestId) !== p ||
@@ -680,7 +702,8 @@ export class BackendDaemonTunnel {
         const spaceEpochs = await this.spaceEpochsFor(tx, machineId, userId, ownerUserId);
         const machineSpaces =
             userId === ownerUserId ? spaceEpochs.filter(([, archivedAt]) => archivedAt !== null) : spaceEpochs;
-        return JSON.stringify([grant, member, owner, controller, machineSpaces], (_, value) =>
+        const trust = await clientTrustEpoch(tx, userId, credentialId);
+        return JSON.stringify([grant, member, owner, controller, machineSpaces, trust], (_, value) =>
             typeof value === 'bigint' ? value.toString() : value
         );
     }
@@ -691,11 +714,12 @@ export class BackendDaemonTunnel {
         machineId: string,
         ownerUserId: string,
         epochs: string,
-        peer: Peer
+        peer: Peer,
+        policy: BackendMachines
     ): Promise<void> {
         const actor = await this.store.authenticate(tx, token);
         const credentialId = await this.store.credentialId(tx, token);
-        const access = await this.machines.authorizeWorkspace(tx, actor, machineId, credentialId);
+        const access = await policy.authorizeWorkspace(tx, actor, machineId, credentialId);
         if (
             access.ownerUserId !== ownerUserId ||
             (await this.epochs(tx, machineId, access.userId, ownerUserId, credentialId)) !== epochs
@@ -782,7 +806,7 @@ export class BackendDaemonTunnel {
             try {
                 if (now >= p.expiresAt) throw new Error('Stream expired');
                 await this.store.db.write(tx =>
-                    this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer)
+                    this.validateContext(tx, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
                 );
             } catch {
                 if (this.requests.get(id) === p) this.cancel(id);
@@ -792,7 +816,7 @@ export class BackendDaemonTunnel {
             if (this.stopped) return;
             try {
                 await this.store.db.write(async tx => {
-                    await this.validateContext(tx, e.token, e.machineId, e.ownerUserId, e.epochs, e.peer);
+                    await this.validateContext(tx, e.token, e.machineId, e.ownerUserId, e.epochs, e.peer, e.policy);
                     if (!(await this.store.access.canUseSpace(tx, e.spaceId, e.userId)))
                         throw new BackendError('forbidden');
                 });

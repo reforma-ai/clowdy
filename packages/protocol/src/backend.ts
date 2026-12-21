@@ -12,6 +12,35 @@ import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority, TaskStatu
 export const BACKEND_PROTOCOL_VERSION = 1;
 /** Hosted Clowdy Cloud origin used when no custom backend URL is given. */
 export const DEFAULT_CLOUD_BACKEND_URL = 'https://cloud.clowdy.app';
+export interface BackendClientTrustRequest {
+    id: string;
+    clientId: string;
+    name: string;
+    expiresAt: number;
+}
+export interface BackendTrustedClient {
+    id: string;
+    name: string;
+    createdAt: number;
+    approvedAt: number;
+    epoch: number;
+}
+export interface BackendClientTrustStatus {
+    id: string;
+    trusted: boolean;
+    requests: BackendClientTrustRequest[];
+    clients: BackendTrustedClient[];
+}
+
+/** An actual account session; unavailable historical metadata is omitted. */
+export interface BackendAccountSession {
+    id: string;
+    expiresAt: number | null;
+    current: boolean;
+    userAgent?: string;
+    name?: string;
+    updatedAt?: number;
+}
 export type BackendId = string;
 export type BackendUserId = string;
 export type BackendTeamId = string;
@@ -750,7 +779,22 @@ export interface BackendRoutes {
         body: { name?: string; avatar?: BackendProfileAvatarUpdate };
         response: BackendBrowserProfile;
     };
-    'GET /v1/credentials': { response: { id: string; expiresAt: number | null }[] };
+    'GET /v1/client-trust': { response: BackendClientTrustStatus };
+    'POST /v1/client-trust/request': { body: { name?: string }; response: BackendClientTrustRequest };
+    'POST /v1/client-trust/code': { body: { requestId: string }; response: { code: string; expiresAt: number } };
+    'POST /v1/client-trust/confirm': { body: { requestId: string; code: string }; response: { ok: true } };
+    'POST /v1/client-trust/recovery': { body: { requestId: string }; response: { ok: true; expiresAt: number } };
+    /** Enrolled worker bearer only; expose through a local presentation path only. */
+    'GET /v1/client-trust/physical-requests': { response: { requests: BackendClientTrustRequest[] } };
+    'POST /v1/client-trust/physical-code': {
+        body: { requestId: string };
+        response: { code: string; expiresAt: number };
+    };
+    'DELETE /v1/client-trust/:id': { response: { ok: true } };
+    'GET /v1/credentials': { response: BackendAccountSession[] };
+    'GET /v1/sessions': { response: BackendAccountSession[] };
+    'POST /v1/sessions/revoke': { body: { id: string }; response: { ok: true } };
+    'POST /v1/sessions/revoke-others': { response: { ok: true } };
     'POST /v1/credentials/revoke': { body: { id: string }; response: { ok: true } };
     'GET /v1/invitations': { query: { teamId: BackendTeamId }; response: BackendInvitation[] };
     'POST /v1/invitations': {
@@ -776,7 +820,15 @@ export interface BackendRoutes {
      * re-paired by its owner keeps the machine and rotates its credential; an active machine of another owner is a `conflict`.
      */
     'POST /v1/pair': {
-        body: { code: string; machineKey: string; name: string; platform: BackendMachinePlatform; arch: string };
+        body: {
+            code: string;
+            machineKey: string;
+            name: string;
+            platform: BackendMachinePlatform;
+            arch: string;
+            /** Explicit host remote-access setting; omission preserves the existing setting and never approves a client. */
+            remoteAccess?: boolean;
+        };
         response: { backendId: BackendId; machine: BackendMachine; credential: BackendCredential };
     };
     /** Machines the caller may use. */
@@ -1090,10 +1142,11 @@ export interface BackendAuthRoutes {
     'GET /auth/session': { response: BackendBrowserSession };
     'POST /auth/logout': { response: { ok: true } };
     /** `current` is the session the request was made with. */
-    'GET /auth/sessions': { response: { id: string; expiresAt: number; current: boolean }[] };
+    'GET /auth/sessions': { response: (BackendAccountSession & { expiresAt: number })[] };
     'POST /auth/revoke': { body: { id: string }; response: { ok: true } };
     'POST /auth/revoke-all': { response: { ok: true } };
-    'GET /auth/credentials': { response: { id: string; expiresAt: number | null }[] };
+    'GET /auth/credentials': { response: BackendAccountSession[] };
+    'POST /auth/revoke-others': { response: { ok: true } };
     'POST /auth/credential-revoke': { body: { id: string }; response: { ok: true } };
     'POST /auth/desktop/start': { body: { state: string }; response: BackendDesktopAuthorization };
     'POST /auth/desktop/authorize': {

@@ -18,7 +18,12 @@ import { enrolledDaemonId } from '../../bridge/daemons';
 
 const BACKEND_PROTOCOL_HEADER = 'x-clowdy-backend-protocol';
 const MAX_CLIENT_PATH = 2048;
-const REFUSED_CLIENT_PATHS = new Set(['/v1/pair', '/v1/worker/connect']);
+const REFUSED_CLIENT_PATHS = new Set([
+    '/v1/pair',
+    '/v1/worker/connect',
+    '/v1/client-trust/physical-requests',
+    '/v1/client-trust/physical-code',
+]);
 
 function isAllowedClientPath(path: string): boolean {
     if (typeof path !== 'string' || path.length === 0 || path.length > MAX_CLIENT_PATH) return false;
