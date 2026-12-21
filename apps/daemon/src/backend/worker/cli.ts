@@ -77,7 +77,13 @@ try {
                 remoteAccess: parsed.remoteAccess,
             });
             if (parsed.json) console.log(JSON.stringify(result));
-            else console.log(`Paired ${result.machine.name} with ${parsed.url}`);
+            else {
+                console.log(`Paired ${result.machine.name} with ${parsed.url}`);
+                if (parsed.remoteAccess)
+                    console.log(
+                        `\nTo confirm the first client, run clowdy-server machine client-trust ${result.backendId}`
+                    );
+            }
             break;
         }
         case 'memberships': {

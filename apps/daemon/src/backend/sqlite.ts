@@ -12,7 +12,7 @@ import {
     SOCIAL_SCHEMA,
     SPACE_ICON_SCHEMA,
 } from './authSchema';
-import { CLIENT_TRUST_SCHEMA } from './clientTrustSchema';
+import { CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from './clientTrustSchema';
 import {
     INVITATION_SCHEMA,
     INVITATION_TARGET_IF_NOT_EXISTS_SCHEMA,
@@ -27,7 +27,7 @@ import {
 import { MEMORY_SCHEMA } from './memorySchema';
 import { ATTACHMENT_DELETION_SCHEMA, TASK_SCHEMA } from './taskSchema';
 
-export const SCHEMA_VERSION = 34;
+export const SCHEMA_VERSION = 35;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -151,6 +151,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     else if (
         existing &&
         version !== SCHEMA_VERSION &&
+        version !== 34 &&
         version !== 33 &&
         version !== 32 &&
         version !== 31 &&
@@ -619,6 +620,23 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 34) {
+        const backup = join(directory, `backend.v34-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 34) return;
+            db.exec(CLIENT_NUMBER_MATCH_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 34, to: 35, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=35');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -641,6 +659,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
         db.exec(MACHINE_CONTROLLER_SCHEMA);
         db.exec(CLIENT_TRUST_SCHEMA);
+        db.exec(CLIENT_NUMBER_MATCH_SCHEMA);
     }
     db.exec(TASK_SCHEMA);
     db.exec(ATTACHMENT_DELETION_SCHEMA);

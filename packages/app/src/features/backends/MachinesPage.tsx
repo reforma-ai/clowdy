@@ -111,10 +111,12 @@ function DeviceClientConfirmation({
     backendId,
     connectionId,
     transport,
+    onReviewRequest,
 }: {
     backendId: string;
     connectionId: string;
     transport: Transport;
+    onReviewRequest: () => void;
 }) {
     const [confirmation, setConfirmation] = useState<DeviceConfirmation>();
     const [issued, setIssued] = useState<{
@@ -169,6 +171,15 @@ function DeviceClientConfirmation({
 
     const request = firstPendingConfirmation(confirmation?.requests, now);
     if (!request && !confirmation?.available) return null;
+    if (confirmation?.source === 'trusted' && request?.numberMatch) {
+        return (
+            <div className={styles.localConfirmation}>
+                <Button variant="filled" size="sm" onPress={onReviewRequest}>
+                    {m.web_review_sign_in()}
+                </Button>
+            </div>
+        );
+    }
     const code =
         issued && issued.source === confirmation?.source && issued.requestId === request?.id && issued.expiresAt > now
             ? issued
@@ -183,6 +194,10 @@ function DeviceClientConfirmation({
             const pending = firstPendingConfirmation(status.requests, Date.now());
             if (!pending) {
                 toast.info({ message: m.desktop_connections_request_code_on_the_device_you_want_to_confirm() });
+                return;
+            }
+            if (status.source === 'trusted' && pending.numberMatch) {
+                onReviewRequest();
                 return;
             }
             const result =
@@ -367,6 +382,11 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
+    const openActiveSessions = () => {
+        root?.ui.showSettingsPage('account');
+        root?.ui.setSettingsAccountSection('sessions');
+    };
+
     const confirmClient = async (connection: BackendConnection) => {
         if (!root) {
             connectOtherMachine(connection.id);
@@ -375,8 +395,7 @@ export const MachinesPage = observer(function MachinesPage() {
         try {
             await backends.request(connection.id, 'GET', '/v1/client-trust');
             if (connection.id === backends.activeRemote?.id) {
-                root.ui.showSettingsPage('account');
-                root.ui.setSettingsAccountSection('sessions');
+                openActiveSessions();
             } else {
                 openClientTrustConfirmation(backends, connection);
             }
@@ -482,6 +501,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                             backendId={cloud.backendId}
                                             connectionId={cloud.id}
                                             transport={root.transport}
+                                            onReviewRequest={openActiveSessions}
                                         />
                                     )}
                             </div>

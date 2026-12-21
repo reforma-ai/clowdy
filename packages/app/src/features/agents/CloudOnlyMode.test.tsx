@@ -50,6 +50,8 @@ describe('cloudOnly workspace UI', () => {
     let root: RootStore;
     let backends: Backends;
     let failNextSpaceGrant: boolean;
+    let routes: Record<string, unknown>;
+    let confirmationRequests: unknown[];
 
     beforeEach(async () => {
         container = document.createElement('div');
@@ -57,6 +59,7 @@ describe('cloudOnly workspace UI', () => {
         reactRoot = createRoot(container);
         backends = new Backends();
         failNextSpaceGrant = false;
+        confirmationRequests = [];
 
         const firstDevice = {
             id: 'first_device',
@@ -67,7 +70,7 @@ describe('cloudOnly workspace UI', () => {
             spaceIds: [],
             workspace: { access: 'owner' },
         };
-        const routes: Record<string, unknown> = {
+        routes = {
             '/v1/identity': {
                 backendId: 'backend_cloud',
                 protocol: 1,
@@ -90,6 +93,23 @@ describe('cloudOnly workspace UI', () => {
 
         const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = new URL(String(input));
+            if (init?.method === 'POST' && url.pathname === '/v1/client-trust/request') {
+                confirmationRequests.push(JSON.parse(String(init.body)));
+                const request = {
+                    id: 'first_browser_request',
+                    clientId: 'browser:current',
+                    name: 'Browser',
+                    expiresAt: Date.now() + 60_000,
+                    numberMatch: { number: '048' },
+                };
+                routes['/v1/client-trust'] = {
+                    id: 'browser:current',
+                    trusted: false,
+                    requests: [request],
+                    clients: [],
+                };
+                return Response.json(request);
+            }
             if (init?.method === 'POST' && url.pathname === '/v1/controller-pairings/redeem') {
                 const { code } = JSON.parse(String(init.body)) as { code: string };
                 if (code === 'EXPD2345') {
@@ -140,6 +160,77 @@ describe('cloudOnly workspace UI', () => {
         await backends.refresh();
         await root.load();
         await root.refreshSharedSpaces(true);
+    });
+
+    it('shows confirmation only after the first remote-access device is enrolled', async () => {
+        routes['/v1/client-trust'] = { id: 'browser:current', trusted: false, requests: [], clients: [] };
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await root.selectedProject?.load();
+        });
+        await settle();
+
+        expect(container.textContent).toContain(m.desktop_first_device_title());
+        expect(confirmationRequests).toEqual([]);
+
+        routes['/v1/machines'] = [
+            {
+                id: 'enrolled_mac',
+                name: 'Enrolled Mac',
+                ownerUserId: 'usr_1',
+                platform: 'darwin',
+                online: true,
+                controllerRequired: true,
+                spaceIds: ['spc_1'],
+                workspace: { access: 'none' },
+            },
+        ];
+        await act(async () => {
+            await backends.refresh();
+        });
+        await settle();
+
+        expect(container.textContent).not.toContain(m.desktop_first_device_title());
+        expect(buttonNamed(container, m.desktop_connections_connect_machine())).toBeUndefined();
+        expect(container.querySelector('main')?.textContent).toContain('048');
+        expect(confirmationRequests).toEqual([expect.objectContaining({ numberMatch: true })]);
+    });
+
+    it('keeps device pairing available when the server does not support account confirmation', async () => {
+        routes['/v1/machines'] = [
+            {
+                id: 'legacy_mac',
+                name: 'Legacy Mac',
+                ownerUserId: 'usr_1',
+                platform: 'darwin',
+                online: true,
+                controllerRequired: true,
+                spaceIds: ['spc_1'],
+                workspace: { access: 'none' },
+            },
+        ];
+        await act(async () => {
+            await backends.refresh();
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await root.selectedProject?.load();
+        });
+        await settle();
+
+        await press(buttonNamed(container, m.desktop_connections_connect_machine()));
+        await settle();
+        expect(
+            document.body.querySelector(`input[aria-label="${m.desktop_connections_pairing_code()}"]`)
+        ).not.toBeNull();
+        expect(confirmationRequests).toEqual([]);
+        await press(buttonNamed(document.body, m.common_cancel()));
     });
 
     afterEach(() => {

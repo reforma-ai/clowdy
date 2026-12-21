@@ -1,11 +1,15 @@
+import { randomInt } from 'node:crypto';
+
 import { normalizeVerificationCode, verificationCode } from './auth';
 import { databaseNumber } from './database';
 import { BackendError, digest } from './store';
 
+import type { BackendClientTrustRequest } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';
 import type { BackendStore } from './store';
 
 const TTL = 10 * 60_000;
+const MAX_MATCH_ATTEMPTS = 5;
 const deny = (): never => {
     throw new BackendError('forbidden', 'Client confirmation is required');
 };
@@ -27,7 +31,22 @@ interface RequestRow {
     issuerEpoch: number | null;
     recovery: number;
     recoveryEmail: string | null;
+    matchNumber: string | null;
+    matchAttempts: number;
 }
+type RequestViewRow = Pick<RequestRow, 'id' | 'clientId' | 'expiresAt' | 'matchNumber'> & { name: string };
+
+function requestView(row: RequestViewRow, viewerId: string): BackendClientTrustRequest {
+    const { id, clientId, name, expiresAt, matchNumber } = row;
+    return {
+        id,
+        clientId,
+        name,
+        expiresAt: databaseNumber(expiresAt),
+        ...(matchNumber !== null && { numberMatch: clientId === viewerId ? { number: matchNumber } : {} }),
+    };
+}
+
 /** Durable identities are derived exclusively from server-issued credentials and live sessions. */
 export async function clientIdentity(
     tx: BackendTransaction,
@@ -109,8 +128,11 @@ export class BackendClientTrust {
         const id = await this.current(tx, userId, credentialId);
         const current = await tx.one<TrustRow>(`SELECT * FROM client_trust WHERE id=$1 AND "userId"=$2`, [id, userId]);
         const trusted = current?.approvedAt != null;
-        const requestRows = await tx.all<{ id: string; clientId: string; name: string; expiresAt: number }>(
-            `SELECT r.id,r."clientId",c.name,r."expiresAt" FROM client_trust_requests r JOIN client_trust c ON c.id=r."clientId" WHERE c."userId"=$1 AND r."expiresAt">$2 AND ($3=1 OR c.id=$4)`,
+        const requestRows = await tx.all<RequestViewRow>(
+            `SELECT r.id,r."clientId",c.name,r."expiresAt",r."matchNumber"
+             FROM client_trust_requests r JOIN client_trust c ON c.id=r."clientId"
+             WHERE c."userId"=$1 AND r."expiresAt">$2 AND ($3=1 OR c.id=$4)
+             AND r."clientEpoch"=c.epoch AND c."approvedAt" IS NULL`,
             [userId, Date.now(), trusted ? 1 : 0, id]
         );
         const allClients = trusted
@@ -119,7 +141,7 @@ export class BackendClientTrust {
                   [userId]
               )
             : [];
-        const requests = requestRows.map(row => ({ ...row, expiresAt: databaseNumber(row.expiresAt) }));
+        const requests = requestRows.map(row => requestView(row, id));
         const clients = [];
         for (const client of allClients)
             if (await liveIdentity(tx, userId, client.id))
@@ -133,7 +155,13 @@ export class BackendClientTrust {
             !trusted && id.startsWith('desktop:') ? await this.firstDesktopAnchor(tx, userId) : undefined;
         return { id, trusted, requests, clients, ...(bootstrapMachineId && { bootstrapMachineId }) };
     }
-    async request(tx: BackendTransaction, userId: string, credentialId: string | null, body: { name?: unknown } = {}) {
+    async request(
+        tx: BackendTransaction,
+        userId: string,
+        credentialId: string | null,
+        body: { name?: unknown; numberMatch?: unknown } = {}
+    ) {
+        if (body.numberMatch !== undefined && typeof body.numberMatch !== 'boolean') throw new BackendError('invalid');
         const id = await this.current(tx, userId, credentialId);
         const name = typeof body.name === 'string' ? body.name.trim().slice(0, 120) : 'Client';
         await tx.execute(
@@ -146,16 +174,26 @@ export class BackendClientTrust {
             `SELECT * FROM client_trust_requests WHERE "clientId"=$1 AND "expiresAt">$2`,
             [id, Date.now()]
         );
-        if (existing)
-            return { id: existing.id, clientId: id, name: current.name, expiresAt: databaseNumber(existing.expiresAt) };
+        // A matching request keeps its number until it expires or the requester explicitly switches to a code.
+        // Keep an already-issued transferable code valid if the requester upgraded clients mid-confirmation.
+        const startMatching =
+            body.numberMatch === true &&
+            existing?.matchNumber == null &&
+            existing?.hash == null &&
+            (await this.hasLiveTrusted(tx, userId));
+        const switchToCode = body.numberMatch === false && existing?.matchNumber != null;
+        if (existing && !startMatching && !switchToCode) return requestView({ ...existing, name: current.name }, id);
+
         await tx.execute(`DELETE FROM client_trust_requests WHERE "clientId"=$1`, [id]);
         const requestId = crypto.randomUUID(),
             expiresAt = Date.now() + TTL;
+        const matchNumber = startMatching ? String(randomInt(1000)).padStart(3, '0') : null;
         await tx.execute(
-            `INSERT INTO client_trust_requests (id,"clientId","expiresAt","clientEpoch") VALUES ($1,$2,$3,$4)`,
-            [requestId, id, expiresAt, current.epoch]
+            `INSERT INTO client_trust_requests (id,"clientId","expiresAt","clientEpoch","matchNumber")
+             VALUES ($1,$2,$3,$4,$5)`,
+            [requestId, id, expiresAt, current.epoch, matchNumber]
         );
-        return { id: requestId, clientId: id, name: current.name, expiresAt };
+        return requestView({ id: requestId, clientId: id, name: current.name, expiresAt, matchNumber }, id);
     }
     private async pending(tx: BackendTransaction, userId: string, requestId: unknown) {
         if (typeof requestId !== 'string') throw new BackendError('invalid');
@@ -173,6 +211,7 @@ export class BackendClientTrust {
         issuerEpoch: number | null,
         recovery = false
     ) {
+        if (row.matchNumber !== null) throw new BackendError('conflict', 'The requesting client must switch to a code');
         const code = verificationCode();
         await tx.execute(
             `UPDATE client_trust_requests SET hash=$1,"issuerId"=$2,"issuerEpoch"=$3,recovery=$4 WHERE id=$5`,
@@ -206,7 +245,9 @@ export class BackendClientTrust {
         )
             return { requests: [] };
         const rows = await tx.all<{ id: string; clientId: string; name: string; expiresAt: number }>(
-            `SELECT r.id,r."clientId",c.name,r."expiresAt" FROM client_trust_requests r JOIN client_trust c ON c.id=r."clientId" WHERE c."userId"=$1 AND r."expiresAt">$2 AND r."clientEpoch"=c.epoch AND c."approvedAt" IS NULL`,
+            `SELECT r.id,r."clientId",c.name,r."expiresAt" FROM client_trust_requests r
+             JOIN client_trust c ON c.id=r."clientId" WHERE c."userId"=$1 AND r."expiresAt">$2
+             AND r."clientEpoch"=c.epoch AND c."approvedAt" IS NULL AND r."matchNumber" IS NULL`,
             [machine.ownerUserId, Date.now()]
         );
         return { available: true, requests: rows.map(row => ({ ...row, expiresAt: databaseNumber(row.expiresAt) })) };
@@ -314,7 +355,8 @@ export class BackendClientTrust {
         const id = await this.current(tx, userId, credentialId),
             row = await this.pending(tx, userId, requestId);
         const normalized = normalizeVerificationCode(code);
-        if (row.clientId !== id || !normalized || row.hash !== digest(normalized)) return false;
+        if (row.clientId !== id || row.matchNumber !== null || !normalized || row.hash !== digest(normalized))
+            return false;
         if (row.issuerId?.startsWith('worker:')) {
             const [machineId, credentialHash] = row.issuerId.slice(7).split(':');
             if (await this.hasLiveTrusted(tx, userId)) return false;
@@ -344,6 +386,32 @@ export class BackendClientTrust {
             await this.pinAnchor(tx, userId);
         }
         await this.approve(tx, id, row.id);
+        return true;
+    }
+    /** Wrong-number results are returned so the attempt count commits before sending an error. */
+    async approveNumber(
+        tx: BackendTransaction,
+        userId: string,
+        credentialId: string | null,
+        requestId: unknown,
+        number: unknown
+    ): Promise<true | 'invalid' | 'rate_limited'> {
+        const id = await this.current(tx, userId, credentialId);
+        if (!(await clientTrustApproved(tx, userId, credentialId))) return deny();
+        if (typeof number !== 'string' || number.length !== 3 || !/^\d{3}$/.test(number))
+            throw new BackendError('invalid');
+        const row = await this.pending(tx, userId, requestId);
+        if (row.clientId === id) return deny();
+        if (row.matchNumber === null || !(await liveIdentity(tx, userId, row.clientId)))
+            throw new BackendError('conflict', 'The confirmation request is invalid or expired');
+        if (databaseNumber(row.matchAttempts) >= MAX_MATCH_ATTEMPTS) return 'rate_limited';
+        if (row.matchNumber !== number) {
+            await tx.execute('UPDATE client_trust_requests SET "matchAttempts"="matchAttempts"+1 WHERE id=$1', [
+                row.id,
+            ]);
+            return 'invalid';
+        }
+        await this.approve(tx, row.clientId, row.id);
         return true;
     }
     private async approve(tx: BackendTransaction, id: string, requestId: string) {

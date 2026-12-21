@@ -342,6 +342,25 @@ postgres('PostgreSQL snapshot import', () => {
         });
     });
 
+    test('upgrades a v34 database without changing pending transferable code requests', async () => {
+        fixture(db => {
+            db.exec(`
+                INSERT INTO client_trust (id,"userId",name,"createdAt") VALUES ('desktop:pending','user','Desktop',1);
+                INSERT INTO client_trust_requests (id,"clientId","expiresAt","clientEpoch",hash)
+                VALUES ('pending','desktop:pending',600001,0,'already-issued-hash');
+            `);
+        });
+        await importSqliteSnapshot(sql, snapshot);
+        await sql`ALTER TABLE client_trust_requests DROP COLUMN "matchNumber", DROP COLUMN "matchAttempts"`;
+        await sql`UPDATE clowdy_postgres_schema SET version=34`;
+        await migratePostgres(sql);
+
+        const requests = await sql`SELECT id,hash,"matchNumber","matchAttempts" FROM client_trust_requests`;
+        expect(Array.from(requests)).toEqual([
+            { id: 'pending', hash: 'already-issued-hash', matchNumber: null, matchAttempts: 0n },
+        ]);
+    });
+
     test('refuses an initialized database with a missing application table', async () => {
         await migratePostgres(sql);
         await sql`ALTER TABLE task_attachments RENAME TO missing_attachments`;

@@ -1,9 +1,11 @@
 import { Button } from '@clowdy/components/Button';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Desktop } from '@clowdy/icons/14';
-import { useState } from 'react';
+import { observer } from 'mobx-react-lite';
+import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import { isConnected } from '../backends/backendsView';
@@ -22,12 +24,40 @@ interface DeviceAttachment {
     error?: string;
 }
 
-export function FirstDevice({ store, space }: { store: Backends; space: { backendId: string; spaceId: string } }) {
+export const FirstDevice = observer(function FirstDevice({
+    store,
+    space,
+}: {
+    store: Backends;
+    space?: { backendId: string; spaceId: string };
+}) {
     const root = useRootStore();
     const [attachment, setAttachment] = useState<DeviceAttachment>();
+    const connection = space ? store.connectionOfBackend(space.backendId) : store.activeRemote;
+    const candidates =
+        space && connection
+            ? (store.directories
+                  .get(connection.id)
+                  ?.machines.filter(machine => machine.workspace?.access === 'owner') ?? [])
+            : [];
+
+    useEffect(() => {
+        if (!connection || !isConnected(connection)) return;
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        const refresh = async () => {
+            if (document.visibilityState === 'visible') await store.refreshDirectory(connection);
+            if (active) timer = setTimeout(refresh, 5000);
+        };
+        timer = setTimeout(refresh, 5000);
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
+    }, [connection, store]);
 
     const attach = async (machine: BackendMachineView, connection: BackendConnection) => {
-        if (connection.backendId !== space.backendId) return;
+        if (!space || connection.backendId !== space.backendId || machine.workspace?.access === 'none') return;
         setAttachment({ machine, connection });
 
         try {
@@ -47,7 +77,7 @@ export function FirstDevice({ store, space }: { store: Backends; space: { backen
                 });
                 await store.refreshDirectory(connection);
             }
-            if (machine.online && machine.workspace?.access !== 'none') {
+            if (machine.online) {
                 await root.openEnrolledDaemon({
                     connectionId: connection.id,
                     machineId: machine.id,
@@ -63,21 +93,27 @@ export function FirstDevice({ store, space }: { store: Backends; space: { backen
     const connect = () => {
         openConnectMachineDialog({
             store,
-            connectionId: store.connectionOfBackend(space.backendId)?.id,
+            connectionId: connection?.id,
             initialTab: 'desktop',
+            closeWhenDeviceEnrolled: true,
             onConnected: (machine, connection) => void attach(machine, connection),
         });
     };
 
+    const useExisting = Boolean(connection && candidates.length > 0 && !attachment);
     return (
         <PanelEmptyState
             className={styles.empty}
             icon={<Desktop size={28} aria-hidden />}
-            title={m.desktop_first_device_title()}
-            description={m.desktop_first_device_instructions({
-                access: m.desktop_connections_remote_access(),
-                settings: `${m.desktop_workspace_settings()} → ${m.desktop_machines()} → ${m.desktop_connections_this_device()}`,
-            })}
+            title={useExisting ? m.desktop_choose_device_for_this_space() : m.desktop_first_device_title()}
+            description={
+                useExisting
+                    ? undefined
+                    : m.desktop_first_device_instructions({
+                          access: m.desktop_connections_remote_access(),
+                          settings: `${m.desktop_workspace_settings()} → ${m.desktop_machines()} → ${m.desktop_connections_this_device()}`,
+                      })
+            }
             action={
                 <>
                     {attachment?.error && (
@@ -85,16 +121,33 @@ export function FirstDevice({ store, space }: { store: Backends; space: { backen
                             {attachment.error}
                         </Text>
                     )}
-                    <Button
-                        color="primary"
-                        isPending={!!attachment && !attachment.error}
-                        onPress={attachment ? () => void attach(attachment.machine, attachment.connection) : connect}
-                    >
-                        {attachment?.error ? m.web_try_again() : m.desktop_connections_connect_machine()}
-                    </Button>
+                    {useExisting && connection ? (
+                        <GridList aria-label={m.desktop_choose_device_for_this_space()} selectionMode="none">
+                            {candidates.map(machine => (
+                                <GridListItem
+                                    key={machine.id}
+                                    id={machine.id}
+                                    textValue={machine.name}
+                                    onAction={() => void attach(machine, connection)}
+                                >
+                                    {machine.name}
+                                </GridListItem>
+                            ))}
+                        </GridList>
+                    ) : (
+                        <Button
+                            color="primary"
+                            isPending={!!attachment && !attachment.error}
+                            onPress={
+                                attachment ? () => void attach(attachment.machine, attachment.connection) : connect
+                            }
+                        >
+                            {attachment?.error ? m.web_try_again() : m.desktop_connections_connect_machine()}
+                        </Button>
+                    )}
                     <InvitationCard />
                 </>
             }
         />
     );
-}
+});

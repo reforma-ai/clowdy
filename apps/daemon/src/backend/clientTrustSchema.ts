@@ -21,3 +21,9 @@ FROM machines m WHERE m."revokedAt" IS NULL AND m.id=(
     ORDER BY first."createdAt",first.id LIMIT 1
 );
 `;
+
+/** v35: number matching is opt-in. Existing requests remain transferable code requests. */
+export const CLIENT_NUMBER_MATCH_SCHEMA = `
+ALTER TABLE client_trust_requests ADD COLUMN "matchNumber" TEXT;
+ALTER TABLE client_trust_requests ADD COLUMN "matchAttempts" INTEGER NOT NULL DEFAULT 0;
+`;

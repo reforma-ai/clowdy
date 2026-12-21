@@ -5,8 +5,11 @@ import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
+import { FirstDevice } from '../features/agents/FirstDevice';
 import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
+import { isConnected } from '../features/backends/backendsView';
+import { WebClientConfirmation } from '../features/backends/ClientTrustNotice';
 import { BrowserDownloads } from '../features/browser/BrowserDownloads';
 import { BrowserLinks } from '../features/browser/BrowserLinks';
 import { BrowserPreview } from '../features/browser/BrowserPreview';
@@ -128,7 +131,22 @@ const Outlet = observer(function Outlet() {
             />
         );
 
-    if (!project) return <NoProject />;
+    const store = root.backends;
+    if (store && root.needsWebClientConfirmation) {
+        const space = project ? root.spaceForUiProject(project.id) : undefined;
+        return <WebClientConfirmation fallback={<FirstDevice store={store} space={space} />} />;
+    }
+
+    if (!project) {
+        const connection = store?.activeRemote;
+        const emptyOrganization = root.organizations.length >= 2 && root.activeOrganization;
+        if (!emptyOrganization && root.cloudOnly && store && connection?.user && isConnected(connection)) {
+            const directory = store.directories.get(connection.id);
+            if (!directory) return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
+            if (!directory.machinesError && directory.machines.length === 0) return <FirstDevice store={store} />;
+        }
+        return <NoProject />;
+    }
 
     if (project.status === 'loading') return <ScreenLoader label={m.desktop_settings_copy_loading()} />;
 

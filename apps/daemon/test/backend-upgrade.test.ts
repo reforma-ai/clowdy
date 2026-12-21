@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { BackendClientTrust } from '../src/backend/clientTrust';
 import { MACHINE_SCHEMA } from '../src/backend/machineSchema';
 import { BackendMachines } from '../src/backend/machines';
 import { BackendStore, digest, SCHEMA_VERSION } from '../src/backend/store';
@@ -106,6 +107,49 @@ const versionOf = (path: string) => {
         db.close();
     }
 };
+
+test('v34 keeps an issued legacy confirmation code through the number matching upgrade', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-match-upgrade-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    let store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    const { client, user } = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const credentialId = await store.db.read(tx => store.credentialId(tx, client.token));
+    const trust = new BackendClientTrust(store);
+    const machines = new BackendMachines(store);
+    const issued = await store.db.write(async tx => {
+        const pairing = await machines.createPairing(tx, client.principal);
+        const paired = await machines.pair(tx, {
+            code: pairing.code,
+            machineKey: crypto.randomUUID(),
+            name: 'Anchor',
+            platform: 'linux',
+            arch: 'arm64',
+        });
+        const request = await trust.request(tx, user.id, credentialId);
+        const { code } = await trust.physicalCode(tx, paired.credential.token, request.id);
+        return { request, code };
+    });
+    await store.close();
+    const path = join(directory, 'backend.sqlite');
+    const raw = new Database(path);
+    raw.exec(`
+        ALTER TABLE client_trust_requests DROP COLUMN "matchNumber";
+        ALTER TABLE client_trust_requests DROP COLUMN "matchAttempts";
+        PRAGMA user_version=34;
+    `);
+    raw.close();
+    store = await BackendStore.openSqlite(directory);
+    const migratedTrust = new BackendClientTrust(store);
+    expect(versionOf(store.upgradeBackup!)).toBe(34);
+    expect(versionOf(path)).toBe(SCHEMA_VERSION);
+    expect((await store.db.read(tx => migratedTrust.status(tx, user.id, credentialId))).requests).toEqual([
+        issued.request,
+    ]);
+    expect(
+        await store.db.write(tx => migratedTrust.confirm(tx, user.id, credentialId, issued.request.id, issued.code))
+    ).toBe(true);
+});
 
 test('a populated v9 database upgrades with a backup and keeps identities, data and All Spaces access', async () => {
     const { directory, backendId } = v9Fixture();
@@ -243,6 +287,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             actor: { kind: 'system' },
             detail: { from: 33, to: 34, backup: expect.stringMatching(/^backend\.v33-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 34, to: 35, backup: expect.stringMatching(/^backend\.v34-/) },
         }),
     ]);
 

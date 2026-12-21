@@ -40,7 +40,10 @@ async function fixture() {
 test('only the enrolled anchor can bootstrap; codes bind to the requesting identity and cannot be reused', async () => {
     const f = await fixture();
     const { store, trust, userId, credentialId, paired } = f;
-    const request = await store.db.write(tx => trust.request(tx, userId, credentialId, { name: 'Desktop' }));
+    const request = await store.db.write(tx =>
+        trust.request(tx, userId, credentialId, { name: 'Desktop', numberMatch: true })
+    );
+    expect(request).not.toHaveProperty('numberMatch');
     await expect(store.db.write(tx => trust.physicalCode(tx, f.local.client.token, request.id))).rejects.toThrow();
     const code = await store.db.write(tx => trust.physicalCode(tx, paired.credential.token, request.id));
     expect(await store.db.write(tx => trust.confirm(tx, userId, credentialId, request.id, 'ZZZZ-ZZZZ'))).toBe(false);
