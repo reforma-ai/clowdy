@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { PullRequestDescriptionError } from './descriptionError';
 import { GenerateFailure, runRecipe } from './recipe';
 
@@ -29,14 +33,27 @@ export function pullRequestFrom(recipe: Recipe): NonNullable<Provider['pullReque
             if (Buffer.byteLength(prompt, 'utf8') > COMPARISON_PROMPT_LIMIT)
                 throw new PullRequestDescriptionError('too_large');
 
+            // A recipe that reads its instructions from a file (`Recipe.asFile`, Codex) is given the path of one, not the text.
+            let dir: string | undefined;
+
             try {
-                return unfenced(await runRecipe(recipe, INSTRUCTIONS, target, prompt, { signal, timeoutMs }));
+                let instructions = INSTRUCTIONS;
+
+                if (recipe.asFile) {
+                    dir = await mkdtemp(join(tmpdir(), 'clowdy-pr-instructions-'));
+                    instructions = join(dir, 'instructions.md');
+                    await writeFile(instructions, `${INSTRUCTIONS}\n`);
+                }
+
+                return unfenced(await runRecipe(recipe, instructions, target, prompt, { signal, timeoutMs }));
             } catch (error) {
                 signal.throwIfAborted();
 
                 if (error instanceof GenerateFailure) throw new PullRequestDescriptionError(error.reason, error.hint);
 
                 throw new PullRequestDescriptionError('failed');
+            } finally {
+                if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
             }
         },
     };
