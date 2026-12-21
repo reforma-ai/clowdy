@@ -2,7 +2,7 @@ import { getLocale, setLocale } from '@clowdy/i18n';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { clowdyGroupOf, gitGroupIcon, summarizeTools, toolGroupIcon } from './toolGroups';
+import { summarizeTools } from './toolGroups';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -21,68 +21,6 @@ const run = (command = 'ls') => call('Bash', { command });
 const read = (path: string) => call('Read', { file_path: path });
 const clowdy = (command: string) => call('Bash', { command: `clowdy ${command}` });
 
-describe('tool group icon', () => {
-    it('uses the terminal icon for commands from different agents', () => {
-        expect(toolGroupIcon([run(), call('exec_command', { command: 'pwd' })])).toBe('terminal');
-    });
-
-    it('uses the file icon for a group of file reads', () => {
-        expect(toolGroupIcon([read('a'), read('b')])).toBe('file');
-    });
-
-    it('uses the general icon for mixed work, including a running call', () => {
-        expect(toolGroupIcon([run(), call('Read', { path: 'a' }, { state: 'running' })])).toBe('tool');
-    });
-
-    it('keeps the globe for browser calls whatever each of them did', () => {
-        const click = call('browser', { title: 'Click', operations: ['click'] });
-        const look = call('browser', { title: 'Look', operations: ['read'] });
-
-        expect(toolGroupIcon([click, look])).toBe('web');
-        expect(toolGroupIcon([click])).toBe('web');
-    });
-
-    it('uses the app icon for pure Computer Use calls', () => {
-        const failed = call('browser', { title: 'Calc', surface: 'computer' }, { state: 'error' });
-        const clicked = call('browser', { title: 'Calc', surface: 'computer', operations: ['click'] });
-
-        expect(toolGroupIcon([failed])).toBe('app');
-        expect(toolGroupIcon([failed, clicked])).toBe('app');
-    });
-
-    it("gives Clowdy's own commands the icon of their group, and the general one when they mix with real commands or groups", () => {
-        const tell = clowdy('thread tell abc "Go on"');
-        const spawn = clowdy('thread spawn --title "Check"');
-        const update = clowdy('task update CLO-1 --status Done');
-
-        expect(clowdyGroupOf([tell, spawn])).toBe('thread');
-        expect(clowdyGroupOf([tell, update])).toBeUndefined();
-        expect(clowdyGroupOf([tell, run()])).toBeUndefined();
-        expect(clowdyGroupOf([run(), run()])).toBeUndefined();
-        expect(toolGroupIcon([tell, run()])).toBe('tool');
-        expect(toolGroupIcon([tell, update])).toBe('tool');
-        expect(toolGroupIcon([run(), run('pwd')])).toBe('terminal');
-    });
-
-    it('distinguishes different tools that share a generic MCP icon', () => {
-        expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__write')])).toBe('tool');
-        expect(toolGroupIcon([call('mcp__one__read'), call('mcp__one__read')])).toBe('mcp');
-    });
-
-    it('gives Git command runs their shared icon or VCS icon, and falls back when mixed with other commands', () => {
-        const diff1 = call('Bash', { command: 'git diff a.ts' });
-        const diff2 = call('Bash', { command: 'rtk git diff b.ts' });
-        const status = call('Bash', { command: 'git status' });
-
-        expect(gitGroupIcon([diff1, diff2])).toBe('diff');
-        expect(gitGroupIcon([status, diff1])).toBe('status');
-        expect(gitGroupIcon([status, run()])).toBeUndefined();
-        expect(gitGroupIcon([status, clowdy('task list')])).toBeUndefined();
-        expect(gitGroupIcon([status, read('a.ts')])).toBeUndefined();
-        expect(summarizeTools([status, diff1])).toBe('Ran 2 commands');
-    });
-});
-
 describe('summarizeTools', () => {
     it('keeps Clowdy operations grouped when the locale changes and uses Russian task plurals', () => {
         const previous = getLocale();
@@ -95,10 +33,16 @@ describe('summarizeTools', () => {
             expect(summarizeTools(calls)).toBe('Creó 3 tareas, actualizó 1 tarea');
             setLocale('ru');
             expect(summarizeTools(calls)).toBe('Создал 3 задачи, обновил 1 задачу');
-            expect(clowdyGroupOf(calls)).toBe('task');
         } finally {
             setLocale(previous);
         }
+    });
+
+    it('summarizes git commands under commands', () => {
+        const diff = call('Bash', { command: 'git diff a.ts' });
+        const status = call('Bash', { command: 'git status' });
+
+        expect(summarizeTools([status, diff])).toBe('Ran 2 commands');
     });
 
     it('counts the commands a run ran', () => {
@@ -204,7 +148,6 @@ describe('summarizeTools', () => {
             'Opened a page, looked at the page, waited'
         );
         expect(summarizeTools([run(), browser('click'), read('a.ts')])).toBe('Ran 1 command, clicked, explored 1 file');
-        expect(toolGroupIcon([run(), browser('click')])).toBe('tool');
     });
 
     it('says the browser calls that do not say what they did, or what is not known of, as used the browser', () => {
@@ -239,7 +182,6 @@ describe('summarizeTools', () => {
         expect(summarizeTools([run(), look, call('view_image', { path: '/tmp/b.png' })])).toBe(
             'Ran 1 command, viewed 2 images'
         );
-        expect(toolGroupIcon([run(), look])).toBe('tool');
     });
 
     it('summarizes native Computer Use calls and clowdy computer commands without calling them the browser', () => {

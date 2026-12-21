@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 export type ToolIcon =
     | 'file'
+    | 'read'
     | 'search'
     | 'edit'
     | 'terminal'
@@ -336,7 +337,7 @@ export function describeTool(
             WRITE_TOOLS.includes(key))
     ) {
         return {
-            icon: titled.operation === 'read' ? 'file' : 'edit',
+            icon: titled.operation === 'read' ? 'read' : 'edit',
             verb:
                 titled.operation === 'read'
                     ? showsActivityTarget
@@ -356,7 +357,7 @@ export function describeTool(
 
     if (READ_TOOLS.includes(key))
         return {
-            icon: 'file',
+            icon: 'read',
             verb: showsActivityTarget ? m.desktop_tool_activity_read_file() : m.desktop_tool_verb_read_file(),
             target: firstString(input, PATH_KEYS),
             fileOperation: true,

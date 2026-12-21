@@ -1,0 +1,11 @@
+.icons {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
+.icons[data-overflow] {
+    -webkit-mask-image: linear-gradient(to right, black 0, black calc(100% - var(--spacing-18)), transparent 100%);
+    mask-image: linear-gradient(to right, black 0, black calc(100% - var(--spacing-18)), transparent 100%);
+}
