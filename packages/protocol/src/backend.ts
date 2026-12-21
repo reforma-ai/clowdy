@@ -17,6 +17,8 @@ export interface BackendClientTrustRequest {
     clientId: string;
     name: string;
     expiresAt: number;
+    /** Present during number matching. The number is visible only to the requesting client. */
+    numberMatch?: { number?: string };
 }
 export interface BackendTrustedClient {
     id: string;
@@ -782,9 +784,13 @@ export interface BackendRoutes {
         response: BackendBrowserProfile;
     };
     'GET /v1/client-trust': { response: BackendClientTrustStatus };
-    'POST /v1/client-trust/request': { body: { name?: string }; response: BackendClientTrustRequest };
+    'POST /v1/client-trust/request': {
+        body: { name?: string; numberMatch?: boolean };
+        response: BackendClientTrustRequest;
+    };
     'POST /v1/client-trust/code': { body: { requestId: string }; response: { code: string; expiresAt: number } };
     'POST /v1/client-trust/confirm': { body: { requestId: string; code: string }; response: { ok: true } };
+    'POST /v1/client-trust/approve': { body: { requestId: string; number: string }; response: { ok: true } };
     'POST /v1/client-trust/recovery': { body: { requestId: string }; response: { ok: true; expiresAt: number } };
     /** Enrolled worker bearer only; expose through a local presentation path only. */
     'GET /v1/client-trust/physical-requests': {

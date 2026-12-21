@@ -807,6 +807,30 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
             },
         ],
         [
+            'POST',
+            /^\/v1\/client-trust\/approve$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client' || !credentialId) throw new BackendError('forbidden');
+                browserAuth.limiter.consume(`client-trust-approve:${credentialId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const result = await clientTrust.approveNumber(
+                    tx,
+                    actor.userId,
+                    credentialId,
+                    body.requestId,
+                    body.number
+                );
+                if (result === true) return { ok: true };
+                return new AfterBackendCommit(() => {
+                    throw new BackendError(
+                        result,
+                        result === 'rate_limited'
+                            ? 'Too many attempts for this sign-in request'
+                            : 'The number does not match'
+                    );
+                });
+            },
+        ],
+        [
             'GET',
             /^\/v1\/client-trust\/physical-requests$/,
             ({ tx, actor, token }) => {
@@ -1584,7 +1608,15 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     throw error;
                 }
             }
-            return jsonResponse(request, result instanceof AfterBackendCommit ? await result.run() : result);
+            const responseOptions =
+                url.pathname === '/v1/client-trust' || url.pathname.startsWith('/v1/client-trust/')
+                    ? { headers: { 'cache-control': 'no-store' } }
+                    : undefined;
+            return jsonResponse(
+                request,
+                result instanceof AfterBackendCommit ? await result.run() : result,
+                responseOptions
+            );
         }
         return Response.json({ error: 'not_found' }, { status: 404 });
     };
