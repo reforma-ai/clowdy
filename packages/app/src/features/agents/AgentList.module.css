@@ -76,6 +76,21 @@
     pointer-events: auto;
 }
 
+.draftActions {
+    display: inline-grid;
+
+    & > * {
+        grid-area: 1 / 1;
+    }
+}
+
+.chatRow:not(:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible))) .draftAction,
+.chatRow:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible))
+    .draftActions:has(.draftAction)
+    .archiveStatus {
+    visibility: hidden;
+}
+
 .pullRequests {
     color: var(--color-secondary-muted-text);
     pointer-events: auto;
