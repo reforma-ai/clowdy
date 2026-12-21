@@ -233,6 +233,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         store,
                         browser,
                         gitRemote,
+                        mcp,
                         runs,
                         threads,
                         workflows,

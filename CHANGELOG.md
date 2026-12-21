@@ -8,6 +8,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-21
 
+- Ask an agent to register a known MCP server for the current Space or globally on the chat’s machine. Approve the registration in chat and complete any required sign-in in Settings → MCPs (awaiting integration).
 - Confirm remote access from a trusted device by entering the short number shown on a new browser or desktop session. When an enrolled machine is waiting for authorization, the web workspace opens directly to confirmation (preview).
 
 ## 2026-12-20

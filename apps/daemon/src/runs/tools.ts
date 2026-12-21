@@ -12,6 +12,7 @@ import { browserTools, computerCleanupTool } from './browser-tools';
 import { chatContactTools, chatPullRequestTools, chatReadTool } from './chat-tools';
 import { coordinationTools } from './coordination-tools';
 import { gitTools } from './git-tools';
+import { mcpRegisterTool } from './mcp-tools';
 import { memoryRoleOf, memoryTools } from './memory-tools';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
@@ -131,6 +132,9 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
 
     return [
         ...gitTools(deps, run),
+        ...(deps.mcp && chat && !chat.parentChatId && !getRunOwner(deps.store.db, run.id)
+            ? [mcpRegisterTool(deps, deps.mcp, run)]
+            : []),
         ...coordinationTools(deps.store, run),
         ...(run.chatId ? [computerCleanupTool()] : []),
         ...(deps.browser && run.chatId

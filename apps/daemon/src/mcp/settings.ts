@@ -46,7 +46,7 @@ function cleanArgs(raw: unknown): string[] | undefined {
     return args.length > 0 ? args : undefined;
 }
 
-function normalizeServer(input: McpServerInput, id: string, enabled: boolean): McpServerConfig {
+export function normalizeServer(input: McpServerInput, id: string, enabled: boolean): McpServerConfig {
     const name = input.name.trim();
     if (!MCP_SERVER_NAME.test(name)) {
         throw invalid('Server name may only use letters, digits, _ and -');

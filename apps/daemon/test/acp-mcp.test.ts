@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
@@ -9,7 +10,7 @@ import { AcpEngine } from '../src/engine/acp/engine';
 import { FAKE_AGENT, PROTOCOLS, rig } from './acp-helpers';
 import { cleanTempDirs, Harness, tempDir, testAgents, testConfig, waitFor } from './helpers';
 
-import type { McpServerConfig } from '@clowdy/protocol';
+import type { McpCatalog, McpServerConfig } from '@clowdy/protocol';
 import type { EngineEvent, ToolDefinition } from '../src/engine/types';
 
 afterAll(cleanTempDirs);
@@ -144,7 +145,7 @@ describe.each(PROTOCOLS)('ACP %s configured MCP servers', protocol => {
 });
 
 describe('Daemon + RunDriver MCP wiring', () => {
-    test('serves /v1/mcp, runs mcp commands, and injects Global + Space servers into ACP sessions', async () => {
+    async function startMcpHarness() {
         const config = testConfig({ engine: 'fake-acp' });
         mkdirSync(config.dataDir, { recursive: true });
         writeFileSync(
@@ -156,7 +157,7 @@ describe('Daemon + RunDriver MCP wiring', () => {
                         name: 'Fake ACP',
                         command: process.execPath,
                         args: [FAKE_AGENT],
-                        env: {},
+                        env: { FAKE_ACP_MCP_HTTP: '1' },
                         taskTools: 'mcp',
                     },
                 ],
@@ -167,6 +168,39 @@ describe('Daemon + RunDriver MCP wiring', () => {
         const daemon = await startDaemon(config, { agents: testAgents(config) });
         const h = new Harness(daemon, config);
         harnesses.push(h);
+        return h;
+    }
+
+    const catalog = async (h: Harness, projectId?: string) => {
+        const response = await h.fetch(projectId ? `/v1/mcp?projectId=${encodeURIComponent(projectId)}` : '/v1/mcp');
+        expect(response.status).toBe(200);
+        return (await response.json()) as McpCatalog;
+    };
+
+    const approval = async (h: Harness, runId: string) => {
+        const opened = () =>
+            listItems(h.store.db, runId, 0)
+                .map(item => item.body)
+                .filter(item => item.kind === 'approval')
+                .find(item => item.state === 'open');
+        await waitFor(() => Boolean(opened()), 'registration approval');
+        return opened()!;
+    };
+
+    const reply = async (h: Harness, runId: string) => {
+        await waitFor(
+            () => ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(h.run(runId).status),
+            'ACP run'
+        );
+        expect(h.run(runId).status).toBe('succeeded');
+        const messages = listItems(h.store.db, runId, 0)
+            .map(item => item.body)
+            .filter(item => item.kind === 'assistant');
+        return messages.at(-1)!.text;
+    };
+
+    test('serves /v1/mcp, runs mcp commands, and injects Global + Space servers into ACP sessions', async () => {
+        const h = await startMcpHarness();
 
         const spaceFolder = tempDir();
         const { project } = h.ok('project.add', { name: 'App', folders: [spaceFolder] });
@@ -180,26 +214,220 @@ describe('Daemon + RunDriver MCP wiring', () => {
             server: { name: 'space_db', transport: 'stdio', command: 'db-mcp' },
         });
 
-        const catalogRes = await h.fetch(`/v1/mcp?projectId=${encodeURIComponent(project.id)}`);
-        expect(catalogRes.status).toBe(200);
-        const catalog = (await catalogRes.json()) as { servers: Array<{ name: string }>; inheritedCount: number };
-        expect(catalog.inheritedCount).toBe(1);
-        expect(catalog.servers.map(s => s.name)).toEqual(['space_db']);
+        const listing = await catalog(h, project.id);
+        expect(listing.inheritedCount).toBe(1);
+        expect(listing.servers.map(s => s.name)).toEqual(['space_db']);
 
         // Run a chat in the Space and verify the ACP agent received clowdy + global_docs + space_db.
         const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'fake-acp' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'mcp-info' });
-        await waitFor(
-            () => ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(h.run(runId).status),
-            'acp mcp run',
-            15_000
-        );
-        expect(h.run(runId)).toMatchObject({ status: 'succeeded' });
-
-        const assistantTexts = listItems(h.store.db, runId, 0)
-            .filter(i => i.body.kind === 'assistant')
-            .map(i => (i.body as { kind: 'assistant'; text: string }).text);
-        const info = JSON.parse(assistantTexts.at(-1)!) as { servers: string[] };
+        const info = JSON.parse(await reply(h, runId)) as { servers: string[] };
         expect(info.servers).toEqual(['clowdy', 'global_docs', 'space_db']);
+    });
+
+    test('approves Space registration from chat and hands OAuth back to Settings before a new session lists tools', async () => {
+        const h = await startMcpHarness();
+        const { project } = h.ok('project.add', { name: 'Design', folders: [tempDir()] });
+        const { project: other } = h.ok('project.add', { name: 'Other', folders: [tempDir()] });
+        h.ok('mcp.upsert', {
+            projectId: other.id,
+            server: { name: 'design', transport: 'stdio', command: 'existing-mcp' },
+        });
+        const providerConfig = join(project.folders[0].path, '.mcp.json');
+        const providerContent = '{"mcpServers":{"local":{"command":"local-mcp"}}}\n';
+        writeFileSync(providerConfig, providerContent);
+        let upstreamRequests = 0;
+        const upstream = Bun.serve({
+            port: 0,
+            hostname: '127.0.0.1',
+            async fetch(request) {
+                upstreamRequests++;
+                const { origin, pathname } = new URL(request.url);
+                const endpoint = `${origin}/mcp`;
+                switch (pathname) {
+                    case '/.well-known/oauth-protected-resource/mcp':
+                        return Response.json({ resource: endpoint, authorization_servers: [origin] });
+                    case '/.well-known/oauth-authorization-server':
+                        return Response.json({
+                            issuer: origin,
+                            authorization_endpoint: `${origin}/authorize`,
+                            registration_endpoint: `${origin}/register`,
+                            token_endpoint: `${origin}/token`,
+                            response_types_supported: ['code'],
+                            code_challenge_methods_supported: ['S256'],
+                        });
+                    case '/register':
+                        return Response.json(
+                            { client_id: 'design-client', ...(await request.json()) },
+                            { status: 201 }
+                        );
+                    case '/token':
+                        return Response.json({ access_token: 'design-access-token', token_type: 'Bearer' });
+                    case '/mcp': {
+                        if (request.headers.get('authorization') !== 'Bearer design-access-token') {
+                            return new Response(null, {
+                                status: 401,
+                                headers: {
+                                    'www-authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
+                                },
+                            });
+                        }
+                        const { id, method } = (await request.json()) as { id: number; method: string };
+                        return Response.json({
+                            jsonrpc: '2.0',
+                            id,
+                            result:
+                                method === 'tools/list'
+                                    ? { tools: [{ name: 'read_design', inputSchema: { type: 'object' } }] }
+                                    : {},
+                        });
+                    }
+                    default:
+                        return new Response(null, { status: 404 });
+                }
+            },
+        });
+        try {
+            const url = new URL('/mcp', upstream.url).href;
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            const text = `call mcp_register ${JSON.stringify({ name: 'design', scope: 'space', url })}`;
+            const { runId } = h.ok('chat.send', { chatId: chat.id, text });
+            const pending = await approval(h, runId);
+            expect(pending).toMatchObject({
+                subject: {
+                    kind: 'tool_use',
+                    detail: `Server: design\nMachine: ${hostname()}\nScope: Space ("Design")\nURL: "${url}"`,
+                },
+                decisions: ['allow_once', 'reject'],
+            });
+            expect((await catalog(h, project.id)).servers).toEqual([]);
+            h.ok('run.decide', { runId, approvalId: pending.approvalId, decision: 'allow_once' });
+
+            const result = JSON.parse((await reply(h, runId)).replace(/^result: /, ''));
+            expect(result).toEqual({
+                status: 'added',
+                machine: hostname(),
+                scope: 'space',
+                space: 'Design',
+                server: { id: expect.any(String), name: 'design', transport: 'http', enabled: true },
+                auth: 'unauthorized',
+                settings: 'Settings → MCPs',
+                signIn: expect.any(String),
+                session: expect.any(String),
+            });
+            const listing = await catalog(h, project.id);
+            expect(listing.servers).toMatchObject([
+                { name: 'design', url, scope: 'project', projectId: project.id, auth: { status: 'unauthorized' } },
+            ]);
+            expect((await catalog(h, other.id)).servers).toMatchObject([{ name: 'design', command: 'existing-mcp' }]);
+            expect((await catalog(h)).servers).toEqual([]);
+            expect(readFileSync(providerConfig, 'utf8')).toBe(providerContent);
+
+            async function oauth(route: string, body: object) {
+                const response = await h.fetch(`/v1/mcp/oauth/${route}`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                expect(response.status).toBe(200);
+                return response.json();
+            }
+            const { state } = await oauth('start', {
+                id: listing.servers[0]!.id,
+                projectId: project.id,
+                redirectUri: 'http://127.0.0.1:41234/callback',
+            });
+            expect(await oauth('finish', { state, code: 'design-code' })).toMatchObject({
+                auth: { status: 'authorized' },
+            });
+
+            const next = h.ok('chat.create', { projectId: project.id }).chat;
+            const later = h.ok('chat.send', { chatId: next.id, text: 'mcp-info' });
+            const info = JSON.parse(await reply(h, later.runId));
+            const endpoint = info.mcpServers.find((server: { name: string }) => server.name === 'design');
+            const proxyUrl = endpoint.url;
+            expect(endpoint).toMatchObject({
+                type: 'http',
+                headers: [],
+                url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp\//),
+            });
+            const tools = await fetch(proxyUrl, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+            });
+            expect(await tools.json()).toMatchObject({ result: { tools: [{ name: 'read_design' }] } });
+
+            const requestsBeforeRetry = upstreamRequests;
+            const retry = h.ok('chat.send', { chatId: next.id, text });
+            expect(JSON.parse((await reply(h, retry.runId)).replace(/^result: /, ''))).toMatchObject({
+                status: 'existing',
+                auth: 'authorized',
+                server: { id: listing.servers[0]!.id },
+            });
+            expect(upstreamRequests).toBe(requestsBeforeRetry);
+        } finally {
+            await upstream.stop(true);
+        }
+    });
+
+    test('requires approval to replace a Global server and leaves its entry intact on rejection or conflict', async () => {
+        const h = await startMcpHarness();
+        const { project } = h.ok('project.add', { name: 'App', folders: [tempDir()] });
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const register = (command: string, replace?: boolean) =>
+            h.ok('chat.send', {
+                chatId: chat.id,
+                text: `call mcp_register ${JSON.stringify({ name: 'docs', scope: 'global', command, args: ['--read-only'], replace })}`,
+            }).runId as string;
+
+        const rejected = register('docs-mcp');
+        const pending = await approval(h, rejected);
+        expect(pending).toMatchObject({ subject: { detail: expect.stringContaining('Scope: Global') } });
+        h.ok('run.decide', { runId: rejected, approvalId: pending.approvalId, decision: 'reject' });
+        expect(await reply(h, rejected)).toContain('"status":"denied"');
+        expect((await catalog(h)).servers).toEqual([]);
+
+        const creating = register('docs-mcp');
+        h.ok('run.decide', {
+            runId: creating,
+            approvalId: (await approval(h, creating)).approvalId,
+            decision: 'allow_once',
+        });
+        expect(await reply(h, creating)).toContain('"status":"added"');
+        expect(await reply(h, register('docs-mcp'))).toContain('"status":"existing"');
+        expect(await reply(h, register('different-mcp'))).toStartWith('error:');
+        expect((await catalog(h)).servers).toMatchObject([
+            { name: 'docs', command: 'docs-mcp', args: ['--read-only'], scope: 'global' },
+        ]);
+
+        const replacing = register('different-mcp', true);
+        h.ok('run.decide', {
+            runId: replacing,
+            approvalId: (await approval(h, replacing)).approvalId,
+            decision: 'allow_once',
+        });
+        expect(await reply(h, replacing)).toContain('"status":"replaced"');
+        expect((await catalog(h)).servers).toMatchObject([{ name: 'docs', command: 'different-mcp' }]);
+    });
+
+    test('keeps an edit made in Settings after a replacement approval opened', async () => {
+        const h = await startMcpHarness();
+        const { project } = h.ok('project.add', { name: 'App', folders: [tempDir()] });
+        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { server } = h.ok('mcp.upsert', {
+            server: { name: 'docs', transport: 'stdio', command: 'docs-mcp' },
+        });
+        const { runId } = h.ok('chat.send', {
+            chatId: chat.id,
+            text: 'call mcp_register {"name":"docs","scope":"global","command":"replacement-mcp","replace":true}',
+        });
+        const pending = await approval(h, runId);
+        h.ok('mcp.upsert', {
+            server: { id: server.id, name: 'docs', transport: 'stdio', command: 'edited-in-settings' },
+        });
+        h.ok('run.decide', { runId, approvalId: pending.approvalId, decision: 'allow_once' });
+        expect(await reply(h, runId)).toStartWith('error:');
+        expect((await catalog(h)).servers).toMatchObject([{ name: 'docs', command: 'edited-in-settings' }]);
     });
 });

@@ -385,10 +385,10 @@ describe('Enrolled machines in one Space', () => {
 
         const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
         const spaceProject = root.selectedProject!;
-        const remoteBinding = root
+        const remoteState = root
             .projectBindings(FIXTURE_PROJECT_ID)
-            .find(binding => binding.daemonId === 'enrolled:team:machine_build');
-        await remoteBinding?.state?.load();
+            .find(binding => binding.daemonId === 'enrolled:team:machine_build')!.state!;
+        await remoteState.load();
 
         const renderList = async () => {
             const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
@@ -413,12 +413,39 @@ describe('Enrolled machines in one Space', () => {
             );
         };
 
+        const remoteChat = remoteState.chats.get('cht_remote_1')!;
+        runInAction(() => remoteState.chats.delete(remoteChat.id));
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => ui.setChatListLayout(layout));
+            await renderList();
+            expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+        }
+
+        runInAction(() => remoteState.chats.set(remoteChat.id, { ...remoteChat, archivedAt: 300 }));
+        await renderList();
+        expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+
+        act(() => ui.setChatListLayout('folder'));
+        await renderList();
+        expect(
+            container.querySelector('[data-device-section="enrolled:team:machine_build"] [data-key^="@archive:"]')
+        ).not.toBeNull();
+
+        runInAction(() => remoteState.chats.delete(remoteChat.id));
+        act(() => {
+            ui.setChatListLayout('simple');
+            ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+        });
+        await renderList();
+        expect(
+            container.querySelector('[data-device-section="enrolled:team:machine_build"] [data-key^="@draft:"]')
+        ).not.toBeNull();
+
+        runInAction(() => remoteState.chats.set(remoteChat.id, remoteChat));
+
         // 1. Desktop worktree, folder, and simple modes: local unlabelled at top, remote under muted header.
         for (const layout of ['worktree', 'folder', 'simple'] as const) {
-            act(() => {
-                ui.setChatListLayout(layout);
-                if (layout === 'simple') ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
-            });
+            act(() => ui.setChatListLayout(layout));
             await renderList();
 
             expect(container.querySelector('[data-machine-badge]')).toBeNull();
@@ -428,7 +455,6 @@ describe('Enrolled machines in one Space', () => {
             expect(remoteHeader?.getAttribute('data-device-platform')).toBe('linux');
             if (layout === 'simple') {
                 const remoteSection = container.querySelector('[data-device-section="enrolled:team:machine_build"]');
-                expect(remoteSection?.querySelector('[data-key^="@draft:"]')).not.toBeNull();
                 expect(remoteSection?.textContent).toContain('Remote deploy check');
             } else {
                 const firstRemoteHeader = container.querySelector(
@@ -480,7 +506,7 @@ describe('Enrolled machines in one Space', () => {
         }
         root.dispose();
 
-        // 4. Web (cloudOnly) with a single connected machine: device header still shows across all layouts.
+        // 4. Web (cloudOnly) with a single connected machine: its header shows even without chats.
         const webBackends = new Backends();
         const remoteOnlyTransport = overrideTransport(remoteTransport, {
             isLocal: false,
@@ -537,6 +563,7 @@ describe('Enrolled machines in one Space', () => {
         const webBindings = webRoot.projectBindings(webUiId);
         const webBinding = webBindings[0]!;
         await webBinding.state?.load();
+        runInAction(() => webBinding.state!.chats.clear());
         const webUi = webRoot.ui.forProject(webUiId);
         for (const layout of ['worktree', 'folder', 'simple'] as const) {
             act(() => webUi.setChatListLayout(layout));
@@ -1082,7 +1109,7 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('renders initially offline remote Space machines in the desktop sidebar below local chats', async () => {
+    it('keeps initially offline remote Space machines out of the desktop sidebar', async () => {
         const localTransport = new FixtureTransport();
         const ownConn = {
             id: 'cloud',
@@ -1162,12 +1189,12 @@ describe('Enrolled machines in one Space', () => {
             )
         );
 
-        expect(host.querySelector('[data-device-header="local"]')).toBeNull();
-        const offlineHeader = host.querySelector('[data-device-header="enrolled:cloud:mach_offline"]');
-        expect(offlineHeader).not.toBeNull();
-        expect(offlineHeader?.getAttribute('data-device-platform')).toBe('darwin');
-        expect(offlineHeader?.textContent).toContain('MacBook');
-        expect(offlineHeader?.querySelector('[data-status="offline"]')?.textContent).toBe('Offline');
+        expect(machineChoices).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ daemonId: 'enrolled:cloud:mach_offline', online: false }),
+            ])
+        );
+        expect(host.querySelector('[data-device-section="enrolled:cloud:mach_offline"]')).toBeNull();
 
         act(() => uiRoot.unmount());
         host.remove();
