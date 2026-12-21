@@ -1,6 +1,6 @@
 import { makeAutoObservable } from 'mobx';
 
-/** The page in the preview at most: small, 16 by 10, as a page of the panel usually is. */
+/** The compact preview's default size, at the panel's usual 16:10 ratio. */
 export const PREVIEW_WIDTH = 144;
 export const PREVIEW_HEIGHT = 90;
 

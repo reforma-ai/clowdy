@@ -67,7 +67,7 @@
     flex: none;
 }
 
-/* The room for the page: 144 by 90 at most, the page centred in it at its own shape. */
+/* Portrait previews stay centered in the compact stage. */
 .stage {
     display: flex;
     align-items: center;

@@ -218,21 +218,25 @@ function PreviewCard({
         : m.desktop_connections_show_in_the_browser_panel();
     const collapseLabel = docked ? m.desktop_connections_collapse_preview() : m.desktop_connections_minimize_preview();
     const actionTipPlacement = docked ? 'top' : 'bottom';
-    // Floating keeps the page's shape inside 144x90; docked stretches across the Info panel width without card borders.
     const frame = previewFrame(tab.viewport);
+    const landscape = frame.width >= frame.height;
+    // Landscape previews span the floating card, including when the controls make it wider.
     const stageStyle = docked
         ? { aspectRatio: String(dockedStageAspectRatio(tab.viewport)) }
-        : { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT };
-    const pageStyle = docked
-        ? tab.viewport
+        : landscape
+          ? { alignSelf: 'stretch', minWidth: PREVIEW_WIDTH, aspectRatio: `${frame.width} / ${frame.height}` }
+          : { width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT };
+    const pageStyle =
+        docked && tab.viewport
             ? {
                   height: '100%',
                   maxWidth: '100%',
                   maxHeight: tab.viewport.height,
                   aspectRatio: `${tab.viewport.width} / ${tab.viewport.height}`,
               }
-            : { width: '100%', height: '100%' }
-        : { width: frame.width, height: frame.height };
+            : docked || landscape
+              ? { width: '100%', height: '100%' }
+              : frame;
     const stage = (
         <div className={styles.stage} style={stageStyle}>
             <div ref={host} className={styles.page} style={pageStyle} />
