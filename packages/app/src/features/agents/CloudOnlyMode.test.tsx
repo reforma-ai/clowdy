@@ -91,6 +91,17 @@ describe('cloudOnly workspace UI', () => {
         const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = new URL(String(input));
             if (init?.method === 'POST' && url.pathname === '/v1/controller-pairings/redeem') {
+                const { code } = JSON.parse(String(init.body)) as { code: string };
+                if (code === 'EXPD2345') {
+                    return Response.json(
+                        {
+                            error: 'invalid',
+                            message:
+                                'The pairing code is invalid or expired. Get a new code from the device you want to control.',
+                        },
+                        { status: 400 }
+                    );
+                }
                 routes['/v1/machines'] = [firstDevice];
                 return Response.json({ machine: firstDevice });
             }
@@ -172,6 +183,40 @@ describe('cloudOnly workspace UI', () => {
         expect(device?.textContent).toContain('MacBook');
         expect(device?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
+    });
+
+    it('keeps the browser signed in and lets the user retry after an expired pairing code', async () => {
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await root.selectedProject?.load();
+        });
+
+        await press(buttonNamed(container, m.desktop_connections_connect_machine()));
+        await settle();
+        const code = document.body.querySelector<HTMLInputElement>(
+            `input[aria-label="${m.desktop_connections_pairing_code()}"]`
+        )!;
+
+        await type(code, 'EXPD2345');
+        await press(buttonNamed(document.body, m.desktop_connections_connect()));
+        await settle();
+
+        expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+            'The pairing code is invalid or expired'
+        );
+        expect(code.isConnected).toBe(true);
+
+        await type(code, 'ABCD2345');
+        await press(buttonNamed(document.body, m.desktop_connections_connect()));
+        await settle();
+
+        expect(container.querySelector('[data-device-header="enrolled:cloud:first_device"]')?.textContent).toContain(
+            'MacBook'
+        );
     });
 
     it('omits desktop-only Settings pages and This computer section in cloudOnly mode', async () => {

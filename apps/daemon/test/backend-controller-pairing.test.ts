@@ -75,7 +75,7 @@ test('requires controller code for same-account and cross-account devices, lists
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code: firstPairing.code, name: 'Travel MacBook', platform: 'darwin' }),
     });
-    expect(staleRedeem.status).toBe(401);
+    expect(staleRedeem.status).toBe(400);
 
     // Same-account second device redeems the refreshed code (tolerating lowercase and no dash).
     const redeemSame = await f.call(sameUserSecondDevice.token, '/v1/controller-pairings/redeem', 'POST', {
@@ -95,7 +95,7 @@ test('requires controller code for same-account and cross-account devices, lists
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code: refreshed.code, name: 'Bob Laptop', platform: 'linux' }),
     });
-    expect(reuse.status).toBe(401);
+    expect(reuse.status).toBe(400);
 
     // Cross-account user redeems a new code and opens a live interactive WebSocket tunnel.
     const code2 = (
@@ -148,7 +148,7 @@ test('requires controller code for same-account and cross-account devices, lists
     expect(updated.controllers).toEqual([]);
 });
 
-test('rejects expired controller pairing codes', async () => {
+test('rejects an expired controller pairing code as invalid input', async () => {
     const f = await fixture();
     const now = Date.now();
     setSystemTime(now);
@@ -164,5 +164,8 @@ test('rejects expired controller pairing codes', async () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ code, name: 'Bob Laptop', platform: 'linux' }),
     });
-    expect(redeem.status).toBe(401);
+    expect({ status: redeem.status, body: await redeem.json() }).toMatchObject({
+        status: 400,
+        body: { error: 'invalid' },
+    });
 });

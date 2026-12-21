@@ -82,7 +82,7 @@ async function draw(
         'POST /v1/controller-pairings/redeem': req => {
             const body = req.body as { code?: string };
             if (body?.code === 'BAD1-CODE' || body?.code === 'BAD1CODE')
-                return { ok: false, status: 401, error: 'unauthorized', message: 'The pairing code is not valid' };
+                return { ok: false, status: 400, error: 'invalid', message: 'The pairing code is invalid or expired' };
             const redeemed: BackendMachineView = {
                 ...OTHER,
                 online: true,
@@ -394,7 +394,9 @@ describe('Machines page', () => {
         await type(input, 'BAD1CODE');
         await press(buttonNamed(document.body, 'Connect'));
         await settle();
-        expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('The pairing code is not valid');
+        expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+            'The pairing code is invalid or expired'
+        );
 
         await type(input, 'ABCD2345');
         await press(buttonNamed(document.body, 'Connect'));

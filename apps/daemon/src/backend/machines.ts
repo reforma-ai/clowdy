@@ -671,8 +671,10 @@ export class BackendMachines {
     }> {
         const userId = this.client(actor);
         if (!credentialId) throw new BackendError('forbidden', 'A signed-in client session is required');
+        const invalidCode =
+            'The pairing code is invalid or expired. Get a new code from the device you want to control.';
         const normalized = normalizeVerificationCode(body.code);
-        if (!normalized) throw new BackendError('unauthorized', 'The pairing code is not valid');
+        if (!normalized) throw new BackendError('invalid', invalidCode);
         const name = nameOf(body.name as string);
         if (!BACKEND_MACHINE_PLATFORMS.includes(body.platform as BackendMachinePlatform))
             throw new BackendError('invalid', 'The platform must be linux, darwin or windows');
@@ -686,10 +688,10 @@ export class BackendMachines {
             )) as {
                 machineId: string;
             } | null;
-            if (!pairing) throw new BackendError('unauthorized', 'The pairing code is not valid');
+            if (!pairing) throw new BackendError('invalid', invalidCode);
             const machine = await this.row(tx, pairing.machineId);
             if (!machine || !(await this.store.isActiveUser(tx, machine.ownerUserId)))
-                throw new BackendError('unauthorized', 'The pairing code is not valid');
+                throw new BackendError('invalid', invalidCode);
             await tx.execute('DELETE FROM controller_pairings WHERE hash=$1', [digest(normalized)]);
             const existing = (await machineOne(
                 tx,
