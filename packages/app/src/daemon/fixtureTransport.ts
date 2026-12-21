@@ -4474,6 +4474,10 @@ export class FixtureTransport implements Transport {
                 const now = Date.now();
 
                 for (const agent of data.agents) {
+                    if (command.failedOnly && agent.signIn?.status !== 'unknown' && agent.usage?.state !== 'error') {
+                        continue;
+                    }
+
                     if (agent.signIn) agent.signIn.checkedAt = now;
 
                     if (agent.usage?.state === 'ok') agent.usage.fetchedAt = now;

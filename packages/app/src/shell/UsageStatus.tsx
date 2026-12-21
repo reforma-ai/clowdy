@@ -105,24 +105,44 @@ function useUsagePolling(root: RootStore, transport: Transport) {
     useEffect(() => {
         if (!pollable) return;
         let lastAt = Number.NEGATIVE_INFINITY;
-        const refetch = () => {
+        const refetch = (clearFailedBackoff = false) => {
             const at = Date.now();
 
             if (document.hidden || at - lastAt < COALESCE_MS) return;
 
             lastAt = at;
+
+            if (
+                clearFailedBackoff &&
+                daemonAgentsState(root, transport).agents.some(
+                    agent =>
+                        agent.enabled &&
+                        agent.status === 'ready' &&
+                        (agent.usage?.state === 'error' || agent.signIn?.status === 'unknown')
+                )
+            ) {
+                void daemonCommand(root, transport, { type: 'agents.refresh', failedOnly: true }).then(result => {
+                    if (!result.ok) void daemonRefreshAgents(root, transport);
+                });
+                return;
+            }
+
             void daemonRefreshAgents(root, transport);
         };
-        const timer = setInterval(refetch, POLL_MS);
+        const onOnline = () => refetch(true);
+        const onWake = () => refetch(false);
+        const timer = setInterval(onWake, POLL_MS);
 
-        // The window gains focus (a click on it, switching back to the app) or becomes visible again (restored, another desktop).
-        window.addEventListener('focus', refetch);
-        document.addEventListener('visibilitychange', refetch);
+        // The window gains focus (a click on it, switching back to the app), becomes visible again (restored, another desktop), or regains network connectivity.
+        window.addEventListener('focus', onWake);
+        window.addEventListener('online', onOnline);
+        document.addEventListener('visibilitychange', onWake);
 
         return () => {
             clearInterval(timer);
-            window.removeEventListener('focus', refetch);
-            document.removeEventListener('visibilitychange', refetch);
+            window.removeEventListener('focus', onWake);
+            window.removeEventListener('online', onOnline);
+            document.removeEventListener('visibilitychange', onWake);
         };
     }, [root, transport, pollable]);
 }

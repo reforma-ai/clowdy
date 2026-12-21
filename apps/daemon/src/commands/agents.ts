@@ -143,11 +143,15 @@ export const agentsHandlers: Pick<
 
         return { id };
     },
-    'agents.refresh': services =>
+    'agents.refresh': (services, { failedOnly }) =>
         change(services, undefined, () => {
-            services.agents.refresh();
-            services.providers.refresh();
-            services.models.forget();
+            if (failedOnly) {
+                services.providers.refresh({ failedOnly: true });
+            } else {
+                services.agents.refresh();
+                services.providers.refresh();
+                services.models.forget();
+            }
 
             return {};
         }),
