@@ -10,6 +10,7 @@ import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
 import { Backends } from './backendsStore';
 import { MachinesPage } from './MachinesPage';
+import { openConnectMachineDialog } from './RemoteControlDialogs';
 import {
     type Answer,
     CLOUD_IN,
@@ -269,7 +270,7 @@ describe('Machines page', () => {
         expect(daemon.transport.pairBackendWorker).not.toHaveBeenCalled();
     });
 
-    it('shows enrolled Macs and generates a Linux enrollment command with remote access on a trust-capable backend', async () => {
+    it('offers enrollment instead of selecting enrolled devices on a trust-capable backend', async () => {
         const mac = machine({
             id: 'macbook',
             name: 'MacBook Pro',
@@ -281,12 +282,40 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, 'Connect device'));
         await settle();
-        expect(document.body.querySelector('input[aria-label="Pairing code"]')).toBeNull();
-        expect(document.body.querySelector('[aria-label="Remote devices"]')?.textContent).toContain('MacBook Pro');
+        const dialog = document.body.querySelector('[role="dialog"]');
+        expect(dialog).not.toBeNull();
+        expect(dialog?.querySelector(`input[aria-label="${m.desktop_connections_pairing_code()}"]`)).toBeNull();
+        expect(text(container)).toContain(mac.name);
+        expect(text(dialog)).not.toContain(mac.name);
 
         await press(buttonNamed(document.body, 'Linux server'));
         await settle();
         expect(text(document.body)).toContain('clowdy-server pair --code=K7QX-92MD --remote-access');
+    });
+
+    it('dismisses the onboarding guide when an owned device starts accepting remote access', async () => {
+        const existing = machine({ id: 'already-enrolled', name: 'Already enrolled', controllerRequired: true });
+        const newDevice = machine({ id: 'new-device', name: 'New device', controllerRequired: false });
+        const machines = [existing];
+        await draw([LOCAL, CLOUD_IN], [], [], {
+            'GET /v1/machines': () => ok([...machines]),
+            'GET /v1/client-trust': ok({ id: 'browser:current', trusted: false, requests: [], clients: [] }),
+        });
+        const onConnected = vi.fn();
+        act(() => openConnectMachineDialog({ store: store(), closeWhenDeviceEnrolled: true, onConnected }));
+        await settle();
+
+        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+        machines.push(newDevice);
+        await act(async () => store().refreshDirectory(CLOUD_IN));
+        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+        machines[1] = { ...newDevice, controllerRequired: true };
+        await act(async () => store().refreshDirectory(CLOUD_IN));
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(onConnected).not.toHaveBeenCalled();
+        expect(toasts.success).not.toHaveBeenCalled();
     });
 
     it('connects to another machine using the 8-character pairing code boxes after cloud sign-in', async () => {
@@ -415,7 +444,7 @@ describe('Machines page', () => {
         await startedRemote.loaded;
 
         let failMachines = false;
-        let includeOther = false;
+        const machines = [MINE];
         const customCloud = { ...CLOUD_IN, url: 'https://self.example' };
         await draw(
             [LOCAL, customCloud],
@@ -428,7 +457,7 @@ describe('Machines page', () => {
                 'GET /v1/machines': () => {
                     if (failMachines)
                         return { ok: false, status: 503, error: 'unavailable', message: 'Backend offline' };
-                    return ok(includeOther ? [MINE, OTHER] : [MINE]);
+                    return ok([...machines]);
                 },
             }
         );
@@ -448,11 +477,37 @@ describe('Machines page', () => {
         expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Backend offline');
 
         failMachines = false;
-        includeOther = true;
+        machines.push({ ...OTHER, id: 'unrelated', ownerUserId: 'someone-else', workspace: { access: 'granted' } });
         await press(buttonNamed(document.body, 'Check connection'));
         await settle();
-        expect(toasts.success).toHaveBeenCalledWith({ message: 'Connected to Build box' });
+        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(toasts.success).not.toHaveBeenCalled();
+
+        machines.push({ ...OTHER, controllerRequired: false, workspace: { access: 'owner' } });
+        await press(buttonNamed(document.body, 'Check connection'));
+        await settle();
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(toasts.success).not.toHaveBeenCalled();
         expect(text(container.querySelector('li[aria-label="Build box"]'))).toContain('Build box');
+    });
+
+    it('closes the Linux guide when an owned machine enrolls before the client can connect', async () => {
+        const machines = [MINE, { ...OTHER, controllerRequired: false }];
+        await draw([LOCAL, CLOUD_IN], [], [], {
+            'GET /v1/machines': () => ok([...machines]),
+            'GET /v1/client-trust': ok({ id: 'browser:current', trusted: false, requests: [], clients: [] }),
+        });
+        const onConnected = vi.fn();
+        act(() => openConnectMachineDialog({ store: store(), initialTab: 'linux', onConnected }));
+        await settle();
+        expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+        machines[1] = { ...OTHER, controllerRequired: true, workspace: { access: 'none' } };
+        await act(async () => store().refreshDirectory(CLOUD_IN));
+
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(toasts.success).not.toHaveBeenCalled();
+        expect(onConnected).not.toHaveBeenCalled();
     });
 
     it('shows matching empty-state copy when only Cloud or only SSH is available', async () => {
@@ -507,7 +562,7 @@ describe('Machines page', () => {
         expect(text(sshRow)).toContain('Online');
 
         const remoteRow = section.querySelector('li[aria-label="Office Mac"]')!;
-        expect(text(remoteRow)).toContain('Confirm this client');
+        expect(text(remoteRow)).toContain(m.web_confirm_this_client());
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
         expect(text(document.body)).toContain('Control another device');
@@ -930,6 +985,51 @@ describe('Machines page', () => {
             });
             expect(buttonNamed(container, 'ABCD-EFGH')).toBeDefined();
             expect(listPhysical).not.toHaveBeenCalled();
+        } finally {
+            rootStore.dispose();
+        }
+    });
+
+    it.each([
+        { timing: 'already known', initiallyPending: true, action: m.web_review_sign_in() },
+        { timing: 'found on refresh', initiallyPending: false, action: m.web_show_confirmation_code() },
+    ])('opens Active sessions for a number-matching request $timing', async ({ initiallyPending, action }) => {
+        const expiresAt = Date.now() + 60_000;
+        const numberMatch: BackendClientTrustRequest = {
+            id: 'number-request',
+            clientId: 'browser:requesting',
+            name: 'Requesting device',
+            expiresAt,
+            numberMatch: {},
+        };
+        const requests = initiallyPending ? [numberMatch] : [];
+        const issueCode = vi.fn(() => ok({ code: 'ABCD-EFGH', expiresAt }));
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
+            {
+                'GET /v1/client-trust': () => ok({ id: 'desktop:current', trusted: true, requests, clients: [] }),
+                'POST /v1/client-trust/code': issueCode,
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        const rootStore = new RootStore(daemon.transport);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+
+            const review = buttonNamed(container, action);
+            requests[0] = numberMatch;
+            await press(review);
+
+            expect([rootStore.ui.settingsPage, rootStore.ui.settingsAccountSection]).toEqual(['account', 'sessions']);
+            expect(issueCode).not.toHaveBeenCalled();
         } finally {
             rootStore.dispose();
         }

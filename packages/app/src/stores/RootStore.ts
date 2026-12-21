@@ -926,6 +926,27 @@ export class RootStore {
         return this.projectScreenReady && !this.ui.settingsOpen;
     }
 
+    /** On web, an enrolled target awaiting approval gets the confirmation screen instead of first-device setup. */
+    get needsWebClientConfirmation(): boolean {
+        if (!this.cloudOnly || this.phase !== 'ready') return false;
+        const backends = this.#backends;
+        const connection = backends?.activeRemote;
+        if (!connection?.user || !isConnected(connection)) return false;
+        const directory = backends?.directories.get(connection.id);
+        if (!directory) return false;
+
+        const machines = directory.machines;
+        return (
+            machines.some(
+                machine =>
+                    machine.ownerUserId === connection.user?.id &&
+                    machine.controllerRequired &&
+                    machine.workspace?.access === 'none'
+            ) &&
+            !machines.some(machine => machine.workspace?.access === 'owner' || machine.workspace?.access === 'granted')
+        );
+    }
+
     /** Which daemon owns a project/chat/workspace place (`local`, `remote:<id>`, `enrolled:<conn>:<mach>`). */
     resolveDaemonId(target?: PlaceTransportTarget): string {
         if (target?.daemonId) return target.daemonId;

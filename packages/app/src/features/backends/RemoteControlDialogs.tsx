@@ -1,7 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { CodeInput } from '@clowdy/components/CodeInput';
 import { FormField } from '@clowdy/components/FormField';
-import { GridList, GridListItem } from '@clowdy/components/List';
 import { useModalContext, useModalTitleId } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
@@ -160,6 +159,7 @@ export interface ConnectMachineDialogProps {
     sshBridge?: RemoteBridge;
     sshOnly?: boolean;
     initialTab?: ConnectTab;
+    closeWhenDeviceEnrolled?: boolean;
     onConnected?: (machine: BackendMachineView, connection: BackendConnection) => void;
 }
 
@@ -183,12 +183,31 @@ function guideStepWithEmphasis(step: string): ReactNode {
         .map((part, index) => (index % 2 ? <strong key={part}>{part}</strong> : part));
 }
 
+function newlyEnrolledLinuxMachine(
+    machines: BackendMachineView[],
+    knownDevices: Map<string, boolean | undefined> | undefined,
+    ownerId: string | undefined,
+    requiresRemoteAccess: boolean
+): BackendMachineView | undefined {
+    if (!knownDevices || !ownerId) return;
+    const candidates = machines.filter(
+        machine =>
+            machine.platform === 'linux' &&
+            machine.ownerUserId === ownerId &&
+            (!requiresRemoteAccess || machine.controllerRequired !== false) &&
+            (!knownDevices.has(machine.id) ||
+                (requiresRemoteAccess && knownDevices.get(machine.id) === false && machine.controllerRequired === true))
+    );
+    if (candidates.length === 1) return candidates[0];
+}
+
 const ConnectMachineFlow = observer(function ConnectMachineFlow({
     store,
     connectionId,
     sshBridge,
     sshOnly,
     initialTab,
+    closeWhenDeviceEnrolled,
     onConnected,
 }: ConnectMachineDialogProps) {
     const { modal } = useModalContext();
@@ -215,7 +234,8 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
     const [checkingConnection, setCheckingConnection] = useState(false);
     const [checkNotice, setCheckNotice] = useState<{ text: string; isError: boolean }>();
     const autoRequestedRef = useRef(false);
-    const knownIdsRef = useRef<Set<string> | undefined>(undefined);
+    const knownLinuxDevices = useRef<Map<string, boolean | undefined> | undefined>(undefined);
+    const desktopEnrollmentRef = useRef<{ key: string; eligibleIds: Set<string> } | undefined>(undefined);
     const connectedRef = useRef(false);
     const checkingRef = useRef(false);
     const linuxCheckGenRef = useRef(0);
@@ -224,14 +244,12 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
 
     const cloudConnected = Boolean(cloud && isConnected(cloud));
     const cloudId = cloud?.id;
-    const trustKey = JSON.stringify([cloudId, cloud?.url, cloud?.backendId, cloud?.user?.id]);
+    const cloudUserId = cloud?.user?.id;
+    const trustKey = JSON.stringify([cloudId, cloud?.url, cloud?.backendId, cloudUserId]);
     const trustSupported = trustBackend?.key === trustKey ? trustBackend.supported : undefined;
     const useCodeOnLinux = wantsLegacyCodeOnLinux && trustSupported === false;
     const cloudDirectory = cloud ? store.directories.get(cloud.id) : undefined;
     const cloudMachines = cloudDirectory?.machines ?? [];
-    const desktopDevices = cloudMachines.filter(
-        machine => machine.platform !== 'linux' && machine.controllerRequired && machine.ownerUserId === cloud?.user?.id
-    );
 
     useEffect(() => {
         if (!cloudConnected || !cloudId) return;
@@ -252,24 +270,53 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
     }, [store, cloudConnected, cloudId, trustKey]);
 
     useEffect(() => {
-        if (activeTab !== 'desktop' || trustSupported !== true || !cloudConnected || !cloudId) return;
-        const refresh = () => {
-            const connection = store.connectionOf(cloudId);
-            if (document.visibilityState === 'visible' && connection && isConnected(connection)) {
-                void store.refreshDirectory(connection);
-            }
-        };
-        refresh();
-        const timer = setInterval(refresh, 2500);
-        return () => clearInterval(timer);
-    }, [store, activeTab, trustSupported, cloudConnected, cloudId]);
+        if (
+            !closeWhenDeviceEnrolled ||
+            !cloudConnected ||
+            !cloudUserId ||
+            !cloudDirectory ||
+            cloudDirectory.machinesError
+        )
+            return;
+        const eligible = cloudDirectory.machines.filter(
+            machine => machine.ownerUserId === cloudUserId && machine.controllerRequired
+        );
+        const baseline = desktopEnrollmentRef.current;
+        if (!baseline || baseline.key !== trustKey || activeTab !== 'desktop') {
+            desktopEnrollmentRef.current = { key: trustKey, eligibleIds: new Set(eligible.map(machine => machine.id)) };
+        } else if (trustSupported === true && eligible.some(machine => !baseline.eligibleIds.has(machine.id))) {
+            modal.cancel();
+        }
+    }, [
+        activeTab,
+        closeWhenDeviceEnrolled,
+        cloudConnected,
+        cloudDirectory,
+        cloudUserId,
+        modal,
+        trustKey,
+        trustSupported,
+    ]);
 
-    const completeDirectConnection = (added: BackendMachineView, connection: BackendConnection) => {
-        if (connectedRef.current) return;
+    const completeDirectEnrollment = (added: BackendMachineView, connection: BackendConnection) => {
+        const current = store.connectionOf(connection.id);
+        if (
+            connectedRef.current ||
+            !current ||
+            !isConnected(current) ||
+            current.backendId !== connection.backendId ||
+            current.url !== connection.url ||
+            current.user?.id !== added.ownerUserId
+        )
+            return;
         connectedRef.current = true;
-        toast.success({ message: m.desktop_connections_connected_to_v0({ v0: added.name }) });
-        onConnected?.(added, connection);
+        if (added.online && (added.workspace?.access === 'owner' || added.workspace?.access === 'granted'))
+            onConnected?.(added, current);
         modal.close(true);
+    };
+
+    const rememberLinuxMachines = (machines: BackendMachineView[]) => {
+        knownLinuxDevices.current ??= new Map(machines.map(machine => [machine.id, machine.controllerRequired]));
     };
 
     const generateDirect = async () => {
@@ -282,9 +329,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                 await store.refreshDirectory(cloud);
             }
             const loaded = store.directories.get(cloud.id);
-            if (loaded && !knownIdsRef.current) {
-                knownIdsRef.current = new Set(loaded.machines.map(item => item.id));
-            }
+            if (loaded) rememberLinuxMachines(loaded.machines);
             setDirectPairing(await createPairing(store, cloud));
         } catch (error) {
             setDirectFailure(reasonOf(error));
@@ -305,17 +350,32 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
             linuxCheckGenRef.current += 1;
             checkingRef.current = false;
             setCheckingConnection(false);
-            knownIdsRef.current = undefined;
+            knownLinuxDevices.current = undefined;
             return;
         }
-        if (!cloudDirectory) return;
-        if (!knownIdsRef.current) {
-            knownIdsRef.current = new Set(cloudMachines.map(item => item.id));
+        if (!cloudDirectory || cloudDirectory.machinesError) return;
+        if (!knownLinuxDevices.current) {
+            rememberLinuxMachines(cloudMachines);
             return;
         }
-        const added = cloudMachines.find(item => !knownIdsRef.current?.has(item.id));
-        if (added) completeDirectConnection(added, cloud);
-    }, [activeTab, useCodeOnLinux, directPairing, cloud, cloudDirectory, cloudMachines, modal, onConnected]);
+        const added = newlyEnrolledLinuxMachine(
+            cloudMachines,
+            knownLinuxDevices.current,
+            cloud.user?.id,
+            trustSupported === true
+        );
+        if (added) completeDirectEnrollment(added, cloud);
+    }, [
+        activeTab,
+        useCodeOnLinux,
+        directPairing,
+        cloud,
+        cloudDirectory,
+        cloudMachines,
+        modal,
+        onConnected,
+        trustSupported,
+    ]);
 
     useEffect(() => {
         if (activeTab !== 'linux' || useCodeOnLinux || !directPairing || !cloud || !isConnected(cloud)) {
@@ -336,9 +396,8 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
         setCheckingConnection(true);
         setCheckNotice(undefined);
         try {
-            if (!knownIdsRef.current && store.directories.has(cloud.id)) {
-                knownIdsRef.current = new Set((store.directories.get(cloud.id)?.machines ?? []).map(item => item.id));
-            }
+            const directory = store.directories.get(cloud.id);
+            if (directory) rememberLinuxMachines(directory.machines);
             await store.refreshDirectory(cloud);
             if (linuxCheckGenRef.current !== generation) return;
             const latest = store.directories.get(cloud.id);
@@ -346,10 +405,13 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                 setCheckNotice({ text: latest.error, isError: true });
                 return;
             }
-            const added = (latest?.machines ?? []).find(item =>
-                knownIdsRef.current ? !knownIdsRef.current.has(item.id) : false
+            const added = newlyEnrolledLinuxMachine(
+                latest?.machines ?? [],
+                knownLinuxDevices.current,
+                cloud.user?.id,
+                trustSupported === true
             );
-            if (added) completeDirectConnection(added, cloud);
+            if (added) completeDirectEnrollment(added, cloud);
             else setCheckNotice({ text: m.desktop_pairing_guide_not_connected_yet(), isError: false });
         } finally {
             if (linuxCheckGenRef.current === generation) {
@@ -559,22 +621,6 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                     </ol>
                                 </div>
                                 {showCodeForm && codeField}
-                                {trustSupported && cloud && desktopDevices.length > 0 && (
-                                    <GridList aria-label={m.desktop_connections_remote_machines()} selectionMode="none">
-                                        {desktopDevices.map(machine => (
-                                            <GridListItem
-                                                id={machine.id}
-                                                key={machine.id}
-                                                textValue={machine.name}
-                                                onAction={() => completeDirectConnection(machine, cloud)}
-                                            >
-                                                <Text variant="sm" truncate>
-                                                    {machine.name}
-                                                </Text>
-                                            </GridListItem>
-                                        ))}
-                                    </GridList>
-                                )}
                             </>
                         ) : (
                             signInGate

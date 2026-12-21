@@ -6,6 +6,10 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 - Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve (awaiting integration).
 
+## 2026-12-21
+
+- Confirm remote access from a trusted device by entering the short number shown on a new browser or desktop session. When an enrolled machine is waiting for authorization, the web workspace opens directly to confirmation (preview, awaiting integration).
+
 ## 2026-12-20
 
 - Confirm a browser or desktop session once to control your enrolled Mac and Linux machines with Remote access enabled. Confirm the first session from an enrolled host and later sessions from a trusted client. Account shows active sessions and lets you sign them out or revoke remote access (preview, awaiting integration).
