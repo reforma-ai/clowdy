@@ -265,7 +265,6 @@
     "desktop_settings_copy_waits_until_the_agent_finishes_its_current_turn": "Envía tu mensaje cuando termine el turno del agente",
     "desktop_settings_copy_when_info_is_closed": "Cuando la información está cerrada",
     "desktop_settings_copy_hide": "Ocultar",
-    "desktop_conversation_a_change_applies_from_the_next_message": "El cambio se aplica a partir del siguiente mensaje",
     "desktop_conversation_agents": "Agentes",
     "desktop_conversation_agents_and_background_work": "Agentes y trabajo en segundo plano",
     "desktop_conversation_also_shown_under_its_parent_chat": "También aparece dentro del chat principal",

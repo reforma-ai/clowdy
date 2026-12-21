@@ -24,7 +24,6 @@ const draw = (
     policy: AutopilotPolicy,
     onChange = vi.fn(),
     options: {
-        appliesLater?: boolean;
         isDisabled?: boolean;
         gitContext?: AutopilotGitContext;
         profiles?: Partial<AutopilotLevelProfiles>;
@@ -37,7 +36,6 @@ const draw = (
             <AutopilotToggle
                 policy={policy}
                 profiles={options.profiles}
-                appliesLater={options.appliesLater}
                 isDisabled={options.isDisabled}
                 gitContext={options.gitContext}
                 onConfigureRole={options.onConfigureRole}
@@ -541,14 +539,12 @@ describe('AutopilotToggle', () => {
         expect(tooltip()).toBe(
             'Manual modeGrills decisions with you, skips tests, auto-reviews code, and commits to current branch'
         );
-        expect(tooltip()).not.toContain('next message');
 
-        await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
+        await draw(defaultAutopilotPolicy('full'));
         await reach();
-        expect(tooltip()).toContain(
+        expect(tooltip()).toBe(
             "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens and merges PR with full triage and auto-reply"
         );
-        expect(tooltip()).toContain('A change applies from the next message');
 
         // Stale per-chat fields on an existing chat are overridden by global profiles.
         await draw(

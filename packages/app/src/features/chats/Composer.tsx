@@ -1982,8 +1982,6 @@ export function Composer({
                                         : draftPolicy
                                 }
                                 profiles={activeProfiles}
-                                // While the orchestrator works the mode still changes, from its next message on.
-                                appliesLater={running}
                                 // A chat made by a first message that failed keeps the mode as it is.
                                 isDisabled={!chat && made !== undefined}
                                 projectId={target?.projectId ?? start?.projectId}

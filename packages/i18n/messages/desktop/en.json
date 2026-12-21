@@ -271,7 +271,6 @@
     "desktop_settings_copy_waits_until_the_agent_finishes_its_current_turn": "Waits until the agent finishes its current turn",
     "desktop_settings_copy_when_info_is_closed": "When Info is closed",
     "desktop_settings_copy_hide": "Hide",
-    "desktop_conversation_a_change_applies_from_the_next_message": "A change applies from the next message",
     "desktop_conversation_agents": "Agents",
     "desktop_conversation_agents_and_background_work": "Agents and background work",
     "desktop_conversation_also_shown_under_its_parent_chat": "Also shown under its parent chat",

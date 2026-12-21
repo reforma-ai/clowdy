@@ -267,7 +267,6 @@
     "desktop_settings_copy_waits_until_the_agent_finishes_its_current_turn": "Clowdy отправит сообщение, когда агент закончит текущий ответ",
     "desktop_settings_copy_when_info_is_closed": "Когда сведения о чате скрыты",
     "desktop_settings_copy_hide": "Скрыть",
-    "desktop_conversation_a_change_applies_from_the_next_message": "Настройка вступит в силу со следующего сообщения",
     "desktop_conversation_agents": "Агенты",
     "desktop_conversation_agents_and_background_work": "Агенты и фоновые задачи",
     "desktop_conversation_also_shown_under_its_parent_chat": "Также виден под основным чатом",

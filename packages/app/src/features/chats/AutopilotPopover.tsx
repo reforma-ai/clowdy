@@ -35,7 +35,6 @@ export type { AutopilotGitContext };
 export interface AutopilotPopoverProps {
     policy: AutopilotPolicy;
     profiles?: Partial<AutopilotLevelProfiles>;
-    appliesLater?: boolean;
     onChange: (next: AutopilotPolicy) => void;
     onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
     gitContext?: AutopilotGitContext;
@@ -175,7 +174,7 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     place,
     isWorktree,
     onConfigureRole,
-}: Omit<AutopilotPopoverProps, 'gitContext' | 'appliesLater'> & { projectId: ProjectId; place: Place }) {
+}: Omit<AutopilotPopoverProps, 'gitContext'> & { projectId: ProjectId; place: Place }) {
     const resolvedWorktree = Boolean(isWorktree || place.workspace);
     const mainPlace: Place | undefined = place.workspace ? { folder: place.folder } : undefined;
     const facts = useGitFacts(projectId, place);

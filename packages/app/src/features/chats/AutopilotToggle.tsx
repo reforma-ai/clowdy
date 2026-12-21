@@ -23,8 +23,6 @@ import type { Place } from '../sidePanel/currentPlace';
 export interface AutopilotToggleProps {
     policy: AutopilotPolicy;
     profiles?: Partial<AutopilotLevelProfiles>;
-    /** The orchestrator works: a change applies from its next message, which the tooltip and popover note. */
-    appliesLater?: boolean;
     /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
     isDisabled?: boolean;
     gitContext?: AutopilotGitContext;
@@ -49,7 +47,6 @@ const MODE_ICON = {
 export function AutopilotToggle({
     policy,
     profiles,
-    appliesLater,
     isDisabled,
     gitContext,
     projectId,
@@ -98,7 +95,6 @@ export function AutopilotToggle({
                         <span className={styles.tooltipDescription}>
                             {formatAutopilotPolicySummary(effectivePolicy)}
                         </span>
-                        {appliesLater && <span>{m.desktop_conversation_a_change_applies_from_the_next_message()}</span>}
                     </div>
                 }
                 tooltipPlacement="top"
@@ -119,7 +115,6 @@ export function AutopilotToggle({
                 <AutopilotPopover
                     policy={effectivePolicy}
                     profiles={profiles}
-                    appliesLater={appliesLater}
                     onChange={onChange}
                     onProfilesChange={onProfilesChange}
                     gitContext={gitContext}
