@@ -46,7 +46,8 @@
 }
 
 .card[data-docked] .stage {
-    width: 100%;
+    align-self: stretch;
+    margin-inline: var(--spacing-xs);
     max-height: clamp(72px, 22vh, 220px);
 }
 
