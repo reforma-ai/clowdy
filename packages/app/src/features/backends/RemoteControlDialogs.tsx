@@ -459,43 +459,30 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
         (activeTab === 'desktop' || (activeTab === 'linux' && useCodeOnLinux));
     const showLinuxCheck = cloudConnected && activeTab === 'linux' && !useCodeOnLinux;
     const actions: ReactNode = showSshForm ? (
-        <>
-            <Button variant="bordered" color="secondary" isDisabled={sshForm.isPending} onPress={() => modal.cancel()}>
-                {m.common_cancel()}
-            </Button>
-            <Button type="submit" form={formId} color="contrast" isPending={sshForm.isPending}>
-                {m.desktop_connections_connect()}
-            </Button>
-        </>
+        <Button type="submit" form={formId} color="contrast" fullWidth isPending={sshForm.isPending}>
+            {m.desktop_connections_connect()}
+        </Button>
     ) : showCodeForm ? (
-        <>
-            <Button variant="bordered" color="secondary" isDisabled={connecting} onPress={() => modal.cancel()}>
-                {m.common_cancel()}
-            </Button>
-            <Button
-                type="submit"
-                form={formId}
-                color="contrast"
-                isDisabled={code.trim().length < 8}
-                isPending={connecting}
-            >
-                {m.desktop_connections_connect()}
-            </Button>
-        </>
+        <Button
+            type="submit"
+            form={formId}
+            color="contrast"
+            fullWidth
+            isDisabled={code.trim().length < 8}
+            isPending={connecting}
+        >
+            {m.desktop_connections_connect()}
+        </Button>
     ) : showLinuxCheck ? (
-        <>
-            <Button variant="bordered" color="secondary" isDisabled={checkingConnection} onPress={() => modal.cancel()}>
-                {m.common_cancel()}
-            </Button>
-            <Button
-                color="contrast"
-                isDisabled={!directPairing}
-                isPending={checkingConnection}
-                onPress={() => void checkLinuxConnection()}
-            >
-                {m.desktop_pairing_guide_check_connection()}
-            </Button>
-        </>
+        <Button
+            color="contrast"
+            fullWidth
+            isDisabled={!directPairing}
+            isPending={checkingConnection}
+            onPress={() => void checkLinuxConnection()}
+        >
+            {m.desktop_pairing_guide_check_connection()}
+        </Button>
     ) : undefined;
 
     const codeField = (
