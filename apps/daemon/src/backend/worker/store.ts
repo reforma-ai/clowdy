@@ -6,6 +6,7 @@ import type {
     BackendId,
     BackendMachineId,
     BackendRequestEnvelope,
+    BackendTask,
     BackendWorkerMessage,
     ChatTaskLink,
 } from '@clowdy/protocol';
@@ -31,6 +32,11 @@ export interface WorkerReceipt {
     result: Extract<BackendWorkerMessage, { type: 'result' }> | null;
     resultAcked: boolean;
 }
+
+export type CachedTask = Pick<BackendTask, 'id' | 'key' | 'title' | 'description' | 'archivedAt' | 'revision'> & {
+    canceled: number;
+};
+export type TaskCacheScope = [backendId: string, spaceId: string, actor: string];
 
 const FILE = 'backend-worker.sqlite';
 const LOOPBACK_URL = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/;
@@ -67,6 +73,10 @@ export class WorkerStore {
                 folderId TEXT NOT NULL, rootPath TEXT NOT NULL, PRIMARY KEY(backendId, spaceId, folderId));
             CREATE TABLE IF NOT EXISTS local_task_chats (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
                 localChatId TEXT NOT NULL, taskId TEXT NOT NULL, PRIMARY KEY(backendId, localChatId, taskId));
+            CREATE TABLE IF NOT EXISTS task_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
+                spaceId TEXT NOT NULL, actor TEXT NOT NULL, id TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL,
+                description TEXT NOT NULL, archivedAt INTEGER, revision INTEGER NOT NULL, canceled INTEGER NOT NULL,
+                PRIMARY KEY(backendId, spaceId, actor, id));
         `);
         for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
         for (const table of ['transcript_outbox', 'pending_authors', 'chat_links']) {
@@ -95,6 +105,16 @@ export class WorkerStore {
     /** Pairing again with the same backend replaces the credential; project links stay. */
     saveMembership(membership: Omit<WorkerMembership, 'createdAt'>): void {
         if (!validBackendUrl(membership.url)) throw new Error('A backend URL is https, or http on this machine only');
+        const existing = this.membership(membership.backendId);
+        if (
+            existing &&
+            (existing.token !== membership.token ||
+                existing.machineId !== membership.machineId ||
+                existing.url !== membership.url ||
+                existing.ca !== membership.ca)
+        ) {
+            this.db.run('DELETE FROM task_cache WHERE backendId=?', [membership.backendId]);
+        }
         this.db.run(
             `INSERT INTO memberships VALUES (?,?,?,?,?,?) ON CONFLICT(backendId) DO UPDATE SET url=excluded.url,
             machineId=excluded.machineId, token=excluded.token, ca=excluded.ca`,
@@ -186,6 +206,36 @@ export class WorkerStore {
         );
     }
 
+    removeLocalTask(backendId: string, spaceId: string, localChatId: string, taskId: string): void {
+        this.db.run('DELETE FROM local_task_chats WHERE backendId=? AND spaceId=? AND localChatId=? AND taskId=?', [
+            backendId,
+            spaceId,
+            localChatId,
+            taskId,
+        ]);
+    }
+
+    cachedTask(scope: TaskCacheScope, taskId: string): CachedTask | null {
+        return this.db
+            .query<CachedTask, [...TaskCacheScope, string]>(
+                'SELECT id, key, title, description, archivedAt, revision, canceled FROM task_cache WHERE backendId=? AND spaceId=? AND actor=? AND id=?'
+            )
+            .get(...scope, taskId);
+    }
+
+    cacheTask(scope: TaskCacheScope, task: CachedTask): void {
+        this.db.run(
+            `INSERT INTO task_cache VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(backendId, spaceId, actor, id) DO UPDATE SET
+                key=excluded.key, title=excluded.title, description=excluded.description, archivedAt=excluded.archivedAt,
+                canceled=excluded.canceled, revision=excluded.revision WHERE excluded.revision >= task_cache.revision`,
+            [...scope, task.id, task.key, task.title, task.description, task.archivedAt, task.revision, task.canceled]
+        );
+    }
+
+    dropCachedTask(scope: TaskCacheScope, taskId: string): void {
+        this.db.run('DELETE FROM task_cache WHERE backendId=? AND spaceId=? AND actor=? AND id=?', [...scope, taskId]);
+    }
+
     /** Links recorded for the Space currently backing this project. The snapshot filters them to its visible chats. */
     projectTaskLinks(projectId: string, actorBackendId?: string): ChatTaskLink[] {
         return this.db
@@ -198,11 +248,13 @@ export class WorkerStore {
     }
 
     /** The backend tasks a local chat recorded its work on. */
-    localTasks(backendId: string, localChatId: string): string[] {
+    localTasks(backendId: string, localChatId: string, spaceId?: string): string[] {
         return (
             this.db
-                .query('SELECT taskId FROM local_task_chats WHERE backendId=? AND localChatId=? ORDER BY taskId')
-                .all(backendId, localChatId) as { taskId: string }[]
+                .query(
+                    'SELECT taskId FROM local_task_chats WHERE backendId=?1 AND localChatId=?2 AND (?3 IS NULL OR spaceId=?3) ORDER BY taskId'
+                )
+                .all(backendId, localChatId, spaceId ?? null) as { taskId: string }[]
         ).map(row => row.taskId);
     }
 

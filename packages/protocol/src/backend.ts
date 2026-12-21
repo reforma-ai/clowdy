@@ -308,6 +308,8 @@ export interface BackendChatActivityEntry {
     projectId: string;
     ownerUserId?: BackendUserId;
     runStatus: Run['status'] | null;
+    /** Locally recorded links to tasks in this Space. Replayed on reconnect. */
+    taskIds?: string[];
     deleted?: true;
     createdAt: number;
     updatedAt: number;
@@ -464,6 +466,7 @@ export interface BackendTaskAttachment {
 }
 export interface BackendTaskDetail {
     task: BackendTask;
+    statusCategory?: TaskStatusCategory;
     comments: BackendTaskComment[];
     attachments?: BackendTaskAttachment[];
     children: string[];

@@ -113,6 +113,30 @@ describe('Start in new chat', () => {
         expect(ui().newChatDrafts.drafts).toEqual([]);
     });
 
+    it('opens the draft after a file hovers over its row', async () => {
+        await act(async () => void startTask(store.selectedProject!, ui(), 't-27'));
+        const draft = ui().draftId;
+        await act(async () => ui().openChat('c-2'));
+        await draw();
+
+        const row = container.querySelector(`[role="row"][data-key="@draft:${draft}"]`)!;
+        const drag = new Event('dragover', { bubbles: true });
+        Object.defineProperty(drag, 'dataTransfer', { value: { types: ['Files'] } });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            act(() => {
+                row.dispatchEvent(drag);
+                vi.advanceTimersByTime(999);
+            });
+            expect(ui().draftId).toBeNull();
+
+            act(() => vi.advanceTimersByTime(1));
+            expect(ui().draftId).toBe(draft);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('makes the chat for the task when the first message is sent, in a new worktree', async () => {
         const command = vi.spyOn(store, 'command');
 

@@ -19,13 +19,14 @@ import { projectSnapshot } from '../src/domain/snapshots';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { backendTaskTools } from '../src/runs/backend-task-tools';
 import { toolsFor } from '../src/runs/tools';
-import { cleanTempDirs, startHarness, tempDir, toolDeps } from './helpers';
+import { cleanTempDirs, startHarness, tempDir, toolDeps, waitFor } from './helpers';
 
 import type {
     BackendTask,
     BackendTaskBoard,
     BackendTaskDetail,
     ClowdyEvent,
+    CommandResult,
     ProjectSnapshot,
     Run,
 } from '@clowdy/protocol';
@@ -826,6 +827,132 @@ test('a private chat snapshot and event feed include its backend task links', as
     expect(projectSnapshot(harness.store, projectId, teammate, worker).chatTaskLinks).toEqual([]);
     expect(harness.store.eventsAfter(before.cursor, projectId, 100, teammate).filter(isTaskLink)).toEqual([]);
 });
+
+test('starting a shared task chat waits on a cache miss and refreshes a cached task without waiting', async () => {
+    const { call, alice, space, other, machine, admin, url, machines, store, raw } = await fixture();
+    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
+    const path = `spaces/${space.id}/tasks`;
+    const task = (await call(alice.token, 'POST', path, { title: 'Cloud task' })).body as BackendTask;
+    const taskPath = `${path}/${task.id}`;
+
+    let gate = Promise.withResolvers<void>();
+    let arrived = Promise.withResolvers<void>();
+    const proxy = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(request) {
+            const path = new URL(request.url).pathname;
+            if (request.method === 'GET' && path === `/v1/${taskPath}`) {
+                arrived.resolve();
+                await gate.promise;
+            } else if (path.endsWith('/settings/resolved')) {
+                await gate.promise;
+            }
+            return fetch(new Request(`${url}${path}`, request));
+        },
+    });
+    cleanup.push(() => {
+        gate.resolve();
+        proxy.stop(true);
+    });
+    const harness = await startHarness({}, { backendWorker: { rescanMs: 30 } });
+    cleanup.push(() => harness.stop());
+    const worker = workerStoreFor(harness.config.dataDir);
+    const membership = {
+        backendId: store.backendId,
+        url: `http://127.0.0.1:${proxy.port}`,
+        machineId: machine.machine.id,
+        token: machine.credential.token,
+        ca: null,
+    };
+    worker.saveMembership(membership);
+    const projectId = harness.openRepo('shared-task').id;
+    worker.link(projectId, store.backendId, space.id);
+
+    const snapshot = async () =>
+        (await (await harness.fetch(`/v1/projects/${projectId}/snapshot`)).json()) as ProjectSnapshot;
+    const command = async (fields: Record<string, unknown>, requestId: string = crypto.randomUUID()) => {
+        const response = await harness.fetch('/v1/commands', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ...fields, requestId }),
+        });
+        return (await response.json()) as CommandResult;
+    };
+    const start = (requestId?: string, workspace?: object) =>
+        command({ type: 'chat.create', projectId, taskId: task.id, workspace }, requestId);
+    const cold = start();
+    await arrived.promise;
+    expect((await snapshot()).chats).toEqual([]);
+    gate.resolve();
+    const result = await cold;
+    expect(result).toMatchObject({ ok: true, data: { chat: { title: 'Cloud task' } } });
+    if (!result.ok) throw new Error('Expected the task chat to exist');
+    const { chat } = result.data as { chat: { id: string } };
+    expect((await snapshot()).chatTaskLinks).toEqual([{ chatId: chat.id, taskId: task.id }]);
+    expect((await call(alice.token, 'PATCH', taskPath, { title: 'Renamed in the cloud' })).status).toBe(200);
+    gate = Promise.withResolvers<void>();
+    arrived = Promise.withResolvers<void>();
+    const requestId = crypto.randomUUID();
+    const workspace = { mode: 'new' };
+    const warm = await start(requestId, workspace);
+    await arrived.promise;
+    expect(warm).toMatchObject({ ok: true, data: { chat: { title: 'Cloud task', workspace: { managed: true } } } });
+    if (!warm.ok) throw new Error('Expected a chat from the cache');
+    const warmChat = (warm.data as { chat: { id: string } }).chat;
+    expect(await start(requestId, workspace)).toEqual(warm);
+    expect((await snapshot()).chats).toHaveLength(2);
+    gate.resolve();
+    await waitFor(
+        () => worker.cachedTask([store.backendId, space.id, 'owner'], task.id)?.title === 'Renamed in the cloud',
+        'the background refresh to update the task'
+    );
+    expect(await start()).toMatchObject({ ok: true, data: { chat: { title: 'Renamed in the cloud' } } });
+    expect(await command({ type: 'chat.send', chatId: chat.id, text: 'Please take a look' })).toMatchObject({
+        ok: true,
+        data: { chatId: chat.id },
+    });
+
+    worker.link(projectId, store.backendId, other.id);
+    expect(await start()).toMatchObject({ ok: false });
+    expect(await command({ type: 'chat.send', chatId: warmChat.id, text: 'Start the task' })).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable' },
+    });
+    expect((await snapshot()).chats).toHaveLength(3);
+
+    worker.link(projectId, store.backendId, space.id);
+    worker.saveMembership({ ...membership, url });
+    await waitFor(
+        () => raw.query('SELECT 1 FROM machine_chat_tasks WHERE "chatId"=? AND "taskId"=?').get(chat.id, task.id),
+        'the task link to reach the backend after reconnecting'
+    );
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/chats/${chat.id}/tasks`)).body).toMatchObject([
+        { id: task.id },
+    ]);
+    const canceled = (await call(alice.token, 'POST', path, { title: 'Canceled task', status: 'canceled' }))
+        .body as BackendTask;
+    const startCanceled = () => command({ type: 'chat.create', projectId, taskId: canceled.id });
+    expect(await startCanceled()).toMatchObject({
+        ok: false,
+        error: { code: 'invalid' },
+    });
+    const setStatus = (status: string) => call(alice.token, 'PATCH', `${path}/${canceled.id}`, { status });
+    expect((await setStatus('todo')).status).toBe(200);
+    const pending = await startCanceled();
+    if (!pending.ok) throw new Error('Expected a chat for the reopened task');
+    const pendingId = (pending.data as { chat: { id: string } }).chat.id;
+    const send = () => command({ type: 'chat.send', chatId: pendingId, text: 'Start the task' });
+    const cachedStatus = () => worker.cachedTask([store.backendId, space.id, 'owner'], canceled.id)?.canceled;
+    expect((await setStatus('canceled')).status).toBe(200);
+    await startCanceled();
+    await waitFor(() => cachedStatus() === 1, 'the cached task to become canceled');
+    expect((await setStatus('todo')).status).toBe(200);
+    expect(await send()).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    await waitFor(() => cachedStatus() === 0, 'the first send to refresh the reopened task');
+    expect(await send()).toMatchObject({ ok: true, data: { chatId: pendingId } });
+});
+
 test('agent status updates publish the pending status and their result to the local user', async () => {
     const { call, alice, bob, space, machine, admin, url, machines, store } = await fixture();
     await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
