@@ -803,6 +803,8 @@ export function AgentList({
         bArchived.sort((a, b) => b.archivedAt - a.archivedAt);
         for (const list of bArchivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
 
+        if (!root.cloudOnly && !binding.isLocal && !bChats.length && !bDrafts.length && !bArchived.length) continue;
+
         let bEntries: ListEntry[];
         if (groupedByWorktree) {
             bEntries = bShownCards.map(card => {
@@ -891,40 +893,42 @@ export function AgentList({
         });
     }
 
-    const seenDeviceIds = new Set(devices.map(device => device.daemonId));
-    for (const binding of bindings ?? []) {
-        if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
-        seenDeviceIds.add(binding.daemonId);
-        devices.push({
-            daemonId: binding.daemonId,
-            machineName: root.daemonLabel(binding.daemonId),
-            status: binding.status,
-            ...(binding.error && { error: binding.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
-    }
-    for (const choice of machineChoices ?? []) {
-        if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
-        const showUnloadedDevice =
-            !choice.online ||
-            choice.status === 'connecting' ||
-            choice.status === 'offline' ||
-            choice.status === 'revoked' ||
-            choice.status === 'failed' ||
-            choice.status === 'unavailable';
-        if (!showUnloadedDevice) continue;
-        seenDeviceIds.add(choice.daemonId);
-        devices.push({
-            daemonId: choice.daemonId,
-            machineName: choice.name || root.daemonLabel(choice.daemonId),
-            status: choice.status,
-            ...(choice.error && { error: choice.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
+    if (root.cloudOnly) {
+        const seenDeviceIds = new Set(devices.map(device => device.daemonId));
+        for (const binding of bindings ?? []) {
+            if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
+            seenDeviceIds.add(binding.daemonId);
+            devices.push({
+                daemonId: binding.daemonId,
+                machineName: root.daemonLabel(binding.daemonId),
+                status: binding.status,
+                ...(binding.error && { error: binding.error }),
+                showHeader: true,
+                entries: [],
+                archived: [],
+            });
+        }
+        for (const choice of machineChoices ?? []) {
+            if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
+            const showUnloadedDevice =
+                !choice.online ||
+                choice.status === 'connecting' ||
+                choice.status === 'offline' ||
+                choice.status === 'revoked' ||
+                choice.status === 'failed' ||
+                choice.status === 'unavailable';
+            if (!showUnloadedDevice) continue;
+            seenDeviceIds.add(choice.daemonId);
+            devices.push({
+                daemonId: choice.daemonId,
+                machineName: choice.name || root.daemonLabel(choice.daemonId),
+                status: choice.status,
+                ...(choice.error && { error: choice.error }),
+                showHeader: true,
+                entries: [],
+                archived: [],
+            });
+        }
     }
 
     if (!groupedByWorktree && !grouped && allArchived.length && !draftItems.length && totalSimpleRows === 0) {
@@ -1728,7 +1732,7 @@ export function AgentList({
                     >
                         {orphanDrafts.map(renderDraft)}
                         {devices.flatMap(device => {
-                            if (device.entries.length === 0 && !device.showHeader) return [];
+                            if (device.entries.length === 0 && !root.cloudOnly) return [];
                             if (!device.showHeader) return device.entries.map(renderEntry);
                             const sectionId = `@device:${device.daemonId}`;
                             const badgeStatus =
