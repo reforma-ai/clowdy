@@ -11,6 +11,7 @@ export * from './browserAnnotations';
 export * from './browserSettings';
 export * from './commands';
 export * from './database';
+export * from './distro';
 export * from './docSources';
 export * from './domain';
 export * from './events';

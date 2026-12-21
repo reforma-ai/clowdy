@@ -515,6 +515,8 @@ export interface Health {
     activeRuns?: number;
     /** Recent daemon host CPU utilization, from 0 to 1, when available. */
     cpuLoad?: number;
+    /** Sanitized Linux distribution ID (lowercase `[a-z0-9._-]{1,64}`) when the daemon runs on Linux. */
+    distro?: string;
 }
 
 /** What a client needs to find a running daemon; the daemon writes it to its data dir on start. */

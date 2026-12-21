@@ -1,5 +1,5 @@
 import { request } from 'node:http';
-import { type DaemonInfo, type Health, ROUTES } from '@clowdy/protocol';
+import { type DaemonInfo, type Health, ROUTES, sanitizeLinuxDistro } from '@clowdy/protocol';
 
 const MAX_HEALTH_BYTES = 4096;
 
@@ -48,13 +48,23 @@ export function parseHealth(text: string): Health | undefined {
 
     if (!raw) return undefined;
 
-    const { ok, protocol, version, pid, startedAt, activeRuns } = raw;
+    const { ok, protocol, version, pid, startedAt, activeRuns, distro: rawDistro } = raw;
 
     if (ok !== true || !isCount(protocol) || typeof version !== 'string' || !isPid(pid) || !isCount(startedAt)) {
         return undefined;
     }
 
-    return { ok, protocol, version, pid, startedAt, ...(isCount(activeRuns) && { activeRuns }) };
+    const distro = sanitizeLinuxDistro(rawDistro);
+
+    return {
+        ok,
+        protocol,
+        version,
+        pid,
+        startedAt,
+        ...(isCount(activeRuns) && { activeRuns }),
+        ...(distro && { distro }),
+    };
 }
 
 /**

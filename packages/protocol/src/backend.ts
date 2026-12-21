@@ -186,6 +186,8 @@ export interface BackendMachineCapabilities {
     version: string;
     /** Operations the worker executes; always a subset of `BACKEND_MACHINE_OPS`. */
     ops: BackendMachineOp[];
+    /** Sanitized Linux distribution ID (lowercase `[a-z0-9._-]{1,64}`) detected from `/etc/os-release`, when on Linux. */
+    distro?: string;
 }
 /**
  * A machine as a user who may use it sees it. Personal machines (`teamId: null`) are visible to their owner only; a team machine

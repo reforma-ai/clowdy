@@ -79,6 +79,7 @@ class FakeHost {
     };
     /** What the daemon answers on `/v1/health`, apart from the pid and the protocol. */
     version = '1.2.3';
+    healthDistro: string | undefined;
     healthProtocol: number | undefined;
     healthPid: number | undefined;
     keys = `10.0.0.5 ${HOST_KEY.keyType} ${HOST_KEY.key}\n`;
@@ -190,6 +191,7 @@ class FakeHost {
                     pid: this.healthPid ?? this.daemon.pid,
                     startedAt: this.daemon.startedAt,
                     activeRuns: 0,
+                    ...(this.healthDistro && { distro: this.healthDistro }),
                 }),
             };
         }
@@ -1096,5 +1098,20 @@ describe('ending the connection', () => {
         expect(secondRelay).not.toBe(firstRelay);
         expect(connection.address?.relayPort).toBe(Number(secondRelay.split(':')[1]));
         expect(connection.address?.reverseLocalPort).toBe(5500);
+    });
+
+    test('propagates Linux distro reported by /v1/health onto the connected status', async () => {
+        const host = new FakeHost();
+        host.healthDistro = 'debian';
+        const { connection } = await harness({ host });
+
+        const status = await connection.start();
+
+        expect(status).toEqual({
+            state: 'connected',
+            serverVersion: '1.2.3',
+            protocol: PROTOCOL_VERSION,
+            distro: 'debian',
+        });
     });
 });

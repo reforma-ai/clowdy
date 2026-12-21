@@ -54,6 +54,7 @@ interface Script {
     token?: string;
     relayPort?: number;
     reverseLocalPort?: number;
+    distro?: string;
 }
 
 class FakeConnection {
@@ -89,7 +90,12 @@ class FakeConnection {
                     reverseLocalPort: this.script.reverseLocalPort ?? 5500,
                 }),
             };
-            this.#set({ state: 'connected', serverVersion: '1', protocol: 1 });
+            this.#set({
+                state: 'connected',
+                serverVersion: '1',
+                protocol: 1,
+                ...(this.script.distro && { distro: this.script.distro }),
+            });
         }
 
         return this.status;
@@ -994,4 +1000,29 @@ test('connectAuto connects active SSH hosts on startup, skips explicitly disconn
     await service.connect(beta.id);
     expect(store.get(beta.id)?.autoConnect).toBeUndefined();
     expect(service.state().statuses[beta.id]?.state).toBe('connected');
+});
+
+test('persists detected distro from connected health, preserves it on rename, and clears it when host changes', async () => {
+    const scripts: Record<string, Script> = {
+        build: { outcome: 'connected', port: 51000, distro: 'ubuntu' },
+    };
+    const { service, store } = await setup(scripts);
+    const env = await service.save({ host: 'build', name: 'Build' });
+    expect(env.distro).toBeUndefined();
+
+    await service.connect(env.id);
+    await vi.waitFor(() => expect(store.get(env.id)?.distro).toBe('ubuntu'));
+    expect(service.state().environments.find(item => item.id === env.id)?.distro).toBe('ubuntu');
+
+    // Disconnecting keeps the last known distro so offline SSH rows retain their distro icon.
+    await service.disconnect(env.id);
+    expect(store.get(env.id)?.distro).toBe('ubuntu');
+
+    // Renaming preserves the detected distro.
+    await service.save({ id: env.id, host: 'build', name: 'Ubuntu build' });
+    expect(store.get(env.id)?.distro).toBe('ubuntu');
+
+    // Changing the host clears the previous host's detected distro.
+    await service.save({ id: env.id, host: 'other-host', name: 'Other build' });
+    expect(store.get(env.id)?.distro).toBeUndefined();
 });

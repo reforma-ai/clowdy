@@ -1,5 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { BACKEND_MACHINE_OPS, BACKEND_MACHINE_PLATFORMS, BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
+import {
+    BACKEND_MACHINE_OPS,
+    BACKEND_MACHINE_PLATFORMS,
+    BACKEND_WORKSPACE_CONFIRMATION,
+    sanitizeLinuxDistro,
+} from '@clowdy/protocol';
 
 import { normalizeVerificationCode, verificationCode } from './auth';
 import { BackendClientTrust, clientTrustApproved } from './clientTrust';
@@ -838,9 +843,11 @@ export class BackendMachines {
     ): Promise<void> {
         if (!BACKEND_MACHINE_PLATFORMS.includes(message.platform)) throw new BackendError('invalid');
         const caps = message.capabilities ?? ({} as BackendMachineCapabilities);
+        const distro = sanitizeLinuxDistro(caps.distro);
         const capabilities: BackendMachineCapabilities = {
             version: printable(caps.version, 'version', 80),
             ops: Array.isArray(caps.ops) ? caps.ops.filter(isOp) : [],
+            ...(distro && { distro }),
         };
         await tx.execute('UPDATE machines SET platform=$1, arch=$2, capabilities=$3, "lastSeenAt"=$4 WHERE id=$5', [
             message.platform,

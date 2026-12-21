@@ -53,6 +53,16 @@ describe('parseHealth', () => {
         expect(parseHealth(JSON.stringify({ ...health, activeRuns: 'many' }))).toEqual(health);
     });
 
+    test('keeps a sanitized Linux distro and drops invalid values', () => {
+        expect(parseHealth(JSON.stringify({ ...health, distro: 'Ubuntu' }))).toEqual({ ...health, distro: 'ubuntu' });
+        expect(parseHealth(JSON.stringify({ ...health, distro: 'opensuse-leap' }))).toEqual({
+            ...health,
+            distro: 'opensuse-leap',
+        });
+        expect(parseHealth(JSON.stringify({ ...health, distro: 'bad distro!' }))).toEqual(health);
+        expect(parseHealth(JSON.stringify({ ...health, distro: 123 }))).toEqual(health);
+    });
+
     test.each([
         ['not JSON', '<html>'],
         ['ok false', JSON.stringify({ ...health, ok: false })],

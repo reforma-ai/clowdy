@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import path from 'node:path';
+import { sanitizeLinuxDistro } from '@clowdy/protocol';
 
 import {
     isValidRemoteHost,
@@ -172,6 +173,17 @@ export function parseEnvironmentInput(
         if (entries.length > 0) remoteMachineIds = Object.fromEntries(entries);
     }
 
+    let distro: string | undefined;
+    if (raw.distro !== undefined && raw.distro !== null) {
+        if (typeof raw.distro !== 'string') throw new RemoteInputError('Invalid Linux distribution');
+        const trimmed = raw.distro.trim();
+        if (trimmed !== '') {
+            const sanitized = sanitizeLinuxDistro(trimmed);
+            if (!sanitized) throw new RemoteInputError('Invalid Linux distribution');
+            distro = sanitized;
+        }
+    }
+
     return {
         ...(id !== undefined && { id }),
         name,
@@ -185,6 +197,7 @@ export function parseEnvironmentInput(
         ...(dataDir !== undefined && { dataDir }),
         ...(!direct && raw.autoConnect === false && { autoConnect: false }),
         ...(remoteMachineIds !== undefined && { remoteMachineIds }),
+        ...(distro !== undefined && { distro }),
     };
 }
 

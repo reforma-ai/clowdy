@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sanitizeLinuxDistro } from '@clowdy/protocol';
 
 import { type RemoteEnvironment, type RemoteEnvironmentInput } from '../../shared/remote';
 import { isRemoteId, parseEnvironmentInput, RemoteInputError, type ValidateOptions } from './validate';
@@ -128,6 +129,21 @@ export class EnvironmentStore {
                 remoteMachineIds: { ...current.remoteMachineIds, ...sanitized.remoteMachineIds },
             };
         });
+    }
+
+    async setDistro(id: string, distro: string): Promise<boolean> {
+        const sanitized = sanitizeLinuxDistro(distro);
+        if (!sanitized) return false;
+        let updated = false;
+        await this.#change(() => {
+            const index = this.#environments.findIndex(env => env.id === id);
+            if (index === -1) return;
+            const current = this.#environments[index]!;
+            if (current.distro === sanitized) return;
+            this.#environments[index] = { ...current, distro: sanitized };
+            updated = true;
+        });
+        return updated;
     }
 
     #newId(): string {

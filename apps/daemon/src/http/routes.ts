@@ -77,6 +77,7 @@ import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
+import { detectLinuxDistro } from '../osRelease';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
@@ -428,8 +429,9 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/health$/,
             open: true,
-            handle: () =>
-                json({
+            handle: () => {
+                const distro = process.platform === 'linux' ? (detectLinuxDistro() ?? 'linux') : undefined;
+                return json({
                     ok: true,
                     protocol: PROTOCOL_VERSION,
                     version: context.version,
@@ -437,7 +439,9 @@ export function createRoutes(context: RouteContext): Route[] {
                     startedAt: context.startedAt,
                     activeRuns: services.runs.activeCount(),
                     cpuLoad: hostCpuLoad(),
-                } satisfies Health),
+                    ...(distro && { distro }),
+                } satisfies Health);
+            },
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
         // The size is read from file sizes and page counts, never by a scan. A compaction answers only once it is over: the daemon does nothing else while it runs.
