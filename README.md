@@ -72,6 +72,8 @@ Keep shared skills in Clowdy and add project-specific skills where you need them
 
 Add MCP servers in Settings globally or for a single Space, or keep a project's server definitions in `.clowdy/.mcp.json` alongside its code. Clowdy passes enabled servers to supported agent sessions and can handle OAuth sign-in for compatible remote HTTP servers. If you're developing an MCP server, keep it in the Space where you test it without editing each provider's configuration.
 
+You can also ask an agent to add an MCP server from its URL or command. Confirm the registration in chat, complete any required sign-in in Settings → MCPs, then reconnect or start a supported agent session to load the tools.
+
 ### One memory, any agent
 
 Most coding agents keep their own memory, so what you teach Claude stays with Claude and Codex starts from zero. Clowdy keeps one memory for all of them.
