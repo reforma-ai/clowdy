@@ -515,7 +515,7 @@ export const FORKED_THREAD_ASSIGNMENT =
     '[Your parent forked its conversation as reference. The assignment for this thread starts here.]';
 
 /** What the orchestrator of a chat made for a task is told besides the person's words: the chat is bound to the task, and what to hand back. */
-export function boundNote(task: Task): string {
+export function boundNote(task: Pick<Task, 'key'>): string {
     return `This chat is bound to ${task.key}: read it with \`clowdy task get ${task.key}\`, do the work, finish with a short report.`;
 }
 

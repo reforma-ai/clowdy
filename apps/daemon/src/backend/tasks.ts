@@ -987,6 +987,7 @@ export class BackendTasks {
             ).map(item => item.id);
         return {
             task: await this.task(tx, row),
+            statusCategory: await this.category(tx, row.statusId),
             comments: (
                 (await appAll(
                     tx,
@@ -2389,6 +2390,24 @@ export class BackendTasks {
                             "updatedAt" = MAX(machine_chats."updatedAt", excluded."updatedAt")`,
                 [chatId, entry.spaceId, machineId, projectId, ownerUserId, runStatus, createdAt, updatedAt]
             );
+            if (!Array.isArray(entry.taskIds)) continue;
+            const taskIds = entry.taskIds.slice(0, 500).filter(id => typeof id === 'string');
+            if (!taskIds.length) continue;
+            const placeholders = taskIds.map((_, i) => `$${i + 5}`).join(', ');
+            const linked = await tx.execute(
+                `INSERT INTO machine_chat_tasks ("chatId","taskId")
+                 SELECT $1, task.id FROM tasks task
+                 JOIN task_statuses status ON status.id=task."statusId"
+                 JOIN spaces space ON space.id=task."spaceId"
+                 JOIN machine_chats chat ON chat.id=$1 AND chat."spaceId"=space.id
+                     AND chat."machineId"=$3 AND chat."ownerUserId"=$4
+                 WHERE task."spaceId"=$2 AND task.id IN (${placeholders}) AND status.category<>'canceled'
+                     AND space."archivedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM task_archive WHERE "taskId"=task.id)
+                 ON CONFLICT DO NOTHING`,
+                [chatId, entry.spaceId, machineId, ownerUserId, ...taskIds]
+            );
+            if (linked)
+                await tx.execute('UPDATE task_spaces SET revision=revision+1 WHERE "spaceId"=$1', [entry.spaceId]);
         }
     }
     /**

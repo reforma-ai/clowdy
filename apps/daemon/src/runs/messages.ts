@@ -74,6 +74,8 @@ export interface MessageInput {
     preservePaused?: boolean;
     /** For the first message of a chat: the folder its orchestrator works in and the tasks it is assigned to. A later message ignores it. */
     start?: { cwd?: string; assigned?: Task[] };
+    /** Context for a private chat linked to tasks in its collaboration backend. */
+    backendTaskNotes?: readonly string[];
 }
 
 /** `started` when the orchestrator got the message at once (a turn began, or the first one is on its way), `queued` when it waits in the chat's queue. */
@@ -287,7 +289,7 @@ export function sendMessage(
             // A workflow worker is not told to follow the orchestrator skill: its system prompt is its own frame (`workerIntro`).
             nextPrompt:
                 chat.workflowRunId === undefined
-                    ? firstMessage([content, ...bound.map(boundNote)].join('\n\n'))
+                    ? firstMessage([content, ...bound.map(boundNote), ...(input.backendTaskNotes ?? [])].join('\n\n'))
                     : content,
             nextAttachments: [...images, ...files].map(file => file.id),
         });
