@@ -455,6 +455,8 @@ interface ListProps {
     choice: ModelChoice;
     held: Held;
     providers: readonly PickerProvider[];
+    scrollRef: RefObject<HTMLDivElement | null>;
+    contentRef: RefObject<HTMLDivElement | null>;
     /** The models the person picked last, the latest first: the strip's first tab, when there are several providers to turn between. */
     recent: readonly RecentModel[];
     /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the expanded models) is let go. */
@@ -475,6 +477,8 @@ function ModelList({
     choice,
     held,
     providers,
+    scrollRef,
+    contentRef,
     recent,
     active,
     onPickModel,
@@ -650,7 +654,7 @@ function ModelList({
                 </Show>
             </div>
 
-            <Scrollable className={styles.modelScroll}>
+            <Scrollable className={styles.modelScroll} ref={scrollRef} contentRef={contentRef}>
                 {!shown && !recentView && (
                     <div className={styles.note}>
                         <Text className={styles.noteText}>{m.desktop_conversation_no_available_provider()}</Text>
@@ -779,6 +783,8 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
     const [animate, setAnimate] = useState(false);
     const faceLayer = useRef<HTMLDivElement>(null);
     const listLayer = useRef<HTMLDivElement>(null);
+    const listScroll = useRef<HTMLDivElement>(null);
+    const listContent = useRef<HTMLDivElement>(null);
     const modelButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     // A pick can arrive twice, from the press and from the selection it makes: the second is the same gesture.
     const settled = useRef(false);
@@ -796,11 +802,18 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
     // The stage is as tall as the active pane, and follows it as it changes.
     useLayoutEffect(() => {
         const target = picking ? listLayer.current : faceLayer.current;
+        const scroll = picking ? listScroll.current : null;
+        const content = picking ? listContent.current : null;
 
         if (!target) return;
 
         const measure = () => {
-            const next = target.offsetHeight;
+            let next = target.offsetHeight;
+            if (scroll && content) {
+                // Measure the list's preferred height even if the popover has shrunk its scrollport.
+                const cap = Number.parseFloat(getComputedStyle(scroll).maxHeight);
+                next += Math.min(content.offsetHeight, Number.isNaN(cap) ? Infinity : cap) - scroll.offsetHeight;
+            }
 
             if (next > 0) setHeight(current => (current === next ? current : next));
         };
@@ -812,6 +825,7 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
         const observer = new ResizeObserver(measure);
 
         observer.observe(target);
+        if (content) observer.observe(content);
 
         return () => observer.disconnect();
     }, [picking]);
@@ -954,6 +968,8 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
                         choice={choice}
                         held={held}
                         providers={providers}
+                        scrollRef={listScroll}
+                        contentRef={listContent}
                         recent={recent}
                         active={picking}
                         explicitModelsOnly={directList}
