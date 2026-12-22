@@ -29,6 +29,9 @@ const PANEL_FRAME_WIDTH = 4;
 /** The least the left part of the window can be: the list and the chat at their narrowest, so dragging the panel wide cannot squeeze them out. The rails are outside the layout. */
 export const WINDOW_MIN_WIDTH = SIDEBAR_MIN_WIDTH + MAIN_MIN_WIDTH + PAGE_FRAME_WIDTH;
 
+/** A left rail replaces the page's left inset, which is at least 4px in the shell. */
+export const WINDOW_MIN_WIDTH_WITH_LEADING_RAIL = WINDOW_MIN_WIDTH - 4;
+
 /** The least the panel can be while it shows a list beside a view (Files and Docs: the file manager; Changes: the diffs and the sidebar) at its narrowest, in the panel's plate. One for the three, the widest of their views. */
 export const TREE_PANEL_MIN_WIDTH = Math.max(FILE_MANAGER_MIN_WIDTH, CHANGES_MIN_WIDTH) + PANEL_FRAME_WIDTH;
 

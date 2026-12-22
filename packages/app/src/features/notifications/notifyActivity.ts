@@ -1,7 +1,9 @@
 import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 
+import { MAX_PROJECT_ICON_DATA_URL_LENGTH } from '../../bridge/nativeActivity';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
+import { projectGroupIcon } from '../native-activity/nativeActivity';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { notificationPreferences } from './notificationPreferences';
 import { showNotificationToast } from './notificationToast';
@@ -9,6 +11,78 @@ import { playSound } from './sounds';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
+
+const RASTERIZED_ICON_SIZE = 28;
+const RASTERIZED_CACHE_LIMIT = 50;
+const rasterizedIconCache = new Map<string, string>();
+const rasterizingIcons = new Map<string, Promise<string | undefined>>();
+
+function rememberRasterizedIcon(src: string, dataUrl: string): void {
+    if (rasterizedIconCache.size >= RASTERIZED_CACHE_LIMIT) {
+        const oldest = rasterizedIconCache.keys().next().value;
+        if (oldest !== undefined) rasterizedIconCache.delete(oldest);
+    }
+    rasterizedIconCache.set(src, dataUrl);
+}
+
+/** Rasterizes a `blob:` or SVG project icon to a small PNG data URL for the native notch overlay. */
+function rasterizeProjectIcon(src: string): Promise<string | undefined> {
+    const existing = rasterizingIcons.get(src);
+    if (existing) return existing;
+    const promise = new Promise<string | undefined>(resolve => {
+        if (typeof Image === 'undefined' || typeof document === 'undefined') {
+            resolve(undefined);
+            return;
+        }
+        const img = new Image();
+        let settled = false;
+        const finish = (value: string | undefined) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            rasterizingIcons.delete(src);
+            if (value) rememberRasterizedIcon(src, value);
+            resolve(value);
+        };
+        const timer = setTimeout(() => finish(undefined), 250);
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = RASTERIZED_ICON_SIZE;
+                canvas.height = RASTERIZED_ICON_SIZE;
+                const ctx = canvas.getContext('2d');
+                const iw = img.naturalWidth || img.width;
+                const ih = img.naturalHeight || img.height;
+                if (!ctx || !iw || !ih) {
+                    finish(undefined);
+                    return;
+                }
+                const scale = Math.min(RASTERIZED_ICON_SIZE / iw, RASTERIZED_ICON_SIZE / ih);
+                const dw = iw * scale;
+                const dh = ih * scale;
+                ctx.drawImage(img, (RASTERIZED_ICON_SIZE - dw) / 2, (RASTERIZED_ICON_SIZE - dh) / 2, dw, dh);
+                const dataUrl = canvas.toDataURL('image/png');
+                finish(
+                    dataUrl.startsWith('data:image/png;base64,') && dataUrl.length <= MAX_PROJECT_ICON_DATA_URL_LENGTH
+                        ? dataUrl
+                        : undefined
+                );
+            } catch {
+                finish(undefined);
+            }
+        };
+        img.onerror = () => finish(undefined);
+        img.src = src;
+    });
+    rasterizingIcons.set(src, promise);
+    return promise;
+}
+
+function cachedProjectIconDataUrl(src: string | undefined): string | undefined {
+    if (!src) return undefined;
+    if (src.startsWith('data:image/png;base64,') && src.length <= MAX_PROJECT_ICON_DATA_URL_LENGTH) return src;
+    return rasterizedIconCache.get(src);
+}
 
 /** Notify only about new transitions, using the activity snapshot before this event is applied. */
 export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: string): void {
@@ -151,9 +225,16 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     : 'local'),
         };
         const delivery = notificationPreferences.effectiveDelivery();
-        if (delivery === 'island' && window.desktop?.nativeActivity?.notify) {
-            const projectName =
-                root.projects?.find(candidate => candidate.id === event.projectId)?.name ?? eventProject?.project?.name;
+        const islandNotify = window.desktop?.nativeActivity?.notify;
+        if (delivery === 'island' && islandNotify) {
+            const project =
+                root.projects?.find(candidate => candidate.id === event.projectId) ??
+                root.navigationProjects?.find(candidate => candidate.id === uiProjectId) ??
+                eventProject?.project;
+            const projectName = project?.name;
+            const projectIcon = project ? projectGroupIcon(root, project) : undefined;
+            const iconSrc = project ? root.projectIcons?.src?.(project) : undefined;
+            const syncIconDataUrl = cachedProjectIconDataUrl(iconSrc);
             const localizedBody = failed
                 ? m.desktop_conversation_chat_failed()
                 : kind === 'attention'
@@ -161,19 +242,26 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                   : intermediate
                     ? m.desktop_conversation_chat_replied()
                     : m.desktop_conversation_chat_finished();
-            void window.desktop.nativeActivity
-                .notify({
+            const sendIsland = (projectIconDataUrl?: string) =>
+                islandNotify({
                     kind: notification.kind,
                     title: notification.title,
                     body: localizedBody,
                     ...(projectName && { projectName }),
+                    ...(projectIcon && { projectIcon }),
+                    ...(projectIconDataUrl && { projectIconDataUrl }),
                     projectId: notification.projectId,
                     chatId: notification.chatId,
                 })
-                .then(shown => {
-                    if (!shown) showNotificationToast(notification, root);
-                })
-                .catch(() => showNotificationToast(notification, root));
+                    .then(shown => {
+                        if (!shown) showNotificationToast(notification, root);
+                    })
+                    .catch(() => showNotificationToast(notification, root));
+            if (iconSrc && !syncIconDataUrl) {
+                void rasterizeProjectIcon(iconSrc).then(sendIsland);
+            } else {
+                void sendIsland(syncIconDataUrl);
+            }
         } else if (
             delivery === 'toast' ||
             delivery === 'island' ||

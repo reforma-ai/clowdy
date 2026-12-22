@@ -178,7 +178,7 @@ describe('chatModeMemory', () => {
             grillTimeoutMinutes: 15,
             tests: true,
             review: { code: false, visual: true },
-            delivery: { mode: 'pr', triage: { enabled: true, autoReply: true, mergeWhenReady: true } },
+            delivery: { mode: 'pr', triage: { enabled: true, autoReply: true, mergeWhenReady: false } },
         });
     });
 });

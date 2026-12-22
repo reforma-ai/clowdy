@@ -11,6 +11,10 @@ import type { Provider } from '../types';
 
 export const codex: Provider = {
     installGuide: 'https://developers.openai.com/codex/cli/',
+    wingetPackage: 'OpenAI.Codex',
+    // The portable CLI requires the machine-scoped Microsoft VC++ redistributable.
+    wingetMachineDependencies: true,
+    windowsPrograms: ['codex', 'codex-x86_64-pc-windows-msvc.exe', 'codex-aarch64-pc-windows-msvc.exe'],
     updateGuide: 'https://developers.openai.com/codex/cli/',
     // `codex update` (its `--help`: "Update Codex to the latest version"), for the copy the person installed.
     updater: { args: ['update'] },

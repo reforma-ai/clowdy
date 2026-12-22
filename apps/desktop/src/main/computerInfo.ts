@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { cpus, release, totalmem } from 'node:os';
 import { promisify } from 'node:util';
+import { parseOsReleaseDistro } from '@clowdy/protocol';
 
 import type { ComputerInfo } from '../shared/bridge';
 
@@ -101,11 +102,13 @@ async function readLinuxInfo(): Promise<ComputerInfo> {
     const chip = cleanCpuModel(cpus()[0]?.model);
     const osRelease = await readFile('/etc/os-release', 'utf8').catch(() => undefined);
     const osVersion = (osRelease && parseOsReleasePrettyName(osRelease)) ?? 'Linux';
+    const distro = osRelease ? parseOsReleaseDistro(osRelease) : undefined;
 
     return {
         ...(chip && { chip }),
         ...(memory && { memory }),
         osVersion,
+        ...(distro && { distro }),
     };
 }
 

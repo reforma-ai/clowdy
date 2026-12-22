@@ -29,7 +29,13 @@ afterEach(() => {
 /** Sources the control script (nothing runs) in a `sh` with a throwaway home, runs `body`, and answers what it printed. */
 function sh(body: string, env: Record<string, string> = {}): { out: string; err: string; code: number } {
     const result = Bun.spawnSync(['sh', '-c', `. "${script}"; ${body}`], {
-        env: { PATH: process.env.PATH ?? '', HOME: home, CLOWDY_SERVER_SOURCE_ONLY: '1', ...env },
+        env: {
+            PATH: process.env.PATH ?? '',
+            HOME: home,
+            CLOWDY_SERVER_SOURCE_ONLY: '1',
+            CLOWDY_SERVER_NO_LINGER_BOOTSTRAP: '1',
+            ...env,
+        },
     });
 
     return { out: result.stdout.toString(), err: result.stderr.toString(), code: result.exitCode };
@@ -634,3 +640,339 @@ test.each(['direct-enable', 'direct-disable', 'token-rotate', 'token-show'])(
         expect(readFileSync(settings, 'utf8')).toBe(saved);
     }
 );
+
+describe('systemd linger bootstrap', () => {
+    test('enables linger, exports user bus env, and succeeds when systemd PID 1 is running', () => {
+        const bin = join(home, 'bin');
+        const systemdRun = join(home, 'run-systemd');
+        const runtimeBase = join(home, 'run-user');
+        const uid = process.getuid ? String(process.getuid()) : '0';
+        const userRuntime = join(runtimeBase, uid);
+        const busPath = join(userRuntime, 'bus');
+        mkdirSync(bin, { recursive: true });
+        mkdirSync(systemdRun, { recursive: true });
+        mkdirSync(userRuntime, { recursive: true });
+
+        const server = Bun.listen({
+            unix: busPath,
+            socket: { data() {} },
+        });
+        try {
+            writeFileSync(join(bin, 'loginctl'), `#!/bin/sh\necho "loginctl $*" >> "$HOME/calls.log"\nexit 0\n`, {
+                mode: 0o755,
+            });
+            writeFileSync(
+                join(bin, 'systemctl'),
+                `#!/bin/sh
+if [ "\${DBUS_SESSION_BUS_ADDRESS:-}" = "unix:path=${busPath}" ] && [ "\${XDG_RUNTIME_DIR:-}" = "${userRuntime}" ]; then
+    exit 0
+fi
+exit 1
+`,
+                { mode: 0o755 }
+            );
+
+            const result = sh(
+                'unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; have_systemd && echo "ok|$XDG_RUNTIME_DIR|$DBUS_SESSION_BUS_ADDRESS"',
+                {
+                    PATH: `${bin}:${process.env.PATH ?? ''}`,
+                    CLOWDY_SERVER_NO_LINGER_BOOTSTRAP: '0',
+                    CLOWDY_SERVER_SYSTEMD_RUN_DIR: systemdRun,
+                    CLOWDY_SERVER_RUNTIME_BASE: runtimeBase,
+                }
+            );
+            expect(result.code).toBe(0);
+            expect(result.out.trim()).toBe(`ok|${userRuntime}|unix:path=${busPath}`);
+            expect(readFileSync(join(home, 'calls.log'), 'utf8')).toContain('loginctl enable-linger ');
+        } finally {
+            server.stop(true);
+        }
+    });
+
+    test('skips linger bootstrap when CLOWDY_SERVER_NO_LINGER_BOOTSTRAP=1 or systemd is not PID 1', () => {
+        const bin = join(home, 'bin');
+        const systemdRun = join(home, 'run-systemd');
+        mkdirSync(bin, { recursive: true });
+        mkdirSync(systemdRun, { recursive: true });
+        writeFileSync(join(bin, 'loginctl'), `#!/bin/sh\necho called >> "$HOME/calls.log"\n`, { mode: 0o755 });
+        writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+
+        const skipped = sh('have_systemd', {
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
+            CLOWDY_SERVER_NO_LINGER_BOOTSTRAP: '1',
+            CLOWDY_SERVER_SYSTEMD_RUN_DIR: systemdRun,
+        });
+        expect(skipped.code).toBe(1);
+        expect(existsSync(join(home, 'calls.log'))).toBe(false);
+
+        const noPid1 = sh('have_systemd', {
+            PATH: `${bin}:${process.env.PATH ?? ''}`,
+            CLOWDY_SERVER_NO_LINGER_BOOTSTRAP: '0',
+            CLOWDY_SERVER_SYSTEMD_RUN_DIR: join(home, 'missing-systemd'),
+        });
+        expect(noPid1.code).toBe(1);
+        expect(existsSync(join(home, 'calls.log'))).toBe(false);
+    });
+});
+
+describe('background fallback without systemd', () => {
+    const serverDir = () => join(home, 'server');
+    const dataDir = () => join(home, 'data');
+    const backendDataDir = () => join(home, 'backend-data');
+
+    function makeFakeRelease(dir: string, version: string, failStart = false) {
+        mkdirSync(join(dir, 'bun'), { recursive: true });
+        mkdirSync(join(dir, 'daemon'), { recursive: true });
+        mkdirSync(join(dir, 'lib'), { recursive: true });
+        mkdirSync(join(dir, 'bin'), { recursive: true });
+        writeFileSync(join(dir, 'VERSION'), `${version}\n`);
+        writeFileSync(join(dir, 'lib/ctl.js'), '');
+        writeFileSync(join(dir, 'daemon/main.js'), `daemon-${version}\n`);
+        writeFileSync(join(dir, 'daemon/backend.js'), `backend-${version}\n`);
+        // Fake `bun` that writes a pid/version marker and exits immediately on SIGTERM (unless failStart=true).
+        const bunScript = failStart
+            ? '#!/bin/sh\necho "failed to boot" >&2\nexit 1\n'
+            : `#!/bin/sh
+kind="$1"
+case "$kind" in
+*/daemon/main.js)
+    echo "daemon ${version} started pid=$$"
+    printf 'pid=%s\\nversion=%s\\n' "$$" "${version}" > "$CLOWDY_DATA_DIR/fake-daemon.state"
+    trap 'rm -f "$CLOWDY_DATA_DIR/fake-daemon.state"; kill "$child" 2>/dev/null || true; exit 0' TERM INT
+    sleep 30 &
+    child=$!
+    wait "$child"
+    ;;
+*/daemon/backend.js)
+    echo "backend ${version} started pid=$$"
+    printf 'pid=%s\\nversion=%s\\n' "$$" "${version}" > "$CLOWDY_BACKEND_DATA_DIR/fake-backend.state"
+    trap 'rm -f "$CLOWDY_BACKEND_DATA_DIR/fake-backend.state"; kill "$child" 2>/dev/null || true; exit 0' TERM INT
+    sleep 30 &
+    child=$!
+    wait "$child"
+    ;;
+*)
+    exit 0
+    ;;
+esac
+`;
+        writeFileSync(join(dir, 'bun/bun'), bunScript, { mode: 0o755 });
+    }
+
+    const fakeHealthStubs = `
+have_systemd() { return 1; }
+check_release_dir() { :; }
+${Bun.which('flock') === null ? 'flock() { :; }' : ''}
+HEALTH_WAIT=1
+STOP_WAIT=2
+read_health() {
+    local f="$(data_dir)/fake-daemon.state" pid ver
+    [ -f "$f" ] || { HEALTH=; return 1; }
+    pid=$(sed -n 's/^pid=//p' "$f")
+    ver=$(sed -n 's/^version=//p' "$f")
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || { HEALTH=; return 1; }
+    HEALTH=$(printf 'pid=%s\\nport=41234\\nprotocol=1\\nversion=%s\\nstarted=2026-01-01T00:00:00Z\\nactiveRuns=%s\\n' "$pid" "$ver" "\${FAKE_ACTIVE_RUNS:-0}")
+}
+wait_healthy() {
+    local limit="\${1:-1}" want_ver="\${2:-}" not_pid="\${3:-}" i=0 max_ticks
+    max_ticks=$((limit * 10))
+    while :; do
+        if read_health; then
+            if { [ -z "$want_ver" ] || [ "$(health_value version)" = "$want_ver" ]; } &&
+               { [ -z "$not_pid" ] || [ "$(health_value pid)" != "$not_pid" ]; }; then
+                return 0
+            fi
+        fi
+        [ "$i" -lt "$max_ticks" ] || return 1
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+describe_wait_failure() { echo 'not running'; }
+read_backend_health() {
+    local f="$(backend_data_dir)/fake-backend.state" pid
+    [ -f "$f" ] || { BACKEND_HEALTH=; return 1; }
+    pid=$(sed -n 's/^pid=//p' "$f")
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || { BACKEND_HEALTH=; return 1; }
+    BACKEND_HEALTH=$(printf 'pid=%s\\nport=41235\\nurl=http://127.0.0.1:41235\\nbackendId=bk_1\\n' "$pid")
+}
+wait_backend_healthy() {
+    local limit="\${1:-1}" not_pid="\${2:-}" i=0 max_ticks
+    max_ticks=$((limit * 10))
+    while :; do
+        if read_backend_health; then
+            if [ -z "$not_pid" ] || [ "$(backend_value pid)" != "$not_pid" ]; then
+                return 0
+            fi
+        fi
+        [ "$i" -lt "$max_ticks" ] || return 1
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+describe_backend_failure() { echo 'backend not running'; }
+`;
+
+    afterEach(() => {
+        for (const file of [join(dataDir(), 'fake-daemon.state'), join(backendDataDir(), 'fake-backend.state')]) {
+            if (!existsSync(file)) continue;
+            const match = /^pid=(\d+)$/m.exec(readFileSync(file, 'utf8'));
+            if (match) {
+                try {
+                    process.kill(Number(match[1]), 'SIGKILL');
+                } catch {
+                    // already exited
+                }
+            }
+        }
+    });
+
+    test('install --fresh-only starts daemon in background, reports status/logs, restarts, and stops cleanly', () => {
+        const pkg = join(home, 'pkg-1.0.0');
+        makeFakeRelease(pkg, '1.0.0');
+        const env = {
+            CLOWDY_SERVER_DIR: serverDir(),
+            CLOWDY_SERVER_BIN_DIR: join(home, 'bin'),
+            CLOWDY_DATA_DIR: dataDir(),
+        };
+
+        const installed = sh(`${fakeHealthStubs}\nRELEASE_DIR='${pkg}'; cmd_install --fresh-only`, env);
+        expect(installed.code).toBe(0);
+        expect(installed.out).toContain('service:    background process (no systemd user manager)');
+        expect(installed.out).toContain('daemon:     healthy');
+        expect(statSync(join(dataDir(), 'logs')).mode & 0o777).toBe(0o700);
+        expect(readFileSync(join(dataDir(), 'logs/daemon.log'), 'utf8')).toContain('daemon 1.0.0 started');
+
+        // Installer lock must not be held by the detached background process.
+        if (Bun.which('flock') !== null) {
+            expect(sh('acquire_lock; echo unlocked', env).out.trim()).toBe('unlocked');
+        }
+
+        const statusUp = sh(`${fakeHealthStubs}\ncmd_status`, env);
+        expect(statusUp.code).toBe(0);
+        expect(statusUp.out).toContain('service:  background process (no systemd user manager)');
+        expect(statusUp.out).toContain('daemon:   healthy');
+
+        const logs = sh(`${fakeHealthStubs}\ncmd_logs -n 5`, env);
+        expect(logs.code).toBe(0);
+        expect(logs.out).toContain('daemon 1.0.0 started');
+
+        const oldPid = readFileSync(join(dataDir(), 'fake-daemon.state'), 'utf8')
+            .match(/^pid=(\d+)$/m)
+            ?.at(1);
+        const restarted = sh(`${fakeHealthStubs}\ncmd_restart`, env);
+        expect(restarted.code).toBe(0);
+        const newPid = readFileSync(join(dataDir(), 'fake-daemon.state'), 'utf8')
+            .match(/^pid=(\d+)$/m)
+            ?.at(1);
+        expect(newPid).toBeTruthy();
+        expect(newPid).not.toBe(oldPid);
+
+        const stopped = sh(`${fakeHealthStubs}\nFAKE_ACTIVE_RUNS=2 cmd_stop`, env);
+        expect(stopped.code).toBe(0);
+        expect(stopped.err).toContain('2 run(s) are active and will be interrupted');
+        expect(stopped.out).toContain('stopped');
+        expect(existsSync(join(dataDir(), 'fake-daemon.state'))).toBe(false);
+
+        const statusDown = sh(`${fakeHealthStubs}\ncmd_status`, env);
+        expect(statusDown.code).toBe(1);
+        expect(statusDown.out).toContain('service:  no systemd user manager here');
+    });
+
+    test('install --no-service without systemd prints foreground instructions without starting a daemon', () => {
+        const pkg = join(home, 'pkg-1.0.0');
+        makeFakeRelease(pkg, '1.0.0');
+        const env = {
+            CLOWDY_SERVER_DIR: serverDir(),
+            CLOWDY_SERVER_BIN_DIR: join(home, 'bin'),
+            CLOWDY_DATA_DIR: dataDir(),
+        };
+
+        const installed = sh(`${fakeHealthStubs}\nRELEASE_DIR='${pkg}'; cmd_install --no-service`, env);
+        expect(installed.code).toBe(0);
+        expect(installed.out).toContain('Run the daemon in the foreground with:');
+        expect(existsSync(join(dataDir(), 'fake-daemon.state'))).toBe(false);
+    });
+
+    test('upgrade restarts running background daemon, rolls back on failure, and rollback switches back', () => {
+        const pkg1 = join(home, 'pkg-1.0.0');
+        const pkg2 = join(home, 'pkg-2.0.0');
+        const pkgBad = join(home, 'pkg-3.0.0');
+        makeFakeRelease(pkg1, '1.0.0');
+        makeFakeRelease(pkg2, '2.0.0');
+        makeFakeRelease(pkgBad, '3.0.0', true);
+        const env = {
+            CLOWDY_SERVER_DIR: serverDir(),
+            CLOWDY_SERVER_BIN_DIR: join(home, 'bin'),
+            CLOWDY_DATA_DIR: dataDir(),
+        };
+
+        expect(sh(`${fakeHealthStubs}\nRELEASE_DIR='${pkg1}'; cmd_install`, env).code).toBe(0);
+        expect(readFileSync(join(dataDir(), 'fake-daemon.state'), 'utf8')).toContain('version=1.0.0');
+
+        const upgraded = sh(`${fakeHealthStubs}\nupgrade_from_dir '${pkg2}' 0`, env);
+        expect(upgraded.code).toBe(0);
+        expect(upgraded.out).toContain('daemon:    healthy as 2.0.0');
+        expect(readFileSync(join(dataDir(), 'fake-daemon.state'), 'utf8')).toContain('version=2.0.0');
+
+        // Upgrading to a release that fails to start rolls back to 2.0.0 in background mode (exit 4).
+        const failedUpgrade = sh(`${fakeHealthStubs}\nupgrade_from_dir '${pkgBad}' 0`, env);
+        expect(failedUpgrade.code).toBe(4);
+        expect(failedUpgrade.out).toContain('daemon:    healthy again as 2.0.0');
+        expect(readFileSync(join(dataDir(), 'fake-daemon.state'), 'utf8')).toContain('version=2.0.0');
+
+        // Explicit rollback switches back to 1.0.0 and restarts in background mode.
+        const rolledBack = sh(`${fakeHealthStubs}\ncmd_rollback`, env);
+        expect(rolledBack.code).toBe(0);
+        expect(rolledBack.out).toContain('daemon:    healthy as 1.0.0');
+        expect(readFileSync(join(dataDir(), 'fake-daemon.state'), 'utf8')).toContain('version=1.0.0');
+
+        // Uninstall stops the running background daemon before removing the server folder.
+        const uninstalled = sh(`${fakeHealthStubs}\ncmd_uninstall`, env);
+        expect(uninstalled.code).toBe(0);
+        expect(existsSync(join(dataDir(), 'fake-daemon.state'))).toBe(false);
+        expect(existsSync(serverDir())).toBe(false);
+    });
+
+    test('roles set adds and removes backend in background mode and logs to backend.log', () => {
+        const pkg = join(home, 'pkg-1.0.0');
+        makeFakeRelease(pkg, '1.0.0');
+        const env = {
+            CLOWDY_SERVER_DIR: serverDir(),
+            CLOWDY_SERVER_BIN_DIR: join(home, 'bin'),
+            CLOWDY_DATA_DIR: dataDir(),
+            CLOWDY_BACKEND_DATA_DIR: backendDataDir(),
+        };
+
+        expect(sh(`${fakeHealthStubs}\nRELEASE_DIR='${pkg}'; cmd_install`, env).code).toBe(0);
+
+        const added = sh(`${fakeHealthStubs}\nfree_port() { echo 41235; }; cmd_roles set daemon,backend`, env);
+        expect(added.code).toBe(0);
+        expect(added.out).toContain('backend:    healthy');
+        expect(statSync(join(backendDataDir(), 'logs')).mode & 0o777).toBe(0o700);
+        expect(readFileSync(join(backendDataDir(), 'logs/backend.log'), 'utf8')).toContain('backend 1.0.0 started');
+
+        const backendLogs = sh(`${fakeHealthStubs}\ncmd_backend logs -n 5`, env);
+        expect(backendLogs.code).toBe(0);
+        expect(backendLogs.out).toContain('backend 1.0.0 started');
+
+        const removed = sh(`${fakeHealthStubs}\ncmd_roles set daemon`, env);
+        expect(removed.code).toBe(0);
+        expect(existsSync(join(backendDataDir(), 'fake-backend.state'))).toBe(false);
+        expect(existsSync(join(dataDir(), 'fake-daemon.state'))).toBe(true);
+
+        expect(sh(`${fakeHealthStubs}\ncmd_stop`, env).code).toBe(0);
+    });
+
+    test('stop_pid treats an unreaped zombie process as exited', () => {
+        const res = sh(`
+            kill() {
+                [ "$1" = -0 ] && return 0
+                return 0
+            }
+            ps() { echo "Z"; }
+            stop_pid 999999 1
+        `);
+        expect(res.code).toBe(0);
+    });
+});

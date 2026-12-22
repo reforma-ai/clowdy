@@ -24,7 +24,17 @@ The Dia mark used by desktop browser settings is the official [site favicon](htt
 
 ## Simple Icons
 
-`browser-arc.svg` comes from [Simple Icons 16.0.0](https://github.com/simple-icons/simple-icons/blob/16.0.0/icons/arc.svg), released under CC0-1.0. The path is colored for contrast and the trademark belongs to its owner.
+Source: [Simple Icons 16.0.0](https://github.com/simple-icons/simple-icons/tree/16.0.0), released under CC0-1.0. `<title>` and `role` attributes were removed and brand fill colors applied; trademarks belong to their respective owners.
+
+| Local file | Upstream file | Fill color |
+| --- | --- | --- |
+| `browser-arc.svg` | `icons/arc.svg` | `#C86076` |
+| `os-almalinux.svg` | `icons/almalinux.svg` | `#0F4266` |
+| `os-alpine.svg` | `icons/alpinelinux.svg` | `#0D597F` |
+| `os-arch.svg` | `icons/archlinux.svg` | `#1793D1` |
+| `os-kali.svg` | `icons/kalilinux.svg` | `#557C94` |
+| `os-opensuse.svg` | `icons/opensuse.svg` | `#73BA25` |
+| `os-pop.svg` | `icons/popos.svg` | `#48B9C7` |
 
 ## SuperTinyIcons
 
@@ -33,10 +43,19 @@ Source: [edent/SuperTinyIcons](https://github.com/edent/SuperTinyIcons/tree/d532
 | Local file | Upstream file | Cropped viewBox |
 | --- | --- | --- |
 | `os-android.svg` | `images/svg/android.svg` | `74 116 360 212` |
+| `os-centos.svg` | `images/svg/centos.svg` | `64 64 384 384` |
+| `os-debian.svg` | `images/svg/debian.svg` | `80 40 350 432` |
+| `os-fedora.svg` | `images/svg/fedora.svg` | `0 0 512 512` |
 | `os-linux.svg` | `images/svg/linux.svg` | `80 32 352 416` |
+| `os-linux-mint.svg` | `images/svg/linux_mint.svg` | `0 0 512 512` |
+| `os-manjaro.svg` | `images/svg/manjaro.svg` | `102 102 308 308` |
+| `os-nixos.svg` | `images/svg/nixos.svg` | `52 78 409 355` |
+| `os-raspbian.svg` | `images/svg/raspberry_pi.svg` | `98 78 316 392` |
+| `os-redhat.svg` | `images/svg/redhat.svg` | `72 116 368 280` |
+| `os-ubuntu.svg` | `images/svg/ubuntu.svg` | `0 0 512 512` |
 | `os-windows.svg` | `images/svg/windows.svg` | `96 96 320 320` |
 
-MIT license: [LICENSE-supertinyicons.txt](LICENSE-supertinyicons.txt). The white canvas path and upstream accessibility labels were removed; the viewBox was cropped to the artwork so icons remain legible at 14 px on either theme. The shared icon wrapper owns accessibility.
+MIT license: [LICENSE-supertinyicons.txt](LICENSE-supertinyicons.txt). The white canvas path and upstream accessibility labels were removed (Ubuntu and Linux Mint replace the full-bleed square canvas with a circular brand mark); the viewBox was cropped to the artwork so icons remain legible at 14 px on either theme. `os-raspbian.svg` prefixes its internal SVG ID with `clowdy-os-raspbian-`. The shared icon wrapper owns accessibility.
 
 ## Import normalization
 

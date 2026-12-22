@@ -262,6 +262,18 @@ describe('evaluatePullRequestTriage', () => {
             })
         ).toEqual({ action: 'noop' });
 
+        // Full does not auto-merge a clean PR by default unless mergeWhenReady is enabled.
+        expect(
+            evaluatePullRequestTriage({
+                policy: defaultAutopilotPolicy('full'),
+                isThread: false,
+                archived: false,
+                chatBusy: false,
+                link: sampleLink(),
+                details: cleanDetails(),
+            })
+        ).toEqual({ action: 'noop' });
+
         expect(
             evaluatePullRequestTriage({
                 policy: {
@@ -519,11 +531,15 @@ describe('PrTriageService daemon integration', () => {
         harnesses.push(h);
 
         const repo = h.openRepo();
+        const mergePolicy = prPolicy({ mergeWhenReady: true });
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { full: preferencesFromAutopilotPolicy(mergePolicy) },
+        });
         const root = createChat(h.store, {
             projectId: repo.id,
             title: 'PR Coordinator',
             mode: 'autopilot',
-            autopilotPolicy: prPolicy({ mergeWhenReady: true }),
+            autopilotPolicy: mergePolicy,
         });
         const link = linkChatPullRequest(h.store, {
             chatId: root.id,
@@ -633,11 +649,15 @@ describe('PrTriageService daemon integration', () => {
         harnesses.push(h);
 
         const repo = h.openRepo();
+        const mergePolicy = prPolicy({ mergeWhenReady: true });
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { full: preferencesFromAutopilotPolicy(mergePolicy) },
+        });
         const root = createChat(h.store, {
             projectId: repo.id,
             title: 'Protected PR',
             mode: 'autopilot',
-            autopilotPolicy: prPolicy({ mergeWhenReady: true }),
+            autopilotPolicy: mergePolicy,
         });
         linkChatPullRequest(h.store, {
             chatId: root.id,
@@ -729,5 +749,62 @@ describe('PrTriageService daemon integration', () => {
         h.ok('chat.setAutopilot', { chatId: root.id, policy: defaultAutopilotPolicy('off') });
         await h.daemon.services.prTriage.pollOnce();
         expect(listChatPullRequestLinks(h.store.db, root.id)[0]?.triagePausedReason).toBeUndefined();
+    });
+
+    test('honors per-space autopilotProfiles override for PR triage mergeWhenReady without affecting other spaces', async () => {
+        let mergeCalls = 0;
+        const h = await startHarness(
+            {},
+            {
+                engines: scriptEngines(
+                    new ScriptEngine(async function* () {
+                        yield { type: 'done', result: 'ok' };
+                    })
+                ),
+                prTriage: {
+                    triageProvider: {
+                        readTriageDetails: async () => cleanDetails({ headCommit: 'c1', mergeable: 'mergeable' }),
+                        mergePullRequest: async () => {
+                            mergeCalls++;
+                        },
+                    },
+                },
+            }
+        );
+        harnesses.push(h);
+
+        const spaceA = h.openRepo('space-a');
+        const spaceB = h.openRepo('space-b');
+        const mergePolicy = prPolicy({ mergeWhenReady: true });
+        h.ok('project.update', {
+            projectId: spaceA.id,
+            settings: { autopilotProfiles: { full: preferencesFromAutopilotPolicy(mergePolicy) } },
+        });
+
+        const chatA = createChat(h.store, {
+            projectId: spaceA.id,
+            title: 'Space A PR',
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('full'),
+        });
+        const chatB = createChat(h.store, {
+            projectId: spaceB.id,
+            title: 'Space B PR',
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('full'),
+        });
+        linkChatPullRequest(h.store, {
+            chatId: chatA.id,
+            url: 'https://github.com/acme/a/pull/1',
+            branch: 'feat/a',
+        });
+        linkChatPullRequest(h.store, {
+            chatId: chatB.id,
+            url: 'https://github.com/acme/b/pull/2',
+            branch: 'feat/b',
+        });
+
+        await h.daemon.services.prTriage.pollOnce();
+        expect(mergeCalls).toBe(1);
     });
 });

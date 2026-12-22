@@ -336,7 +336,7 @@ describe('ChatPage', () => {
         expect(newChatDefaults.engine).toBeUndefined();
     });
 
-    it('moves Agent permissions into Autopilot Configure modal and removes the separate Permissions section', async () => {
+    it('removes the Configure button from New chats while keeping Agent mode selection', async () => {
         await vi.waitFor(() => expect(store.agentsStatus).toBe('ready'));
         await act(async () => undefined);
 
@@ -353,33 +353,16 @@ describe('ChatPage', () => {
 
         const configure = [...newChats.querySelectorAll<HTMLButtonElement>('button')].find(
             button => button.textContent?.trim() === 'Configure'
-        )!;
-        expect(configure).toBeDefined();
-        const modeSelect = select('Agent mode');
-        expect(Boolean(configure.compareDocumentPosition(modeSelect) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-        await press(configure);
-        await act(async () => undefined);
+        );
+        expect(configure).toBeUndefined();
 
-        const dialog = document.body.querySelector('[role="dialog"]')!;
-        expect(dialog).not.toBeNull();
-        expect(dialog.textContent).toContain('Agent permissions');
-        expect(dialog.textContent).toContain('Manual');
-        expect(dialog.textContent).toContain('Copilot');
-        expect(dialog.textContent).toContain('Autopilot');
-
-        const manualTab = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"], button')].find(
-            node => node.textContent?.trim() === 'Manual'
-        )!;
-        await press(manualTab);
-        const permissionButton = dialog.querySelector<HTMLButtonElement>('button[aria-label="Agent permissions"]')!;
-        expect(permissionButton).not.toBeNull();
-        await press(permissionButton);
+        await press(select('Agent mode'));
         await press(
-            [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
-                item.textContent?.startsWith('Full access')
+            [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                item => item.textContent === 'Copilot'
             )!
         );
-        await vi.waitFor(() => expect(store.autopilotProfiles.off?.permissions).toBe('full'));
+        expect(newChatDefaults.autopilotLevel).toBe('safe');
     });
 
     it('places sleep after all other sections', () => {

@@ -24,12 +24,14 @@ check_absent() {
 }
 check_absent "$HOME/.local/share/clowdy/server"
 check_absent "$HOME/.local/share/clowdy/daemon"
+check_absent "$HOME/.local/share/clowdy/daemon/daemon.json"
 check_absent "$HOME/.local/bin/clowdy-server"
 check_absent "$HOME/.config/clowdy/server.env"
 check_absent "$HOME/.config/systemd/user/clowdy-daemon.service"
-command -v systemctl >/dev/null 2>&1 || exit 40
-state=$(systemctl --user show clowdy-daemon.service -p LoadState --value 2>/dev/null) || exit 40
-[ "$state" = not-found ] || exit 41
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    state=$(systemctl --user show clowdy-daemon.service -p LoadState --value 2>/dev/null) || exit 40
+    [ "$state" = not-found ] || exit 41
+fi
 [ "$(uname -s)" = Linux ] || exit 42
 case $(uname -m) in x86_64) printf x64;; aarch64|arm64) printf arm64;; *) exit 42;; esac
 '`;
@@ -59,6 +61,6 @@ export async function probeInstallTarget(
         throw new Error('A server or its data already exists. Automatic installation is unavailable');
     if (result.code === 42) throw new Error('This server architecture or operating system is not supported');
     if (result.code === 40)
-        throw new Error('Could not establish whether a server is installed. Check access and the systemd user service');
+        throw new Error('Could not establish whether a server is installed. Check account access and server settings');
     throw new Error(classifySsh(result, environment.host, environment.user).message);
 }

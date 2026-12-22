@@ -655,6 +655,7 @@ export class RemoteConnection {
             serverVersion: adopted.health.version,
             protocol: adopted.health.protocol,
             ...(restarted && { notice: RESTART_NOTICE }),
+            ...(adopted.health.distro && { distro: adopted.health.distro }),
         });
 
         if (moved) this.listener.address(address);

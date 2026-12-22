@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 
 import { killTree, processGroupAlive } from './kill';
+import { windowsScriptCommand } from './windows-command';
 
 /** What a program printed, and how it ended. */
 export interface RunResult {
@@ -96,9 +97,10 @@ export function runProgram(
         }
 
         try {
-            child = spawn(command, args, {
+            const launch = windowsScriptCommand(command, args, process.platform, env);
+            child = spawn(launch.command, launch.args, {
                 cwd,
-                env,
+                env: launch.env,
                 stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
                 detached: process.platform !== 'win32',
                 windowsHide: true,

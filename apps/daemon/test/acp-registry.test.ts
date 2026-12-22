@@ -6,6 +6,7 @@ import { delimiter, join } from 'node:path';
 import { Discovery, parseVersion, readLoginPath } from '../src/engine/acp/discovery';
 import { buildAgentEnv, withRtk } from '../src/engine/acp/env';
 import { AgentRegistry, AgentRegistryError } from '../src/engine/acp/registry';
+import { windowsScriptCommand } from '../src/process/windows-command';
 import { PROVIDERS } from '../src/providers/builtin';
 
 import type { AgentPermissions } from '@clowdy/protocol';
@@ -313,6 +314,59 @@ describe('Discovery', () => {
             '/opt/homebrew/bin',
             '/usr/local/bin',
         ]);
+    });
+
+    test('discovers user-scoped WinGet packages before the running app receives a new PATH', async () => {
+        let userPath = '';
+        const discovery = new Discovery({
+            env: { LOCALAPPDATA: 'D:\\UserData', PATH: 'C:\\Windows' },
+            platform: 'win32',
+            loginPath: async () => userPath,
+        });
+
+        expect(await discovery.dirs()).not.toContain('D:\\CustomWinGetRoot\\Claude Code');
+        userPath = 'D:\\OtherTools;D:\\CustomWinGetRoot\\Claude Code';
+        discovery.refresh();
+        const dirs = await discovery.dirs();
+        expect(dirs.slice(0, 3)).toEqual(['C:\\Windows', 'D:\\OtherTools', 'D:\\CustomWinGetRoot\\Claude Code']);
+        expect(dirs).toContain('D:\\UserData\\Microsoft\\WinGet\\Links');
+    });
+
+    test('reads the Windows Cursor version from its bundled native executable', async () => {
+        if (process.platform === 'win32') return;
+        const local = join(root, 'local');
+        const launcher = join(local, 'cursor-agent', 'cursor-agent.ps1');
+        const release = join(local, 'cursor-agent', 'versions', '2026.12.15-99da7c2');
+        mkdirSync(release, { recursive: true });
+        writeFileSync(launcher, 'not executed');
+        writeFileSync(join(release, 'index.js'), '');
+        writeFileSync(join(release, 'node.exe'), '#!/bin/sh\n[ "$2" = "--version" ] && echo 2026.12.15-99da7c2\n', {
+            mode: 0o755,
+        });
+        const discovery = new Discovery({
+            platform: 'win32',
+            env: { LOCALAPPDATA: local },
+            installDirs: [],
+        });
+
+        expect(await discovery.version(launcher)).toBe('2026.12.15-99da7c2');
+    });
+
+    test('uses the published Windows Cursor release while an update is staged', () => {
+        const local = join(root, 'local');
+        const launcher = join(local, 'cursor-agent', 'cursor-agent.ps1');
+        const versions = join(local, 'cursor-agent', 'versions');
+        mkdirSync(join(versions, '2026.12.16-99da7c2.new'), { recursive: true });
+        const release = join(versions, '2026.12.15-99da7c2');
+        mkdirSync(release);
+        writeFileSync(join(release, 'node.exe'), '');
+        writeFileSync(join(release, 'index.js'), '');
+
+        const launch = windowsScriptCommand(launcher, ['acp'], 'win32', {
+            LOCALAPPDATA: local,
+            SystemRoot: 'C:\\Windows',
+        });
+        expect([launch.command, ...launch.args]).toEqual([join(release, 'node.exe'), join(release, 'index.js'), 'acp']);
     });
 
     test('finds a program on the search path, and the first of several names', async () => {

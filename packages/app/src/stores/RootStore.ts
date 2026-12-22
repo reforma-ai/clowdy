@@ -1,6 +1,7 @@
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { NO_PROJECT_ICON } from '@clowdy/protocol';
-import { makeAutoObservable, observable, observableRef, reaction, runInAction, when } from 'mobx';
+import { NO_PROJECT_ICON, resolveSpaceAutopilotProfiles } from '@clowdy/protocol';
+import { makeAutoObservable, observable, observableRef, reaction, runInAction, toJS, when } from 'mobx';
 
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { DaemonRegistry } from '../daemon/registry';
@@ -38,7 +39,9 @@ import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
 
 import type {
     AgentInfo,
+    AutopilotLevel,
     AutopilotLevelProfiles,
+    AutopilotPreferences,
     BackendBrowserOrganization,
     BackendInvitation,
     BackendMachinePlatform,
@@ -280,17 +283,120 @@ export class RootStore {
         this.autopilotProfilesRevision++;
     }
 
-    async saveAutopilotProfiles(profiles: Partial<AutopilotLevelProfiles>): Promise<boolean> {
+    async saveAutopilotProfiles(
+        profiles: Partial<AutopilotLevelProfiles>,
+        { silent = false }: { silent?: boolean } = {}
+    ): Promise<boolean> {
+        const plain = toJS(profiles);
         const previous = this.autopilotProfiles;
-        this.setAutopilotProfiles(profiles);
-        const result = await this.transport.command({ type: 'settings.setAutopilotProfiles', profiles });
+        this.setAutopilotProfiles(plain);
+        const result = await this.#commandOn(
+            this.transport,
+            { type: 'settings.setAutopilotProfiles', profiles: plain },
+            LOCAL_DAEMON_ID
+        );
         if (result.ok) {
             const saved = (result.data as { profiles?: Partial<AutopilotLevelProfiles> } | undefined)?.profiles;
             if (saved) this.setAutopilotProfiles(saved);
             return true;
         }
         this.setAutopilotProfiles(previous);
+        if (!silent) toast.error({ message: displayError(result.error) });
         return false;
+    }
+
+    /** Effective Autopilot profiles for a space: per-space overrides layered over global profiles. */
+    profilesForProject(projectId?: ProjectId): Partial<AutopilotLevelProfiles> {
+        const project = projectId ? this.projectById(projectId) : undefined;
+        return resolveSpaceAutopilotProfiles(this.autopilotProfiles, project?.settings.autopilotProfiles);
+    }
+
+    #applyUpdatedProject(updated: Project): void {
+        runInAction(() => {
+            if (this.projects.some(candidate => candidate.id === updated.id)) {
+                this.projects = sortProjects(
+                    this.projects.map(candidate => (candidate.id === updated.id ? updated : candidate))
+                );
+            }
+            for (const peer of this.enrolled.values()) {
+                if (peer.projects.some(candidate => candidate.id === updated.id)) {
+                    peer.projects = sortProjects(
+                        peer.projects.map(candidate => (candidate.id === updated.id ? updated : candidate))
+                    );
+                }
+            }
+            const loaded = this.projectState(updated.id);
+            if (loaded) loaded.project = updated;
+        });
+    }
+
+    async saveSpaceAutopilotProfiles(
+        projectId: ProjectId,
+        profiles: Partial<AutopilotLevelProfiles>
+    ): Promise<boolean> {
+        const project = this.projectById(projectId);
+        const previous = project?.settings.autopilotProfiles;
+        const plain = toJS(profiles);
+        const clean = Object.keys(plain).length > 0 ? plain : null;
+        if (project) {
+            const nextSettings = clean
+                ? { ...project.settings, autopilotProfiles: clean }
+                : (() => {
+                      const { autopilotProfiles: _, ...rest } = project.settings;
+                      return rest;
+                  })();
+            this.#applyUpdatedProject({ ...project, settings: nextSettings });
+        }
+        const result = await this.command({
+            type: 'project.update',
+            projectId,
+            settings: { autopilotProfiles: clean },
+        });
+        if (result.ok) {
+            const updated = (result.data as { project?: Project } | undefined)?.project;
+            if (updated) this.#applyUpdatedProject(updated);
+            return true;
+        }
+        if (project) {
+            const restoredSettings = previous
+                ? { ...project.settings, autopilotProfiles: previous }
+                : (() => {
+                      const { autopilotProfiles: _, ...rest } = project.settings;
+                      return rest;
+                  })();
+            this.#applyUpdatedProject({ ...project, settings: restoredSettings });
+        }
+        toast.error({ message: displayError(result.error) });
+        return false;
+    }
+
+    async applyAutopilotProfileToAll(level: AutopilotLevel, preferences: AutopilotPreferences): Promise<boolean> {
+        const plainPrefs = toJS(preferences);
+        const nextGlobal: Partial<AutopilotLevelProfiles> = {
+            ...toJS(this.autopilotProfiles),
+            [level]: plainPrefs,
+        };
+        const globalOk = await this.saveAutopilotProfiles(nextGlobal);
+        if (!globalOk) return false;
+
+        const targets = new Map<ProjectId, Project>();
+        for (const project of this.projects) targets.set(project.id, project);
+        for (const peer of this.enrolled.values()) {
+            for (const project of peer.projects) {
+                if (!targets.has(project.id)) targets.set(project.id, project);
+            }
+        }
+
+        const spaceResults = await Promise.all(
+            [...targets.values()].map(project =>
+                this.saveSpaceAutopilotProfiles(project.id, {
+                    ...toJS(project.settings.autopilotProfiles),
+                    [level]: plainPrefs,
+                })
+            )
+        );
+
+        return globalOk && spaceResults.every(Boolean);
     }
 
     sharedProject(choice: SharedSpace): Project {
@@ -1065,6 +1171,11 @@ export class RootStore {
         return daemonId ? this.enrolled.get(daemonId) : undefined;
     }
 
+    /** Returns the device behind a transport, including an enrolled peer's gated transport. */
+    daemonIdForTransport(transport: Transport): string | undefined {
+        return this.#peerForTransport(transport)?.daemonId ?? this.daemons.daemonIdOf(transport);
+    }
+
     #gatedTransport(daemonId: string): Transport {
         const daemons = this.daemons;
         return new Proxy({} as Transport, {
@@ -1685,7 +1796,7 @@ export class RootStore {
             if (Object.keys(snapshot.autopilotProfiles ?? {}).length === 0) {
                 const legacyProfiles = readAutopilotProfiles(this.#storage);
                 if (Object.keys(legacyProfiles).length > 0) {
-                    void this.saveAutopilotProfiles(legacyProfiles);
+                    void this.saveAutopilotProfiles(legacyProfiles, { silent: true });
                 }
             }
             this.#connectBranchPrefix(snapshot.branchPrefix, prefixRevision);

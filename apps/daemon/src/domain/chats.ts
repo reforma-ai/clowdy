@@ -14,7 +14,6 @@ import {
     getWorkflowRunOwner,
     isOwnerVisible,
 } from '../actor';
-import { readAutopilotProfiles } from '../db/appSettings';
 import {
     deleteChatAndRuns,
     detachChat,
@@ -24,6 +23,7 @@ import {
     runsOfChat,
     upsertChat,
 } from '../db/chats';
+import { effectiveAutopilotProfiles } from '../db/projects';
 import { getWorkflowRun } from '../db/workflowRuns';
 import { chatsOfWorkspace, deleteWorkspace, getWorkspace, toChatWorkspace } from '../db/workspaces';
 import { conflict, invalid, notFound } from '../errors';
@@ -249,7 +249,7 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
 
         const folderId = workspace?.folderId ?? input.folderId;
         const now = Date.now();
-        const profiles = readAutopilotProfiles(store.db);
+        const profiles = effectiveAutopilotProfiles(store.db, input.projectId);
         const fallbackMode: ChatMode =
             input.parentChatId || input.workflowRunId !== undefined ? 'autopilot' : 'default';
         const isThreadOrWorker = Boolean(input.parentChatId || input.workflowRunId !== undefined);
@@ -486,7 +486,7 @@ export function setChatMode(store: Store, chatId: string, mode: ChatMode): Chat 
         }
 
         const nextPolicy = chat.autopilotPolicy
-            ? resolveAutopilotPolicy(chat.autopilotPolicy, mode, readAutopilotProfiles(store.db))
+            ? resolveAutopilotPolicy(chat.autopilotPolicy, mode, effectiveAutopilotProfiles(store.db, chat.projectId))
             : undefined;
 
         return saveChat(store, {
@@ -518,7 +518,7 @@ export function setChatAutopilot(store: Store, chatId: string, policy: Autopilot
         const normalized = resolveAutopilotPolicy(
             { ...normalizedInput, lastActiveLevel },
             mode,
-            readAutopilotProfiles(store.db)
+            effectiveAutopilotProfiles(store.db, chat.projectId)
         );
 
         if (chat.mode === mode && JSON.stringify(chat.autopilotPolicy) === JSON.stringify(normalized)) {

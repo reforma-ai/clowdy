@@ -101,6 +101,8 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
         public var title: String
         public var subtitle: String
         public var projectName: String
+        public var projectHue: Int
+        public var projectPersonal: Bool
         public var projectId: String
         public var chatId: String
 
@@ -109,6 +111,8 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             title: String,
             subtitle: String,
             projectName: String = "",
+            projectHue: Int = -1,
+            projectPersonal: Bool = false,
             projectId: String = "",
             chatId: String = ""
         ) {
@@ -116,8 +120,22 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             self.title = title
             self.subtitle = subtitle
             self.projectName = projectName
+            self.projectHue = projectHue
+            self.projectPersonal = projectPersonal
             self.projectId = projectId
             self.chatId = chatId
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            kind = try container.decode(String.self, forKey: .kind)
+            title = try container.decode(String.self, forKey: .title)
+            subtitle = try container.decode(String.self, forKey: .subtitle)
+            projectName = try container.decodeIfPresent(String.self, forKey: .projectName) ?? ""
+            projectHue = try container.decodeIfPresent(Int.self, forKey: .projectHue) ?? -1
+            projectPersonal = try container.decodeIfPresent(Bool.self, forKey: .projectPersonal) ?? false
+            projectId = try container.decodeIfPresent(String.self, forKey: .projectId) ?? ""
+            chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
         }
     }
 

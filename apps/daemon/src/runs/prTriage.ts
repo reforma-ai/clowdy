@@ -7,7 +7,6 @@ import {
 } from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
-import { readAutopilotProfiles } from '../db/appSettings';
 import {
     getChatPullRequestLink,
     listAllChatPullRequestLinks,
@@ -15,7 +14,7 @@ import {
     updateChatPullRequestTriage,
 } from '../db/chatPullRequests';
 import { getChat, listChildChats, taskIdsOfChat } from '../db/chats';
-import { getProject } from '../db/projects';
+import { effectiveAutopilotProfiles, getProject } from '../db/projects';
 import { getRun } from '../db/runs';
 import { listLabels } from '../db/taskLabels';
 import { getTask } from '../db/tasks';
@@ -359,7 +358,7 @@ export class PrTriageService {
         const chat = getChat(store.db, link.chatId);
         if (!chat) return;
 
-        const profiles = readAutopilotProfiles(store.db);
+        const profiles = effectiveAutopilotProfiles(store.db, chat.projectId);
         const { eligible } = isPolicyEligible(chat, profiles);
         if (!eligible) {
             if (link.triagePausedReason) {
@@ -385,7 +384,10 @@ export class PrTriageService {
             const freshChat = getChat(store.db, link.chatId);
             if (!freshLink || !freshChat) return;
 
-            const { policy, eligible: stillEligible } = isPolicyEligible(freshChat, readAutopilotProfiles(store.db));
+            const { policy, eligible: stillEligible } = isPolicyEligible(
+                freshChat,
+                effectiveAutopilotProfiles(store.db, freshChat.projectId)
+            );
             if (!stillEligible) {
                 if (freshLink.triagePausedReason) {
                     updateChatPullRequestTriage(store.db, freshLink.id, { pausedReason: null });

@@ -63,6 +63,7 @@ interface Page {
     answer?: (input: CommandInput) => CommandResult;
     /** The project of the new-chat page (default `p`). */
     projectId?: string;
+    daemonId?: string;
     /** What the project asks a new chat to start with. */
     defaults?: { engine?: string; mode?: ChatMode };
     initialModel?: { engine: string; model?: string; effort?: string };
@@ -96,6 +97,9 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
     const root$ = {
         command,
         transport,
+        daemonIdForTransport: (activeTransport: unknown) =>
+            activeTransport === transport ? (current.daemonId ?? 'local') : undefined,
+        availableCreateMachines: () => [{ daemonId: 'local', isLocal: true, name: 'This device' }],
         skillsRevision: 0,
         ui,
         selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
@@ -138,6 +142,11 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
 const field = () => container.querySelector<HTMLElement>('[contenteditable="true"]')!;
 const editor = () => (field() as HTMLElement & { editor: Editor }).editor;
 const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Model:"]');
+const button = (label: string) =>
+    [...container.querySelectorAll('button')].find(
+        element => (element.getAttribute('aria-label') ?? element.textContent) === label
+    );
+const submit = (method: 'Enter' | 'Send') => (method === 'Enter' ? pressEnter() : press(button('Send')));
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const selectModel = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')!;
 const slider = () => dialog()!.querySelector<HTMLElement>('[role="slider"]')!;
@@ -733,53 +742,59 @@ describe('on the new-chat page', () => {
             },
         };
 
-        it('opens provider settings when no provider is available', async () => {
-            const { update } = await mount({}, allOff);
+        it('opens provider settings from the model picker slot', async () => {
+            await mount({}, allOff);
+            ui.setSettingsDaemonId('enrolled:conn_1:mach_1');
 
+            const setup = button('Set up a provider')!;
             expect(trigger()).toBeNull();
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label="No provider"]')!.disabled).toBe(true);
-            expect(container.querySelector('[role="button"][aria-disabled][aria-label="Model"]')).not.toBeNull();
-            await press(
-                [...container.querySelectorAll('button')].find(button => button.textContent === 'Set up a provider')
-            );
-            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
+            expect(setup.parentElement).toBe(button('Send')!.parentElement);
+            expect(button('Send')!.disabled).toBe(true);
+            await press(setup);
+            expect([ui.settingsOpen, ui.settingsPage, ui.settingsDaemonId]).toEqual([true, 'providers', 'local']);
+            expect(sent).toEqual([]);
+        });
 
-            const codex = store.agents.find(agent => agent.id === 'codex')!;
-            codex.enabled = true;
-            codex.status = 'ready';
-            codex.signIn = { status: 'signed-out', checkedAt: 1 };
-            await update({});
+        it('keeps the draft and explains why settings cannot open for a shared device', async () => {
+            await mount({ daemonId: 'enrolled:conn_1:mach_1' }, allOff);
+            type('Build the thing');
+            await submit('Send');
 
-            expect(container.querySelector('button[aria-label="No provider"]')).toBeNull();
-            expect(
-                [...container.querySelectorAll('button')].some(button => button.textContent === 'Sign in to Codex')
-            ).toBe(true);
-
-            codex.signIn = { status: 'signed-in', checkedAt: 2 };
-            await update({});
-
-            expect(
-                [...container.querySelectorAll('button')].some(button => button.textContent === 'Sign in to Codex')
-            ).toBe(false);
-            expect(trigger()).not.toBeNull();
+            expect(ui.settingsOpen).toBe(false);
+            expect(toasts.error).toHaveBeenCalledWith({
+                message: 'Provider settings are unavailable on this device',
+            });
+            expect(sent).toEqual([]);
+            expect(editor().getText()).toBe('Build the thing');
         });
 
         it('says nothing of it while the agents are still being read', async () => {
             await mount({}, { agentsLoading: true });
 
-            expect(container.querySelector('button[aria-label="No provider"]')).toBeNull();
-            expect(container.querySelector('[role="button"][aria-label="Model"]')).toBeNull();
+            expect(button('Set up a provider')).toBeUndefined();
             expect(trigger()).toBeNull();
         });
 
-        it('sends nothing, and keeps the words', async () => {
-            await mount({}, allOff);
+        it.each(['Enter', 'Send'] as const)('opens provider settings on %s and keeps the draft', async method => {
+            const { update } = await mount({}, allOff);
             type('Build the thing');
-            await pressEnter();
+            await submit(method);
 
+            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
             expect(sent).toEqual([]);
             expect(editor().getText()).toBe('Build the thing');
-            expect(container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.disabled).toBe(true);
+
+            const codex = store.agents.find(agent => agent.id === 'codex')!;
+            codex.enabled = true;
+            codex.status = 'ready';
+            codex.signIn = { status: 'signed-in', checkedAt: 1 };
+            await update({});
+
+            expect(button('Set up a provider')).toBeUndefined();
+            expect(trigger()).not.toBeNull();
+            await submit(method);
+            expect(sent.map(command => command.type)).toEqual(['chat.create', 'chat.send']);
+            expect(sent[1]).toMatchObject({ text: 'Build the thing' });
         });
 
         it("keeps a chat's own choice in its page, whatever is on", async () => {
@@ -792,7 +807,7 @@ describe('on the new-chat page', () => {
         });
     });
 
-    it('offers provider settings for the selected signed-out provider', async () => {
+    it.each(['Sign in', 'Enter', 'Send'] as const)('opens provider settings from %s when signed out', async method => {
         await mount(
             { defaults: { engine: 'codex' } },
             {
@@ -802,10 +817,15 @@ describe('on the new-chat page', () => {
             }
         );
 
-        await press(
-            [...container.querySelectorAll('button')].find(button => button.textContent === 'Sign in to Codex')
-        );
+        const signIn = button('Sign in to Codex')!;
+        expect(signIn.parentElement).toBe(trigger()!.parentElement);
+        type('Build the thing');
+        if (method === 'Sign in') await press(signIn);
+        else await submit(method);
+
         expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
+        expect(sent).toEqual([]);
+        expect(editor().getText()).toBe('Build the thing');
     });
 
     describe('after a first message failed', () => {

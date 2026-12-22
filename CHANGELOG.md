@@ -4,44 +4,49 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-23
 
-- Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve (awaiting integration).
+- Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve.
+
+## 2026-12-22
+
+- Install the built-in provider CLIs from Providers on Windows through WinGet or the vendor's PowerShell installer. Official setup instructions are available when an installer cannot run on the selected computer (awaiting integration).
 
 ## 2026-12-21
 
-- Confirm remote access from a trusted device by entering the short number shown on a new browser or desktop session. When an enrolled machine is waiting for authorization, the web workspace opens directly to confirmation (preview, awaiting integration).
+- Ask an agent to register a known MCP server for the current Space or globally on the chat’s machine. Approve the registration in chat and complete any required sign-in in Settings → MCPs (awaiting integration).
+- Confirm remote access from a trusted device by entering the short number shown on a new browser or desktop session. When an enrolled machine is waiting for authorization, the web workspace opens directly to confirmation (preview).
 
 ## 2026-12-20
 
-- Confirm a browser or desktop session once to control your enrolled Mac and Linux machines with Remote access enabled. Confirm the first session from an enrolled host and later sessions from a trusted client. Account shows active sessions and lets you sign them out or revoke remote access (preview, awaiting integration).
-- Per-mode Grill auto-answer timeout (`Auto-answer after, minutes`) in Agent mode settings, with Copilot enabling Grill by default with a 5-minute countdown. Open `ask_user` cards show a live countdown in the footer that cancels on manual interaction, auto-answer using recommended options (or ask the agent to decide when none is marked), and label auto-answered replies in the stream and prompt while always keeping permission approvals waiting (awaiting integration).
-- Clowdy memory for every agent: notes about you that follow you across projects and signed-in computers, and notes per Space shared by everything that works in it. Every agent sees the list of notes in each run, the chat's main agent saves and updates them, and Settings → Memory turns memory on or off and lets you view, edit and delete notes. Personal notes live in your Cloud account when signed in and on this computer otherwise; synced Spaces keep their notes in the cloud (awaiting integration).
-- Switch providers in an existing chat from the model picker. The next message starts a new provider session with access to earlier messages, and the chat keeps its history, worktree and linked tasks (awaiting integration).
-- Automatically refresh a large idle chat context on the next message. Adjust the token threshold or turn off refresh in Chat settings (awaiting integration).
-- Chat identifies common shell commands by what they do, including Git operations, code search, file reads and project checks. Simple command chains stay on one activity row, with their original command and output available on expansion (awaiting integration).
-- Unified Personal Space sync across devices with backend task merging, uploaded Space icons stored on the backend, cross-Organization Space moves, an Organization switcher when belonging to multiple Organizations, Cloud Account and Organization settings parity on Desktop and Web, targeted email invitations surfaced in a sidebar card, and step-specific workspace Git preparation errors with retry (awaiting integration).
+- Confirm a browser or desktop session once to control your enrolled Mac and Linux machines with Remote access enabled. Confirm the first session from an enrolled host and later sessions from a trusted client. Account shows active sessions and lets you sign them out or revoke remote access (preview).
+- Per-mode Grill auto-answer timeout (`Auto-answer after, minutes`) in Agent mode settings, with Copilot enabling Grill by default with a 5-minute countdown. Open `ask_user` cards show a live countdown in the footer that cancels on manual interaction, auto-answer using recommended options (or ask the agent to decide when none is marked), and label auto-answered replies in the stream and prompt while always keeping permission approvals waiting.
+- Clowdy memory for every agent: notes about you that follow you across projects and signed-in computers, and notes per Space shared by everything that works in it. Every agent sees the list of notes in each run, the chat's main agent saves and updates them, and Settings → Memory turns memory on or off and lets you view, edit and delete notes. Personal notes live in your Cloud account when signed in and on this computer otherwise; synced Spaces keep their notes in the cloud.
+- Switch providers in an existing chat from the model picker. The next message starts a new provider session with access to earlier messages, and the chat keeps its history, worktree and linked tasks.
+- Automatically refresh a large idle chat context on the next message. Adjust the token threshold or turn off refresh in Chat settings.
+- Chat identifies common shell commands by what they do, including Git operations, code search, file reads and project checks. Simple command chains stay on one activity row, with their original command and output available on expansion.
+- Unified Personal Space sync across devices with backend task merging, uploaded Space icons stored on the backend, cross-Organization Space moves, an Organization switcher when belonging to multiple Organizations, Cloud Account and Organization settings parity on Desktop and Web, targeted email invitations surfaced in a sidebar card, and step-specific workspace Git preparation errors with retry.
 
 ## 2026-12-19
 
-- Added the Clowdy workspace shell to `apps/web` over shared `@clowdy/app` UI, in-memory browser session tokens for `/v1/*` and tunneled machine WebSockets, embedded Account, Organization, People and Cloud Space settings, and a disabled new-chat composer prompting to connect a device until an execution machine is online for the Space (preview, awaiting integration).
+- Added the Clowdy workspace shell to `apps/web` over shared `@clowdy/app` UI, in-memory browser session tokens for `/v1/*` and tunneled machine WebSockets, embedded Account, Organization, People and Cloud Space settings, and a disabled new-chat composer prompting to connect a device until an execution machine is online for the Space (preview).
 
 ## 2026-12-18
 
-- Added syntax highlighting for the CodeMirror language catalog in Files, Changes and the Markdown editor. Languages are detected from filenames or fence labels and loaded on demand (awaiting integration).
-- Commands and development servers can ask for arguments before starting. Set defaults in the launch file, including the current Git branch (awaiting integration).
-- Info always shows Commands and links. Add scripts from the repository's `package.json` to its launch configuration with one click (awaiting integration).
-- Added paginated, searchable commit history with author/co-author avatars in the Changes scope selector, a commit detail header with adjacent-commit navigation, a collapsible file filter toggle, and stacked branch/comparison base controls in the Source control sidebar (awaiting integration).
-- Drag an idle chat onto a folder or worktree heading in the same space and on the same machine. In the chat’s worktree menu, choose an existing worktree or create one from the current checkout’s commit. Its next turn uses the destination and carries over its chat history (awaiting integration).
-- Added a shared folder editor in a space’s settings and its Space menu. Folder changes apply as they happen, with confirmation for removals and changes to the main folder. When removing folders or an entire space on a local desktop, the confirmation can move eligible folders to the system Trash (awaiting integration).
+- Added syntax highlighting for the CodeMirror language catalog in Files, Changes and the Markdown editor. Languages are detected from filenames or fence labels and loaded on demand.
+- Commands and development servers can ask for arguments before starting. Set defaults in the launch file, including the current Git branch.
+- Info always shows Commands and links. Add scripts from the repository's `package.json` to its launch configuration with one click.
+- Added paginated, searchable commit history with author/co-author avatars in the Changes scope selector, a commit detail header with adjacent-commit navigation, a collapsible file filter toggle, and stacked branch/comparison base controls in the Source control sidebar.
+- Drag an idle chat onto a folder or worktree heading in the same space and on the same machine. In the chat’s worktree menu, choose an existing worktree or create one from the current checkout’s commit. Its next turn uses the destination and carries over its chat history.
+- Added a shared folder editor in a space’s settings and its Space menu. Folder changes apply as they happen, with confirmation for removals and changes to the main folder. When removing folders or an entire space on a local desktop, the confirmation can move eligible folders to the system Trash.
 
 ## 2026-12-14
 
-- Added macOS Computer Use settings with an on/off switch, app approvals, protected apps, and links to system permissions from Computer Use and Dictation (awaiting integration).
-- Added OAuth 2.1 authorization for remote HTTP MCP servers in Settings > MCPs (auto-probing, DCR + PKCE browser sign-in for local and enrolled remote daemons, `SecretBox`-encrypted token storage, and a refreshing local reverse-proxy for agent sessions), simplified the Add/Edit MCP dialog to a single Command-or-URL field, and removed legacy `sse` MCP transport (awaiting integration).
-- Agents can start a delegated thread from an earlier answer in their chat, sharing the history through that answer and giving the thread its own brief (awaiting integration).
+- Added macOS Computer Use settings with an on/off switch, app approvals, protected apps, and links to system permissions from Computer Use and Dictation.
+- Added OAuth 2.1 authorization for remote HTTP MCP servers in Settings > MCPs (auto-probing, DCR + PKCE browser sign-in for local and enrolled remote daemons, `SecretBox`-encrypted token storage, and a refreshing local reverse-proxy for agent sessions), simplified the Add/Edit MCP dialog to a single Command-or-URL field, and removed legacy `sse` MCP transport.
+- Agents can start a delegated thread from an earlier answer in their chat, sharing the history through that answer and giving the thread its own brief.
 
 ## 2026-12-13
 
-- Added English, Spanish and Russian language selection for Desktop and Web, with device-language detection, live switching and an account preference for transactional emails (preview, awaiting integration).
+- Added English, Spanish and Russian language selection for Desktop and Web, with device-language detection, live switching and an account preference for transactional emails (preview).
 
 ## 2026-12-12
 

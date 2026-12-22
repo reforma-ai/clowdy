@@ -1,7 +1,14 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import { getLocale, setLocale } from '@clowdy/i18n';
-import { type AutopilotLevelProfiles, type AutopilotPolicy, defaultAutopilotPolicy } from '@clowdy/protocol';
+import {
+    type AutopilotLevel,
+    type AutopilotLevelProfiles,
+    type AutopilotPolicy,
+    type AutopilotPreferences,
+    defaultAutopilotPolicy,
+    preferencesFromAutopilotPolicy,
+} from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,11 +31,13 @@ const draw = (
     policy: AutopilotPolicy,
     onChange = vi.fn(),
     options: {
-        appliesLater?: boolean;
         isDisabled?: boolean;
         gitContext?: AutopilotGitContext;
         profiles?: Partial<AutopilotLevelProfiles>;
+        spaceProfiles?: Partial<AutopilotLevelProfiles>;
+        spaceName?: string;
         onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => void;
+        onApplyProfileToAll?: (level: AutopilotLevel, preferences: AutopilotPreferences) => Promise<boolean> | void;
         onConfigureRole?: (role: 'review' | 'design') => void;
     } = {}
 ) =>
@@ -37,11 +46,13 @@ const draw = (
             <AutopilotToggle
                 policy={policy}
                 profiles={options.profiles}
-                appliesLater={options.appliesLater}
+                spaceProfiles={options.spaceProfiles}
+                spaceName={options.spaceName}
                 isDisabled={options.isDisabled}
                 gitContext={options.gitContext}
                 onConfigureRole={options.onConfigureRole}
                 onProfilesChange={options.onProfilesChange}
+                onApplyProfileToAll={options.onApplyProfileToAll}
                 onChange={onChange}
             />
         );
@@ -310,7 +321,7 @@ describe('AutopilotToggle', () => {
             fullStop.focus();
         });
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Runs autonomously including auto-merge and PR replies'
+            'Runs autonomously; allows auto-merge and PR replies'
         );
 
         const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
@@ -347,7 +358,7 @@ describe('AutopilotToggle', () => {
                 permissions: 'full',
                 delivery: expect.objectContaining({
                     mode: 'pr',
-                    triage: expect.objectContaining({ mergeWhenReady: true }),
+                    triage: expect.objectContaining({ mergeWhenReady: false }),
                 }),
             })
         );
@@ -541,14 +552,12 @@ describe('AutopilotToggle', () => {
         expect(tooltip()).toBe(
             'Manual modeGrills decisions with you, skips tests, auto-reviews code, and commits to current branch'
         );
-        expect(tooltip()).not.toContain('next message');
 
-        await draw(defaultAutopilotPolicy('full'), vi.fn(), { appliesLater: true });
+        await draw(defaultAutopilotPolicy('full'));
         await reach();
-        expect(tooltip()).toContain(
-            "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens and merges PR with full triage and auto-reply"
+        expect(tooltip()).toBe(
+            "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens PR to main with full triage and auto-reply"
         );
-        expect(tooltip()).toContain('A change applies from the next message');
 
         // Stale per-chat fields on an existing chat are overridden by global profiles.
         await draw(
@@ -763,5 +772,73 @@ describe('AutopilotToggle', () => {
         expect(timeoutInput()).toBeNull();
         await clickCheckbox('Grill');
         expect(timeoutInput()?.value).toBe('5');
+    });
+
+    it('shows space scope notice, saves only space overrides per tab, and confirms Apply to all spaces for the active tab', async () => {
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            return this.isConnected ? new DOMRect(10, 10, 200, 100) : new DOMRect(0, 0, 0, 0);
+        });
+        vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+            return (this.isConnected ? [new DOMRect(10, 10, 200, 100)] : []) as unknown as DOMRectList;
+        });
+
+        const onChange = vi.fn();
+        const onProfilesChange = vi.fn();
+        const onApplyProfileToAll = vi.fn(async () => true);
+
+        const globalProfiles: Partial<AutopilotLevelProfiles> = {
+            off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), permissions: 'full' },
+            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+        };
+
+        await draw(defaultAutopilotPolicy('safe'), onChange, {
+            profiles: globalProfiles,
+            spaceProfiles: {},
+            spaceName: 'Reforma',
+            onProfilesChange,
+            onApplyProfileToAll,
+        });
+
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const modal = document.body.querySelector('[role="dialog"]')!;
+        expect(modal.textContent).toContain('Settings apply only to the "Reforma" space');
+        expect(modal.textContent).toContain('Apply to all spaces');
+
+        // Unedited Copilot tab inherits global `grill: false`.
+        await clickCheckbox('Grill');
+        expect(onProfilesChange).toHaveBeenLastCalledWith({
+            safe: expect.objectContaining({ grill: true }),
+        });
+        // Unedited Manual tab must not be copied into the space overrides map.
+        expect(onProfilesChange.mock.calls.at(-1)?.[0]).not.toHaveProperty('off');
+
+        // Clicking Apply to all spaces opens a confirmation dialog and only applies once confirmed.
+        await clickButton('Apply to all spaces', true);
+        await vi.waitFor(() => {
+            expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull();
+        });
+        const confirmDialog = [...document.body.querySelectorAll('[role="alertdialog"]')].at(-1)!;
+        expect(confirmDialog.textContent).toContain('Apply Copilot settings to all spaces?');
+        expect(onApplyProfileToAll).not.toHaveBeenCalled();
+
+        const confirmBtn = [...confirmDialog.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent?.trim() === 'Apply to all spaces'
+        )!;
+        await act(async () => {
+            confirmBtn.dispatchEvent(
+                new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            confirmBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            confirmBtn.dispatchEvent(
+                new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0, isPrimary: true })
+            );
+            confirmBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+            confirmBtn.click();
+        });
+        expect(onApplyProfileToAll).toHaveBeenCalledTimes(1);
+        expect(onApplyProfileToAll).toHaveBeenCalledWith('safe', expect.objectContaining({ grill: true }));
     });
 });

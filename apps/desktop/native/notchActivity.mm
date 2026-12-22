@@ -70,6 +70,9 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
 @property(nonatomic, copy) NSString *title;
 @property(nonatomic, copy) NSString *subtitle;
 @property(nonatomic, copy) NSString *projectName;
+@property(nonatomic) NSInteger projectHue;
+@property(nonatomic) BOOL projectPersonal;
+@property(nonatomic, strong) NSImage *projectIconImage;
 @property(nonatomic, copy) NSString *projectId;
 @property(nonatomic, copy) NSString *chatId;
 @end
@@ -192,6 +195,111 @@ static CGFloat rightItemsWidth(NSArray<ClowdyIndicatorItem *> *items) {
 
 static CGFloat rightWingContentWidth(NSArray<ClowdyIndicatorItem *> *items) {
     return kWingNotchGap + rightItemsWidth(items) + kWingOuterPad;
+}
+
+static NSInteger fallbackProjectHue(NSString *name) {
+    NSString *trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    uint32_t hash = 0;
+    NSData *utf32 = [trimmed dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
+    const uint32_t *chars = (const uint32_t *)utf32.bytes;
+    NSUInteger count = utf32.length / sizeof(uint32_t);
+    for (NSUInteger i = 0; i < count; i++) {
+        hash = hash * 31u + chars[i];
+    }
+    return (NSInteger)(hash % 360u);
+}
+
+static NSColor *colorFromHSL(CGFloat hueDeg, CGFloat sat, CGFloat light, CGFloat alpha) {
+    CGFloat h = fmod(hueDeg, 360.0);
+    if (h < 0.0) h += 360.0;
+    CGFloat c = (1.0 - fabs(2.0 * light - 1.0)) * sat;
+    CGFloat x = c * (1.0 - fabs(fmod(h / 60.0, 2.0) - 1.0));
+    CGFloat m = light - c / 2.0;
+    CGFloat r = 0.0, g = 0.0, b = 0.0;
+    if (h < 60.0) { r = c; g = x; }
+    else if (h < 120.0) { r = x; g = c; }
+    else if (h < 180.0) { g = c; b = x; }
+    else if (h < 240.0) { g = x; b = c; }
+    else if (h < 300.0) { r = x; b = c; }
+    else { r = c; b = x; }
+    return [NSColor colorWithSRGBRed:r + m green:g + m blue:b + m alpha:alpha];
+}
+
+static void drawSpaceBadge(NSRect rect, ClowdyNotchNotification *note, CGFloat alpha) {
+    if (alpha <= 0.01) return;
+    if (note.projectIconImage) {
+        [NSGraphicsContext saveGraphicsState];
+        CGFloat radius = rect.size.width * 0.22;
+        [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius] addClip];
+        NSSize imgSize = note.projectIconImage.size;
+        NSRect drawRect = rect;
+        if (imgSize.width > 0.0 && imgSize.height > 0.0) {
+            CGFloat scale = MIN(rect.size.width / imgSize.width, rect.size.height / imgSize.height);
+            CGFloat dw = imgSize.width * scale;
+            CGFloat dh = imgSize.height * scale;
+            drawRect = NSMakeRect(NSMidX(rect) - dw / 2.0, NSMidY(rect) - dh / 2.0, dw, dh);
+        }
+        [note.projectIconImage drawInRect:drawRect
+                                  fromRect:NSZeroRect
+                                 operation:NSCompositingOperationSourceOver
+                                  fraction:alpha
+                            respectFlipped:YES
+                                     hints:nil];
+        [NSGraphicsContext restoreGraphicsState];
+        return;
+    }
+    if (note.projectPersonal) {
+        NSImage *home = [NSImage imageWithSystemSymbolName:@"house.fill" accessibilityDescription:nil];
+        if (home) {
+            NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:11.0
+                                                                                              weight:NSFontWeightSemibold];
+            if (@available(macOS 12.0, *)) {
+                cfg = [cfg configurationByApplyingConfiguration:
+                               [NSImageSymbolConfiguration
+                                   configurationWithHierarchicalColor:[NSColor colorWithWhite:1.0 alpha:0.82 * alpha]]];
+            }
+            home = [home imageWithSymbolConfiguration:cfg];
+            NSSize iconSize = home.size;
+            NSRect drawRect = rect;
+            if (iconSize.width > 0.0 && iconSize.height > 0.0) {
+                CGFloat scale = MIN(rect.size.width / iconSize.width, rect.size.height / iconSize.height);
+                CGFloat dw = iconSize.width * scale;
+                CGFloat dh = iconSize.height * scale;
+                drawRect = NSMakeRect(NSMidX(rect) - dw / 2.0, NSMidY(rect) - dh / 2.0, dw, dh);
+            }
+            [home drawInRect:drawRect
+                      fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver
+                      fraction:1.0
+                respectFlipped:YES
+                         hints:nil];
+        }
+        return;
+    }
+    CGFloat radius = rect.size.width * 0.22;
+    NSInteger hue = note.projectHue >= 0 ? note.projectHue : fallbackProjectHue(note.projectName);
+    NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius];
+    [colorFromHSL((CGFloat)hue, 0.52, 0.78, alpha) setFill];
+    [bg fill];
+
+    NSString *trimmed = [note.projectName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *initial = @"?";
+    if (trimmed.length > 0) {
+        NSRange firstRange = [trimmed rangeOfComposedCharacterSequenceAtIndex:0];
+        initial = [[trimmed substringWithRange:firstRange] uppercaseStringWithLocale:NSLocale.currentLocale];
+    }
+    NSFont *font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightBold];
+    NSDictionary *attrs = @{
+        NSFontAttributeName : font,
+        NSForegroundColorAttributeName : [NSColor colorWithSRGBRed:0x26 / 255.0
+                                                             green:0x21 / 255.0
+                                                              blue:0x2a / 255.0
+                                                             alpha:alpha],
+    };
+    NSSize textSize = [initial sizeWithAttributes:attrs];
+    CGFloat textX = NSMidX(rect) - textSize.width / 2.0;
+    CGFloat textY = NSMidY(rect) - (font.ascender - font.descender) / 2.0;
+    [initial drawAtPoint:NSMakePoint(textX, textY) withAttributes:attrs];
 }
 
 static void drawClowdyMark(NSRect rect, CGFloat alpha) {
@@ -397,8 +505,12 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         CGFloat expandedMarkX = xl + 14.0;
         markX = compactMarkX + (expandedMarkX - compactMarkX) * self.expandProgress;
     }
-    CGFloat markAlpha = self.expandProgress > 0.0 ? 0.95 : 0.95;
-    if (leftWingRoom >= markW + 2.0 || self.expandProgress > 0.25) {
+    CGFloat compactAlpha = 1.0 - MIN(1.0, self.expandProgress * 2.5);
+    BOOL hasNoteSpaceIcon = (self.notification &&
+                             (self.notification.projectIconImage || self.notification.projectPersonal ||
+                              self.notification.projectName.length > 0));
+    CGFloat markAlpha = hasNoteSpaceIcon ? (0.95 * compactAlpha) : 0.95;
+    if (markAlpha > 0.01 && (leftWingRoom >= markW + 2.0 || (!hasNoteSpaceIcon && self.expandProgress > 0.25))) {
         drawClowdyMark(NSMakeRect(markX, topMidY - kMarkHeight / 2.0, markW, kMarkHeight), markAlpha);
     }
 
@@ -407,7 +519,6 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         return;
     }
 
-    CGFloat compactAlpha = 1.0 - MIN(1.0, self.expandProgress * 2.5);
     if (compactAlpha <= 0.01) return;
 
     NSFont *font = counterFont();
@@ -469,30 +580,31 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     NSColor *tone = colorForNotification(note.kind);
     CGFloat topMidY = topH / 2.0;
 
-    // Top-right wing area (outside physical notch): project name + small status dot.
+    // Top-left wing area: space icon (falls back to the Clowdy mark when no space info is present).
+    if (note.projectIconImage || note.projectPersonal || note.projectName.length > 0) {
+        CGFloat iconSize = 14.0;
+        NSRect iconRect = NSMakeRect(xl + 14.0, topMidY - iconSize / 2.0, iconSize, iconSize);
+        if (NSMaxX(iconRect) <= self.notchInsetLeft - 2.0) {
+            drawSpaceBadge(iconRect, note, alpha);
+        }
+    }
+
+    // Top-right wing area (outside physical notch): space name only.
     CGFloat rightStart = self.notchInsetRight + 6.0;
     CGFloat rightEnd = xr - 14.0;
-    if (rightEnd - rightStart > 16.0) {
-        CGFloat dotX = rightEnd - kDotSize;
-        NSBezierPath *topDot =
-            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(dotX, topMidY - kDotSize / 2.0, kDotSize, kDotSize)];
-        [[tone colorWithAlphaComponent:alpha] setFill];
-        [topDot fill];
-
-        if (note.projectName.length > 0 && dotX - rightStart > 20.0) {
-            NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
-            pStyle.lineBreakMode = NSLineBreakByTruncatingTail;
-            pStyle.alignment = NSTextAlignmentRight;
-            NSFont *projFont = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
-            NSDictionary *projAttrs = @{
-                NSFontAttributeName : projFont,
-                NSForegroundColorAttributeName : [NSColor colorWithWhite:1.0 alpha:0.62 * alpha],
-                NSParagraphStyleAttributeName : pStyle,
-            };
-            CGFloat textY = topMidY - projFont.ascender + projFont.capHeight / 2.0 - 1.0;
-            [note.projectName drawInRect:NSMakeRect(rightStart, textY, dotX - rightStart - 6.0, projFont.pointSize + 6.0)
-                          withAttributes:projAttrs];
-        }
+    if (note.projectName.length > 0 && rightEnd - rightStart > 16.0) {
+        NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
+        pStyle.lineBreakMode = NSLineBreakByTruncatingTail;
+        pStyle.alignment = NSTextAlignmentRight;
+        NSFont *projFont = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+        NSDictionary *projAttrs = @{
+            NSFontAttributeName : projFont,
+            NSForegroundColorAttributeName : [NSColor colorWithWhite:1.0 alpha:0.62 * alpha],
+            NSParagraphStyleAttributeName : pStyle,
+        };
+        CGFloat textY = topMidY - projFont.ascender + projFont.capHeight / 2.0 - 1.0;
+        [note.projectName drawInRect:NSMakeRect(rightStart, textY, rightEnd - rightStart, projFont.pointSize + 6.0)
+                      withAttributes:projAttrs];
     }
 
     // Bottom notification body below the notch (`y = topH .. h`).
@@ -1001,6 +1113,39 @@ static napi_value notifyWing(napi_env env, napi_callback_info info) {
     note.title = readStringProp(env, args[0], "title");
     note.subtitle = readStringProp(env, args[0], "body");
     note.projectName = readStringProp(env, args[0], "projectName");
+    note.projectHue = -1;
+    note.projectPersonal = NO;
+    napi_value vProjectIcon;
+    napi_valuetype iconType;
+    if (napi_get_named_property(env, args[0], "projectIcon", &vProjectIcon) == napi_ok &&
+        napi_typeof(env, vProjectIcon, &iconType) == napi_ok && iconType == napi_object) {
+        napi_value vHue, vPersonal;
+        napi_valuetype propType;
+        if (napi_get_named_property(env, vProjectIcon, "hue", &vHue) == napi_ok &&
+            napi_typeof(env, vHue, &propType) == napi_ok && propType == napi_number) {
+            int64_t hueVal = -1;
+            if (napi_get_value_int64(env, vHue, &hueVal) == napi_ok && hueVal >= 0 && hueVal < 360) {
+                note.projectHue = (NSInteger)hueVal;
+            }
+        }
+        if (napi_get_named_property(env, vProjectIcon, "personal", &vPersonal) == napi_ok &&
+            napi_typeof(env, vPersonal, &propType) == napi_ok && propType == napi_boolean) {
+            bool personalVal = false;
+            if (napi_get_value_bool(env, vPersonal, &personalVal) == napi_ok) {
+                note.projectPersonal = personalVal ? YES : NO;
+            }
+        }
+    }
+    NSString *iconDataUrl = readStringProp(env, args[0], "projectIconDataUrl");
+    if ([iconDataUrl hasPrefix:@"data:image/png;base64,"]) {
+        NSString *b64 = [iconDataUrl substringFromIndex:@"data:image/png;base64,".length];
+        NSData *pngData = [[NSData alloc] initWithBase64EncodedString:b64
+                                                              options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        if (pngData.length > 0) {
+            NSImage *img = [[NSImage alloc] initWithData:pngData];
+            if (img && img.isValid) note.projectIconImage = img;
+        }
+    }
     note.projectId = readStringProp(env, args[0], "projectId");
     note.chatId = readStringProp(env, args[0], "chatId");
 

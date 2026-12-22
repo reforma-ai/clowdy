@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import type { ThreadLimitKey } from '../db/appSettings';
 import type { ToolDefinition } from '../engine/types';
 import type { GitRemote } from '../git/remote';
+import type { McpService } from '../mcp/service';
 import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
 import type { RunService } from './service';
@@ -22,6 +23,7 @@ export interface AskQuestionPayload {
 export interface ToolDeps {
     browser?: BrowserBroker;
     gitRemote?: Pick<GitRemote, 'push'>;
+    mcp?: McpService;
     store: Store;
     runs: RunService;
     threads: ThreadService;

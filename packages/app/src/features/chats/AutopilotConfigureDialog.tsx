@@ -2,11 +2,12 @@ import { Button } from '@clowdy/components/Button';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem, Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
-import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { Switch, SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
@@ -27,6 +28,7 @@ import {
     type AutopilotLevel,
     type AutopilotLevelProfiles,
     type AutopilotPolicy,
+    type AutopilotPreferences,
     type AutopilotTriagePolicy,
     applyAutopilotLevel,
     clampAutopilotPolicyForLevel,
@@ -36,6 +38,7 @@ import {
     type GlobalPermissionPresetId,
     preferencesFromAutopilotPolicy,
     resolveAutopilotTriage,
+    resolveSpaceAutopilotProfiles,
 } from '@clowdy/protocol';
 import { useState } from 'react';
 
@@ -57,9 +60,12 @@ export interface AutopilotConfigureDialogOptions {
     initialLevel?: AutopilotLevel;
     activePolicy?: AutopilotPolicy;
     profiles?: Partial<AutopilotLevelProfiles>;
+    spaceProfiles?: Partial<AutopilotLevelProfiles>;
+    spaceName?: string;
     gitContext?: AutopilotGitContext;
     onChangeActivePolicy?: (next: AutopilotPolicy) => void;
     onSaveProfiles: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
+    onApplyToAllSpaces?: (level: AutopilotLevel, preferences: AutopilotPreferences) => Promise<boolean> | void;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }
 
@@ -94,19 +100,30 @@ function AutopilotConfigureContent({
     initialLevel,
     activePolicy,
     profiles,
+    spaceProfiles,
+    spaceName,
     gitContext,
     onChangeActivePolicy,
     onSaveProfiles,
+    onApplyToAllSpaces,
     onConfigureRole,
 }: AutopilotConfigureDialogOptions) {
     const { modal } = useModalContext();
+    const isSpaceScoped = spaceProfiles !== undefined || Boolean(spaceName);
     const [activeTab, setActiveTab] = useState<AutopilotLevel>(() => initialLevel ?? activePolicy?.level ?? 'safe');
-    const [draftProfiles, setDraftProfiles] = useState<Partial<AutopilotLevelProfiles>>(() =>
-        initialDraftProfiles(profiles)
+    const [globalBaseProfiles, setGlobalBaseProfiles] = useState<Partial<AutopilotLevelProfiles> | undefined>(
+        () => profiles
     );
+    const [draftProfiles, setDraftProfiles] = useState<Partial<AutopilotLevelProfiles>>(() =>
+        initialDraftProfiles(isSpaceScoped ? spaceProfiles : profiles)
+    );
+    const [applying, setApplying] = useState(false);
 
+    const effectiveProfiles = isSpaceScoped
+        ? resolveSpaceAutopilotProfiles(globalBaseProfiles, draftProfiles)
+        : draftProfiles;
     const basePolicy = activePolicy ?? defaultAutopilotPolicy(activeTab);
-    const tabPolicy = applyAutopilotLevel(basePolicy, activeTab, draftProfiles);
+    const tabPolicy = applyAutopilotLevel(basePolicy, activeTab, effectiveProfiles);
     const grillEnabled = tabPolicy.grill ?? activeTab !== 'full';
     const grillTimeoutMinutes = tabPolicy.grillTimeoutMinutes ?? defaultAutopilotGrillTimeoutMinutes(activeTab);
     const selectedPermission = tabPolicy.permissions ?? defaultAutopilotPermissions(activeTab);
@@ -582,6 +599,65 @@ function AutopilotConfigureContent({
                         </div>
                     </div>
                 </div>
+
+                {(spaceName || onApplyToAllSpaces) && (
+                    <div className={styles.footer}>
+                        {spaceName && (
+                            <Text as="p" variant="xs" color="secondary" className={styles.scopeNotice}>
+                                {m.desktop_autopilot_space_scope_notice({ space: spaceName })}
+                            </Text>
+                        )}
+                        {onApplyToAllSpaces && (
+                            <Button
+                                size="sm"
+                                variant="filling"
+                                color="secondary"
+                                isDisabled={applying}
+                                isPending={applying}
+                                onPress={() => {
+                                    const modeLabel = autopilotLevelLabel(activeTab);
+                                    const activePrefs = preferencesFromAutopilotPolicy(
+                                        clampAutopilotPolicyForLevel(tabPolicy)
+                                    );
+                                    openConfirmModal({
+                                        title: m.desktop_autopilot_apply_all_confirm_title({ mode: modeLabel }),
+                                        message: m.desktop_autopilot_apply_all_confirm_message({
+                                            mode: modeLabel,
+                                            space: spaceName || m.desktop_autopilot_this_space(),
+                                        }),
+                                        confirmLabel: m.desktop_autopilot_apply_to_all_spaces(),
+                                        confirmColor: 'primary',
+                                        onConfirm: async () => {
+                                            setApplying(true);
+                                            try {
+                                                const ok = await onApplyToAllSpaces(activeTab, activePrefs);
+                                                if (ok !== false) {
+                                                    setGlobalBaseProfiles(prev => ({
+                                                        ...prev,
+                                                        [activeTab]: activePrefs,
+                                                    }));
+                                                    setDraftProfiles(prev => ({
+                                                        ...prev,
+                                                        [activeTab]: activePrefs,
+                                                    }));
+                                                    toast.success({
+                                                        message: m.desktop_autopilot_apply_all_done({
+                                                            mode: modeLabel,
+                                                        }),
+                                                    });
+                                                }
+                                            } finally {
+                                                setApplying(false);
+                                            }
+                                        },
+                                    });
+                                }}
+                            >
+                                {m.desktop_autopilot_apply_to_all_spaces()}
+                            </Button>
+                        )}
+                    </div>
+                )}
             </div>
         </DialogLayout>
     );

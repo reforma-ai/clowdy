@@ -107,6 +107,7 @@ export interface ComputerInfo {
     chip?: string;
     memory?: string;
     osVersion?: string;
+    distro?: string;
 }
 
 /** What the app knows about its updates: the versions running, and what waits to be applied. Settings > About shows it. */

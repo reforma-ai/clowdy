@@ -23,7 +23,7 @@ const BLINK_EVERY_MS = 6000;
 const codingSymbols = ['<', '!', '/', '~', '$', '&', '*', '#', '(', ')', '>'];
 const randomSymbol = () => codingSymbols[Math.floor(Math.random() * codingSymbols.length)];
 
-export const CornerMascot = observer(function CornerMascot() {
+export const CornerMascot = observer(function CornerMascot({ side = 'right' }: { side?: 'left' | 'right' }) {
     const appearance = useMascotAppearance();
     const root = useRootStore();
     const spaces = root.activity.spaces;
@@ -446,6 +446,8 @@ export const CornerMascot = observer(function CornerMascot() {
         <div
             ref={host}
             className={styles.host}
+            data-side={side === 'left' ? side : undefined}
+            data-mascot-chrome=""
             data-working={working || undefined}
             data-high-load={highLoad || undefined}
             data-default-color={appearance.color === 'Default' || undefined}
@@ -474,7 +476,7 @@ export const CornerMascot = observer(function CornerMascot() {
                             d={shapes[appearance.shape]}
                             style={{ fill: colors[appearance.color] || undefined }}
                         />
-                        <g transform="translate(-4 4)">
+                        <g transform={side === 'left' ? 'translate(4 4)' : 'translate(-4 4)'}>
                             <g ref={face} className={styles.face}>
                                 <g ref={eyes} className={styles.openEyes}>
                                     <ellipse cx="40" cy="48" rx="3" ry="4" />

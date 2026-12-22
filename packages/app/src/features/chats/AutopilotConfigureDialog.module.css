@@ -118,3 +118,16 @@
 .triageTrigger[data-pressed] .selectChevron {
     transform: rotate(180deg);
 }
+
+.footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    flex-wrap: wrap;
+}
+
+.scopeNotice {
+    flex: 1;
+    min-width: 12rem;
+}

@@ -10,6 +10,7 @@ import styles from './Markdown.module.css';
 import { useCopyMessageSelection } from './markdown/ClipboardChip';
 import { TableBreakoutContext } from './markdown/components/Table';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
+import { separateOrderedLists } from './markdown/orderedListBreaks';
 import { extractRecap, type RecapStatus, recapBlocks } from './markdown/recap';
 import './markdown/markdown.css';
 
@@ -90,7 +91,7 @@ function MarkdownText({ text, streaming, fromPerson = false, breakoutTables = fa
                 animated={streaming ? STREAM_FADE : false}
                 isAnimating={streaming}
             >
-                {text}
+                {separateOrderedLists(text)}
             </Streamdown>
         </TableBreakoutContext>
     );

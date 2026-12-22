@@ -161,6 +161,21 @@ export interface Provider {
     };
     /** The vendor's own installer, run for a missing client that has no managed copy to make. */
     installer?: ProviderInstaller;
+    /** Official WinGet package ID. */
+    wingetPackage?: string;
+    /** WinGet must be free to install mandatory machine-scoped dependencies. */
+    wingetMachineDependencies?: true;
+    /** The vendor's documented PowerShell installer and its unattended options. */
+    windowsInstaller?: {
+        url: string;
+        switches?: readonly string[];
+        /** Scriptblock entry points that use LASTEXITCODE for their own final status. */
+        reportsExitCode?: true;
+    };
+    /** Setup instructions specific to the Windows provider. */
+    windowsInstallGuide?: string;
+    /** Windows executable names when the installer publishes different launchers from Unix. */
+    windowsPrograms?: readonly string[];
     /** The CLI's own updater, run for a copy the person installed. */
     updater?: ProviderUpdater;
     /** Fetch the latest stable release; reject when its source cannot be read. */

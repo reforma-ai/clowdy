@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ModelPicker, ModelPickerOff, type ModelPickerProps, type PickerProvider } from './ModelPicker';
+import { ModelPicker, type ModelPickerProps, type PickerProvider } from './ModelPicker';
 import { type ModelChoice, readRemembered, remember, writeRemembered } from './modelSelection';
 import { type ModelStoreOptions, modelStore } from './modelTestKit';
 
@@ -197,15 +197,6 @@ describe('the pill', () => {
         await setup(undefined);
 
         expect(container.querySelector('button')).toBeNull();
-    });
-
-    it('is a disabled pill that says there is no provider when none is on', async () => {
-        await act(async () => {
-            root.render(<ModelPickerOff />);
-        });
-
-        expect(container.querySelector('button')!.disabled).toBe(true);
-        expect(container.textContent).toBe('No provider');
     });
 });
 

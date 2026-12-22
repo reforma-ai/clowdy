@@ -54,6 +54,7 @@ export const pi: Provider = {
     // `pi update --self` updates Pi alone, not its packages (the README of the coding agent; not run on a machine with Pi yet).
     updater: { args: ['update', '--self'] },
     installGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
+    wingetPackage: 'EarendilWorks.pi',
     updateGuide: 'https://github.com/earendil-works/pi/blob/stable/packages/coding-agent/README.md',
     spec: {
         id: 'pi',

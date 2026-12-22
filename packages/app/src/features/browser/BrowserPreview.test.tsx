@@ -153,11 +153,11 @@ describe('the compact browser preview', () => {
         expect(card()).not.toBeNull();
         const stage = card()!.firstElementChild as HTMLElement;
         expect([PREVIEW_WIDTH, PREVIEW_HEIGHT]).toEqual([144, 90]);
-        expect(stage.style.width).toBe('144px');
-        expect(stage.style.height).toBe('90px');
-        // With no panel seen yet, the page is drawn at 16 by 10 and fills the room.
-        expect(pageFrame().style.width).toBe('144px');
-        expect(pageFrame().style.height).toBe('90px');
+        expect(stage.style.minWidth).toBe('144px');
+        expect(stage.style.alignSelf).toBe('stretch');
+        expect(stage.style.aspectRatio).toBe('144 / 90');
+        expect(pageFrame().style.width).toBe('100%');
+        expect(pageFrame().style.height).toBe('100%');
         expect(card()!.querySelector('[role="status"]')?.textContent).toBe('Agent working');
         expect(button('Agent working')?.querySelector('svg')).not.toBeNull();
         // The app's find bar opens in this corner, and hides the page where it meets it.
@@ -388,12 +388,13 @@ describe('the compact browser preview', () => {
         await remount();
         expect(pageFrame().style.width).toBe('70px');
         expect(pageFrame().style.height).toBe('90px');
-        // A wide one fills the width.
+        // A wide one fills the card at the page's aspect ratio.
         // (The app's components observe it; here a new state draws the card again.)
         act(() => browserPreviewRoute.setPanelArea({ width: 1600, height: 600 }));
         await update({ ...state });
-        expect(pageFrame().style.width).toBe('144px');
-        expect(pageFrame().style.height).toBe('54px');
+        expect((card()!.firstElementChild as HTMLElement).style.aspectRatio).toBe('144 / 54');
+        expect(pageFrame().style.width).toBe('100%');
+        expect(pageFrame().style.height).toBe('100%');
         // A size chosen for the tab wins over the panel's.
         await update({
             selectedId: 'agent-tab',

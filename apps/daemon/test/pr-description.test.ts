@@ -32,6 +32,10 @@ function setup(answer: string, delay = 0) {
         [
             '#!/bin/sh',
             `printf '%s\\n' "$@" > '${dir}/args'`,
+            // Codex reads its instructions from the file this names, while it runs.
+            'for arg in "$@"; do case "$arg" in model_instructions_file=*)',
+            `  file="\${arg#model_instructions_file=}"; file="\${file#\\"}"; cat "\${file%\\"}" > '${dir}/instructions';;`,
+            'esac; done',
             `cat > '${dir}/prompt'`,
             `pwd -P > '${dir}/cwd'`,
             ...(delay ? [`sleep ${delay}`] : []),
@@ -185,6 +189,7 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         expect(args).toContain('features.shell_tool=false');
         expect(args).not.toContain('heavy-model');
         expect(args).not.toContain('danger');
+        expect(readFileSync(join(dir, 'instructions'), 'utf8')).toContain('Write pull request descriptions');
         expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
     });
 

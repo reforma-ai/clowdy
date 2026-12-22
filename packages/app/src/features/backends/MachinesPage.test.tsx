@@ -1313,4 +1313,76 @@ describe('Machines page', () => {
         expect(text(dialog)).toContain('Build box');
         expect(text(dialog)).toContain('Full workspace access');
     });
+
+    it('renders Linux distro icons for local, paired, and SSH machines with OsLinux and Server fallbacks', async () => {
+        Object.assign(window, {
+            desktop: {
+                platform: 'linux',
+                computerInfo: vi.fn(async () => ({
+                    chip: 'AMD Ryzen 9',
+                    memory: '64 GB',
+                    osVersion: 'Fedora Linux 41',
+                    distro: 'fedora',
+                })),
+            },
+        });
+        const localLinux = machine({
+            id: 'machine_me',
+            name: 'Workstation',
+            platform: 'linux',
+            arch: 'x64',
+            capabilities: { version: '1.0.0', ops: ['machine.ping'], distro: 'fedora' },
+        });
+        const ubuntuBox = machine({
+            id: 'machine_ubuntu',
+            name: 'Ubuntu box',
+            platform: 'linux',
+            capabilities: { version: '1.0.0', ops: ['machine.ping'], distro: 'ubuntu' },
+        });
+        const unknownLinuxBox = machine({
+            id: 'machine_generic',
+            name: 'Generic Linux box',
+            platform: 'linux',
+            capabilities: { version: '1.0.0', ops: ['machine.ping'], distro: 'gentoo' },
+        });
+        const sshDebianOffline = { ...BUILD, id: 'env_debian', name: 'Debian offline', distro: 'debian' };
+        const sshArchLive = { ...BUILD, id: 'env_arch', name: 'Arch live' };
+        const sshGeneric = { ...BUILD, id: 'env_generic', name: 'Generic SSH', distro: 'linux' };
+        const sshUnknown = { ...BUILD, id: 'env_unknown', name: 'New SSH' };
+        const ssh = mockBridge({
+            environments: [sshDebianOffline, sshArchLive, sshGeneric, sshUnknown],
+            statuses: {
+                [sshArchLive.id]: { state: 'connected', serverVersion: '1', protocol: 2, distro: 'arch' },
+            },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [localLinux, ubuntuBox, unknownLinuxBox],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ]
+        );
+
+        const iconSvg = (selector: string) => container.querySelector(`${selector} svg`);
+
+        // Local Fedora machine renders OsFedora (#51a2da).
+        expect(iconSvg('section[aria-label="Workstation"]')?.innerHTML).toContain('#51a2da');
+        // Paired Ubuntu machine renders OsUbuntu (#e65e17).
+        expect(iconSvg('li[aria-label="Ubuntu box"]')?.innerHTML).toContain('#e65e17');
+        // Paired unknown Linux distro falls back to OsLinux (viewBox 80 32 352 416).
+        expect(iconSvg('li[aria-label="Generic Linux box"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
+        // Offline SSH with persisted Debian distro renders OsDebian (#d70751).
+        expect(iconSvg('li[aria-label="Debian offline"]')?.innerHTML).toContain('#d70751');
+        // Connected SSH with Arch distro in status renders OsArch (#1793D1).
+        expect(iconSvg('li[aria-label="Arch live"]')?.innerHTML).toContain('#1793D1');
+        // SSH with generic linux distro falls back to OsLinux.
+        expect(iconSvg('li[aria-label="Generic SSH"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
+        // SSH before first connect (no distro) renders Server icon (14x14 viewBox 0 0 14 14).
+        expect(iconSvg('li[aria-label="New SSH"]')?.getAttribute('viewBox')).toBe('0 0 14 14');
+    });
 });

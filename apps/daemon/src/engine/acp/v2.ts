@@ -155,7 +155,7 @@ interface Course {
     held: boolean;
     /** A `done` has been said: from then on the session may be wound up when nothing is open. */
     delivered: boolean;
-    /** The last background work ended while no turn ran, and no turn has begun since: the agent owes the report of it, which begins only when its first output arrives. */
+    /** The last background work ended and the agent may still start a turn to report it. */
     owed: boolean;
     /** What the turns of the activity under way used, summed: it goes out once, in front of their `done`. */
     tokens?: Tokens;
@@ -1241,14 +1241,16 @@ export class V2Layer implements ProtocolLayer {
             JSON.stringify(items) !== JSON.stringify(course.items) ||
             JSON.stringify(calls) !== JSON.stringify(course.calls)
         ) {
-            // The last work ended between turns: Claude Code reports it with a turn of its own. Not an agent that starts none (the runtime tells it, once
-            // this snapshot is read: `wakesOnBackgroundEnd`), and not commands or tasks the client stopped, which give the agent no report.
-            course.owed ||=
-                course.items.length > 0 &&
-                items.length === 0 &&
-                !course.working &&
-                !this.host.agent.wakesOnBackgroundEnd &&
-                !course.items.every(item => this.stopped.has(item.id));
+            if (!this.host.agent.wakesOnBackgroundEnd) {
+                // Claude Code can report a sub-agent in a new turn even when it finished during a reply
+                // or another background item outlasted it.
+                course.owed ||= course.items.some(
+                    item =>
+                        !this.stopped.has(item.id) &&
+                        ((!course.working && items.length === 0) ||
+                            (item.kind === 'subagent' && !items.some(open => open.id === item.id)))
+                );
+            }
             course.items = items;
             course.calls = calls;
 
@@ -1358,8 +1360,15 @@ export class V2Layer implements ProtocolLayer {
         this.answered = true;
         this.disarm('release');
 
+        const awaitingBackgroundReport = course.owed && course.items.length === 0;
+
         for (let owed = Math.max(1, sends); owed > 0; owed--) {
-            yield { type: 'done', result, ...(owed === 1 ? prediction : {}) };
+            yield {
+                type: 'done',
+                result,
+                ...(awaitingBackgroundReport && { awaitingBackgroundReport }),
+                ...(owed === 1 ? prediction : {}),
+            };
         }
     }
 

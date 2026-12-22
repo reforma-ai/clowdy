@@ -44,6 +44,7 @@ import {
     Move,
     Oclock,
     Page,
+    Read,
     Refresh,
     RefreshLeft,
     Revert,
@@ -92,6 +93,7 @@ import {
     mcpPayload,
     relativeToolPath,
     type ToolIcon,
+    type ToolView,
 } from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
@@ -99,9 +101,11 @@ import type { ComponentType, CSSProperties, ReactNode, SVGProps } from 'react';
 import type { GitIcon } from './gitActivity';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
+export type ToolIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
-export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
+const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
     file: Page,
+    read: Read,
     search: Search,
     edit: Edit,
     web: Globe,
@@ -121,7 +125,7 @@ export const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>
     app: Desktop,
 };
 
-export function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElement>> {
+function activityIcon(group: string): ComponentType<SVGProps<SVGSVGElement>> {
     switch (group) {
         case 'task':
             return List;
@@ -171,7 +175,7 @@ const GIT_ICONS: Record<GitIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
     submodule: Folder,
 };
 
-export function gitActivityIcon(icon: GitIcon): ComponentType<SVGProps<SVGSVGElement>> {
+function gitActivityIcon(icon: GitIcon): ComponentType<SVGProps<SVGSVGElement>> {
     return GIT_ICONS[icon];
 }
 
@@ -288,6 +292,33 @@ function Title({
     return <Text className={styles.label}>{verb}</Text>;
 }
 
+/** Resolve the icon a tool call renders in a row or group strip. */
+export function toolCallIcon(
+    call: ToolBody,
+    resolved?: { clowdy?: ClowdyCommand; shell?: ShellActivity; view?: ToolView }
+): ToolIconComponent {
+    const clowdy = resolved && 'clowdy' in resolved ? resolved.clowdy : clowdyCommand(call.name, call.input);
+    if (clowdy) return activityIcon(clowdy.group);
+
+    const view = resolved?.view ?? describeTool(call.name, call.input, call.output, call);
+    const shell =
+        resolved && 'shell' in resolved
+            ? resolved.shell
+            : view.fileOperation
+              ? undefined
+              : shellActivity(call.name, call.input);
+    const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
+
+    if (action?.gitIcon) return gitActivityIcon(action.gitIcon);
+    if (action?.kind === 'search' || action?.kind === 'find') return Search;
+    if (action?.kind === 'read') return Read;
+    if (action?.kind === 'list') return Folder;
+    if (action?.kind === 'editor') return Desktop;
+    if (action?.kind === 'test' || action?.kind === 'lint' || action?.kind === 'typecheck') return List;
+
+    return TOOL_ICONS[view.icon];
+}
+
 function Header({
     call,
     hasBody,
@@ -303,21 +334,7 @@ function Header({
     const { cwd } = use(StreamLinksContext);
     const view = describeTool(call.name, call.input, call.output, call);
     const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
-    const Icon = clowdy
-        ? activityIcon(clowdy.group)
-        : action?.gitIcon
-          ? gitActivityIcon(action.gitIcon)
-          : action?.kind === 'search' || action?.kind === 'find'
-            ? Search
-            : action?.kind === 'read'
-              ? Page
-              : action?.kind === 'list'
-                ? Folder
-                : action?.kind === 'editor'
-                  ? Desktop
-                  : action?.kind === 'test' || action?.kind === 'lint' || action?.kind === 'typecheck'
-                    ? List
-                    : TOOL_ICONS[view.icon];
+    const Icon = toolCallIcon(call, { clowdy, shell, view });
     const rawTarget = clowdy
         ? undefined
         : shell

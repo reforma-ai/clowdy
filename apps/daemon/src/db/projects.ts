@@ -1,12 +1,20 @@
-import { TERMINAL_RUN_STATUSES } from '@clowdy/protocol';
+import { normalizeAutopilotProfiles, resolveSpaceAutopilotProfiles, TERMINAL_RUN_STATUSES } from '@clowdy/protocol';
 
 import { type ActorContext, sqlChatOwnerCondition } from '../actor';
+import { readAutopilotProfiles } from './appSettings';
 import { parseJson, toJson } from './json';
 import { deleteViewedOfProject } from './viewed';
 import { deleteWorkspacesOfProject } from './workspaces';
 
 import type { Database } from 'bun:sqlite';
-import type { FolderSettings, Project, ProjectFolder, ProjectSettings, TaskStatus } from '@clowdy/protocol';
+import type {
+    AutopilotLevelProfiles,
+    FolderSettings,
+    Project,
+    ProjectFolder,
+    ProjectSettings,
+    TaskStatus,
+} from '@clowdy/protocol';
 
 interface ProjectRow {
     id: string;
@@ -31,16 +39,30 @@ interface FolderRow {
     settings: string | null;
 }
 
-const toProject = (row: ProjectRow, folders: ProjectFolder[]): Project => ({
-    id: row.id,
-    name: row.name,
-    folders,
-    taskPrefix: row.task_prefix,
-    settings: parseJson<ProjectSettings>(row.settings) ?? {},
-    createdAt: row.created_at,
-    position: row.position,
-    ...(row.personal === 1 && { personal: true }),
-});
+const toProject = (row: ProjectRow, folders: ProjectFolder[]): Project => {
+    const rawSettings = parseJson<ProjectSettings>(row.settings) ?? {};
+    const autopilotProfiles = rawSettings.autopilotProfiles
+        ? normalizeAutopilotProfiles(rawSettings.autopilotProfiles)
+        : undefined;
+    const settings: ProjectSettings =
+        autopilotProfiles && Object.keys(autopilotProfiles).length > 0
+            ? { ...rawSettings, autopilotProfiles }
+            : (() => {
+                  const { autopilotProfiles: _, ...rest } = rawSettings;
+                  return rest;
+              })();
+
+    return {
+        id: row.id,
+        name: row.name,
+        folders,
+        taskPrefix: row.task_prefix,
+        settings,
+        createdAt: row.created_at,
+        position: row.position,
+        ...(row.personal === 1 && { personal: true }),
+    };
+};
 
 const TERMINAL = TERMINAL_RUN_STATUSES.map(status => `'${status}'`).join(', ');
 
@@ -69,6 +91,14 @@ function withFolders(db: Database, row: ProjectRow | null): Project | undefined 
 
 export function getProject(db: Database, id: string): Project | undefined {
     return withFolders(db, db.query('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | null);
+}
+
+/** Resolves effective Autopilot profiles for `projectId` by layering space overrides over global profiles. */
+export function effectiveAutopilotProfiles(db: Database, projectId: string): Partial<AutopilotLevelProfiles> {
+    return resolveSpaceAutopilotProfiles(
+        readAutopilotProfiles(db),
+        getProject(db, projectId)?.settings.autopilotProfiles
+    );
 }
 
 /** The project whose folders are exactly `paths`, in any order (a project lists a path once, so equal counts and every path found is the same set). */

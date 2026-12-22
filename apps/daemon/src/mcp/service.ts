@@ -1,5 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { getProject, listProjects } from '../db/projects';
 import { notFound } from '../errors';
@@ -8,7 +9,7 @@ import { McpAuthStore, normalizeMcpUrl } from './authStore';
 import { hasStaticAuthorizationHeader, McpOAuthManager } from './oauth';
 import { ensureProviderConfigFile, listProviderConfigs } from './providerConfigs';
 import { McpProxy } from './proxy';
-import { FOLDER_MCP_RELATIVE_PATH, McpSettings, readFolderMcpServers } from './settings';
+import { FOLDER_MCP_RELATIVE_PATH, McpSettings, normalizeServer, readFolderMcpServers } from './settings';
 
 import type {
     McpAuthResult,
@@ -153,6 +154,22 @@ export class McpService {
         return servers.map(server =>
             this.oauth.hasAuthorizedTokens(server) ? this.proxy.proxyServer(server) : server
         );
+    }
+
+    /** Only a managed entry in the requested scope can be replaced by agent registration. */
+    registrationTarget(projectId: string | undefined, input: McpServerInput) {
+        const existing = this.settings
+            .list(projectId)
+            .servers.find(server => server.name.toLowerCase() === input.name.toLowerCase());
+        if (!existing) return { existing, identical: false };
+
+        const { scope: _scope, projectId: _projectId, ...config } = existing;
+        const requested = normalizeServer({ ...input, name: existing.name }, config.id, config.enabled);
+        return {
+            existing,
+            identical: isDeepStrictEqual(config, requested),
+            auth: existing.enabled ? this.oauth.authStateFor(existing)?.status : undefined,
+        };
     }
 
     upsert(projectId: string | undefined, input: McpServerInput): McpServerEntry {

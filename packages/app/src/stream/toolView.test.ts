@@ -52,7 +52,7 @@ describe('file paths in tool activity', () => {
 
     it('recognizes file operations in provider titles without treating a real command as a file read', () => {
         const title = { title: "Read file '/work/project/a.ts'" };
-        expect(describeTool('Bash', title)).toMatchObject({ icon: 'file', target: '/work/project/a.ts' });
+        expect(describeTool('Bash', title)).toMatchObject({ icon: 'read', target: '/work/project/a.ts' });
         expect(classifyTool('Bash', title)).toEqual({ activity: 'read', target: '/work/project/a.ts' });
         expect(describeTool('Bash', { ...title, command: 'cat a.ts' }).icon).toBe('terminal');
         expect(describeTool('StrReplace', { path: 'a.ts' })).toMatchObject({ icon: 'edit', fileOperation: true });
@@ -64,7 +64,7 @@ describe('file paths in tool activity', () => {
 describe('describeTool', () => {
     it('reads a file by its path', () => {
         expect(describeTool('Read', { file_path: 'src/booking/form.tsx' })).toEqual({
-            icon: 'file',
+            icon: 'read',
             verb: 'Reading file',
             target: 'src/booking/form.tsx',
             fileOperation: true,
@@ -187,7 +187,7 @@ describe('describeTool', () => {
             target: 'pwd',
         });
         expect(describeTool('read_file', { Path: 'src/a.ts', StartLine: 1, EndLine: 5 })).toEqual({
-            icon: 'file',
+            icon: 'read',
             verb: 'Reading file',
             target: 'src/a.ts',
             fileOperation: true,

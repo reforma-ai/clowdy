@@ -1,6 +1,7 @@
 import { arch } from 'node:os';
-import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, sanitizeLinuxDistro } from '@clowdy/protocol';
 
+import { detectLinuxDistro } from '../../osRelease';
 import { EphemeralGitReceiver } from '../githubChannel';
 import { defaultWorkerOps, refusal } from './ops';
 import { connectWorkspace, type WorkspaceLocalFetch, type WorkspaceSpaceEnsure } from './workspace';
@@ -63,6 +64,8 @@ export interface BackendWorkerOptions {
     spaceEnsure?: WorkspaceSpaceEnsure;
     githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
     version?: string;
+    /** Optional Linux distribution ID override (mainly for tests); detected once on Linux when omitted. */
+    distro?: string;
     /** How often memberships are read again, so a pairing made by the CLI is picked up. */
     rescanMs?: number;
     /** First reconnect delay; it doubles up to `maxBackoffMs`. */
@@ -128,6 +131,7 @@ class BackendConnection {
                 capabilities: {
                     version: this.worker.options.version,
                     ops: Object.keys(this.worker.ops) as BackendMachineOp[],
+                    ...(this.worker.distro && { distro: this.worker.distro }),
                 },
             });
         };
@@ -275,10 +279,14 @@ export class BackendWorker {
     readonly ops: WorkerOps;
     readonly onConnected?: BackendWorkerOptions['onConnected'];
     readonly options: Required<
-        Omit<BackendWorkerOptions, 'ops' | 'githubResolve' | 'workspaceFetch' | 'spaceEnsure' | 'onConnected'>
+        Omit<
+            BackendWorkerOptions,
+            'ops' | 'githubResolve' | 'workspaceFetch' | 'spaceEnsure' | 'onConnected' | 'distro'
+        >
     >;
     readonly githubResolve: BackendWorkerOptions['githubResolve'];
     readonly platform: BackendMachinePlatform;
+    readonly distro?: string;
     private readonly connections = new Map<string, BackendConnection>();
     private rescan: ReturnType<typeof setInterval> | null = null;
     private active = false;
@@ -290,6 +298,12 @@ export class BackendWorker {
         const platform = machinePlatform();
         if (!platform) throw new Error('This operating system cannot be a Clowdy machine');
         this.platform = platform;
+        this.distro =
+            options.distro !== undefined
+                ? sanitizeLinuxDistro(options.distro)
+                : platform === 'linux'
+                  ? detectLinuxDistro()
+                  : undefined;
         this.githubResolve = options.githubResolve;
         this.onConnected = options.onConnected;
         this.workspaceFetch = options.workspaceFetch;

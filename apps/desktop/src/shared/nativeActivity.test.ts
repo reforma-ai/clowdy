@@ -84,6 +84,8 @@ describe('native activity boundary', () => {
                 title: 'Chat',
                 body: 'Chat finished',
                 projectName: 'Space',
+                projectIcon: { hue: 210, personal: false },
+                projectIconDataUrl: 'data:image/png;base64,AAAA',
                 projectId: 'p1',
                 chatId: 'c1',
                 extra: 'ignored',
@@ -93,9 +95,31 @@ describe('native activity boundary', () => {
             title: 'Chat',
             body: 'Chat finished',
             projectName: 'Space',
+            projectIcon: { hue: 210, personal: false },
+            projectIconDataUrl: 'data:image/png;base64,AAAA',
             projectId: 'p1',
             chatId: 'c1',
         });
+        expect(
+            parseNativeActivityNotification({
+                kind: 'completion',
+                title: 'Chat',
+                body: 'Done',
+                projectIcon: { hue: 400 },
+                projectId: 'p1',
+                chatId: 'c1',
+            })
+        ).toBeUndefined();
+        expect(
+            parseNativeActivityNotification({
+                kind: 'completion',
+                title: 'Chat',
+                body: 'Done',
+                projectIconDataUrl: 'data:image/svg+xml;base64,AAAA',
+                projectId: 'p1',
+                chatId: 'c1',
+            })
+        ).toBeUndefined();
         expect(
             parseNativeActivityNotification({
                 kind: 'unknown',

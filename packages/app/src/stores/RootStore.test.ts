@@ -1,3 +1,4 @@
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 import { autorun } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -997,6 +998,66 @@ describe('RootStore resync', () => {
             expect(afterRevoke).toBe(beforeRevoke + 1);
             bindingSpy.mockRestore();
             peerSource.dispose();
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('resolves per-space Autopilot profiles over globals and applies only the active tab to all spaces and globals', async () => {
+        const root = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
+
+        try {
+            await root.load();
+            await settle();
+
+            const offFull = {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')),
+                permissions: 'full' as const,
+            };
+            const safeNoGrill = { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false };
+            const safeAccept = {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                permissions: 'accept-edits' as const,
+            };
+            const fullCustom = { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('full')), grill: true };
+
+            await root.saveAutopilotProfiles({ off: offFull, safe: safeNoGrill });
+            await root.saveSpaceAutopilotProfiles(FIXTURE_PROJECT_ID, { safe: safeAccept });
+            await root.saveSpaceAutopilotProfiles(FIXTURE_EMPTY_PROJECT_ID, {
+                safe: safeNoGrill,
+                full: fullCustom,
+            });
+            await settle();
+
+            expect(root.profilesForProject(FIXTURE_PROJECT_ID).off?.permissions).toBe('full');
+            expect(root.profilesForProject(FIXTURE_PROJECT_ID).safe?.permissions).toBe('accept-edits');
+            expect(root.profilesForProject(FIXTURE_PERSONAL_PROJECT_ID).safe?.grill).toBe(false);
+
+            const applied = await root.applyAutopilotProfileToAll('safe', safeAccept);
+            expect(applied).toBe(true);
+            await settle();
+
+            expect(root.autopilotProfiles.safe?.permissions).toBe('accept-edits');
+            expect(root.autopilotProfiles.off?.permissions).toBe('full');
+            expect(root.profilesForProject(FIXTURE_EMPTY_PROJECT_ID).safe?.permissions).toBe('accept-edits');
+            expect(root.profilesForProject(FIXTURE_EMPTY_PROJECT_ID).full?.grill).toBe(true);
+            expect(root.profilesForProject(FIXTURE_PERSONAL_PROJECT_ID).safe?.permissions).toBe('accept-edits');
+
+            // A thrown transport failure rolls back space overrides and global profiles, and stops Apply to all spaces before touching spaces.
+            const transportError = new Error('Daemon offline');
+            const origCommand = root.transport.command.bind(root.transport);
+            const spy = vi.spyOn(root.transport, 'command').mockRejectedValue(transportError);
+
+            expect(await root.saveSpaceAutopilotProfiles(FIXTURE_PROJECT_ID, { off: offFull })).toBe(false);
+            expect(root.profilesForProject(FIXTURE_PROJECT_ID).off?.permissions).toBe('full');
+            expect(root.projectById(FIXTURE_PROJECT_ID)?.settings.autopilotProfiles?.off).toBeUndefined();
+
+            expect(await root.applyAutopilotProfileToAll('off', { ...offFull, permissions: 'accept-edits' })).toBe(
+                false
+            );
+            expect(root.autopilotProfiles.off?.permissions).toBe('full');
+            expect(spy).toHaveBeenCalledTimes(2);
+            spy.mockImplementation(origCommand);
         } finally {
             root.dispose();
         }

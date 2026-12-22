@@ -8,7 +8,7 @@ import { isRunActive } from './chatRun';
 import type { BackgroundItem, Chat, ChatId, Run, RunId } from '@clowdy/protocol';
 import type { ProjectState } from '../../stores';
 
-/** The maximum number of rows visible before scrolling. */
+/** The number of recent agents shown alongside working agents in the collapsed summary. */
 export const MAX_AGENT_ROWS = 5;
 
 /**

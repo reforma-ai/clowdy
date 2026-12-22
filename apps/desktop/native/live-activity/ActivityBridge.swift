@@ -454,6 +454,8 @@ public func clowdyLiveActivityNotify(
     titlePtr: UnsafePointer<CChar>?,
     bodyPtr: UnsafePointer<CChar>?,
     projectNamePtr: UnsafePointer<CChar>?,
+    projectHue: Int32,
+    projectPersonal: Bool,
     projectIdPtr: UnsafePointer<CChar>?,
     chatIdPtr: UnsafePointer<CChar>?,
     working: Int32,
@@ -475,6 +477,8 @@ public func clowdyLiveActivityNotify(
         title: title,
         subtitle: subtitle,
         projectName: projectName,
+        projectHue: Int(projectHue),
+        projectPersonal: projectPersonal,
         projectId: projectId,
         chatId: chatId
     )

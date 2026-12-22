@@ -13,7 +13,7 @@ import {
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { recordActivity } from '../db/activity';
-import { readAutopilotProfiles, readBrowserSiteAccess } from '../db/appSettings';
+import { readBrowserSiteAccess } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
     canReusePendingSession,
@@ -26,7 +26,7 @@ import {
     listPendingQuestionAnswers,
     listRunningTools,
 } from '../db/items';
-import { getProject } from '../db/projects';
+import { effectiveAutopilotProfiles, getProject } from '../db/projects';
 import {
     activeSubtree,
     clearAwaitingUser,
@@ -383,7 +383,7 @@ export class RunService {
         const chatId = run.chatId ?? getRun(this.store.db, run.rootRunId)?.chatId;
         const chat = chatId ? getChat(this.store.db, chatId) : undefined;
         if (!chat) return defaultAutopilotPolicy('safe');
-        const profiles = readAutopilotProfiles(this.store.db);
+        const profiles = effectiveAutopilotProfiles(this.store.db, chat.projectId);
         const resolveRootPolicy = (target: Chat): AutopilotPolicy =>
             resolveAutopilotPolicy(target.autopilotPolicy, target.mode, profiles);
         if (!chat.parentChatId) return resolveRootPolicy(chat);

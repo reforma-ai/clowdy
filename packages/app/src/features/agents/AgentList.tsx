@@ -131,6 +131,7 @@ const GROUP_PREFIX = '@folder:';
 const EMPTY_PREFIX = '@empty:';
 const LINKED_THREAD_PREFIX = '@linked-thread:';
 const ARCHIVE_PREFIX = '@archive:';
+const DRAFT_PREFIX = '@draft:';
 const SIMPLE_ARCHIVE_KEY = '@simple';
 const groupKey = (folderId: FolderId, daemonId?: string) =>
     daemonId ? `${GROUP_PREFIX}${folderId}@${encodeURIComponent(daemonId)}` : `${GROUP_PREFIX}${folderId}`;
@@ -183,7 +184,7 @@ interface DeviceSection {
 /** The key of a line's row in the grid list: a chat's id, a sub-agent's run id, or the id of a heading or a note. */
 const entryKey = (entry: ListEntry) =>
     entry.kind === 'draft'
-        ? `@draft:${entry.draft.id}`
+        ? `${DRAFT_PREFIX}${entry.draft.id}`
         : entry.kind === 'row'
           ? entry.row.id
           : entry.kind === 'group'
@@ -803,6 +804,8 @@ export function AgentList({
         bArchived.sort((a, b) => b.archivedAt - a.archivedAt);
         for (const list of bArchivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
 
+        if (!root.cloudOnly && !binding.isLocal && !bChats.length && !bDrafts.length && !bArchived.length) continue;
+
         let bEntries: ListEntry[];
         if (groupedByWorktree) {
             bEntries = bShownCards.map(card => {
@@ -891,40 +894,42 @@ export function AgentList({
         });
     }
 
-    const seenDeviceIds = new Set(devices.map(device => device.daemonId));
-    for (const binding of bindings ?? []) {
-        if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
-        seenDeviceIds.add(binding.daemonId);
-        devices.push({
-            daemonId: binding.daemonId,
-            machineName: root.daemonLabel(binding.daemonId),
-            status: binding.status,
-            ...(binding.error && { error: binding.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
-    }
-    for (const choice of machineChoices ?? []) {
-        if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
-        const showUnloadedDevice =
-            !choice.online ||
-            choice.status === 'connecting' ||
-            choice.status === 'offline' ||
-            choice.status === 'revoked' ||
-            choice.status === 'failed' ||
-            choice.status === 'unavailable';
-        if (!showUnloadedDevice) continue;
-        seenDeviceIds.add(choice.daemonId);
-        devices.push({
-            daemonId: choice.daemonId,
-            machineName: choice.name || root.daemonLabel(choice.daemonId),
-            status: choice.status,
-            ...(choice.error && { error: choice.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
+    if (root.cloudOnly) {
+        const seenDeviceIds = new Set(devices.map(device => device.daemonId));
+        for (const binding of bindings ?? []) {
+            if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
+            seenDeviceIds.add(binding.daemonId);
+            devices.push({
+                daemonId: binding.daemonId,
+                machineName: root.daemonLabel(binding.daemonId),
+                status: binding.status,
+                ...(binding.error && { error: binding.error }),
+                showHeader: true,
+                entries: [],
+                archived: [],
+            });
+        }
+        for (const choice of machineChoices ?? []) {
+            if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
+            const showUnloadedDevice =
+                !choice.online ||
+                choice.status === 'connecting' ||
+                choice.status === 'offline' ||
+                choice.status === 'revoked' ||
+                choice.status === 'failed' ||
+                choice.status === 'unavailable';
+            if (!showUnloadedDevice) continue;
+            seenDeviceIds.add(choice.daemonId);
+            devices.push({
+                daemonId: choice.daemonId,
+                machineName: choice.name || root.daemonLabel(choice.daemonId),
+                status: choice.status,
+                ...(choice.error && { error: choice.error }),
+                showHeader: true,
+                entries: [],
+                archived: [],
+            });
+        }
     }
 
     if (!groupedByWorktree && !grouped && allArchived.length && !draftItems.length && totalSimpleRows === 0) {
@@ -956,7 +961,7 @@ export function AgentList({
         return entry.kind === 'worktree'
             ? [
                   entryKey(entry),
-                  ...entry.drafts.map(draft => `@draft:${draft.id}`),
+                  ...entry.drafts.map(draft => `${DRAFT_PREFIX}${draft.id}`),
                   ...rows.map(row => row.id),
                   ...entry.linkedThreads.map(chat => `${LINKED_THREAD_PREFIX}${chat.id}`),
                   ...(!entry.isCollapsed &&
@@ -971,8 +976,8 @@ export function AgentList({
     });
     // A sub-agent that has no row (its chat's folder group is folded, or it is no native sub-agent) leaves its chat's row as the open one, so the list never shows nothing open.
     const selectedId = selection.draft
-        ? ui.draftId && navigationIds.includes(`@draft:${ui.draftId}`)
-            ? `@draft:${ui.draftId}`
+        ? ui.draftId && navigationIds.includes(`${DRAFT_PREFIX}${ui.draftId}`)
+            ? `${DRAFT_PREFIX}${ui.draftId}`
             : undefined
         : openRun && navigationIds.includes(openRun.id)
           ? openRun.id
@@ -981,11 +986,18 @@ export function AgentList({
         element => {
             const row = element.closest<HTMLElement>('[role="row"][data-key]');
             const key = row?.dataset.key;
-            return row && list.current?.contains(row) && key && allChats.has(key) ? key : undefined;
+            return row && list.current?.contains(row) && key && (allChats.has(key) || key.startsWith(DRAFT_PREFIX))
+                ? key
+                : undefined;
         },
         id => {
-            if (id !== selectedId) ui.openChat(id);
-            else if (isCovered) ui.showChat();
+            if (id === selectedId) {
+                if (isCovered) ui.showChat();
+            } else if (id.startsWith(DRAFT_PREFIX)) {
+                if (navigationIds.includes(id)) ui.openDraftId(id.slice(DRAFT_PREFIX.length));
+            } else {
+                ui.openChat(id);
+            }
         }
     );
 
@@ -1146,7 +1158,7 @@ export function AgentList({
         if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
         else if (id.startsWith(WORKING_SUMMARY_PREFIX)) expandFromSummary(id.slice(WORKING_SUMMARY_PREFIX.length), id);
         else if (id.startsWith(LINKED_THREAD_PREFIX)) ui.openChat(id.slice(LINKED_THREAD_PREFIX.length));
-        else if (id.startsWith('@draft:')) ui.openDraftId(id.slice('@draft:'.length));
+        else if (id.startsWith(DRAFT_PREFIX)) ui.openDraftId(id.slice(DRAFT_PREFIX.length));
         else if (row?.kind === 'subagent') ui.openRun(row.id);
         // A heading is a label, not a page: only its chevron, and Right and Left on it, fold the group.
         else if (row?.kind === 'chat') ui.openChat(id);
@@ -1260,14 +1272,14 @@ export function AgentList({
                   : undefined;
         return (
             <GridListItem
-                key={`@draft:${draft.id}`}
-                id={`@draft:${draft.id}`}
+                key={`${DRAFT_PREFIX}${draft.id}`}
+                id={`${DRAFT_PREFIX}${draft.id}`}
                 text={m.desktop_workspace_new_chat()}
                 icon={<Plus />}
                 className={styles.chatRow}
                 data-depth={0}
                 endAffix={
-                    <>
+                    <span className={styles.draftActions}>
                         {!isDraftSending(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         !draft.operation &&
@@ -1281,7 +1293,7 @@ export function AgentList({
                         !draft.reply &&
                         filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
                         ui.pendingFilesFor(draft.id).length === 0 ? (
-                            <RowControls className={styles.actionControls}>
+                            <RowControls className={styles.draftAction}>
                                 <RowActionButton
                                     icon={<Close />}
                                     label={m.desktop_conversation_close_draft()}
@@ -1315,7 +1327,7 @@ export function AgentList({
                         !discardingDrafts.has(draft.id) &&
                         !draft.deleting &&
                         draft.annotationCaptures?.length ? (
-                            <RowControls className={styles.actionControls}>
+                            <RowControls className={styles.draftAction}>
                                 <RowActionButton
                                     icon={<Close />}
                                     label={m.desktop_conversation_cancel_pending_captures()}
@@ -1344,7 +1356,7 @@ export function AgentList({
                             </RowControls>
                         ) : null}
                         {hasContent && <ChatStatus run={undefined} draft className={styles.archiveStatus} />}
-                    </>
+                    </span>
                 }
             >
                 <span className={styles.title}>
@@ -1728,7 +1740,7 @@ export function AgentList({
                     >
                         {orphanDrafts.map(renderDraft)}
                         {devices.flatMap(device => {
-                            if (device.entries.length === 0 && !device.showHeader) return [];
+                            if (device.entries.length === 0 && !root.cloudOnly) return [];
                             if (!device.showHeader) return device.entries.map(renderEntry);
                             const sectionId = `@device:${device.daemonId}`;
                             const badgeStatus =

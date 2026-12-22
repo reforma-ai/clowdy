@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, join, win32 } from 'node:path';
 
+import { windowsPowerShell } from '../../process/powershell';
+import { windowsScriptCommand } from '../../process/windows-command';
 import { buildAgentEnv } from './env';
 
 import type { SystemNode } from '../../providers/node-runtime';
@@ -22,7 +25,7 @@ export interface DiscoveryOptions {
     env?: Env;
     platform?: NodeJS.Platform;
     home?: string;
-    /** Runs the login shell and returns its `PATH`; tests replace it. */
+    /** Reads the login shell's PATH or the saved Windows user PATH; tests replace it. */
     loginPath?: () => Promise<string | undefined>;
     /** Folders searched after the paths above; the usual install folders by default. */
     installDirs?: string[];
@@ -56,7 +59,17 @@ const CAPTURE_LIMIT = 64 * 1024;
 function capture(
     command: string,
     args: string[],
-    { env, timeoutMs, stderr = false }: { env: Env; timeoutMs: number; stderr?: boolean }
+    {
+        env,
+        timeoutMs,
+        stderr = false,
+        mustSucceed = false,
+    }: {
+        env: Env;
+        timeoutMs: number;
+        stderr?: boolean;
+        mustSucceed?: boolean;
+    }
 ): Promise<string | undefined> {
     return new Promise(resolve => {
         const child = spawn(command, args, {
@@ -67,7 +80,7 @@ function capture(
         let out = '';
         const timer = setTimeout(() => {
             child.kill('SIGKILL');
-            resolve(out);
+            resolve(mustSucceed ? undefined : out);
         }, timeoutMs);
         const collect = (text: string) => {
             if (out.length < CAPTURE_LIMIT) {
@@ -81,9 +94,9 @@ function capture(
             clearTimeout(timer);
             resolve(undefined);
         });
-        child.once('close', () => {
+        child.once('close', code => {
             clearTimeout(timer);
-            resolve(out);
+            resolve(mustSucceed && code !== 0 ? undefined : out);
         });
     });
 }
@@ -96,6 +109,19 @@ export async function readLoginPath(env: Env, timeoutMs = SHELL_TIMEOUT_MS): Pro
     });
 
     return out === undefined ? undefined : new RegExp(`${MARKER}(.*?)${MARKER}`, 's').exec(out)?.[1] || undefined;
+}
+
+/** Windows installers can add to the user PATH after the daemon has already started. */
+async function readWindowsUserPath(env: Env): Promise<string | undefined> {
+    const shell = windowsPowerShell(env.SystemRoot);
+    if (!shell) return undefined;
+    const args = [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write([Environment]::GetEnvironmentVariable('Path', 'User'))",
+    ];
+    return capture(shell, args, { env, timeoutMs: SHELL_TIMEOUT_MS });
 }
 
 /**
@@ -116,20 +142,26 @@ export class Discovery {
         this.env = options.env ?? process.env;
         this.platform = options.platform ?? process.platform;
         this.home = options.home ?? homedir();
-        this.readLogin = options.loginPath ?? (() => readLoginPath(this.env));
+        this.readLogin =
+            options.loginPath ??
+            (() => (this.platform === 'win32' ? readWindowsUserPath(this.env) : readLoginPath(this.env)));
         this.extraDirs = options.installDirs ?? installDirs(this.home, options.providerInstallDirs ?? []);
+        if (!options.installDirs && this.platform === 'win32') {
+            const local = this.env.LOCALAPPDATA || win32.join(this.home, 'AppData', 'Local');
+            this.extraDirs.push(win32.join(local, 'Microsoft', 'WinGet', 'Links'));
+        }
         this.fallbackDirs = options.fallbackDirs ?? (() => []);
     }
 
     /** The folders searched, in order, without repeats. */
     dirs(): Promise<string[]> {
         this.dirsPromise ??= (async () => {
-            const login = this.platform === 'win32' ? undefined : await this.readLogin().catch(() => undefined);
-            const all = [login, this.env.PATH, this.extraDirs.join(delimiter)].flatMap(
-                path => path?.split(delimiter) ?? []
-            );
+            const login = await this.readLogin().catch(() => undefined);
+            const windows = this.platform === 'win32';
+            const search = windows ? [this.env.PATH, login] : [login, this.env.PATH];
+            const all = search.flatMap(path => path?.split(windows ? win32.delimiter : delimiter) ?? []);
 
-            return [...new Set(all.filter(Boolean))];
+            return [...new Set([...all, ...this.extraDirs].filter(Boolean))];
         })();
 
         return this.dirsPromise;
@@ -178,7 +210,18 @@ export class Discovery {
         const PATH = await this.path();
 
         for (const name of names) {
-            const path = Bun.which(name, { PATH });
+            let path = Bun.which(name, { PATH }) ?? undefined;
+            if (!path && this.platform === 'win32' && /^[\w.-]+\.ps1$/i.test(name)) {
+                path = (await this.dirs())
+                    .map(dir => win32.join(dir, name))
+                    .find(file => {
+                        try {
+                            return statSync(file, { throwIfNoEntry: false })?.isFile();
+                        } catch {
+                            return false;
+                        }
+                    });
+            }
 
             if (path) {
                 return { path, name };
@@ -197,10 +240,13 @@ export class Discovery {
     /** What `<program> --version` prints as a version, or `undefined` when it prints nothing usable in time. `path` is the search path it runs with (an agent's own, see `AgentRegistry.pathFor`). */
     async version(program: string, path?: string): Promise<string | undefined> {
         // The program is the user's, possibly one they pointed us at by hand: it gets what an agent gets, not the daemon's secrets.
-        const out = await capture(program, ['--version'], {
-            env: buildAgentEnv({ daemonEnv: this.env, path: path ?? (await this.path()) }),
+        const env = buildAgentEnv({ daemonEnv: this.env, path: path ?? (await this.path()) });
+        const launch = windowsScriptCommand(program, ['--version'], this.platform, env);
+        const out = await capture(launch.command, launch.args, {
+            env: launch.env,
             timeoutMs: VERSION_TIMEOUT_MS,
             stderr: true,
+            mustSucceed: this.platform === 'win32',
         });
 
         return out === undefined ? undefined : parseVersion(out);

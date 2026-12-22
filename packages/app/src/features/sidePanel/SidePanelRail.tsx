@@ -23,7 +23,7 @@ import { useSidePanel } from './useSidePanel';
 import type { SidePanelTab } from '../../stores';
 
 /** The panel tabs and Settings, with space above them for the title band. */
-export function SidePanelRail() {
+export function SidePanelRail({ showMascot = true }: { showMascot?: boolean }) {
     const root = useRootStore();
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
@@ -44,8 +44,13 @@ export function SidePanelRail() {
     if (!railShown) return null;
 
     return (
-        <div className={styles.rail} data-mascot-chrome="" data-side-rail-compact={!railLabels.shown || undefined}>
-            <CornerMascot />
+        <div
+            className={styles.rail}
+            data-mascot-chrome=""
+            data-rail-mascot={showMascot || undefined}
+            data-side-rail-compact={!railLabels.shown || undefined}
+        >
+            {showMascot && <CornerMascot />}
             {available && (
                 <nav ref={tabs} className={styles.tabs} aria-label="Panel tabs">
                     {panelOrder.order.map(tab => {

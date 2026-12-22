@@ -11,6 +11,7 @@ type ProgramRunner = (command: string, args: string[], options: RunOptions) => P
 import type { Provider, UpdateCheck } from './types';
 
 type Env = Record<string, string>;
+type WindowsInstaller = NonNullable<Provider['windowsInstaller']>;
 
 /** A download and an install of a whole client can take a while on a slow line. */
 const UPDATE_TIMEOUT_MS = 10 * 60_000;
@@ -151,6 +152,33 @@ export function installCommand(provider: Provider): string | undefined {
     return `curl -fsSL ${installer.url} | ${installer.shell}${args}`;
 }
 
+export function windowsInstallCommand(installer: WindowsInstaller): string {
+    const download = `Invoke-RestMethod '${installer.url}'`;
+    return installer.switches?.length
+        ? `& ([scriptblock]::Create((${download}))) ${installer.switches.join(' ')}`
+        : `${download} | Invoke-Expression`;
+}
+
+// The vendor's documented scriptblock entry point, with the already downloaded script and
+// declared switches passed as data. No user input becomes part of the PowerShell command.
+const WINDOWS_INSTALLER_COMMAND = Buffer.from(
+    `
+    $ErrorActionPreference = 'Stop'
+    $flags = @{}
+    foreach ($flag in (ConvertFrom-Json -InputObject $env:CLOWDY_INSTALL_SWITCHES)) {
+        $flags[$flag.TrimStart('-')] = $true
+    }
+    $installer = [ScriptBlock]::Create([IO.File]::ReadAllText($env:CLOWDY_INSTALL_SCRIPT))
+    $reportsExitCode = $env:CLOWDY_INSTALL_REPORTS_EXIT_CODE -eq '1'
+    Remove-Item Env:CLOWDY_INSTALL_SCRIPT, Env:CLOWDY_INSTALL_SWITCHES, Env:CLOWDY_INSTALL_REPORTS_EXIT_CODE
+    & $installer @flags
+    if (-not $?) { exit 1 }
+    if ($reportsExitCode -and $null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
+    exit 0
+    `,
+    'utf16le'
+).toString('base64');
+
 /** A script that has not arrived in this long is not coming: the job must end, since it holds the card's button. */
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 
@@ -196,7 +224,8 @@ async function fetchScript(
     url: string,
     fetcher: typeof fetch,
     signal: AbortSignal,
-    timeoutMs: number
+    timeoutMs: number,
+    powershell: boolean
 ): Promise<string> {
     const response = await fetcher(url, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
@@ -218,7 +247,8 @@ async function fetchScript(
         throw new Error('The installer is larger than an installer should be');
     }
 
-    if (!script.startsWith('#!')) {
+    const isScript = powershell ? /^(?:#|<#|\$|\[|param\b)/i.test(script.trimStart()) : script.startsWith('#!');
+    if (!isScript) {
         throw new Error('The installer address did not return a script');
     }
 
@@ -240,9 +270,11 @@ export async function runInstaller(
         onOutput?: (text: string) => void;
         downloadTimeoutMs?: number;
         runner?: ProgramRunner;
+        windows?: WindowsInstaller;
     }
 ): Promise<UpdaterRun> {
-    const installer = provider.installer;
+    const { windows } = options;
+    const installer = windows ?? provider.installer;
 
     if (!installer) {
         return { ok: false, message: `${provider.spec.name} has no installer of its own` };
@@ -255,7 +287,8 @@ export async function runInstaller(
             installer.url,
             options.fetcher,
             options.signal,
-            options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS
+            options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS,
+            !!windows
         );
     } catch (error) {
         return {
@@ -273,12 +306,23 @@ export async function runInstaller(
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-install-'));
 
     try {
-        const file = join(dir, 'install.sh');
+        const file = join(dir, windows ? 'install.ps1' : 'install.sh');
 
         writeFileSync(file, script, { mode: 0o600 });
 
-        const run = await (options.runner ?? runProgram)(options.shell, [file, ...(installer.args ?? [])], {
-            env: options.env,
+        const args = windows
+            ? ['-NoProfile', '-NonInteractive', '-EncodedCommand', WINDOWS_INSTALLER_COMMAND]
+            : [file, ...(provider.installer?.args ?? [])];
+        const env = windows
+            ? {
+                  ...options.env,
+                  CLOWDY_INSTALL_SCRIPT: file,
+                  CLOWDY_INSTALL_SWITCHES: JSON.stringify(windows.switches ?? []),
+                  CLOWDY_INSTALL_REPORTS_EXIT_CODE: windows.reportsExitCode ? '1' : '0',
+              }
+            : options.env;
+        const run = await (options.runner ?? runProgram)(options.shell, args, {
+            env,
             cwd: dir,
             timeoutMs: INSTALL_TIMEOUT_MS,
             maxChars: OUTPUT_LIMIT,
@@ -286,7 +330,13 @@ export async function runInstaller(
             ...(options.onOutput && { onStdout: options.onOutput, onStderr: options.onOutput }),
         });
 
-        return outcome(run, installCommand(provider)!, INSTALL_TIMEOUT_MS, 'installation', installer.explainFailure);
+        return outcome(
+            run,
+            windows ? windowsInstallCommand(windows) : installCommand(provider)!,
+            INSTALL_TIMEOUT_MS,
+            'installation',
+            windows ? undefined : provider.installer?.explainFailure
+        );
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

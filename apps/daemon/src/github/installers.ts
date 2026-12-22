@@ -1,3 +1,5 @@
+import { wingetInstall } from '../process/winget';
+
 import type { GitHubToolId } from '@clowdy/protocol';
 
 /** The programs Settings > Source control installs: `git` and `gh` for GitHub, `glab` for GitLab. */
@@ -73,18 +75,7 @@ export function installPlan(tool: ToolId, machine: Machine): InstallPlan | undef
 
     if (platform === 'win32') {
         const winget = which('winget');
-        const args = [
-            'install',
-            '--id',
-            WINGET[tool],
-            '--exact',
-            '--source',
-            'winget',
-            '--accept-package-agreements',
-            '--accept-source-agreements',
-        ];
-
-        return winget ? { program: winget, args, command: ['winget', ...args].join(' ') } : undefined;
+        return winget ? wingetInstall(winget, WINGET[tool]) : undefined;
     }
 
     const manager = Object.keys(LINUX_INSTALL).find(name => which(name));

@@ -51,11 +51,15 @@ export interface NativeActivityCapabilities {
     dynamicIsland: boolean;
 }
 
+export const MAX_PROJECT_ICON_DATA_URL_LENGTH = 64 * 1024;
+
 export interface NativeActivityNotification {
     kind?: 'completion' | 'attention' | 'failure';
     title: string;
     body: string;
     projectName?: string;
+    projectIcon?: NativeActivityGroupIcon;
+    projectIconDataUrl?: string;
     projectId: string;
     chatId: string;
 }
@@ -77,6 +81,21 @@ export interface NativeActivitySnapshot {
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const text = (value: unknown): value is string => typeof value === 'string' && value.length <= 4096;
+
+function parseGroupIcon(value: unknown): NativeActivityGroupIcon | undefined {
+    if (!record(value)) return;
+    const parsed: NativeActivityGroupIcon = {};
+    if (value.hue !== undefined) {
+        if (!Number.isSafeInteger(value.hue) || (value.hue as number) < 0 || (value.hue as number) >= 360) return;
+        parsed.hue = value.hue as number;
+    }
+    if (value.personal !== undefined) {
+        if (typeof value.personal !== 'boolean') return;
+        parsed.personal = value.personal;
+    }
+    return parsed;
+}
+
 export function parseNativeActivityNotification(value: unknown): NativeActivityNotification | undefined {
     if (!record(value) || !text(value.title) || !text(value.body) || !text(value.projectId) || !value.projectId) return;
     if (!text(value.chatId) || !value.chatId) return;
@@ -88,11 +107,25 @@ export function parseNativeActivityNotification(value: unknown): NativeActivityN
     )
         return;
     if (value.projectName !== undefined && !text(value.projectName)) return;
+    let projectIcon: NativeActivityGroupIcon | undefined;
+    if (value.projectIcon !== undefined) {
+        projectIcon = parseGroupIcon(value.projectIcon);
+        if (!projectIcon) return;
+    }
+    if (
+        value.projectIconDataUrl !== undefined &&
+        (typeof value.projectIconDataUrl !== 'string' ||
+            !value.projectIconDataUrl.startsWith('data:image/png;base64,') ||
+            value.projectIconDataUrl.length > MAX_PROJECT_ICON_DATA_URL_LENGTH)
+    )
+        return;
     return {
         ...(value.kind !== undefined && { kind: value.kind }),
         title: value.title,
         body: value.body,
         ...(value.projectName !== undefined && { projectName: value.projectName }),
+        ...(projectIcon && { projectIcon }),
+        ...(value.projectIconDataUrl !== undefined && { projectIconDataUrl: value.projectIconDataUrl }),
         projectId: value.projectId,
         chatId: value.chatId,
     };
@@ -132,22 +165,8 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
         if (!record(group) || !text(group.projectId) || !text(group.name) || !Array.isArray(group.entries)) return;
         let icon: NativeActivityGroupIcon | undefined;
         if (group.icon !== undefined) {
-            if (!record(group.icon)) return;
-            const parsedIcon: NativeActivityGroupIcon = {};
-            if (group.icon.hue !== undefined) {
-                if (
-                    !Number.isSafeInteger(group.icon.hue) ||
-                    (group.icon.hue as number) < 0 ||
-                    (group.icon.hue as number) >= 360
-                )
-                    return;
-                parsedIcon.hue = group.icon.hue as number;
-            }
-            if (group.icon.personal !== undefined) {
-                if (typeof group.icon.personal !== 'boolean') return;
-                parsedIcon.personal = group.icon.personal;
-            }
-            icon = parsedIcon;
+            icon = parseGroupIcon(group.icon);
+            if (!icon) return;
         }
         size += group.entries.length;
         if (size > 10000) return;

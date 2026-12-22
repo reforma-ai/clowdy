@@ -1,23 +1,21 @@
 import { type RichInputHandle } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState } from '../../stores';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { normalizeQuestions, type QuestionBody } from '../../stream/questionModel';
-import { chatPlace } from '../sidePanel/currentPlace';
+import { chatPlace, type Place } from '../sidePanel/currentPlace';
 import { AnswerField } from './AnswerField';
-import { registerAnswerBox } from './answerBoxes';
-import { draftOf, dropDraft, messageOf, useDraftHasWords } from './composerDrafts';
-import { takeFiles } from './composerFiles';
+import { type AnswerBoxFiles, registerAnswerBox } from './answerBoxes';
+import { draftOf, dropDraft, hasDraftWords, messageOf, subscribeDrafts } from './composerDrafts';
+import { filesOf, subscribeDraftFiles, takeFiles } from './composerFiles';
 import { pasteFiles } from './pastedFiles';
-import { useComposerFiles } from './useComposerFiles';
+import { addDraftFiles, useComposerFiles } from './useComposerFiles';
 
 import type { Chat, Run } from '@clowdy/protocol';
-import type { OwnAnswer } from '../../stream/ownAnswer';
-
-const MAX_QUESTIONS = 4;
+import type { OwnAnswer, OwnAnswerControls } from '../../stream/ownAnswer';
 
 /**
  * The key a question's own answer is kept under, for its words (`draftOf`) and its files (`composerFiles`) alike, as `editDraftKey` does for the edit of a
@@ -47,103 +45,201 @@ export interface OwnQuestionsResult {
     uploading: boolean;
 }
 
-function useOwnAnswerSlot(
-    chat: Chat,
-    run: Run | undefined,
-    questionId: string | undefined,
-    key: string,
-    active: boolean,
-    onFocusActive?: () => void
-): OwnAnswerBox {
-    const transport = usePlaceTransport();
-    const field = useRef<RichInputHandle>(null);
-    const pasteVersion = useRef(0);
-    const attach = useComposerFiles(key, chat.projectId);
-    const { folders } = useProjectState().project;
-    const place = chatPlace(folders, chat);
-    // The draft is read when the panel asks; the panel is told that there are words, or that there are none, here.
-    const hasWords = useDraftHasWords(key);
+interface SlotState {
+    field: RefObject<RichInputHandle | null>;
+    pasteVersion: number;
+}
 
-    const words = () => messageOf(draftOf(key), run?.engine);
+function AnswerFieldSlot({
+    draftKey,
+    chatId,
+    projectId,
+    questionId,
+    place,
+    field,
+    paste,
+    controls,
+}: {
+    draftKey: string;
+    chatId: string;
+    projectId: Chat['projectId'];
+    questionId: string | undefined;
+    place: Place;
+    field: RefObject<RichInputHandle | null>;
+    paste: (files: readonly File[]) => void;
+    controls: OwnAnswerControls;
+}) {
+    const attach = useComposerFiles(draftKey, projectId);
     const addFiles = (files: readonly File[]) => {
         if (!isQuestionPending(questionId)) return attach.add(files);
     };
-    const pasteInto = (files: readonly File[]) => {
-        if (isQuestionPending(questionId)) return;
 
-        const version = pasteVersion.current;
-        void pasteFiles(files, {
-            folders,
-            place,
-            transport,
-            mention: chips => {
-                if (version === pasteVersion.current) field.current?.insertMentions(chips);
-            },
-            attach: files => {
-                if (version === pasteVersion.current) addFiles(files);
-            },
-        });
+    return (
+        <AnswerField
+            draftKey={draftKey}
+            chatId={chatId}
+            place={place}
+            field={field}
+            attach={{ ...attach, add: addFiles }}
+            paste={paste}
+            controls={controls}
+        />
+    );
+}
+
+function useOwnAnswerSlots(
+    chat: Chat,
+    run: Run | undefined,
+    questionId: string | undefined,
+    keys: readonly string[],
+    activeKey: string | undefined,
+    onFocusKey?: (key: string) => void
+): (key: string) => OwnAnswerBox {
+    const transport = usePlaceTransport();
+    const { folders } = useProjectState().project;
+    const place = chatPlace(folders, chat);
+    const slotStates = useRef(new Map<string, SlotState>());
+    const keysSignature = keys.join('\0');
+
+    useEffect(() => {
+        const live = new Set(keys);
+        for (const key of slotStates.current.keys()) {
+            if (!live.has(key)) slotStates.current.delete(key);
+        }
+    }, [keysSignature]);
+
+    const subscribeSlots = useCallback((listener: () => void) => {
+        const unsubDrafts = subscribeDrafts(listener);
+        const unsubFiles = subscribeDraftFiles(listener);
+        return () => {
+            unsubDrafts();
+            unsubFiles();
+        };
+    }, []);
+
+    // The drafts are read when the panel asks; re-render here only when emptiness or file upload state changes.
+    useSyncExternalStore(subscribeSlots, () =>
+        keys
+            .map(key => {
+                const files = filesOf(key);
+                const hasWords = hasDraftWords(draftOf(key));
+                const uploading = files.some(file => file.status === 'uploading');
+                const failed = files.some(file => file.status === 'error');
+                const readyCount = files.filter(file => Boolean(file.attachment)).length;
+                return `${key}:${hasWords ? 1 : 0}:${files.length}:${uploading ? 1 : 0}:${failed ? 1 : 0}:${readyCount}`;
+            })
+            .join('|')
+    );
+
+    const getSlotState = (key: string): SlotState => {
+        let state = slotStates.current.get(key);
+        if (!state) {
+            state = { field: { current: null }, pasteVersion: 0 };
+            slotStates.current.set(key, state);
+        }
+        return state;
     };
-    const latest = useRef({ addFiles, pasteFiles: pasteInto });
 
-    latest.current = { addFiles, pasteFiles: pasteInto };
+    const slotFor = (key: string): OwnAnswerBox => {
+        const state = getSlotState(key);
+        const files = filesOf(key);
+        const hasWords = hasDraftWords(draftOf(key));
+        const uploading = files.some(file => file.status === 'uploading');
+        const failed = files.some(file => file.status === 'error');
+        const words = () => messageOf(draftOf(key), run?.engine);
+
+        const addFiles = (incoming: readonly File[]) => {
+            if (!isQuestionPending(questionId)) addDraftFiles(key, incoming, chat.projectId, transport);
+        };
+
+        const pasteInto = (incoming: readonly File[]) => {
+            if (isQuestionPending(questionId)) return;
+
+            const version = state.pasteVersion;
+            void pasteFiles(incoming, {
+                folders,
+                place,
+                transport,
+                mention: chips => {
+                    if (version === state.pasteVersion) state.field.current?.insertMentions(chips);
+                },
+                attach: accepted => {
+                    if (version === state.pasteVersion) addFiles(accepted);
+                },
+            });
+        };
+
+        return {
+            uploading,
+            render: controls => (
+                <AnswerFieldSlot
+                    key={key}
+                    draftKey={key}
+                    chatId={chat.id}
+                    projectId={chat.projectId}
+                    questionId={questionId}
+                    place={place}
+                    field={state.field}
+                    paste={pasteInto}
+                    controls={{
+                        ...controls,
+                        onFocus: () => {
+                            onFocusKey?.(key);
+                            controls.onFocus();
+                        },
+                    }}
+                />
+            ),
+            empty: !hasWords && files.length === 0,
+            blocked: uploading
+                ? m.desktop_conversation_wait_until_the_files_are_uploaded()
+                : failed
+                  ? m.desktop_conversation_retry_or_remove_the_file_that_did_not_upload()
+                  : undefined,
+            focus: () => state.field.current?.focus(),
+            take: () => {
+                const answer = words();
+                const ids = filesOf(key).flatMap(file => (file.attachment ? [file.attachment.id] : []));
+
+                if (answer === '' && ids.length === 0) return undefined;
+
+                return { answer, ...(ids.length > 0 && { attachmentIds: ids }) };
+            },
+            invalidatePaste: () => {
+                state.pasteVersion += 1;
+            },
+            // The files went with the answer and the daemon has them: they are taken off the box, not deleted.
+            clear: () => {
+                dropDraft(key);
+                takeFiles(key);
+            },
+            addFiles,
+            pasteFiles: pasteInto,
+        };
+    };
+
+    const activeSlot = activeKey !== undefined ? slotFor(activeKey) : undefined;
+    const latestActive = useRef<AnswerBoxFiles>({
+        addFiles: () => undefined,
+        pasteFiles: () => undefined,
+    });
+    latestActive.current = {
+        addFiles: files => activeSlot?.addFiles(files),
+        pasteFiles: files => activeSlot?.pasteFiles(files),
+    };
 
     useEffect(
         () =>
-            !active
+            activeKey === undefined
                 ? undefined
                 : registerAnswerBox(chat.id, {
-                      addFiles: files => latest.current.addFiles(files),
-                      pasteFiles: files => latest.current.pasteFiles(files),
+                      addFiles: files => latestActive.current.addFiles(files),
+                      pasteFiles: files => latestActive.current.pasteFiles(files),
                   }),
-        [chat.id, active]
+        [chat.id, activeKey !== undefined]
     );
 
-    return {
-        uploading: attach.uploading,
-        render: controls => (
-            <AnswerField
-                draftKey={key}
-                chatId={chat.id}
-                place={place}
-                field={field}
-                attach={{ ...attach, add: addFiles }}
-                paste={pasteInto}
-                controls={{
-                    ...controls,
-                    onFocus: () => {
-                        onFocusActive?.();
-                        controls.onFocus();
-                    },
-                }}
-            />
-        ),
-        empty: !hasWords && attach.files.length === 0,
-        blocked: attach.uploading
-            ? m.desktop_conversation_wait_until_the_files_are_uploaded()
-            : attach.failed
-              ? m.desktop_conversation_retry_or_remove_the_file_that_did_not_upload()
-              : undefined,
-        focus: () => field.current?.focus(),
-        take: () => {
-            const answer = words();
-            const ids = attach.files.flatMap(file => (file.attachment ? [file.attachment.id] : []));
-
-            if (answer === '' && ids.length === 0) return undefined;
-
-            return { answer, ...(ids.length > 0 && { attachmentIds: ids }) };
-        },
-        invalidatePaste: () => {
-            pasteVersion.current += 1;
-        },
-        // The files went with the answer and the daemon has them: they are taken off the box, not deleted.
-        clear: () => {
-            dropDraft(key);
-            takeFiles(key);
-        },
-        addFiles,
-        pasteFiles: pasteInto,
-    };
+    return slotFor;
 }
 
 /**
@@ -152,79 +248,48 @@ function useOwnAnswerSlot(
  * kept under this hook's key and nothing is registered; files dropped on the chat or pasted on the page while one waits go into the answer (`answerBoxes`).
  */
 export function useOwnAnswer(chat: Chat, run: Run | undefined, questionId: string | undefined): OwnAnswerBox {
-    return useOwnAnswerSlot(
-        chat,
-        run,
-        questionId,
-        questionAnswerKey(chat.id, questionId ?? ''),
-        questionId !== undefined
-    );
+    const key = questionAnswerKey(chat.id, questionId ?? '');
+    const keys = useMemo(() => [key], [key]);
+    const slotFor = useOwnAnswerSlots(chat, run, questionId, keys, questionId !== undefined ? key : undefined);
+    return slotFor(key);
 }
 
 /** Manages rich answer fields for each question in a pending card. */
 export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: QuestionBody | undefined): OwnQuestionsResult {
     const normalized = useMemo(() => (asked ? normalizeQuestions(asked) : []), [asked]);
-    const [activeIndex, setActiveIndex] = useState<number | 'note'>(0);
+    const questionId = asked?.questionId;
+    const questionKeys = useMemo(() => {
+        if (!asked) return [questionAnswerKey(chat.id, '')];
+        if (normalized.length <= 1) return [questionAnswerKey(chat.id, asked.questionId)];
+        return normalized.map(q => questionAnswerKey(chat.id, asked.questionId, q.id));
+    }, [chat.id, asked, normalized]);
+    const noteKey = questionNoteKey(chat.id, questionId ?? '');
+    const allKeys = useMemo(() => [...questionKeys, noteKey], [questionKeys, noteKey]);
+    const [activeKey, setActiveKey] = useState<string | undefined>(undefined);
 
     useEffect(() => {
-        setActiveIndex(0);
-    }, [asked?.questionId]);
+        setActiveKey(undefined);
+    }, [questionId]);
 
-    const keyFor = (index: number) => {
-        if (!asked) return questionAnswerKey(chat.id, '');
-        if (normalized.length <= 1) return questionAnswerKey(chat.id, asked.questionId);
-        const sub = normalized[index];
-        return sub
-            ? questionAnswerKey(chat.id, asked.questionId, sub.id)
-            : questionAnswerKey(chat.id, asked.questionId, `slot-${index}`);
-    };
+    const resolvedActiveKey =
+        asked === undefined
+            ? undefined
+            : activeKey !== undefined && allKeys.includes(activeKey)
+              ? activeKey
+              : questionKeys[0];
 
-    const clampedActive = activeIndex === 'note' || activeIndex < normalized.length ? activeIndex : 0;
-    const questionId = asked?.questionId;
-    const slot0 = useOwnAnswerSlot(chat, run, questionId, keyFor(0), asked !== undefined && clampedActive === 0, () =>
-        setActiveIndex(0)
-    );
-    const slot1 = useOwnAnswerSlot(
-        chat,
-        run,
-        questionId,
-        keyFor(1),
-        asked !== undefined && normalized.length > 1 && clampedActive === 1,
-        () => setActiveIndex(1)
-    );
-    const slot2 = useOwnAnswerSlot(
-        chat,
-        run,
-        questionId,
-        keyFor(2),
-        asked !== undefined && normalized.length > 2 && clampedActive === 2,
-        () => setActiveIndex(2)
-    );
-    const slot3 = useOwnAnswerSlot(
-        chat,
-        run,
-        questionId,
-        keyFor(3),
-        asked !== undefined && normalized.length > 3 && clampedActive === 3,
-        () => setActiveIndex(3)
-    );
-    const slots = [slot0, slot1, slot2, slot3].slice(0, Math.max(1, Math.min(normalized.length, MAX_QUESTIONS)));
-    const note = useOwnAnswerSlot(
-        chat,
-        run,
-        questionId,
-        questionNoteKey(chat.id, questionId ?? ''),
-        asked !== undefined && clampedActive === 'note',
-        () => setActiveIndex('note')
-    );
+    const slotFor = useOwnAnswerSlots(chat, run, questionId, allKeys, resolvedActiveKey, setActiveKey);
+    const questionSlots = questionKeys.map(slotFor);
+    const own = questionSlots[0]!;
+    const note = slotFor(noteKey);
 
     return {
-        own: slot0,
+        own,
         forQuestion: (subId: string) => {
             const index = normalized.findIndex(q => q.id === subId);
-            return slots[index >= 0 ? index : 0] ?? slot0;
+            return (index >= 0 ? questionSlots[index] : undefined) ?? own;
         },
         note,
-        uploading: slots.some(slot => slot.uploading),
+        uploading: questionSlots.some(slot => slot.uploading),
     };
 }

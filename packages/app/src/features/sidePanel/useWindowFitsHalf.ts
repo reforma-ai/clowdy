@@ -16,7 +16,7 @@ import { railLabels } from './railLabelsPreference';
  * (`UiStore.windowFitsHalf`; `HALF_MIN_WINDOW_WIDTH`). It runs before the first paint, so a narrow window never shows the panel beside the chat for a frame.
  * The shell calls it once.
  */
-export function useWindowFitsHalf(): void {
+export function useWindowFitsHalf(mascotOnLeft = false): void {
     const root = useRootStore();
 
     useLayoutEffect(() => {
@@ -30,7 +30,7 @@ export function useWindowFitsHalf(): void {
         );
         const sync = () =>
             root.ui.setWindowFitsHalf(
-                (spaceSwitcher.mode === 'rail'
+                (mascotOnLeft || spaceSwitcher.mode === 'rail'
                     ? railLabels.shown
                         ? wideWithRail
                         : compactWithRail
@@ -53,5 +53,5 @@ export function useWindowFitsHalf(): void {
             wideWithRail.removeEventListener('change', sync);
             compactWithRail.removeEventListener('change', sync);
         };
-    }, [root]);
+    }, [mascotOnLeft, root]);
 }

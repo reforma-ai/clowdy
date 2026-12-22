@@ -12,6 +12,25 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { EditPen, LinkBroken, More, Plug, Refresh, Server, Trash } from '@clowdy/icons/14';
+import {
+    OsAlmalinux,
+    OsAlpine,
+    OsArch,
+    OsCentos,
+    OsDebian,
+    OsFedora,
+    OsKali,
+    OsLinux,
+    OsLinuxMint,
+    OsManjaro,
+    OsNixos,
+    OsOpensuse,
+    OsPop,
+    OsRaspbian,
+    OsRedhat,
+    OsUbuntu,
+} from '@clowdy/icons/assets';
+import { canonicalizeLinuxDistro, type KnownLinuxDistro } from '@clowdy/protocol';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
@@ -22,6 +41,30 @@ import { addressOf, failureAdvice, type StatusView, statusView } from '../remote
 import styles from './Backends.module.css';
 
 import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../bridge/remote';
+
+const LINUX_DISTRO_ICONS: Record<KnownLinuxDistro, typeof OsLinux> = {
+    ubuntu: OsUbuntu,
+    debian: OsDebian,
+    fedora: OsFedora,
+    arch: OsArch,
+    alpine: OsAlpine,
+    centos: OsCentos,
+    redhat: OsRedhat,
+    nixos: OsNixos,
+    manjaro: OsManjaro,
+    linuxmint: OsLinuxMint,
+    opensuse: OsOpensuse,
+    kali: OsKali,
+    pop: OsPop,
+    almalinux: OsAlmalinux,
+    raspbian: OsRaspbian,
+};
+
+/** Selects a Linux distribution icon for a detected distro ID, falling back to `OsLinux`. */
+export function linuxDistroIcon(distro: string | undefined): typeof OsLinux {
+    const known = canonicalizeLinuxDistro(distro);
+    return known ? LINUX_DISTRO_ICONS[known] : OsLinux;
+}
 
 export interface RemoteMachineSshRowProps {
     bridge: RemoteBridge;
@@ -452,12 +495,15 @@ export function RemoteMachineSshRow({
               failureAdvice(status.failure, environment).title
             : '';
 
+    const distro = (status.state === 'connected' ? status.distro : undefined) ?? environment.distro;
+    const RowIcon = distro ? linuxDistroIcon(distro) : Server;
+
     return (
         <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={environment.name}>
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>
-                        <Server size={16} />
+                        <RowIcon size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
                         <div className={styles.pairedNameRow}>

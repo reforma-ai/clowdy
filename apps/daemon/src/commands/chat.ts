@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
-import { spaceBranchPrefix } from '../backend/worker/settings';
+import { workerStoreFor } from '../backend/client';
+import { assertTaskCanStart, readTaskForChat, sameTaskSource, taskCacheScope } from '../backend/taskStart';
+import { cachedSpaceBranchPrefix, spaceBranchPrefix } from '../backend/worker/settings';
 import { recordActivity } from '../db/activity';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
@@ -25,14 +27,16 @@ import { requireProject } from '../domain/projects';
 import { linkChatTask, requireStartableTask } from '../domain/tasks';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
 import { assertChatAvailable, assertManagedWorkspacePath, placeOf, readRepository } from '../domain/workspaces';
-import { conflict, invalid } from '../errors';
+import { conflict, invalid, notFound, unavailable } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
+import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 
 import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice, Task } from '@clowdy/protocol';
+import type { CachedTask, WorkerStore } from '../backend/worker/store';
 import type { RepositoryFacts } from '../domain/workspaces';
 import type { Store } from '../store';
 import type { AsyncHandlers, CommandOf, Handlers, Services } from './context';
@@ -164,11 +168,43 @@ function taskOf({ store, runs }: Services, command: CommandOf<'chat.create'>): T
         : undefined;
 }
 
+interface BackendChatTask {
+    worker: WorkerStore;
+    link: NonNullable<ReturnType<WorkerStore['linkOf']>>;
+    task: CachedTask;
+}
+
+function backendTaskNotes(services: Services, chatId: string): string[] | undefined {
+    const chat = getChat(services.store.db, chatId);
+    if (!chat || chat.orchestratorRunId) return undefined;
+    const worker = workerStoreFor(services.config.dataDir);
+    const link = worker.linkOf(chat.projectId);
+    const taskIds = link ? worker.localTasks(link.membership.backendId, chatId, link.spaceId) : [];
+    if (!link || taskIds.length === 0) {
+        if (worker.localTaskBackends(chatId).length)
+            throw unavailable('The backend Space changed before this chat started. Start the task from its Space');
+        return undefined;
+    }
+    const scope = taskCacheScope(link, services.actor);
+    return taskIds.flatMap(id => {
+        const cached = worker.cachedTask(scope, id);
+        void readTaskForChat(worker, link, id, services.actor).catch(() => undefined);
+        if (!cached) return [];
+        assertTaskCanStart(cached);
+        return [boundNote(cached), ...(cached.description ? [`Cached task description:\n${cached.description}`] : [])];
+    });
+}
+
 /**
  * Makes the chat of a `chat.create`: the project and the agent are judged, the worktree row is made from what the async handler read of the repository (a `main` choice has none: the
  * chat works in the folder as it is, and what the choice asks of git is done before this runs). In a transaction, as every handler is.
  */
-function makeChat(services: Services, command: CommandOf<'chat.create'>, repository?: RepositoryFacts) {
+function makeChat(
+    services: Services,
+    command: CommandOf<'chat.create'>,
+    repository?: RepositoryFacts,
+    backend?: BackendChatTask
+) {
     const { store, runs, config } = services;
     const project = requireProject(store, command.projectId);
 
@@ -178,7 +214,17 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
     }
 
     // A chat made for a task is linked to it: its first message assigns the orchestrator (`sendMessage`).
-    const task = taskOf(services, command);
+    let task: CachedTask | Task | undefined;
+    if (backend) {
+        if (!sameTaskSource(backend.link, backend.worker.linkOf(project.id)))
+            throw unavailable('The backend Space changed while creating the chat. Try again');
+        const latest = backend.worker.cachedTask(taskCacheScope(backend.link, services.actor), backend.task.id);
+        if (!latest) throw notFound('Task', backend.task.id);
+        assertTaskCanStart(latest);
+        task = latest;
+    } else {
+        task = taskOf(services, command);
+    }
     const { workspace, taskId: _, ...rest } = command;
     const worktree = worktreeOf(workspace);
     const owner = actorChatOwner(services.actor ?? LOCAL_OWNER_ACTOR);
@@ -195,8 +241,6 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
         config
     );
 
-    if (task) linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
-
     if (command.annotationDraft) {
         services.attachments.bindAnnotationDraft(
             project.id,
@@ -207,6 +251,21 @@ function makeChat(services: Services, command: CommandOf<'chat.create'>, reposit
         );
     }
 
+    if (backend) {
+        const { worker, link, task } = backend;
+        const { backendId } = link.membership;
+        if (worker.recordLocalTask(backendId, link.spaceId, chat.id, task.id)) {
+            store.afterRollback(() => worker.removeLocalTask(backendId, link.spaceId, chat.id, task.id));
+            store.emit(project.id, {
+                type: 'link.chatTask',
+                link: { chatId: chat.id, taskId: task.id },
+                present: true,
+            });
+        }
+    } else if (task) {
+        linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
+    }
+
     return chat;
 }
 
@@ -215,6 +274,9 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
     'chat.create': (services, command) => {
         if (command.workspace !== undefined) {
             throw new Error('chat.create with a workspace waits for git: run it with executeCommandAsync');
+        }
+        if (command.taskId && workerStoreFor(services.config.dataDir).linkOf(command.projectId)) {
+            throw new Error('chat.create with a backend task must run with executeCommandAsync');
         }
 
         return { chat: makeChat(services, command) };
@@ -317,6 +379,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             idleContextThreshold: command.idleContextThreshold,
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
+            backendTaskNotes: backendTaskNotes(services, command.chatId),
         });
 
         recordActivity(services.store.db, { kind: 'chat.message', at: Date.now(), projectId, chatId, runId });
@@ -350,7 +413,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
  */
 export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.delete'> = {
     /**
-     * A chat with a `workspace`, which waits for git; one with none is not given to this handler (`waitsWhen`). The agent, the folder and the project are judged before git runs.
+     * A task can require a backend read. A `workspace` waits for git after the task, agent, folder and project have been checked.
      *
      * A worktree, new or existing: the repository is read first (`readRepository`), and the transaction checks the choice against what was read and makes the row, with no git inside
      * it. The worktree itself is made by the chat's first turn (`prepareWorkspace`).
@@ -361,12 +424,8 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
      * `post-checkout` hook, commits a detached HEAD left on no branch) gives it back as `warning`. A branch the checkout is on is the answer it already is, and no git changes anything.
      */
     'chat.create': async (services, command) => {
-        const { store, runs, gitSwitch } = services;
+        const { config, store, runs, gitSwitch } = services;
         const choice = command.workspace;
-
-        if (choice === undefined) {
-            throw new Error('chat.create waits for git only with a workspace');
-        }
 
         const project = requireProject(store, command.projectId);
 
@@ -374,9 +433,17 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
             runs.resolveEngine(project, command.engine);
         }
 
-        const folder = chatFolder(project, command.folderId);
+        const worker = command.taskId ? workerStoreFor(config.dataDir) : undefined;
+        const link = worker?.linkOf(project.id);
+        const backend =
+            worker && link && command.taskId
+                ? { worker, link, task: await readTaskForChat(worker, link, command.taskId, services.actor) }
+                : undefined;
 
-        taskOf(services, command);
+        if (!choice) return () => ({ chat: makeChat(services, command, undefined, backend) });
+
+        const folder = chatFolder(project, command.folderId);
+        if (!backend) taskOf(services, command);
 
         if (choice.mode !== 'main') {
             const actor = services.actor ?? LOCAL_OWNER_ACTOR;
@@ -389,7 +456,9 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
 
             const resolvedPrefix =
                 choice.mode === 'new' && choice.branchPrefix === undefined && choice.branchName === undefined
-                    ? await spaceBranchPrefix(services.config.dataDir, project.id)
+                    ? backend
+                        ? cachedSpaceBranchPrefix(config.dataDir, project.id)
+                        : await spaceBranchPrefix(config.dataDir, project.id)
                     : undefined;
             const resolvedCommand =
                 resolvedPrefix !== undefined && choice.mode === 'new'
@@ -398,7 +467,7 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
             const repository = await readRepository(folder, choice.mode === 'new' ? choice.base : undefined);
 
             return () => {
-                const chat = makeChat(services, resolvedCommand, repository);
+                const chat = makeChat(services, resolvedCommand, repository, backend);
                 return {
                     chat,
                     ...(choice.mode === 'new' &&
@@ -411,7 +480,10 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
             branch: choice.branch,
         });
 
-        return () => ({ chat: makeChat(services, command), ...(warning !== undefined && { warning }) });
+        return () => ({
+            chat: makeChat(services, command, undefined, backend),
+            ...(warning !== undefined && { warning }),
+        });
     },
 
     'chat.fork': async (services, command) => (await prepareFork(services, command.chatId, command.itemId)).apply,

@@ -378,4 +378,102 @@ describe('useOwnQuestions: per-question rich inputs for multi-question cards', (
         expect(messageOf(draftOf(noteKey))).toBe('');
         expect(filesOf(noteKey)).toHaveLength(0);
     });
+
+    it('keeps each Other field and dropped files isolated when a card has more than four questions', async () => {
+        const many: Question = {
+            kind: 'question',
+            questionId: 'q-many',
+            title: 'Question 1?',
+            options: [],
+            questions: Array.from({ length: 7 }, (_, index) => ({
+                id: `q${index + 1}`,
+                prompt: `Question ${index + 1}?`,
+                options: [{ id: `opt-${index + 1}`, label: `Option ${index + 1}` }],
+            })),
+        };
+        const onAnswerQuestions = vi.fn(async () => true);
+
+        function ManyAnswering() {
+            const ownQuestions = useOwnQuestions(chat, run, many);
+
+            return (
+                <OwnAnswerContext
+                    value={{
+                        questionId: many.questionId,
+                        own: ownQuestions.own,
+                        forQuestion: ownQuestions.forQuestion,
+                        note: ownQuestions.note,
+                        uploading: ownQuestions.uploading,
+                    }}
+                >
+                    <QuestionCard question={many} at={0} onAnswerQuestions={onAnswerQuestions} />
+                </OwnAnswerContext>
+            );
+        }
+
+        const transport = {
+            uploadAttachment: uploads,
+            deleteAttachment: vi.fn(async () => undefined),
+            getDocsTree: vi.fn(async () => []),
+            getProjectFiles: vi.fn(async () => []),
+            getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
+        };
+        const store = {
+            command: vi.fn(),
+            transport,
+            skillsRevision: 0,
+            selectedProject: { project: { id: 'p', folders: [{ id: 'f1', path: '/Users/dev/web' }] }, taskList: [] },
+        };
+
+        await act(async () => {
+            root.render(
+                <RootStoreProvider value={store as unknown as RootStore}>
+                    <ManyAnswering />
+                </RootStoreProvider>
+            );
+        });
+
+        const ownBoxes = [...container.querySelectorAll<HTMLElement>('[data-own-answer]')];
+        const editors = [...container.querySelectorAll<HTMLElement>('[data-own-answer] [contenteditable="true"]')];
+        expect(ownBoxes).toHaveLength(7);
+
+        // Pick options for questions 1-6, and write a custom answer in question 7 (beyond the old 4-slot cap).
+        const rows = [...container.querySelectorAll<HTMLElement>('[role="row"]')];
+        for (let i = 0; i < 6; i++) {
+            await act(async () => rows[i]!.click());
+        }
+
+        await act(async () => {
+            ownBoxes[6]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        });
+        await act(() => {
+            (editors[6] as HTMLElement & { editor: Editor }).editor.commands.insertContent('Only for Q7');
+        });
+        await act(async () => answerBoxOf(chat.id)?.addFiles([text('q7.txt')]));
+
+        for (let i = 0; i < 6; i++) {
+            expect(editors[i]!.textContent).not.toContain('Only for Q7');
+            expect(ownBoxes[i]!.dataset.selected).toBeUndefined();
+            expect(filesOf(questionAnswerKey(chat.id, many.questionId, `q${i + 1}`))).toHaveLength(0);
+        }
+        expect(editors[6]!.textContent).toContain('Only for Q7');
+        expect(ownBoxes[6]!.dataset.selected).toBe('true');
+
+        await act(async () => button('Next')?.click());
+
+        expect(onAnswerQuestions).toHaveBeenCalledExactlyOnceWith({
+            q1: { answer: 'Option 1' },
+            q2: { answer: 'Option 2' },
+            q3: { answer: 'Option 3' },
+            q4: { answer: 'Option 4' },
+            q5: { answer: 'Option 5' },
+            q6: { answer: 'Option 6' },
+            q7: { answer: 'Only for Q7', attachmentIds: ['a-q7.txt'] },
+        });
+        for (let i = 0; i < 7; i++) {
+            const subKey = questionAnswerKey(chat.id, many.questionId, `q${i + 1}`);
+            expect(messageOf(draftOf(subKey))).toBe('');
+            expect(filesOf(subKey)).toHaveLength(0);
+        }
+    });
 });

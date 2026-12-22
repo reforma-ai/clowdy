@@ -86,6 +86,7 @@ export class WorkerChatActivity {
         const owner = getChatOwner(this.store.db, chat.id);
         if (owner && owner.backendId !== backendId) return undefined;
         const run = explicitRun ?? (chat.orchestratorRunId ? getRun(this.store.db, chat.orchestratorRunId) : undefined);
+        const taskIds = this.worker.localTasks(backendId, chat.id, spaceId);
 
         return {
             id: chat.id,
@@ -93,6 +94,7 @@ export class WorkerChatActivity {
             projectId: chat.projectId,
             ...(owner && { ownerUserId: owner.userId }),
             runStatus: run?.status ?? null,
+            ...(taskIds.length && { taskIds }),
             createdAt: chat.createdAt,
             updatedAt: chat.updatedAt,
         };

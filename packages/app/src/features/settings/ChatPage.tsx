@@ -11,7 +11,6 @@ import { type ReactNode, useEffect } from 'react';
 import { hotkeys } from '../../hotkeys/registry';
 import { useAgents, useRootStore } from '../../stores';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
-import { openAutopilotConfigureDialog } from '../chats/AutopilotConfigureDialog';
 import { busyEnter } from '../chats/busyEnter';
 import {
     type BannerVisibility,
@@ -250,14 +249,6 @@ export function ChatPage() {
                 mode={newChatDefaults.autopilotLevel ?? newChatDefaults.mode ?? LAST_USED}
                 onEngineChange={next => newChatDefaults.setEngine(next === LAST_USED ? undefined : next)}
                 onModeChange={next => newChatDefaults.setAutopilotLevel(autopilotLevelOf(next))}
-                onConfigureAutopilot={() =>
-                    openAutopilotConfigureDialog({
-                        initialLevel: newChatDefaults.autopilotLevel ?? 'off',
-                        profiles: root.autopilotProfiles,
-                        onSaveProfiles: next => root.saveAutopilotProfiles(next),
-                        onConfigureRole: () => root.ui.openSettings('delegation'),
-                    })
-                }
             >
                 {agentDependentRow(m.desktop_settings_copy_title_provider(), () => (
                     <ChatTitlesRow agents={providers} isDisabled={status === 'loading'} />

@@ -520,20 +520,27 @@ private struct AlertNotificationBody: View {
     }
 }
 
+private struct AlertLeadingIcon: View {
+    let alert: ClowdyAlertAttributes.ContentState
+
+    var body: some View {
+        if !alert.projectName.isEmpty || alert.projectPersonal {
+            ProjectBadge(name: alert.projectName, hue: alert.projectHue, personal: alert.projectPersonal)
+        } else {
+            ClowdyMark(size: 14, cColor: .white)
+        }
+    }
+}
+
 private struct AlertHeaderMeta: View {
     let alert: ClowdyAlertAttributes.ContentState
 
     var body: some View {
-        HStack(spacing: 6) {
-            if !alert.projectName.isEmpty {
-                Text(alert.projectName)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Circle()
-                .fill(notificationTone(for: alert.kind))
-                .frame(width: 8, height: 8)
+        if !alert.projectName.isEmpty {
+            Text(alert.projectName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 }
@@ -560,7 +567,7 @@ private struct ExpandedAlertView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
-                ClowdyMark(size: 14)
+                AlertLeadingIcon(alert: context.state)
                 Spacer()
                 AlertHeaderMeta(alert: context.state)
             }
@@ -641,7 +648,7 @@ struct ClowdyAlertWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    ClowdyMark(size: 14, cColor: .white)
+                    AlertLeadingIcon(alert: context.state)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     AlertHeaderMeta(alert: context.state)

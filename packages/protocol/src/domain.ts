@@ -138,6 +138,8 @@ export interface AutopilotPreferences {
 /** Per-level remembered profiles (`Off`, `Safe`, `Full`) so each mode keeps its own setup. */
 export type AutopilotLevelProfiles = Record<AutopilotLevel, AutopilotPreferences>;
 
+const AUTOPILOT_LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
+
 const AUTOPILOT_LEVEL_RANK: Record<AutopilotLevel, number> = {
     off: 0,
     safe: 1,
@@ -291,7 +293,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
                     humans: true,
                     comments: 'all',
                     autoReply: true,
-                    mergeWhenReady: true,
+                    mergeWhenReady: false,
                 },
             },
         };
@@ -513,6 +515,46 @@ export function applyAutopilotPreset(
     return applyAutopilotLevel(policy, level, savedProfiles);
 }
 
+/** Normalizes and clamps each level entry in an `AutopilotLevelProfiles` map to its ceiling. */
+export function normalizeAutopilotProfiles(
+    input: Partial<AutopilotLevelProfiles> | undefined
+): Partial<AutopilotLevelProfiles> {
+    if (!input) return {};
+    const normalized: Partial<AutopilotLevelProfiles> = {};
+    for (const level of AUTOPILOT_LEVELS) {
+        const profile = input[level];
+        if (!profile) continue;
+        const clamped = clampAutopilotPolicyForLevel({
+            ...defaultAutopilotPolicy(level),
+            level,
+            ...(profile.permissions !== undefined && { permissions: profile.permissions }),
+            grill: profile.grill,
+            ...(profile.grillTimeoutMinutes !== undefined && { grillTimeoutMinutes: profile.grillTimeoutMinutes }),
+            tests: profile.tests ?? true,
+            review: { ...profile.review },
+            delivery: {
+                mode: profile.delivery.mode,
+                triage: resolveAutopilotTriage(profile.delivery.triage),
+            },
+        });
+        normalized[level] = preferencesFromAutopilotPolicy(clamped);
+    }
+    return normalized;
+}
+
+/** Merges per-space Autopilot profile overrides on top of global profiles for each mode level. */
+export function resolveSpaceAutopilotProfiles(
+    globalProfiles: Partial<AutopilotLevelProfiles> | undefined,
+    spaceProfiles: Partial<AutopilotLevelProfiles> | undefined
+): Partial<AutopilotLevelProfiles> {
+    const merged: Partial<AutopilotLevelProfiles> = {};
+    for (const level of AUTOPILOT_LEVELS) {
+        const entry = spaceProfiles?.[level] ?? globalProfiles?.[level];
+        if (entry) merged[level] = entry;
+    }
+    return merged;
+}
+
 /** Where an implicitly based new worktree starts. */
 export type WorktreeStart = 'checkout' | 'base';
 
@@ -724,6 +766,8 @@ export interface ProjectSettings {
     icon?: string;
     /** Not used by the daemon: agents decide about branches themselves. Kept so older settings stay valid. */
     targetBranch?: string;
+    /** Per-space Autopilot profile overrides layered over global profiles. */
+    autopilotProfiles?: Partial<AutopilotLevelProfiles>;
 }
 
 /** The id of an agent the daemon can run: `claude`, `codex`, `cursor`, a custom agent's id, or `fake` (the scripted demo engine). */

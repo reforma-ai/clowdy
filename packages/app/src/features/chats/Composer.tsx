@@ -10,7 +10,7 @@ import {
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
-import { chatModeForAutopilotLevel, resolveAutopilotPolicy } from '@clowdy/protocol';
+import { chatModeForAutopilotLevel, resolveAutopilotPolicy, resolveSpaceAutopilotProfiles } from '@clowdy/protocol';
 import {
     type DragEvent,
     type MouseEvent,
@@ -22,9 +22,9 @@ import {
     useState,
 } from 'react';
 
+import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
-import { Unavailable } from '../../shared/Unavailable';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
@@ -124,13 +124,13 @@ import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
 import { idleContextPreference } from './idleContextPreference';
 import { MentionChip } from './MentionChip';
-import { ModelPicker, ModelPickerOff } from './ModelPicker';
+import { ModelPicker } from './ModelPicker';
 import { openMessage } from './messageNavigation';
 import { mentionedFiles, pasteFiles } from './pastedFiles';
 import { ReplyCard } from './ReplyCard';
 import { useComposerFiles } from './useComposerFiles';
 import { useMentionTriggers } from './useMentionTriggers';
-import { NO_PROVIDER_HINT, useModelChoice } from './useModelChoice';
+import { useModelChoice } from './useModelChoice';
 import { useStopRun } from './useStopRun';
 
 import type {
@@ -439,9 +439,15 @@ export function Composer({
     const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
-    const storeProfiles = root.autopilotProfiles;
-    const activeProfiles =
-        typeof root.saveAutopilotProfiles === 'function' ? (storeProfiles ?? {}) : rememberedProfiles;
+    const activeProjectId = chat?.projectId ?? start?.projectId;
+    const activeProject =
+        activeProjectId && typeof root.projectById === 'function' ? root.projectById(activeProjectId) : undefined;
+    const spaceProfiles = activeProject ? (activeProject.settings.autopilotProfiles ?? {}) : undefined;
+    const storeProfiles =
+        typeof root.profilesForProject === 'function'
+            ? root.profilesForProject(activeProjectId)
+            : resolveSpaceAutopilotProfiles(root.autopilotProfiles, spaceProfiles);
+    const activeProfiles = typeof root.saveAutopilotProfiles === 'function' ? storeProfiles : rememberedProfiles;
     const draftBase =
         pickedPolicy && pickedPolicy.projectId === start?.projectId
             ? pickedPolicy.policy
@@ -524,9 +530,25 @@ export function Composer({
     // The message the box replies to, shown as a card above the field. The box of an edit frame has none.
     const replyTo = useReplyQuote(key);
     const { agents } = useAgents();
-    const agentName = agents.find(agent => agent.id === model.choice?.engine)?.name ?? 'Assistant';
-    const needsSignIn =
-        !target && agents.find(agent => agent.id === model.choice?.engine)?.signIn?.status === 'signed-out';
+    const selectedAgent = agents.find(agent => agent.id === model.choice?.engine);
+    const providerSetupLabel = model.noProvider
+        ? m.desktop_conversation_set_up_a_provider()
+        : !target && selectedAgent?.signIn?.status === 'signed-out'
+          ? m.desktop_sign_in_to_name({ name: selectedAgent.name })
+          : undefined;
+    const setupOnSend = !editMode && !discarding && !unresolved && providerSetupLabel !== undefined;
+    const openProviderSettings = () => {
+        const daemonId = root.daemonIdForTransport?.(transport);
+        if (daemonId && daemonId !== LOCAL_DAEMON_ID) {
+            const devices = root.availableCreateMachines({ ownerOnly: true });
+            if (!devices.some(device => device.daemonId === daemonId)) {
+                toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });
+                return;
+            }
+        }
+        if (daemonId) root.ui.setSettingsDaemonId(daemonId);
+        root.ui.openSettings('providers');
+    };
     const provider = agents.find(agent => agent.id === run?.engine);
     const predictionEnabled = provider?.settings?.find(setting => setting.id === 'promptSuggestions')?.value !== false;
     const suggestionAllowed = Boolean(
@@ -603,11 +625,9 @@ export function Composer({
           ? running
               ? m.desktop_conversation_stop_the_agent_to_edit()
               : uploadHint
-          : model.noProvider && !unresolved && !existingPending
-            ? NO_PROVIDER_HINT
-            : existingPending
-              ? undefined
-              : (handoffBlocked ?? uploadHint ?? (target ? undefined : start?.waiting));
+          : existingPending || setupOnSend
+            ? undefined
+            : (handoffBlocked ?? uploadHint ?? (target ? undefined : start?.waiting));
 
     // A message of this chat that has not reached the daemon (it could not be reached): the box is empty again, so it says what Send will do.
     const retryNote =
@@ -895,9 +915,13 @@ export function Composer({
         const pending = start?.journal?.get()?.operation ?? start?.journal?.get()?.firstMessage;
         const held = filesOf(key);
         const message = sentAttachmentMessage(from, held, model.choice?.engine);
-        // Nothing to send, or Send is off for a reason the box shows: an unfinished upload, no provider, or a folder not read yet.
+        if (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) return;
+        if (setupOnSend && !pending) {
+            openProviderSettings();
+            return;
+        }
+        // A real send waits for files, a usable provider, and the selected folder.
         if (
-            (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) ||
             held.some(file => file.status !== 'ready') ||
             handoffBlocked !== undefined ||
             (model.noProvider && !pending) ||
@@ -918,7 +942,7 @@ export function Composer({
 
     useRegisterDraftSender(
         !editMode && !simplified && !hidden && authoritativeKey ? key : undefined,
-        !blocked && !checking && !inFlight && !draftLocked && annotations.length > 0
+        !setupOnSend && !blocked && !checking && !inFlight && !draftLocked && annotations.length > 0
             ? () => void send(currentDoc())
             : undefined
     );
@@ -1719,7 +1743,7 @@ export function Composer({
                         {replyTo && !editMode && (
                             <ReplyCard
                                 message={replyTo}
-                                who={replyTo.role === 'user' ? 'You' : agentName}
+                                who={replyTo.role === 'user' ? 'You' : (selectedAgent?.name ?? 'Assistant')}
                                 disabled={draftLocked}
                                 onOpen={
                                     replyTo.chatId && replyTo.itemId && project.chats.has(replyTo.chatId)
@@ -1863,17 +1887,6 @@ export function Composer({
 
                                 <div className={styles.row}>
                                     <div className={styles.start}>
-                                        {!editMode && (model.noProvider || needsSignIn) && (
-                                            <Button
-                                                variant="bordered"
-                                                size="sm"
-                                                onPress={() => root.ui.openSettings('providers')}
-                                            >
-                                                {model.noProvider
-                                                    ? m.desktop_conversation_set_up_a_provider()
-                                                    : m.desktop_sign_in_to_name({ name: agentName })}
-                                            </Button>
-                                        )}
                                         <Button
                                             variant="filling"
                                             color="secondary"
@@ -1910,14 +1923,17 @@ export function Composer({
                                                     <ContextRing chat={chat} run={run} />
                                                 )}
 
-                                                {model.noProvider ? (
-                                                    <Unavailable
-                                                        label={m.desktop_conversation_model()}
-                                                        hint={NO_PROVIDER_HINT}
+                                                {providerSetupLabel && (
+                                                    <Button
+                                                        variant="bordered"
+                                                        size="sm"
+                                                        truncate
+                                                        onPress={openProviderSettings}
                                                     >
-                                                        <ModelPickerOff />
-                                                    </Unavailable>
-                                                ) : (
+                                                        {providerSetupLabel}
+                                                    </Button>
+                                                )}
+                                                {!model.noProvider && (
                                                     <ModelPicker
                                                         allowFast
                                                         disabled={modelLocked}
@@ -1956,8 +1972,8 @@ export function Composer({
                                                 }
 
                                                 void send(words);
-                                                // The button is off once the text is gone; the caret goes back to the field.
-                                                field.current?.focus();
+                                                // A sent message gives focus back to the field; provider setup takes it into Settings.
+                                                if (!setupOnSend) field.current?.focus();
                                             }}
                                             onStop={() => void stop()}
                                         />
@@ -1982,11 +1998,11 @@ export function Composer({
                                         : draftPolicy
                                 }
                                 profiles={activeProfiles}
-                                // While the orchestrator works the mode still changes, from its next message on.
-                                appliesLater={running}
+                                spaceProfiles={spaceProfiles}
+                                spaceName={activeProject?.name}
                                 // A chat made by a first message that failed keeps the mode as it is.
                                 isDisabled={!chat && made !== undefined}
-                                projectId={target?.projectId ?? start?.projectId}
+                                projectId={activeProjectId}
                                 place={place}
                                 isWorktree={
                                     !target &&
@@ -1995,12 +2011,20 @@ export function Composer({
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
                                 onConfigureRole={() => root.ui.openSettings('delegation')}
                                 onProfilesChange={next => {
+                                    if (activeProjectId && typeof root.saveSpaceAutopilotProfiles === 'function') {
+                                        return root.saveSpaceAutopilotProfiles(activeProjectId, next);
+                                    }
                                     if (typeof root.saveAutopilotProfiles === 'function') {
                                         return root.saveAutopilotProfiles(next);
                                     }
                                     setRememberedProfiles(next);
                                     writeAutopilotProfiles(next);
                                 }}
+                                onApplyProfileToAll={
+                                    activeProjectId && typeof root.applyAutopilotProfileToAll === 'function'
+                                        ? (level, preferences) => root.applyAutopilotProfileToAll(level, preferences)
+                                        : undefined
+                                }
                                 onChange={picked => {
                                     if (chat) {
                                         void perform(root, {

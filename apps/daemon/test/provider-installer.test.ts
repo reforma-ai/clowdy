@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
 import { Maintenance } from '../src/providers/maintenance';
-import { installCommand } from '../src/providers/updater';
+import { installCommand, runInstaller } from '../src/providers/updater';
 import { runTerminalOperation } from '../src/terminals/operation';
 import { TerminalService } from '../src/terminals/service';
 
@@ -39,6 +39,7 @@ function setup(
         operationRunner?: (dir: string) => OperationRunner;
         explainFailure?: (output: string) => string | undefined;
         fallbackOnly?: boolean;
+        platform?: NodeJS.Platform;
     } = {}
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-installer-'));
@@ -84,7 +85,8 @@ function setup(
         undefined,
         fetcher,
         options.downloadTimeoutMs,
-        options.operationRunner?.(dir)
+        options.operationRunner?.(dir),
+        options.platform
     );
     const info = async () => maintenance.decorate((await registry.list())[0]!);
     const settle = async () => {
@@ -99,6 +101,58 @@ function setup(
 }
 type AgentMessage = 1;
 
+describe('PowerShell vendor installation', () => {
+    test('passes the downloaded installer and declared switches to a noninteractive process as data', async () => {
+        const provider = PROVIDERS.find(provider => provider.spec.id === 'hermes')!;
+        const source = '# The PowerShell installer\nparam([switch]$NonInteractive)\n';
+        let temporaryFile: string | undefined;
+        const result = await runInstaller(provider, {
+            shell: 'powershell.exe',
+            env: {},
+            fetcher: (async url => {
+                expect(url).toBe('https://hermesagent.com/install.ps1');
+                return new Response(source);
+            }) as typeof fetch,
+            signal: new AbortController().signal,
+            windows: provider.windowsInstaller!,
+            runner: async (command, args, options) => {
+                expect(command).toBe('powershell.exe');
+                expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+                expect(args.join(' ')).not.toContain(source);
+                temporaryFile = options.env.CLOWDY_INSTALL_SCRIPT!;
+                expect(readFileSync(temporaryFile, 'utf8')).toBe(source);
+                expect(JSON.parse(options.env.CLOWDY_INSTALL_SWITCHES!)).toEqual([
+                    '-NonInteractive',
+                    '-NoGatewayService',
+                    '-SkipBrowser',
+                    '-SkipComputerUse',
+                ]);
+                expect(options.env.CLOWDY_INSTALL_REPORTS_EXIT_CODE).toBe('1');
+                return { code: 0, stdout: 'Installed', stderr: '', timedOut: false };
+            },
+        });
+
+        expect(result).toEqual({ ok: true, message: 'Installed' });
+        expect(existsSync(temporaryFile!)).toBe(false);
+    });
+
+    test('does not start PowerShell for an HTML response', async () => {
+        const provider = PROVIDERS.find(provider => provider.spec.id === 'cursor')!;
+        const result = await runInstaller(provider, {
+            shell: 'powershell.exe',
+            env: {},
+            fetcher: (async () => new Response('<html>Installer unavailable</html>')) as unknown as typeof fetch,
+            signal: new AbortController().signal,
+            windows: provider.windowsInstaller!,
+            runner: async () => {
+                throw new Error('The HTML response must not be passed to PowerShell');
+            },
+        });
+
+        expect(result).toEqual({ ok: false, message: 'The installer address did not return a script' });
+    });
+});
+
 /** An installer that makes a program `name` printing `version`. */
 const makes = (name: string, version: string) => (bin: string) =>
     `#!/bin/sh
@@ -107,6 +161,99 @@ printf '#!/bin/sh\\necho "${version} (fake)"\\n' > "${bin}/${name}"
 chmod +x "${bin}/${name}"
 echo "Installed ${name} to ${bin}"
 `;
+
+describe('WinGet installation', () => {
+    test.skipIf(process.platform === 'win32')(
+        'offers and verifies the documented Windows Claude Code package',
+        async () => {
+            const which = Bun.which;
+            const locate = spyOn(Bun, 'which').mockImplementation((name, options) =>
+                name === 'winget.exe' ? 'C:\\WindowsApps\\winget.exe' : which(name, options)
+            );
+            const s = setup('claude', () => '', {
+                platform: 'win32',
+                operationRunner:
+                    dir =>
+                    async ({ program, args }) => {
+                        expect(program).toBe('C:\\WindowsApps\\winget.exe');
+                        expect(args).toEqual([
+                            'install',
+                            '--id',
+                            'Anthropic.ClaudeCode',
+                            '--exact',
+                            '--source',
+                            'winget',
+                            '--accept-package-agreements',
+                            '--accept-source-agreements',
+                            '--scope',
+                            'user',
+                            '--no-upgrade',
+                            '--disable-interactivity',
+                        ]);
+                        writeFileSync(join(dir, 'bin', 'claude'), '#!/bin/sh\necho "2.1.100 (Claude Code)"\n', {
+                            mode: 0o755,
+                        });
+                        return 0;
+                    },
+            });
+
+            try {
+                expect(await s.info()).toMatchObject({ status: 'missing', canInstall: true });
+                s.maintenance.start('claude', 'install');
+                expect(await s.settle()).toMatchObject({
+                    path: join(s.bin, 'claude'),
+                    version: '2.1.100',
+                    maintenance: { state: 'done', action: 'install' },
+                });
+            } finally {
+                s.maintenance.stop();
+                locate.mockRestore();
+            }
+        }
+    );
+
+    test('keeps installation manual when WinGet is unavailable', async () => {
+        const which = Bun.which;
+        const locate = spyOn(Bun, 'which').mockImplementation((name, options) =>
+            name === 'winget.exe' ? null : which(name, options)
+        );
+        const s = setup('claude', () => '', {
+            platform: 'win32',
+            operationRunner: () => async () => {
+                throw new Error('WinGet must not run');
+            },
+        });
+
+        try {
+            expect((await s.info()).canInstall).toBeUndefined();
+            expect(() => s.maintenance.start('claude', 'install')).toThrow(
+                'Automatic installation is not supported in this environment'
+            );
+        } finally {
+            s.maintenance.stop();
+            locate.mockRestore();
+        }
+    });
+
+    test.skipIf(process.platform === 'win32')('lets WinGet select a scope for Codex dependencies', async () => {
+        const which = Bun.which;
+        const locate = spyOn(Bun, 'which').mockImplementation((name, options) =>
+            name === 'winget.exe' ? 'C:\\WindowsApps\\winget.exe' : which(name, options)
+        );
+        const s = setup('codex', () => '', {
+            platform: 'win32',
+            operationRunner: () => async () => 0,
+        });
+        try {
+            expect((await s.info()).installCommand).toBe(
+                'winget install --id OpenAI.Codex --exact --source winget --accept-package-agreements --accept-source-agreements --no-upgrade --disable-interactivity'
+            );
+        } finally {
+            s.maintenance.stop();
+            locate.mockRestore();
+        }
+    });
+});
 
 describe('global installation', () => {
     test.skipIf(process.platform === 'win32')('runs interactively and discovers the user installation', async () => {

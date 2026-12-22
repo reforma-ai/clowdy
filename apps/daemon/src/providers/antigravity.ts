@@ -410,6 +410,7 @@ export const antigravity: Provider = {
     // copies `agy` to `~/.local/bin` (233 MB) and runs `agy install`, which appended `export PATH="$HOME/.local/bin:$PATH"` under a `# Added by Antigravity CLI installer` line to `~/.bashrc`, `~/.profile` and
     // `~/.bash_profile` (not the zsh files), and keeps a staging folder in `~/.cache/antigravity`.
     installer: { url: 'https://antigravity.google/cli/install.sh', shell: 'bash' },
+    windowsInstaller: { url: 'https://antigravity.google/cli/install.ps1' },
     // `agy update` ("Checking for updates... ✓ You are already on the latest version.", exit 0, 1.5.22); it has no separate check, so the vendor's list says whether one exists.
     updater: { args: ['update'] },
     login: {
