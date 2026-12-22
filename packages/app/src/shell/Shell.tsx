@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 
 import { Screen as AgentsScreen } from '../features/agents';
 import { FirstDevice } from '../features/agents/FirstDevice';
@@ -19,7 +19,6 @@ import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { CornerMascot } from '../features/sidePanel/CornerMascot';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
-import { Screen as TasksScreen } from '../features/tasks';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { ScreenLoader } from '../shared';
 import { useRootStore } from '../stores';
@@ -31,6 +30,9 @@ import { shellCommands } from './shellCommands';
 import { spaceSwitch } from './spaceSwitch';
 import { TitleBand } from './TitleBand';
 import { Unreachable } from './Unreachable';
+
+// Loaded on demand, as the side panel's Tasks tab loads it: a static import here would pull the screen into the main chunk.
+const TasksScreen = lazy(() => import('../features/tasks').then(({ Screen }) => ({ default: Screen })));
 
 /**
  * The right rail spans the window beside the title band and workspace. Below the title band, the optional space switcher
@@ -159,5 +161,12 @@ const Outlet = observer(function Outlet() {
 
     const hasAgentBindings =
         root.projectBindings(project.id).length > 0 || root.spaceMachineChoices(project.id).length > 0;
-    return !root.cloudOnly && project.backendOnly && !hasAgentBindings ? <TasksScreen /> : <AgentsScreen />;
+    if (!root.cloudOnly && project.backendOnly && !hasAgentBindings) {
+        return (
+            <Suspense fallback={<ScreenLoader />}>
+                <TasksScreen />
+            </Suspense>
+        );
+    }
+    return <AgentsScreen />;
 });
