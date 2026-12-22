@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
+import { WebClientConfirmation } from '../features/backends/ClientTrustNotice';
 import { CLOUD_IN, mockBackends, ok } from '../features/backends/testing';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
@@ -162,8 +163,14 @@ it('shows one approval request at a time and moves to the next when it is hidden
         expect(document.body.textContent).not.toContain('Next desktop');
         expect(document.body.textContent).not.toContain('ABCD-2345');
 
-        await press(buttonNamed(container, m.web_show_confirmation_code()));
-        await press(buttonNamed(container, 'ABCD-2345'));
+        const showCode = buttonNamed(container, m.web_show_confirmation_code())!;
+        const notice = showCode.closest('section');
+        await act(async () => showCode.focus());
+        await press(showCode);
+        const copyCode = buttonNamed(container, 'ABCD-2345')!;
+        expect(copyCode.closest('section')).toBe(notice);
+        expect(document.activeElement).toBe(copyCode);
+        await press(copyCode);
         expect(writeText).toHaveBeenCalledExactlyOnceWith('ABCD-2345');
         expect(bridge.request).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -180,7 +187,7 @@ it('shows one approval request at a time and moves to the next when it is hidden
 
         const label = m.web_confirmation_number();
         const numberInput = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-        const confirm = buttonNamed(container, m.common_confirm())!;
+        const confirm = buttonNamed(container, m.web_approve_sign_in())!;
         expect(confirm.disabled).toBe(true);
         await type(numberInput, '057');
         await press(confirm);
@@ -227,7 +234,7 @@ it('prompts a newly signed-in client to request and enter the account confirmati
         const label = m.web_enter_confirmation_code();
         const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
         expect(input).not.toBeNull();
-        await type(input!, 'ABCD2345');
+        await type(input!, 'abcd-2345');
         await press(buttonNamed(container, m.common_confirm()));
         await settle();
 
@@ -265,10 +272,73 @@ it('shows the number for a new client immediately and can replace its request wi
 
         const number = container.querySelector(`code[aria-label="${m.web_confirmation_number()}"]`);
         expect(number?.textContent).toBe('071');
+        expect(container.textContent).toContain(m.web_waiting_for_sign_in_approval());
         await press(buttonNamed(container, m.web_use_a_code_instead()));
         expect(number?.isConnected).toBe(false);
         const enterCode = m.web_enter_confirmation_code();
         expect(container.querySelector(`input[aria-label="${enterCode}"]`)).not.toBeNull();
+    } finally {
+        started.stop();
+    }
+});
+
+it('shows email recovery inside the same browser card and verifies the emailed code', async () => {
+    const backends = new Backends();
+    const request = {
+        id: 'recovery-request',
+        clientId: 'browser:new',
+        name: 'Browser',
+        expiresAt: Date.now() + 60_000,
+    };
+    let trusted = false;
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': () =>
+            ok({ id: request.clientId, trusted, requests: trusted ? [] : [request], clients: [] }),
+        'POST /v1/client-trust/recovery': ({ body }) => {
+            expect(body).toEqual({ requestId: request.id });
+            return ok({ ok: true });
+        },
+        'POST /v1/client-trust/confirm': ({ body }) => {
+            expect(body).toEqual({ requestId: request.id, code: 'ABCD2345' });
+            trusted = true;
+            return ok({ ok: true });
+        },
+    });
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <WebClientConfirmation />
+                </RootStoreProvider>
+            );
+        });
+        await settle();
+
+        const send = buttonNamed(container, m.web_send_code_to_verified_email())!;
+        const card = send.closest('section');
+        await press(send);
+
+        const input = container.querySelector<HTMLInputElement>(
+            `input[aria-label="${m.web_email_confirmation_code()}"]`
+        );
+        const verify = buttonNamed(container, m.web_verify())!;
+        expect(input?.closest('section')).toBe(card);
+        expect(buttonNamed(container, m.web_resend_confirmation_code())).toBeDefined();
+        expect(verify.disabled).toBe(true);
+
+        await type(input!, 'wxyz-6789');
+        await press(buttonNamed(container, m.web_resend_confirmation_code()));
+        expect(input?.value).toBe('');
+        expect(verify.disabled).toBe(true);
+
+        await type(input!, 'abcd-2345');
+        await press(verify);
+        expect(trusted).toBe(true);
     } finally {
         started.stop();
     }
