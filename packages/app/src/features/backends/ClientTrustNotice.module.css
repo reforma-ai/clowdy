@@ -153,7 +153,8 @@
 }
 
 .center .footer {
-    padding-block-start: var(--spacing-md);
+    margin-block-start: calc(var(--spacing-lg) - var(--spacing-md));
+    padding-block-start: var(--spacing-lg);
     border-block-start: 1px solid var(--color-surface-border);
 }
 
