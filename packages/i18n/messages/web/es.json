@@ -134,7 +134,6 @@
     "web_couldn_t_check_access_to_your_machines": "No se pudo comprobar el acceso a tus máquinas",
     "web_review_sign_in": "Revisar",
     "web_enter_confirmation_code": "Introduce el código",
-    "web_use_code_from_trusted_client": "Usa el código que muestra Clowdy en un dispositivo de confianza. Si aún no tienes ninguno, abre Nube y dispositivos en el ordenador que añadiste.",
     "web_request_confirmation_code": "Solicitar un código",
     "web_show_confirmation_code": "Mostrar código",
     "web_hide_sign_in": "Ocultar",

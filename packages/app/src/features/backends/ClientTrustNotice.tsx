@@ -374,12 +374,9 @@ function ClientTrustControl({
 
     return (
         <TrustCard placement={placement} title={m.web_confirm_this_client()} onDismiss={onDismiss}>
-            <Text color="secondary" variant="sm">
-                {m.web_use_code_from_trusted_client()}
-            </Text>
             {error && <Text role="alert">{error}</Text>}
             <div className={styles.actions}>
-                <Button size="sm" color="contrast" isPending={requesting} onPress={() => void requestCode(true)}>
+                <Button size="md" color="contrast" isPending={requesting} onPress={() => void requestCode(true)}>
                     {m.web_request_confirmation_code()}
                 </Button>
             </div>
@@ -656,7 +653,7 @@ function ConfirmClient({
         ? m.web_enter_this_number_on_your_trusted_device()
         : emailSent
           ? m.web_confirmation_code_sent_by_email()
-          : m.web_use_code_from_trusted_client();
+          : undefined;
 
     const send = async (next: 'confirm' | 'recovery' | 'cancel' | 'useCode') => {
         if (action || (next === 'recovery' && resendAt !== undefined && Date.now() < resendAt)) return;
@@ -698,9 +695,11 @@ function ConfirmClient({
                     if (!number && code.length === CODE_LENGTH) void send('confirm');
                 }}
             >
-                <Text id={instructionsId} color="secondary" variant="sm" role={emailSent ? 'status' : undefined}>
-                    {instructions}
-                </Text>
+                {instructions && (
+                    <Text id={instructionsId} color="secondary" variant="sm" role={emailSent ? 'status' : undefined}>
+                        {instructions}
+                    </Text>
+                )}
                 {number ? (
                     <Text
                         as="code"
@@ -719,7 +718,7 @@ function ConfirmClient({
                         length={CODE_LENGTH}
                         groupSize={4}
                         aria-label={emailSent ? m.web_email_confirmation_code() : m.web_enter_confirmation_code()}
-                        aria-describedby={instructionsId}
+                        aria-describedby={emailSent ? instructionsId : undefined}
                         autoFocus={placement === 'center' || placement === 'dialog'}
                         value={code}
                         onChange={setCode}
