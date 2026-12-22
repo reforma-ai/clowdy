@@ -10,7 +10,7 @@ import {
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
-import { chatModeForAutopilotLevel, resolveAutopilotPolicy } from '@clowdy/protocol';
+import { chatModeForAutopilotLevel, resolveAutopilotPolicy, resolveSpaceAutopilotProfiles } from '@clowdy/protocol';
 import {
     type DragEvent,
     type MouseEvent,
@@ -439,9 +439,15 @@ export function Composer({
     const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);
     const [rememberedMode] = useState(readRememberedMode);
     const [pickedPolicy, setPickedPolicy] = useState<{ projectId: ProjectId | undefined; policy: AutopilotPolicy }>();
-    const storeProfiles = root.autopilotProfiles;
-    const activeProfiles =
-        typeof root.saveAutopilotProfiles === 'function' ? (storeProfiles ?? {}) : rememberedProfiles;
+    const activeProjectId = chat?.projectId ?? start?.projectId;
+    const activeProject =
+        activeProjectId && typeof root.projectById === 'function' ? root.projectById(activeProjectId) : undefined;
+    const spaceProfiles = activeProject ? (activeProject.settings.autopilotProfiles ?? {}) : undefined;
+    const storeProfiles =
+        typeof root.profilesForProject === 'function'
+            ? root.profilesForProject(activeProjectId)
+            : resolveSpaceAutopilotProfiles(root.autopilotProfiles, spaceProfiles);
+    const activeProfiles = typeof root.saveAutopilotProfiles === 'function' ? storeProfiles : rememberedProfiles;
     const draftBase =
         pickedPolicy && pickedPolicy.projectId === start?.projectId
             ? pickedPolicy.policy
@@ -1992,9 +1998,11 @@ export function Composer({
                                         : draftPolicy
                                 }
                                 profiles={activeProfiles}
+                                spaceProfiles={spaceProfiles}
+                                spaceName={activeProject?.name}
                                 // A chat made by a first message that failed keeps the mode as it is.
                                 isDisabled={!chat && made !== undefined}
-                                projectId={target?.projectId ?? start?.projectId}
+                                projectId={activeProjectId}
                                 place={place}
                                 isWorktree={
                                     !target &&
@@ -2003,12 +2011,20 @@ export function Composer({
                                 gitContext={personal ? PERSONAL_GIT_CONTEXT : undefined}
                                 onConfigureRole={() => root.ui.openSettings('delegation')}
                                 onProfilesChange={next => {
+                                    if (activeProjectId && typeof root.saveSpaceAutopilotProfiles === 'function') {
+                                        return root.saveSpaceAutopilotProfiles(activeProjectId, next);
+                                    }
                                     if (typeof root.saveAutopilotProfiles === 'function') {
                                         return root.saveAutopilotProfiles(next);
                                     }
                                     setRememberedProfiles(next);
                                     writeAutopilotProfiles(next);
                                 }}
+                                onApplyProfileToAll={
+                                    activeProjectId && typeof root.applyAutopilotProfileToAll === 'function'
+                                        ? (level, preferences) => root.applyAutopilotProfileToAll(level, preferences)
+                                        : undefined
+                                }
                                 onChange={picked => {
                                     if (chat) {
                                         void perform(root, {

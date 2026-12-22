@@ -21,9 +21,11 @@ import {
     MAX_BROWSER_COMMENT_IMAGE_BYTES,
     mainFolder,
     normalizeAutopilotPolicy,
+    normalizeAutopilotProfiles,
     PROTOCOL_VERSION,
     parsePullRequestUrl,
     resolveAutopilotPolicy,
+    resolveSpaceAutopilotProfiles,
     STOPPED_TOOL,
     turnScopeTrees,
     writesCommitMessages,
@@ -481,6 +483,11 @@ export class FixtureTransport implements Transport {
 
     #worktreeStart: import('@clowdy/protocol').WorktreeStart = 'checkout';
     #autopilotProfiles: Partial<import('@clowdy/protocol').AutopilotLevelProfiles> = {};
+
+    #effectiveAutopilotProfiles(projectId: string) {
+        const project = this.#data.projects.find(candidate => candidate.id === projectId);
+        return resolveSpaceAutopilotProfiles(this.#autopilotProfiles, project?.settings.autopilotProfiles);
+    }
 
     async getRootSnapshot(): Promise<RootSnapshot> {
         const byId = new Map(this.#data.chats.map(chat => [chat.id, chat]));
@@ -3459,6 +3466,17 @@ export class FixtureTransport implements Transport {
                 if (engineChanged || modelChanged) delete settings.effort;
 
                 for (const [key, value] of Object.entries(command.settings ?? {})) {
+                    if (key === 'autopilotProfiles') {
+                        if (value === null) delete settings.autopilotProfiles;
+                        else if (value !== undefined) {
+                            const normalized = normalizeAutopilotProfiles(
+                                value as Project['settings']['autopilotProfiles']
+                            );
+                            if (Object.keys(normalized).length > 0) settings.autopilotProfiles = normalized;
+                            else delete settings.autopilotProfiles;
+                        }
+                        continue;
+                    }
                     if (value === null) delete settings[key as keyof Project['settings']];
                     else if (value !== undefined) Object.assign(settings, { [key]: value });
                 }
@@ -3720,8 +3738,13 @@ export class FixtureTransport implements Transport {
                 }
 
                 const now = Date.now();
+                const profiles = this.#effectiveAutopilotProfiles(command.projectId);
                 const autopilotPolicy = command.autopilotPolicy
-                    ? (normalizeAutopilotPolicy(command.autopilotPolicy) ?? command.autopilotPolicy)
+                    ? resolveAutopilotPolicy(
+                          command.autopilotPolicy,
+                          chatModeForAutopilotLevel(command.autopilotPolicy.level),
+                          profiles
+                      )
                     : undefined;
                 const chat: Chat = {
                     id,
@@ -3868,7 +3891,11 @@ export class FixtureTransport implements Transport {
                 else {
                     chat.mode = command.mode;
                     if (chat.autopilotPolicy) {
-                        chat.autopilotPolicy = resolveAutopilotPolicy(chat.autopilotPolicy, command.mode);
+                        chat.autopilotPolicy = resolveAutopilotPolicy(
+                            chat.autopilotPolicy,
+                            command.mode,
+                            this.#effectiveAutopilotProfiles(chat.projectId)
+                        );
                     }
                 }
 
@@ -3891,7 +3918,11 @@ export class FixtureTransport implements Transport {
                     normalizedInput.level === 'off'
                         ? (normalizedInput.lastActiveLevel ?? previousActive)
                         : normalizedInput.level;
-                const normalized = { ...normalizedInput, lastActiveLevel };
+                const normalized = resolveAutopilotPolicy(
+                    { ...normalizedInput, lastActiveLevel },
+                    chatModeForAutopilotLevel(normalizedInput.level),
+                    this.#effectiveAutopilotProfiles(chat.projectId)
+                );
                 chat.autopilotPolicy = normalized;
                 chat.mode = chatModeForAutopilotLevel(normalized.level);
                 chat.updatedAt = Date.now();
@@ -4341,7 +4372,7 @@ export class FixtureTransport implements Transport {
                 );
                 return ok({ value: command.value });
             case 'settings.setAutopilotProfiles':
-                this.#autopilotProfiles = structuredClone(command.profiles);
+                this.#autopilotProfiles = normalizeAutopilotProfiles(structuredClone(command.profiles));
                 data.projects.forEach(project =>
                     this.#emit(project.id, {
                         type: 'settings.autopilotProfiles.changed',

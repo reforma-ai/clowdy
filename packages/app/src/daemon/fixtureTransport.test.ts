@@ -1,3 +1,11 @@
+import {
+    type Chat,
+    type ChatWorkspaceChoice,
+    type ClowdyEvent,
+    defaultAutopilotPolicy,
+    preferencesFromAutopilotPolicy,
+    type StreamItemBody,
+} from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -14,8 +22,6 @@ import {
     withFixtureWorkspace,
 } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-
-import type { Chat, ChatWorkspaceChoice, ClowdyEvent, StreamItemBody } from '@clowdy/protocol';
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -2444,5 +2450,56 @@ describe('the fixture sub-agents', () => {
 
         expect(await transport.unlinkChatPullRequest(FIXTURE_PROJECT_ID, 'c-1', link.url)).toEqual({ removed: true });
         expect(await transport.getChatPullRequests(FIXTURE_PROJECT_ID, 'c-1')).toEqual({ items: [] });
+    });
+
+    it('layers per-space autopilotProfiles over global profiles across chat.create, chat.setMode, and chat.setAutopilot', async () => {
+        const { transport } = await connected();
+
+        await transport.command({
+            type: 'settings.setAutopilotProfiles',
+            profiles: {
+                off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), permissions: 'full' },
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    delivery: {
+                        mode: 'pr',
+                        triage: { ...defaultAutopilotPolicy('safe').delivery.triage, mergeWhenReady: true },
+                    },
+                },
+            },
+        });
+        await transport.command({
+            type: 'project.update',
+            projectId: FIXTURE_PROJECT_ID,
+            settings: {
+                autopilotProfiles: {
+                    safe: {
+                        ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                        permissions: 'accept-edits',
+                    },
+                },
+            },
+        });
+
+        const created = (await transport.command({
+            type: 'chat.create',
+            projectId: FIXTURE_PROJECT_ID,
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+        })) as { ok: true; data: { chat: Chat } };
+        expect(created.data.chat.autopilotPolicy?.permissions).toBe('accept-edits');
+        expect(created.data.chat.autopilotPolicy?.delivery.triage.mergeWhenReady).toBe(false);
+
+        await transport.command({ type: 'chat.setMode', chatId: created.data.chat.id, mode: 'default' });
+        const afterMode = (await transport.getProjectSnapshot(FIXTURE_PROJECT_ID)).chats.find(
+            candidate => candidate.id === created.data.chat.id
+        );
+        expect(afterMode?.autopilotPolicy?.permissions).toBe('full');
+
+        const updated = (await transport.command({
+            type: 'chat.setAutopilot',
+            chatId: created.data.chat.id,
+            policy: defaultAutopilotPolicy('safe'),
+        })) as { ok: true; data: { chat: Chat } };
+        expect(updated.data.chat.autopilotPolicy?.permissions).toBe('accept-edits');
     });
 });

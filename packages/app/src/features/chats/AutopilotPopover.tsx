@@ -8,6 +8,7 @@ import {
     type AutopilotLevel,
     type AutopilotLevelProfiles,
     type AutopilotPolicy,
+    type AutopilotPreferences,
     applyAutopilotLevel,
 } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -35,8 +36,11 @@ export type { AutopilotGitContext };
 export interface AutopilotPopoverProps {
     policy: AutopilotPolicy;
     profiles?: Partial<AutopilotLevelProfiles>;
+    spaceProfiles?: Partial<AutopilotLevelProfiles>;
+    spaceName?: string;
     onChange: (next: AutopilotPolicy) => void;
     onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
+    onApplyProfileToAll?: (level: AutopilotLevel, preferences: AutopilotPreferences) => Promise<boolean> | void;
     gitContext?: AutopilotGitContext;
     projectId?: ProjectId;
     place?: Place;
@@ -55,15 +59,21 @@ const DEFAULT_GIT_CONTEXT: AutopilotGitContext = {
 function AutopilotPopoverBody({
     policy,
     profiles,
+    spaceProfiles,
+    spaceName,
     onChange,
     onProfilesChange,
+    onApplyProfileToAll,
     gitContext,
     onConfigureRole,
 }: {
     policy: AutopilotPolicy;
     profiles?: Partial<AutopilotLevelProfiles>;
+    spaceProfiles?: Partial<AutopilotLevelProfiles>;
+    spaceName?: string;
     onChange: (next: AutopilotPolicy) => void;
     onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
+    onApplyProfileToAll?: (level: AutopilotLevel, preferences: AutopilotPreferences) => Promise<boolean> | void;
     gitContext: AutopilotGitContext;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
 }) {
@@ -90,9 +100,12 @@ function AutopilotPopoverBody({
             initialLevel: policy.level,
             activePolicy: policy,
             profiles: nextProfiles,
+            spaceProfiles,
+            spaceName,
             gitContext,
             onChangeActivePolicy: onChange,
             onSaveProfiles: saveProfiles,
+            onApplyToAllSpaces: onApplyProfileToAll,
             onConfigureRole,
         });
     };
@@ -168,8 +181,11 @@ function AutopilotPopoverBody({
 const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
     policy,
     profiles,
+    spaceProfiles,
+    spaceName,
     onChange,
     onProfilesChange,
+    onApplyProfileToAll,
     projectId,
     place,
     isWorktree,
@@ -201,8 +217,11 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
         <AutopilotPopoverBody
             policy={policy}
             profiles={profiles}
+            spaceProfiles={spaceProfiles}
+            spaceName={spaceName}
             onChange={onChange}
             onProfilesChange={onProfilesChange}
+            onApplyProfileToAll={onApplyProfileToAll}
             gitContext={resolved}
             onConfigureRole={onConfigureRole}
         />
@@ -212,8 +231,11 @@ const AutopilotPopoverWithGit = observer(function AutopilotPopoverWithGit({
 export function AutopilotPopover({
     policy,
     profiles,
+    spaceProfiles,
+    spaceName,
     onChange,
     onProfilesChange,
+    onApplyProfileToAll,
     gitContext,
     projectId,
     place,
@@ -225,8 +247,11 @@ export function AutopilotPopover({
             <AutopilotPopoverWithGit
                 policy={policy}
                 profiles={profiles}
+                spaceProfiles={spaceProfiles}
+                spaceName={spaceName}
                 onChange={onChange}
                 onProfilesChange={onProfilesChange}
+                onApplyProfileToAll={onApplyProfileToAll}
                 projectId={projectId}
                 place={place}
                 isWorktree={isWorktree}
@@ -239,8 +264,11 @@ export function AutopilotPopover({
         <AutopilotPopoverBody
             policy={policy}
             profiles={profiles}
+            spaceProfiles={spaceProfiles}
+            spaceName={spaceName}
             onChange={onChange}
             onProfilesChange={onProfilesChange}
+            onApplyProfileToAll={onApplyProfileToAll}
             gitContext={gitContext ?? DEFAULT_GIT_CONTEXT}
             onConfigureRole={onConfigureRole}
         />

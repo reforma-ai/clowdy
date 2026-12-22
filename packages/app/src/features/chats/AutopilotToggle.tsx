@@ -6,6 +6,7 @@ import {
     type AutopilotLevel,
     type AutopilotLevelProfiles,
     type AutopilotPolicy,
+    type AutopilotPreferences,
     chatModeForAutopilotLevel,
     resolveAutopilotPolicy,
     toggleAutopilotPolicy,
@@ -23,6 +24,8 @@ import type { Place } from '../sidePanel/currentPlace';
 export interface AutopilotToggleProps {
     policy: AutopilotPolicy;
     profiles?: Partial<AutopilotLevelProfiles>;
+    spaceProfiles?: Partial<AutopilotLevelProfiles>;
+    spaceName?: string;
     /** The mode cannot change now (the chat is being made): the toggle stays as it is. */
     isDisabled?: boolean;
     gitContext?: AutopilotGitContext;
@@ -31,6 +34,7 @@ export interface AutopilotToggleProps {
     isWorktree?: boolean;
     onConfigureRole?: (roleId: 'review' | 'design') => void;
     onProfilesChange?: (next: Partial<AutopilotLevelProfiles>) => Promise<boolean> | void;
+    onApplyProfileToAll?: (level: AutopilotLevel, preferences: AutopilotPreferences) => Promise<boolean> | void;
     onChange: (policy: AutopilotPolicy) => void;
 }
 
@@ -47,6 +51,8 @@ const MODE_ICON = {
 export function AutopilotToggle({
     policy,
     profiles,
+    spaceProfiles,
+    spaceName,
     isDisabled,
     gitContext,
     projectId,
@@ -54,6 +60,7 @@ export function AutopilotToggle({
     isWorktree,
     onConfigureRole,
     onProfilesChange,
+    onApplyProfileToAll,
     onChange,
 }: AutopilotToggleProps) {
     const [isOpen, setIsOpen] = useState(false);
@@ -115,8 +122,11 @@ export function AutopilotToggle({
                 <AutopilotPopover
                     policy={effectivePolicy}
                     profiles={profiles}
+                    spaceProfiles={spaceProfiles}
+                    spaceName={spaceName}
                     onChange={onChange}
                     onProfilesChange={onProfilesChange}
+                    onApplyProfileToAll={onApplyProfileToAll}
                     gitContext={gitContext}
                     projectId={projectId}
                     place={place}
