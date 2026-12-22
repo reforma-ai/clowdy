@@ -1,0 +1,60 @@
+import type { BackendPrincipal } from '@clowdy/protocol';
+import type { BackendAuth } from '../../auth';
+import type { BackendClientTrust } from '../../clientTrust';
+import type { BackendTransaction } from '../../database';
+import type { BackendGitHub, TeamGitHubIssuer } from '../../github';
+import type { BackendInvitations } from '../../invitations';
+import type { BackendMachines } from '../../machines';
+import type { BackendMailer } from '../../mail';
+import type { BackendMemory } from '../../memory';
+import type { BackendProfiles } from '../../profiles';
+import type { BackendPublicAccounts } from '../../publicAccounts';
+import type { BackendPublicAuthConfig } from '../../publicAuthConfig';
+import type { BackendSettingsService } from '../../settings';
+import type { BackendStore } from '../../store';
+import type { BackendTaskRetention } from '../../taskRetention';
+import type { BackendExecution, BackendTasks } from '../../tasks';
+import type { BackendDaemonTunnel } from '../../workspace/tunnel';
+import type { BackendAuthRateLimiter } from '../rateLimit';
+import type { JsonObject } from '../validation';
+import type { WorkerHub } from '../workerHub';
+
+export interface RouteContext {
+    tx: BackendTransaction;
+    token: string;
+    actor: BackendPrincipal;
+    credentialId: string | null;
+    machines: BackendMachines;
+    params: string[];
+    body: JsonObject;
+    query: URLSearchParams;
+    execution: BackendExecution;
+}
+
+export type RouteHandler = (context: RouteContext) => unknown;
+
+export type RouteEntry = [method: string, pattern: RegExp, route: RouteHandler, scope?: 'write'];
+
+export class AfterBackendCommit {
+    constructor(readonly run: () => unknown | Promise<unknown>) {}
+}
+
+export interface BackendRouteServices {
+    store: BackendStore;
+    auth: BackendAuth;
+    limiter: BackendAuthRateLimiter;
+    publicAccounts?: BackendPublicAccounts;
+    publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer };
+    github: BackendGitHub;
+    githubIssuer?: TeamGitHubIssuer;
+    invitations: BackendInvitations;
+    profiles: BackendProfiles;
+    clientTrust: BackendClientTrust;
+    tasks: BackendTasks;
+    retention: BackendTaskRetention;
+    settings: BackendSettingsService;
+    memory: BackendMemory;
+    tunnel: BackendDaemonTunnel;
+    hub: WorkerHub;
+    withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>;
+}

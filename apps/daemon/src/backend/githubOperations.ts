@@ -1,8 +1,8 @@
 import { GitHubApi } from '../github/api';
 import { GitHubGitTransport, teamGitEnv } from '../github/gitTransport';
 import { runProgram } from '../process/run';
+import { BackendError } from './errors';
 import { validRemoteBranchName } from './githubChannel';
-import { BackendError } from './store';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
 import type { GitHubTokens } from '../github/access';

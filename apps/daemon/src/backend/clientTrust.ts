@@ -2,9 +2,10 @@ import { randomInt } from 'node:crypto';
 import * as messages from '@clowdy/i18n/messages';
 
 import { normalizeVerificationCode, verificationCode } from './auth';
+import { digest } from './crypto';
 import { databaseNumber } from './database';
+import { BackendError } from './errors';
 import { renderLetterMessage } from './mailLetter';
-import { BackendError, digest } from './store';
 
 import type { BackendClientTrustRequest } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';

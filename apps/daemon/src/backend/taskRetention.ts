@@ -6,7 +6,7 @@ import {
 } from '@clowdy/protocol';
 
 import { databaseNumber } from './database';
-import { BackendError } from './store';
+import { BackendError } from './errors';
 
 import type {
     BackendPrincipal,

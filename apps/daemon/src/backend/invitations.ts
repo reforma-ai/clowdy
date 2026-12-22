@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
 import { BackendAuth, normalizeEmail, validPassword } from './auth';
+import { digest } from './crypto';
 import { databaseNumber } from './database';
-import { BackendError, digest, nameOf } from './store';
+import { BackendError } from './errors';
+import { nameOf } from './names';
 
 import type { BackendInvitation, BackendInvitationInput, BackendPrincipal } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';

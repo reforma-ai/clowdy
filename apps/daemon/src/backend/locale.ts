@@ -1,4 +1,4 @@
-import { BackendError } from './store';
+import { BackendError } from './errors';
 
 export type MailLocale = 'en' | 'es' | 'ru';
 export function explicitLocale(value: unknown): MailLocale | undefined {

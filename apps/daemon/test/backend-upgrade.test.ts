@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { BackendClientTrust } from '../src/backend/clientTrust';
+import { digest } from '../src/backend/crypto';
 import { MACHINE_SCHEMA } from '../src/backend/machineSchema';
 import { BackendMachines } from '../src/backend/machines';
-import { BackendStore, digest, SCHEMA_VERSION } from '../src/backend/store';
+import { SCHEMA_VERSION } from '../src/backend/sqlite';
+import { BackendStore } from '../src/backend/store';
 import { TASK_SCHEMA } from '../src/backend/taskSchema';
 import { BackendTasks } from '../src/backend/tasks';
 
