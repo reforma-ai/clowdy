@@ -34,6 +34,7 @@
 .center {
     align-self: center;
     margin: auto;
+    text-align: center;
 }
 
 .account {
@@ -49,6 +50,16 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
+}
+
+.center .header {
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.center .icon {
+    width: var(--spacing-24);
+    height: var(--spacing-24);
 }
 
 .header > button,
@@ -91,22 +102,6 @@
     letter-spacing: 0.12em;
 }
 
-.waiting {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--spacing-sm);
-}
-
-.waiting::before {
-    width: var(--spacing-6);
-    height: var(--spacing-6);
-    flex-shrink: 0;
-    border-radius: 50%;
-    background: var(--color-primary);
-    content: '';
-}
-
 .actions,
 .loading,
 .confirmActions,
@@ -118,6 +113,11 @@
 
 .actions {
     justify-content: flex-end;
+}
+
+.center .actions,
+.center .loading {
+    justify-content: center;
 }
 
 .approvalActions,
@@ -141,6 +141,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-sm);
+}
+
+.center .footer {
+    padding-block-start: var(--spacing-md);
+    border-block-start: 1px solid var(--color-surface-border);
 }
 
 .footer > button {

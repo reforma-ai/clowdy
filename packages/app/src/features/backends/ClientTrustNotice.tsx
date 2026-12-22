@@ -433,7 +433,7 @@ function TrustCard({
             <div className={styles.header}>
                 <Icon aria-hidden className={styles.icon} />
                 <div className={styles.caption}>
-                    <Text id={titleId} as="h2" variant="heading-6">
+                    <Text id={titleId} as="h2" variant={placement === 'center' ? 'heading-5' : 'heading-6'}>
                         {title}
                     </Text>
                     {device && (
@@ -637,6 +637,7 @@ function ConfirmClient({
     const [error, setError] = useState('');
     const number = request.numberMatch?.number;
     const instructionsId = useId();
+    const secondaryVariant = placement === 'center' ? 'filling' : 'ghost';
     const title = number
         ? m.web_confirm_this_client()
         : emailSent
@@ -692,21 +693,16 @@ function ConfirmClient({
                     {instructions}
                 </Text>
                 {number ? (
-                    <>
-                        <Text
-                            as="code"
-                            variant="heading-1"
-                            select="all"
-                            align="center"
-                            className={styles.number}
-                            aria-label={m.web_confirmation_number()}
-                        >
-                            {number}
-                        </Text>
-                        <Text align="center" variant="sm" role="status" className={styles.waiting}>
-                            {m.web_waiting_for_sign_in_approval()}
-                        </Text>
-                    </>
+                    <Text
+                        as="code"
+                        variant="heading-1"
+                        select="all"
+                        align="center"
+                        className={styles.number}
+                        aria-label={m.web_confirmation_number()}
+                    >
+                        {number}
+                    </Text>
                 ) : (
                     <CodeInput
                         appearance="joined"
@@ -725,7 +721,7 @@ function ConfirmClient({
                 <div className={styles.footer}>
                     <div className={styles.confirmActions}>
                         <Button
-                            variant="ghost"
+                            variant={secondaryVariant}
                             size="sm"
                             isPending={action === 'cancel'}
                             isDisabled={Boolean(action && action !== 'cancel')}
@@ -735,7 +731,7 @@ function ConfirmClient({
                         </Button>
                         {number ? (
                             <Button
-                                variant="ghost"
+                                variant={secondaryVariant}
                                 size="sm"
                                 isPending={action === 'useCode'}
                                 isDisabled={Boolean(action && action !== 'useCode')}

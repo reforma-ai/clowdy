@@ -272,7 +272,6 @@ it('shows the number for a new client immediately and can replace its request wi
 
         const number = container.querySelector(`code[aria-label="${m.web_confirmation_number()}"]`);
         expect(number?.textContent).toBe('071');
-        expect(container.textContent).toContain(m.web_waiting_for_sign_in_approval());
         await press(buttonNamed(container, m.web_use_a_code_instead()));
         expect(number?.isConnected).toBe(false);
         const enterCode = m.web_enter_confirmation_code();
