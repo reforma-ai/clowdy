@@ -34,7 +34,7 @@ import { handleDaemonTunnelRequest, handlePairRequest, handleSpaceEnsure, machin
 import { organizationsAndSpacesRoutes } from './http/routes/organizationsAndSpaces';
 import { taskRoutes } from './http/routes/tasks';
 import { type BackendRouteServices, type RouteEntry } from './http/routes/types';
-import { clientTrustRequestIdSchema, usersAndAuthRoutes } from './http/routes/usersAndAuth';
+import { clientTrustRecoverySchema, usersAndAuthRoutes } from './http/routes/usersAndAuth';
 import { decodeSegment, MAX_IMPORT_JSON_BODY, readParsedJson } from './http/validation';
 import { WorkerHub, type WorkerSocketData } from './http/workerHub';
 import { BackendInvitations } from './invitations';
@@ -367,7 +367,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         );
                     if (request.method === 'POST' && url.pathname === '/v1/client-trust/recovery') {
                         if (!publicAuth?.mailer) throw new BackendError('forbidden');
-                        const { requestId } = await readParsedJson(request, clientTrustRequestIdSchema);
+                        const { requestId } = await readParsedJson(request, clientTrustRecoverySchema);
                         const mail = await store.db.write(async tx => {
                             const current = await store.authenticate(tx, token);
                             if (current.kind !== 'client') throw new BackendError('forbidden');

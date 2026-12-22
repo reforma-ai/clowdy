@@ -36,6 +36,11 @@ export const clientTrustRequestIdSchema = z.strictObject({
     requestId: z.string(),
 });
 
+export const clientTrustRecoverySchema = z.strictObject({
+    requestId: z.string(),
+    email: z.string().optional(),
+});
+
 const clientTrustConfirmSchema = z.strictObject({
     requestId: z.string(),
     code: z.string(),

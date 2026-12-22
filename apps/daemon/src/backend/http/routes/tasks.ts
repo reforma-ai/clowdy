@@ -114,14 +114,16 @@ const spaceImportSchema = z.strictObject({
     includeAttachmentTaskIds: z.boolean().optional(),
     prefix: z.string(),
     nextNumber: z.number().int().optional(),
-    statuses: z.array(
-        z.strictObject({
-            id: z.string(),
-            name: z.string(),
-            category: statusCategorySchema,
-            position: z.number(),
-        })
-    ),
+    statuses: z
+        .array(
+            z.strictObject({
+                id: z.string(),
+                name: z.string(),
+                category: statusCategorySchema,
+                position: z.number(),
+            })
+        )
+        .optional(),
     labels: z
         .array(
             z.strictObject({
@@ -148,8 +150,8 @@ const spaceImportSchema = z.strictObject({
                 updatedAt: z.number(),
                 closedAt: z.number().nullable().optional(),
                 archivedAt: z.number().nullable().optional(),
-                labelIds: z.array(z.string()),
-                dependsOn: z.array(z.string()),
+                labelIds: z.array(z.string()).default([]),
+                dependsOn: z.array(z.string()).optional(),
                 references: z.array(taskReferenceSchema).optional(),
             })
         )
