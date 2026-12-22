@@ -281,20 +281,22 @@ it('shows the number for a new client immediately and can replace its request wi
     }
 });
 
-it('shows email recovery inside the same browser card and verifies the emailed code', async () => {
+it('waits a minute before resending a browser recovery code and lets the new code be verified', async () => {
     const backends = new Backends();
     const request = {
         id: 'recovery-request',
         clientId: 'browser:new',
         name: 'Browser',
-        expiresAt: Date.now() + 60_000,
+        expiresAt: Date.now() + 5 * 60_000,
     };
     let trusted = false;
+    let emailsSent = 0;
     const bridge = mockBackends([CLOUD_IN], {
         'GET /v1/client-trust': () =>
             ok({ id: request.clientId, trusted, requests: trusted ? [] : [request], clients: [] }),
         'POST /v1/client-trust/recovery': ({ body }) => {
             expect(body).toEqual({ requestId: request.id });
+            emailsSent++;
             return ok({ ok: true });
         },
         'POST /v1/client-trust/confirm': ({ body }) => {
@@ -309,6 +311,7 @@ it('shows email recovery inside the same browser card and verifies the emailed c
         store.dispose();
         store = new RootStore(new FixtureTransport(), { storage, backends });
         await store.load();
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={store}>
@@ -327,11 +330,21 @@ it('shows email recovery inside the same browser card and verifies the emailed c
         );
         const verify = buttonNamed(container, m.web_verify())!;
         expect(input?.closest('section')).toBe(card);
-        expect(buttonNamed(container, m.web_resend_confirmation_code())).toBeDefined();
+        const coolingDown = buttonNamed(container, m.web_resend_confirmation_code_in({ seconds: 60 }));
+        expect(coolingDown?.disabled).toBe(true);
+        await act(async () => coolingDown?.click());
+        expect(emailsSent).toBe(1);
         expect(verify.disabled).toBe(true);
 
         await type(input!, 'wxyz-6789');
-        await press(buttonNamed(container, m.web_resend_confirmation_code()));
+        await act(() => vi.advanceTimersByTimeAsync(59_000));
+        expect(buttonNamed(container, m.web_resend_confirmation_code_in({ seconds: 1 }))?.disabled).toBe(true);
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        const resend = buttonNamed(container, m.web_resend_confirmation_code());
+        expect(resend?.disabled).toBe(false);
+        await press(resend);
+        expect(emailsSent).toBe(2);
+        expect(buttonNamed(container, m.web_resend_confirmation_code_in({ seconds: 60 }))?.disabled).toBe(true);
         expect(input?.value).toBe('');
         expect(verify.disabled).toBe(true);
 
@@ -339,6 +352,7 @@ it('shows email recovery inside the same browser card and verifies the emailed c
         await press(verify);
         expect(trusted).toBe(true);
     } finally {
+        vi.useRealTimers();
         started.stop();
     }
 });

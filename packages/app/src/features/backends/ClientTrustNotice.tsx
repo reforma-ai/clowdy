@@ -5,7 +5,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Close, Mail, Refresh, Shield } from '@clowdy/icons/14';
@@ -29,6 +29,7 @@ import type { Backends } from './backendsStore';
 const POLL_MS = 5000;
 const MATCH_LENGTH = 3;
 const CODE_LENGTH = 8;
+const EMAIL_RESEND_DELAY_MS = 60_000;
 
 type ConfirmationPlacement = 'account' | 'banner' | 'center' | 'dialog';
 
@@ -310,7 +311,7 @@ function ClientTrustControl({
                             {m.web_couldn_t_check_access_to_your_machines()}
                         </Text>
                         <div className={styles.actions}>
-                            <Button size="sm" color="primary" onPress={() => void refresh().catch(() => {})}>
+                            <Button size="sm" color="contrast" onPress={() => void refresh().catch(() => {})}>
                                 {m.common_retry()}
                             </Button>
                         </div>
@@ -378,7 +379,7 @@ function ClientTrustControl({
             </Text>
             {error && <Text role="alert">{error}</Text>}
             <div className={styles.actions}>
-                <Button size="sm" color="primary" isPending={requesting} onPress={() => void requestCode(true)}>
+                <Button size="sm" color="contrast" isPending={requesting} onPress={() => void requestCode(true)}>
                     {m.web_request_confirmation_code()}
                 </Button>
             </div>
@@ -534,7 +535,7 @@ function ApprovalRequest({
                 needsCode && (
                     <Button
                         ref={showCodeButton}
-                        color="primary"
+                        color="contrast"
                         size="sm"
                         isPending={pending}
                         onPress={() => void reveal()}
@@ -638,8 +639,11 @@ function ConfirmClient({
 }) {
     const [code, setCode] = useState('');
     const [action, setAction] = useState<'confirm' | 'recovery' | 'cancel' | 'useCode'>();
-    const [emailSent, setEmailSent] = useState(false);
+    const [resendAt, setResendAt] = useState<number>();
     const [error, setError] = useState('');
+    const now = useNow(1000);
+    const emailSent = resendAt !== undefined;
+    const resendIn = Math.max(0, Math.ceil(((resendAt ?? now) - now) / 1000));
     const number = request.numberMatch?.number;
     const instructionsId = useId();
     const secondaryVariant = placement === 'center' ? 'filling' : 'ghost';
@@ -655,7 +659,7 @@ function ConfirmClient({
           : m.web_use_code_from_trusted_client();
 
     const send = async (next: 'confirm' | 'recovery' | 'cancel' | 'useCode') => {
-        if (action) return;
+        if (action || (next === 'recovery' && resendAt !== undefined && Date.now() < resendAt)) return;
         setAction(next);
         setError('');
         try {
@@ -676,7 +680,7 @@ function ConfirmClient({
                 onConfirmed();
             } else {
                 setCode('');
-                setEmailSent(true);
+                setResendAt(Date.now() + EMAIL_RESEND_DELAY_MS);
             }
         } catch (error) {
             setError(reasonOf(error));
@@ -722,49 +726,56 @@ function ConfirmClient({
                         isReadOnly={Boolean(action)}
                     />
                 )}
+                {!number && (
+                    <Text className={styles.recovery} variant="sm" color="secondary">
+                        {emailSent && <>{m.web_did_not_get_the_confirmation_code()} </>}
+                        <Button
+                            variant="inline"
+                            size="unset"
+                            color="contrast"
+                            className={inlineLink}
+                            isPending={action === 'recovery'}
+                            isDisabled={resendIn > 0 || Boolean(action && action !== 'recovery')}
+                            onPress={() => void send('recovery')}
+                        >
+                            {resendIn > 0
+                                ? m.web_resend_confirmation_code_in({ seconds: resendIn })
+                                : emailSent
+                                  ? m.web_resend_confirmation_code()
+                                  : m.web_send_code_to_verified_email()}
+                        </Button>
+                    </Text>
+                )}
                 {(error || requestError) && <Text role="alert">{error || requestError}</Text>}
                 <div className={styles.footer}>
-                    <div className={styles.confirmActions}>
+                    <Button
+                        variant={secondaryVariant}
+                        size="sm"
+                        isPending={action === 'cancel'}
+                        isDisabled={Boolean(action && action !== 'cancel')}
+                        onPress={() => void send('cancel')}
+                    >
+                        {m.common_cancel()}
+                    </Button>
+                    {number ? (
                         <Button
                             variant={secondaryVariant}
                             size="sm"
-                            isPending={action === 'cancel'}
-                            isDisabled={Boolean(action && action !== 'cancel')}
-                            onPress={() => void send('cancel')}
+                            isPending={action === 'useCode'}
+                            isDisabled={Boolean(action && action !== 'useCode')}
+                            onPress={() => void send('useCode')}
                         >
-                            {m.common_cancel()}
+                            {m.web_use_a_code_instead()}
                         </Button>
-                        {number ? (
-                            <Button
-                                variant={secondaryVariant}
-                                size="sm"
-                                isPending={action === 'useCode'}
-                                isDisabled={Boolean(action && action !== 'useCode')}
-                                onPress={() => void send('useCode')}
-                            >
-                                {m.web_use_a_code_instead()}
-                            </Button>
-                        ) : (
-                            <Button
-                                type="submit"
-                                size="sm"
-                                color="primary"
-                                isPending={action === 'confirm'}
-                                isDisabled={code.length !== CODE_LENGTH || Boolean(action && action !== 'confirm')}
-                            >
-                                {emailSent ? m.web_verify() : m.common_confirm()}
-                            </Button>
-                        )}
-                    </div>
-                    {!number && (
+                    ) : (
                         <Button
-                            variant="ghost"
+                            type="submit"
                             size="sm"
-                            isPending={action === 'recovery'}
-                            isDisabled={Boolean(action && action !== 'recovery')}
-                            onPress={() => void send('recovery')}
+                            color="contrast"
+                            isPending={action === 'confirm'}
+                            isDisabled={code.length !== CODE_LENGTH || Boolean(action && action !== 'confirm')}
                         >
-                            {emailSent ? m.web_resend_confirmation_code() : m.web_send_code_to_verified_email()}
+                            {emailSent ? m.web_verify() : m.common_confirm()}
                         </Button>
                     )}
                 </div>
