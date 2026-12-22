@@ -43,6 +43,8 @@ import type {
     ChatId,
     ChatPullRequestItem,
     ChatPullRequestLink,
+    ChatReadState,
+    ChatReadUpdate,
     ChatWorkspaceRemoval,
     ClowdyEvent,
     CommandResult,
@@ -1591,6 +1593,17 @@ export class HttpTransport implements Transport {
         });
         if (!response.ok) throw await refusal(this.#body(response), route);
         return (await this.#body(response).json()) as WorkerBackendLink;
+    }
+
+    async updateChatReadState(projectId: ProjectId, update: ChatReadUpdate): Promise<ChatReadState> {
+        const route = ROUTES.projectChatRead(projectId);
+        const response = await this.#fetch(this.#base + route, {
+            method: 'PUT',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(update),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as ChatReadState;
     }
 
     getDatabaseInfo(): Promise<DatabaseInfo> {

@@ -1578,7 +1578,11 @@ export function AgentList({
               ? ('working' as const)
               : undefined;
         const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
-        const unread = ui.hasUnreadChatCompletion(chat, run, root.activity.chatCompletions);
+        const chatCompletions =
+            typeof root.activity.chatCompletionsForDaemon === 'function'
+                ? root.activity.chatCompletionsForDaemon(ownerBinding.daemonId)
+                : root.activity.chatCompletions;
+        const unread = ui.hasUnreadChatCompletion(chat, run, chatCompletions);
         // A dictation into the chat's draft, running while another chat is open, takes the place of the chat's status until it ends.
         const dictating = isDictatingChat(chat.id);
         const showPullRequests = !card || (!dictating && chatDotTone(run, threads, draft, unread) === undefined);

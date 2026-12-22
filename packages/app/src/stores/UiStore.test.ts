@@ -1,5 +1,5 @@
 import { plainTextToDoc } from '@clowdy/components/RichInput';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     COLLAPSED_TASKS_LIMIT,
@@ -109,6 +109,147 @@ describe('UiStore', () => {
         const again = new UiStore(storage).forProject('p1');
         again.observeChatCompletion(chat);
         expect(again.hasUnreadChatCompletion(chat, undefined, true)).toBe(false);
+    });
+
+    it('hydrates remote daemon read state per daemon project and emits mark-read callbacks once per new generation', () => {
+        const storage = memoryStorage({
+            'clowdy:ui:space-1:chat-completions': JSON.stringify({ since: 1000, seen: {} }),
+        });
+        const onMarkChatRead = vi.fn();
+        const ui = new UiStore(storage, undefined, undefined, undefined, undefined, onMarkChatRead).forProject(
+            'space-1'
+        );
+        const localChat = { id: 'c-local', projectId: 'p-local', completion: { id: 'g-local', at: 1500, runId: 'r1' } };
+        const peerChat = { id: 'c-peer', projectId: 'p-peer', completion: { id: 'g-peer', at: 1500, runId: 'r2' } };
+
+        ui.noteChatCompletion(localChat.id, localChat.completion.id);
+        ui.applyRemoteReadState('p-local', { since: 1000, seen: { 'c-local': 'g-local' } });
+        ui.applyRemoteReadState('p-peer', { since: 2000, seen: {} });
+
+        expect([
+            ui.hasUnreadChatCompletion(localChat, undefined, true),
+            ui.hasUnreadChatCompletion(peerChat, undefined, true),
+            ui.hasUnreadChatCompletion(
+                { id: 'c-local-new', projectId: 'p-local', completion: { id: 'g-new', at: 1500, runId: 'r3' } },
+                undefined,
+                true
+            ),
+        ]).toEqual([false, false, true]);
+
+        const nextLocal = { ...localChat, completion: { id: 'g-local-2', at: 2500, runId: 'r1' } };
+        ui.markChatCompletionSeen(nextLocal, undefined, true, { sync: false });
+        expect(onMarkChatRead).not.toHaveBeenCalled();
+
+        const nextPeer = { ...peerChat, completion: { id: 'g-peer-2', at: 2500, runId: 'r2' } };
+        ui.markChatCompletionSeen(nextPeer, undefined, true);
+        ui.markChatCompletionSeen(nextPeer, undefined, true);
+        expect(onMarkChatRead).toHaveBeenCalledTimes(1);
+        expect(onMarkChatRead).toHaveBeenCalledWith({
+            uiProjectId: 'space-1',
+            projectId: 'p-peer',
+            targetKey: 'c-peer',
+            generationId: 'g-peer-2',
+        });
+    });
+
+    it('migrates local Desktop history once without letting remote Web baselines overwrite Desktop history', () => {
+        // 1. Web connects first with a stale browser baseline and stale seen generation: it seeds `now` and drops stale pre-baseline entries.
+        const webStorage = memoryStorage({
+            'clowdy:ui:p1:chat-completions': JSON.stringify({
+                since: 100,
+                seen: {},
+                generations: { 'c-hist': 'g-old', 'c-web-read': 'g-web-now' },
+            }),
+        });
+        const webUi = new UiStore(webStorage).forProject('p1');
+        const histChat = { id: 'c-hist', projectId: 'p1', completion: { id: 'g-hist', at: 500, runId: 'r-hist' } };
+        const webReadChat = {
+            id: 'c-web-read',
+            projectId: 'p1',
+            completion: { id: 'g-web-now', at: 1800, runId: 'r-web' },
+        };
+        const desktopReadChat = {
+            id: 'c-desk-read',
+            projectId: 'p1',
+            completion: { id: 'g-desk', at: 1200, runId: 'r-desk' },
+        };
+        const legacyReadChat = {
+            id: 'c-legacy-read',
+            projectId: 'p1',
+            completion: { id: 'g-leg', at: 1800, runId: 'r-leg', legacyFinishedAt: 1250 },
+        };
+        const unreadChat = {
+            id: 'c-unread',
+            projectId: 'p1',
+            completion: { id: 'g-unread', at: 1500, runId: 'r-unread' },
+        };
+        const chats = [histChat, webReadChat, desktopReadChat, legacyReadChat, unreadChat];
+
+        const webUpdate = webUi.reconcileRemoteReadState('p1', undefined, chats, { isLocal: false, now: 2000 });
+        expect(webUpdate).toEqual({ seedSince: 2000, seen: { 'c-web-read': 'g-web-now' } });
+        expect([
+            webUi.hasUnreadChatCompletion(histChat, undefined, true),
+            webUi.hasUnreadChatCompletion(webReadChat, undefined, true),
+        ]).toEqual([false, false]);
+
+        // 2. Desktop connects after Web seeded `since: 2000`: Desktop restores its earlier `since: 1000` with its seen set once.
+        const desktopStorage = memoryStorage({
+            'clowdy:ui:p1:chat-completions': JSON.stringify({
+                since: 1000,
+                seen: { 'r-leg': 1250 },
+                generations: { 'c-desk-read': 'g-desk' },
+            }),
+        });
+        const desktopUi = new UiStore(desktopStorage).forProject('p1');
+        const daemonAfterWeb = { since: 2000, seen: { 'c-web-read': 'g-web-now' } };
+        const desktopUpdate = desktopUi.reconcileRemoteReadState('p1', daemonAfterWeb, chats, { isLocal: true });
+        expect(desktopUpdate).toEqual({
+            since: 1000,
+            seen: { 'c-desk-read': 'g-desk', 'c-legacy-read': 'g-leg' },
+        });
+        desktopUi.markReadStateMigrated('p1');
+
+        const daemonAfterDesktop = {
+            since: 1000,
+            seen: { 'c-web-read': 'g-web-now', 'c-desk-read': 'g-desk', 'c-legacy-read': 'g-leg' },
+        };
+        // Restarting Desktop after migration sends no further migration update and preserves exact unread state.
+        const restartedDesktop = new UiStore(desktopStorage).forProject('p1');
+        expect(
+            restartedDesktop.reconcileRemoteReadState('p1', daemonAfterDesktop, chats, { isLocal: true })
+        ).toBeUndefined();
+        expect([
+            restartedDesktop.hasUnreadChatCompletion(histChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(webReadChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(desktopReadChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(legacyReadChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(unreadChat, undefined, true),
+        ]).toEqual([false, false, false, false, true]);
+    });
+
+    it('ignores an out-of-order stale remote read state while a newer local mark-seen push is in flight', () => {
+        const storage = memoryStorage({
+            'clowdy:ui:p1:chat-completions': JSON.stringify({
+                since: 1,
+                seen: {},
+                generations: { c1: 'g2' },
+            }),
+        });
+        const ui = new UiStore(storage).forProject('p1');
+        const chatV2 = { id: 'c1', projectId: 'p1', completion: { id: 'g2', at: 20, runId: 'r1' } };
+
+        // Reconciling a stale daemon snapshot (`g1`) preserves newer local `g2` and queues `g2` to push.
+        expect(
+            ui.reconcileRemoteReadState('p1', { since: 1, seen: { c1: 'g1' } }, [chatV2], { isLocal: true })
+        ).toEqual({ seen: { c1: 'g2' } });
+        expect(ui.hasUnreadChatCompletion(chatV2, undefined, true)).toBe(false);
+
+        // An out-of-order `chatRead.upserted` with `g1` while `g2` is still pending is ignored.
+        ui.applyRemoteReadState('p1', { since: 1, seen: { c1: 'g1' } });
+        expect(ui.hasUnreadChatCompletion(chatV2, undefined, true)).toBe(false);
+
+        ui.applyRemoteReadState('p1', { since: 1, seen: { c1: 'g2' } });
+        expect(ui.hasUnreadChatCompletion(chatV2, undefined, true)).toBe(false);
     });
 
     it('opens a place of a project from elsewhere: a task (in the side panel), a run, a chat', () => {

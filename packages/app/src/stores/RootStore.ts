@@ -1,10 +1,22 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { NO_PROJECT_ICON, resolveSpaceAutopilotProfiles } from '@clowdy/protocol';
+import {
+    chatIdFromReadTargetKey,
+    MAX_CHAT_READ_ENTRIES,
+    NO_PROJECT_ICON,
+    resolveSpaceAutopilotProfiles,
+} from '@clowdy/protocol';
 import { makeAutoObservable, observable, observableRef, reaction, runInAction, toJS, when } from 'mobx';
 
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { DaemonRegistry } from '../daemon/registry';
+import {
+    type CommandInput,
+    type CommunicationStatus,
+    type FeedStatus,
+    type Transport,
+    TransportError,
+} from '../daemon/transport';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
 import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { BackendRequestError } from '../features/backends/backendsStore';
@@ -35,7 +47,7 @@ import { ProjectIconsStore } from './ProjectIconsStore';
 import { ProjectState } from './ProjectState';
 import { StreamStore } from './StreamStore';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from './storage';
-import { type InitialProjectUi, type ProjectUi, UiStore } from './UiStore';
+import { type InitialProjectUi, type MarkChatReadPayload, type ProjectUi, UiStore } from './UiStore';
 
 import type {
     AgentInfo,
@@ -49,6 +61,8 @@ import type {
     BackendSpaceEnsureResult,
     Chat,
     ChatId,
+    ChatReadState,
+    ChatReadUpdate,
     ClowdyEvent,
     CommandResult,
     Project,
@@ -60,7 +74,6 @@ import type {
 import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
 import type { WebAuthBridge } from '../bridge/webAuth';
 import type { DaemonEntryStatus } from '../daemon/registry';
-import type { CommandInput, CommunicationStatus, FeedStatus, Transport } from '../daemon/transport';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
 import type { Backends } from '../features/backends/backendsStore';
 
@@ -522,6 +535,7 @@ export class RootStore {
         }
         this.organizations = organizations;
         this.pendingInvitations = pendingInvitations;
+        if (this.enrolled.size > 0) this.activity.rehydratePeerReadStates();
 
         const backendId = this.#backends?.activeRemote?.backendId ?? this.webAuth?.session.backendId;
         if (organizations.length === 0) {
@@ -705,6 +719,7 @@ export class RootStore {
     readonly #peerResyncSeq = new Map<string, number>();
     readonly #syncedSpaceFolders = new Map<string, string>();
     readonly #syncedSpaceIcons = new Set<string>();
+    readonly #pendingReadUpdates = new Map<string, Record<string, string>>();
     readonly #pendingSpaceEnsure = new Map<
         string,
         Map<
@@ -792,7 +807,8 @@ export class RootStore {
                 },
                 chatKey: (projectId, ui) =>
                     resolveChatPanelKey(this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId), ui),
-            }
+            },
+            payload => this.#pushMarkChatRead(payload)
         );
         this.activity = new ActivityStore({
             projects: () => this.navigationProjects,
@@ -804,6 +820,20 @@ export class RootStore {
                 [...this.enrolled.values()].some(
                     peer => peer.phase === 'ready' && this.daemons.entryOf(peer.daemonId)?.status === 'connected'
                 ),
+            isLocalDaemon: daemonId => {
+                if (this.cloudOnly) return false;
+                if (daemonId && daemonId !== this.daemons.primaryId) return false;
+                return this.transport.isLocal !== false;
+            },
+            syncReadState: (daemonId, projectId, update) => {
+                void this.#syncChatReadUpdate(daemonId ?? this.daemons.primaryId, projectId, update, {
+                    markMigrated: true,
+                    ...(update.seen && { pendingSeen: update.seen }),
+                });
+            },
+            flushPendingReadState: (daemonId, projectId, remote, chatIds) => {
+                this.#flushPendingReadUpdates(daemonId ?? this.daemons.primaryId, projectId, remote, chatIds);
+            },
             open: (projectId, chatId, runId) => {
                 const uiProjectId = this.uiProjectIdFor(projectId);
                 this.selectProject(uiProjectId, {
@@ -1450,6 +1480,149 @@ export class RootStore {
     /** The `ProjectUi` owning a sidebar Space or project ID. */
     projectUi(projectId: ProjectId): ProjectUi {
         return this.ui.forProject(this.uiProjectIdFor(projectId));
+    }
+
+    #daemonProjectIdForChat(chatId: ChatId | undefined, fallbackProjectId: ProjectId): ProjectId {
+        if (!chatId) return fallbackProjectId;
+        const fromActivity = this.activity.chats.get(chatId)?.projectId;
+        if (fromActivity) return fromActivity;
+        for (const state of this.#states.values()) {
+            const chat = state.chats.get(chatId);
+            if (chat) return chat.projectId;
+        }
+        for (const peer of this.enrolled.values()) {
+            for (const state of peer.states.values()) {
+                const chat = state.chats.get(chatId);
+                if (chat) return chat.projectId;
+            }
+        }
+        return fallbackProjectId;
+    }
+
+    #pushMarkChatRead(payload: MarkChatReadPayload): void {
+        if (this.disposed) return;
+        const chatId = chatIdFromReadTargetKey(payload.targetKey);
+        const daemonProjectId = payload.projectId ?? this.#daemonProjectIdForChat(chatId, payload.uiProjectId);
+        const daemonId = this.resolveDaemonId({
+            projectId: daemonProjectId,
+            ...(chatId && { chatId }),
+        });
+        if (!this.activity.readSyncSupportedForDaemon(daemonId)) return;
+        const ui = this.projectUi(daemonProjectId);
+        ui.notePendingReadPush(payload.targetKey, payload.generationId);
+        void this.#syncChatReadUpdate(
+            daemonId,
+            daemonProjectId,
+            { seen: { [payload.targetKey]: payload.generationId } },
+            { pendingSeen: { [payload.targetKey]: payload.generationId } }
+        );
+    }
+
+    #flushPendingReadUpdates(
+        daemonId: string,
+        daemonProjectId: ProjectId,
+        remote: ChatReadState | undefined,
+        chatIds: ReadonlySet<string>
+    ): void {
+        const key = `${daemonId}\0${daemonProjectId}`;
+        const queued = this.#pendingReadUpdates.get(key);
+        if (!queued) return;
+
+        const ui = this.projectUi(daemonProjectId);
+        const remaining: Record<string, string> = {};
+        for (const [targetKey, generationId] of Object.entries(queued)) {
+            const chatId = chatIdFromReadTargetKey(targetKey);
+            const alreadySynced = remote?.seen[targetKey] === generationId;
+            if (!chatId || !chatIds.has(chatId) || alreadySynced) {
+                ui.clearPendingReadPush(targetKey, generationId, alreadySynced);
+                continue;
+            }
+            remaining[targetKey] = generationId;
+        }
+
+        if (Object.keys(remaining).length === 0) {
+            this.#pendingReadUpdates.delete(key);
+            return;
+        }
+        this.#pendingReadUpdates.set(key, remaining);
+        void this.#syncChatReadUpdate(daemonId, daemonProjectId, { seen: remaining }, { pendingSeen: remaining });
+    }
+
+    async #syncChatReadUpdate(
+        daemonId: string,
+        daemonProjectId: ProjectId,
+        update: ChatReadUpdate,
+        options?: { markMigrated?: boolean; pendingSeen?: Record<string, string> }
+    ): Promise<void> {
+        const clearPending = (synced: boolean, keepPendingGuard = false) => {
+            if (!options?.pendingSeen) return;
+            const ui = this.projectUi(daemonProjectId);
+            for (const [targetKey, generationId] of Object.entries(options.pendingSeen)) {
+                ui.clearPendingReadPush(targetKey, generationId, synced, keepPendingGuard);
+            }
+        };
+
+        if (this.disposed) {
+            clearPending(false);
+            return;
+        }
+
+        const transport = this.daemons.transportOf(daemonId);
+        const updateChatReadState = transport.updateChatReadState;
+        if (typeof updateChatReadState !== 'function') {
+            clearPending(false);
+            return;
+        }
+
+        const queueKey = `${daemonId}\0${daemonProjectId}`;
+        const queued = this.#pendingReadUpdates.get(queueKey);
+        const mergedSeenEntries = Object.entries({ ...(queued ?? {}), ...(update.seen ?? {}) });
+        const boundedSeen =
+            mergedSeenEntries.length > 0
+                ? Object.fromEntries(mergedSeenEntries.slice(-MAX_CHAT_READ_ENTRIES))
+                : undefined;
+
+        const body: ChatReadUpdate = {
+            ...(update.seedSince !== undefined && { seedSince: update.seedSince }),
+            ...(update.since !== undefined && { since: update.since }),
+            ...(boundedSeen && { seen: boundedSeen }),
+        };
+
+        try {
+            const saved = await updateChatReadState.call(transport, daemonProjectId, body);
+            if (this.disposed) return;
+
+            if (boundedSeen) {
+                const currentQueued = this.#pendingReadUpdates.get(queueKey);
+                if (currentQueued) {
+                    for (const [targetKey, generationId] of Object.entries(boundedSeen)) {
+                        if (currentQueued[targetKey] === generationId) delete currentQueued[targetKey];
+                    }
+                    if (Object.keys(currentQueued).length === 0) this.#pendingReadUpdates.delete(queueKey);
+                }
+            }
+
+            runInAction(() => {
+                clearPending(true);
+                this.activity.recordPeerReadState(daemonId, daemonProjectId, saved);
+                const ui = this.projectUi(daemonProjectId);
+                ui.applyRemoteReadState(daemonProjectId, saved);
+                if (options?.markMigrated) ui.markReadStateMigrated(daemonProjectId);
+            });
+        } catch (error) {
+            const isClientError =
+                error instanceof TransportError &&
+                error.status !== undefined &&
+                error.status >= 400 &&
+                error.status < 500;
+            const willQueue =
+                !isClientError && Boolean(update.seen && Object.keys(update.seen).length > 0) && !this.disposed;
+            clearPending(false, willQueue);
+            if (willQueue && update.seen) {
+                const nextQueued = { ...(this.#pendingReadUpdates.get(queueKey) ?? {}), ...update.seen };
+                this.#pendingReadUpdates.set(queueKey, nextQueued);
+            }
+        }
     }
 
     /** Display name of a daemon (`This Mac` / `This computer` or its machine name). */
@@ -3317,6 +3490,7 @@ export class RootStore {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        this.#pendingReadUpdates.clear();
         for (const callback of this.#disposeCallbacks) callback();
         this.#disposeCallbacks.clear();
         this.memory.dispose();

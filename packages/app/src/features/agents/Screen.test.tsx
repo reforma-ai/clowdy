@@ -25,6 +25,7 @@ import {
     withFixtureWorktrees,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import { hotkeys, installDispatcher } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
@@ -2121,6 +2122,148 @@ describe('chat completion dots', () => {
             await draw(() => store.ui.closeSettings());
             await draw();
             expect(dotOf('c-1')).toBeUndefined();
+        } finally {
+            focus.mockRestore();
+        }
+    });
+
+    it('syncs completion and intermediate reply read marks to the daemon and clears dots from remote chatRead.upserted', async () => {
+        const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        const data = createFixtureData();
+        const c1 = data.chats.find(candidate => candidate.id === 'c-1')!;
+        const c2 = data.chats.find(candidate => candidate.id === 'c-2')!;
+        const c3 = data.chats.find(candidate => candidate.id === 'c-3')!;
+        c1.completion = { id: 'gen-c1', at: 500, runId: c1.orchestratorRunId! };
+        c2.intermediateReply = { id: 'gen-c2-reply', at: 510, runId: c2.orchestratorRunId! };
+        c3.completion = { id: 'gen-c3', at: 520, runId: c3.orchestratorRunId! };
+        for (const id of ['r-na-02', 'r-na-03', 'r-na-05']) {
+            const sub = data.runs.find(candidate => candidate.id === id)!;
+            sub.status = 'succeeded';
+            sub.finishedAt = 490;
+        }
+        const orch1 = data.runs.find(candidate => candidate.id === 'r-orch-1')!;
+        orch1.status = 'succeeded';
+        orch1.finishedAt = 500;
+        const orch3 = data.runs.find(candidate => candidate.id === c3.orchestratorRunId)!;
+        orch3.status = 'succeeded';
+        orch3.awaitingUser = undefined;
+        orch3.finishedAt = 520;
+
+        const transport = new FixtureTransport({
+            data,
+            chatCompletions: true,
+            readStates: { [FIXTURE_PROJECT_ID]: { since: 100, seen: {} } },
+        });
+        const updateSpy = vi.spyOn(transport, 'updateChatReadState');
+        store.dispose();
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openChat('c-4');
+        });
+
+        try {
+            expect([dotOf('c-1'), dotOf('c-3')]).toEqual(['Done', 'Done']);
+
+            // Focusing c-1 pushes its completion to the daemon.
+            await draw(() => ui().openChat('c-1'));
+            await vi.waitFor(() =>
+                expect(updateSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { seen: { 'c-1': 'gen-c1' } })
+            );
+            await draw();
+            expect(dotOf('c-1')).toBeUndefined();
+
+            // Focusing c-2 pushes its intermediateReply (`reply:c-2`) to the daemon.
+            await draw(() => ui().openChat('c-2'));
+            await vi.waitFor(() =>
+                expect(updateSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, { seen: { 'reply:c-2': 'gen-c2-reply' } })
+            );
+
+            // Another client marking c-3 read emits `chatRead.upserted`, clearing c-3's dot without opening c-3.
+            await act(async () => {
+                await transport.updateChatReadState(FIXTURE_PROJECT_ID, { seen: { 'c-3': 'gen-c3' } });
+            });
+            await draw();
+            expect(dotOf('c-3')).toBeUndefined();
+        } finally {
+            focus.mockRestore();
+        }
+    });
+
+    it('uses per-daemon chatCompletionsForDaemon instead of global root.activity.chatCompletions in AgentList and Screen', async () => {
+        const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        const peerProjectId = 'prj_peer_dots';
+        const peerData = createFixtureData();
+        peerData.projects = [{ ...peerData.projects[0]!, id: peerProjectId, name: 'Peer Space', personal: false }];
+        peerData.chats = peerData.chats.map(candidate => ({ ...candidate, projectId: peerProjectId }));
+        peerData.runs = peerData.runs.map(candidate => ({ ...candidate, projectId: peerProjectId }));
+        for (const id of ['r-na-02', 'r-na-03', 'r-na-05']) {
+            const sub = peerData.runs.find(candidate => candidate.id === id)!;
+            sub.status = 'succeeded';
+            sub.finishedAt = 1;
+        }
+        const c1 = peerData.chats.find(candidate => candidate.id === 'c-1')!;
+        const orch1 = peerData.runs.find(candidate => candidate.id === c1.orchestratorRunId)!;
+        orch1.status = 'succeeded';
+        orch1.finishedAt = 1;
+        c1.completion = { id: 'gen-per-daemon', at: 1, runId: orch1.id };
+
+        const peerBase = new FixtureTransport({
+            data: peerData,
+            chatCompletions: true,
+            readStates: { [peerProjectId]: { since: 1000, seen: {} } },
+        });
+        const updateSpy = vi.spyOn(peerBase, 'updateChatReadState');
+        const peerTransport = overrideTransport(peerBase, {
+            isLocal: false,
+            getRootSnapshot: async () => ({
+                ...(await peerBase.getRootSnapshot()),
+                spaceLinks: [{ projectId: peerProjectId, backendId: 'b1', spaceId: 's1' }],
+            }),
+        });
+
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ chatCompletions: false }), {
+            storage: memoryStorage(),
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'https://cloud.clowdy.app',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => peerTransport,
+        });
+        await store.load();
+        await store.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm1', backendId: 'b1' });
+        await draw(() => {
+            store.selectProject(peerProjectId, { instant: true });
+        });
+        await vi.waitFor(() => expect(store.projectState(peerProjectId)?.status).toBe('ready'));
+        const peerUi = () => store.projectUi(peerProjectId);
+        await draw(() => {
+            // Legacy finishedAt is behind `since`, while the generation is explicitly marked arrived.
+            peerUi().setChatListLayout('folder');
+            peerUi().noteChatCompletion(c1.id, 'gen-per-daemon');
+            peerUi().openChat('c-4');
+        });
+
+        try {
+            expect(store.activity.chatCompletions).toBe(false);
+            expect(dotOf('c-1')).toBe('Done');
+            await draw(() => peerUi().openChat('c-1'));
+            await vi.waitFor(() =>
+                expect(updateSpy).toHaveBeenCalledWith(peerProjectId, { seen: { 'c-1': 'gen-per-daemon' } })
+            );
+            await draw();
+            expect(dotOf('c-1')).toBeUndefined();
+            expect(
+                peerUi().hasUnreadChatCompletion(
+                    store.projectState(peerProjectId)!.chats.get('c-1')!,
+                    store.projectState(peerProjectId)!.runs.get(orch1.id),
+                    true
+                )
+            ).toBe(false);
         } finally {
             focus.mockRestore();
         }

@@ -131,10 +131,21 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
         chats: query => {
             const ui = root.projectUi(projectId);
 
-            return foundChats(project, query).map(found => ({
-                ...found,
-                unread: ui.hasUnreadChatCompletion(found.chat, found.run, root.activity.chatCompletions),
-            }));
+            return foundChats(project, query).map(found => {
+                const daemonId =
+                    typeof root.resolveDaemonId === 'function'
+                        ? root.resolveDaemonId({ projectId: found.chat.projectId, chatId: found.chat.id })
+                        : undefined;
+                const chatCompletions =
+                    typeof root.activity.chatCompletionsForDaemon === 'function'
+                        ? root.activity.chatCompletionsForDaemon(daemonId)
+                        : root.activity.chatCompletions;
+
+                return {
+                    ...found,
+                    unread: ui.hasUnreadChatCompletion(found.chat, found.run, chatCompletions),
+                };
+            });
         },
         files: async query => {
             if (!ready) return [];

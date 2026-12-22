@@ -5,6 +5,7 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
+    chatIdFromReadTargetKey,
     chatModeForAutopilotLevel,
     chatsForRemovedFolders,
     commitMessageAgent,
@@ -101,6 +102,8 @@ import type {
     ChatId,
     ChatPullRequestItem,
     ChatPullRequestLink,
+    ChatReadState,
+    ChatReadUpdate,
     ChatWorkspace,
     ChatWorkspaceRemoval,
     ClowdyEvent,
@@ -220,6 +223,10 @@ export interface FixtureTransportOptions {
     gitLab?: FixtureGitLabScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
+    /** Advertises durable chat completion generations on `ActivitySnapshot`. */
+    chatCompletions?: boolean;
+    /** Enables synced per-actor read states in `ActivitySnapshot` and seeds initial per-project read states. */
+    readStates?: Record<ProjectId, ChatReadState>;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -409,6 +416,9 @@ export class FixtureTransport implements Transport {
     readonly #mergeConflicts = new Map<string, Extract<GitBranchMergeResult, { state: 'conflicts' }>>();
     readonly #archivedPullRequests = new Map<string, boolean>();
     readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
+    readonly #chatCompletions: boolean;
+    readonly #readSyncEnabled: boolean;
+    readonly #readStates = new Map<ProjectId, ChatReadState>();
 
     constructor({
         data = createFixtureData(),
@@ -419,9 +429,18 @@ export class FixtureTransport implements Transport {
         gitHub,
         gitLab,
         servers,
+        chatCompletions = false,
+        readStates,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
+        this.#chatCompletions = chatCompletions;
+        this.#readSyncEnabled = readStates !== undefined;
+        if (readStates) {
+            for (const [projectId, state] of Object.entries(readStates)) {
+                this.#readStates.set(projectId, structuredClone(state));
+            }
+        }
         this.#servers = new FixtureServers(
             {
                 openTerminal: (projectId, place, terminal) => {
@@ -500,18 +519,34 @@ export class FixtureTransport implements Transport {
             cursor: this.#cursor,
             projects: this.#listed(),
             activity: {
+                ...(this.#chatCompletions && { chatCompletions: true }),
                 chats: this.#data.chats
                     .filter(chat => visible.has(chat.id))
-                    .map(({ id, projectId, title, engine, orchestratorRunId, parentChatId, sideChat, archivedAt }) => ({
-                        id,
-                        projectId,
-                        title,
-                        engine,
-                        orchestratorRunId,
-                        parentChatId,
-                        sideChat,
-                        archivedAt,
-                    })),
+                    .map(
+                        ({
+                            id,
+                            projectId,
+                            title,
+                            engine,
+                            orchestratorRunId,
+                            parentChatId,
+                            sideChat,
+                            archivedAt,
+                            completion,
+                            intermediateReply,
+                        }) => ({
+                            id,
+                            projectId,
+                            title,
+                            engine,
+                            orchestratorRunId,
+                            parentChatId,
+                            sideChat,
+                            archivedAt,
+                            ...(completion && { completion }),
+                            ...(intermediateReply && { intermediateReply }),
+                        })
+                    ),
                 runs: this.#data.runs
                     .filter(
                         run =>
@@ -551,6 +586,9 @@ export class FixtureTransport implements Transport {
                             finishedAt,
                         })
                     ),
+                ...((this.#readSyncEnabled || this.#readStates.size > 0) && {
+                    readStates: Object.fromEntries(this.#readStates),
+                }),
             },
             home: '/Users/dev',
             worktreeStart: this.#worktreeStart,
@@ -560,6 +598,53 @@ export class FixtureTransport implements Transport {
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
         });
+    }
+
+    async updateChatReadState(projectId: ProjectId, update: ChatReadUpdate): Promise<ChatReadState> {
+        this.#project(projectId);
+        if (update.seedSince === undefined && update.since === undefined && update.seen === undefined) {
+            throw new TransportError('At least one of seedSince, since, or seen is required', 400);
+        }
+
+        const validatedSeen: Array<[string, string]> = [];
+        for (const [targetKey, generationId] of Object.entries(update.seen ?? {})) {
+            const chatId = chatIdFromReadTargetKey(targetKey);
+            if (!chatId) throw new TransportError(`Invalid chat read target key: ${targetKey}`, 400);
+            const chat = this.#data.chats.find(
+                candidate => candidate.id === chatId && candidate.projectId === projectId
+            );
+            if (!chat) throw new TransportError(`No such chat: ${chatId}`, 404);
+            validatedSeen.push([targetKey, generationId]);
+        }
+
+        const current = this.#readStates.get(projectId);
+        const next: ChatReadState = {
+            ...(current?.since !== undefined && { since: current.since }),
+            seen: { ...(current?.seen ?? {}) },
+        };
+        let changed = false;
+
+        if (update.seedSince !== undefined && next.since === undefined) {
+            next.since = update.seedSince;
+            changed = true;
+        }
+        if (update.since !== undefined) {
+            next.since = update.since;
+            changed = true;
+        }
+        if (validatedSeen.length > 0) {
+            for (const [targetKey, generationId] of validatedSeen) {
+                next.seen[targetKey] = generationId;
+            }
+            changed = true;
+        }
+
+        if (changed) {
+            this.#readStates.set(projectId, next);
+            this.#emit(projectId, { type: 'chatRead.upserted', readState: structuredClone(next) });
+        }
+
+        return structuredClone(next);
     }
 
     async getFolderRemovalPreview(projectId: ProjectId, folderId: FolderId): Promise<FolderRemovalPreview> {

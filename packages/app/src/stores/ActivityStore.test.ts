@@ -2,9 +2,11 @@ import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { autorun } from 'mobx';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createUnavailableTransport } from '../daemon/config';
 import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
+import { TransportError } from '../daemon/transport';
 import { dropDraft, saveDraft } from '../features/chats/composerDrafts';
 import { setFiles } from '../features/chats/composerFiles';
 import { dropReplyQuote, setReplyQuote } from '../features/chats/composerQuotes';
@@ -905,6 +907,191 @@ describe('Activity across spaces', () => {
             root.ui.forProject(projectId).chatId,
             root.ui.forProject(projectId).runId,
         ]).toEqual([projectId, false, target.id, child.id]);
+        root.dispose();
+    });
+
+    it('syncs completion and intermediate-reply read state across two clients via the daemon', async () => {
+        notificationPreferences.setIntermediateReply(true);
+        notificationPreferences.setScope('chats');
+        try {
+            const doneRun = run('sync-done', 'succeeded', { finishedAt: 200 });
+            const replyRun = run('sync-reply', 'waiting_background');
+            const childRun = run('sync-child', 'running');
+            const doneChat: Chat = {
+                ...chat('chat-sync-done', doneRun.id),
+                completion: { id: 'gen-done-1', at: 200, runId: doneRun.id },
+            };
+            const replyChat: Chat = {
+                ...chat('chat-sync-reply', replyRun.id),
+                intermediateReply: { id: 'gen-reply-1', at: 210, runId: replyRun.id },
+            };
+            const childChat = chat('chat-sync-child', childRun.id, replyChat.id);
+            const data = createFixtureData();
+            data.chats = [doneChat, replyChat, childChat];
+            data.runs = [doneRun, replyRun, childRun];
+
+            const sharedTransport = new FixtureTransport({
+                data,
+                chatCompletions: true,
+                readStates: { [projectId]: { since: 100, seen: {} } },
+            });
+            const desktop = new RootStore(sharedTransport, { storage: memoryStorage() });
+            const web = new RootStore(overrideTransport(sharedTransport, { isLocal: false }), {
+                storage: memoryStorage(),
+            });
+            await desktop.load();
+            await web.load();
+
+            expect([activityOf(desktop).unread, activityOf(web).unread]).toEqual([true, true]);
+
+            desktop.activity.markSeen(projectId, doneRun.id, 200, 'gen-done-1');
+            await vi.waitFor(() =>
+                expect(web.ui.forProject(projectId).hasUnreadChatCompletion(doneChat, doneRun, true)).toBe(false)
+            );
+            expect(activityOf(web).unread).toBe(true);
+
+            web.activity.markSeen(projectId, replyRun.id, 210, 'gen-reply-1');
+            await vi.waitFor(() =>
+                expect([activityOf(desktop).unread, activityOf(web).unread]).toEqual([false, false])
+            );
+
+            desktop.dispose();
+            web.dispose();
+        } finally {
+            notificationPreferences.setIntermediateReply(false);
+        }
+    });
+
+    it('hydrates and syncs read state for an enrolled peer in cloudOnly mode and reports per-daemon chatCompletions', async () => {
+        const peerProjectId = 'prj_remote_sync';
+        const peerRun = run('peer-done', 'succeeded', { finishedAt: 500, projectId: peerProjectId });
+        const peerChat: Chat = {
+            ...chat('chat-peer-done', peerRun.id),
+            projectId: peerProjectId,
+            completion: { id: 'gen-peer-1', at: 500, runId: peerRun.id },
+        };
+        const peerData = createFixtureData();
+        peerData.projects = [{ ...peerData.projects[0]!, id: peerProjectId, name: 'Remote Space', personal: false }];
+        peerData.chats = [peerChat];
+        peerData.runs = [peerRun];
+
+        const peerBase = new FixtureTransport({
+            data: peerData,
+            chatCompletions: true,
+            readStates: { [peerProjectId]: { since: 100, seen: {} } },
+        });
+        const updateSpy = vi.spyOn(peerBase, 'updateChatReadState');
+        const peerTransport = overrideTransport(peerBase, {
+            isLocal: false,
+            getRootSnapshot: async () => ({
+                ...(await peerBase.getRootSnapshot()),
+                spaceLinks: [{ projectId: peerProjectId, backendId: 'b1', spaceId: 's1' }],
+            }),
+        });
+
+        const legacyData = createFixtureData();
+        legacyData.projects = [{ ...legacyData.projects[0]!, id: 'prj_legacy', name: 'Legacy', personal: false }];
+        legacyData.chats = [];
+        legacyData.runs = [];
+        const legacyTransport = overrideTransport(new FixtureTransport({ data: legacyData }), { isLocal: false });
+
+        const root = new RootStore(createUnavailableTransport('cloud only', false), {
+            cloudOnly: true,
+            storage: memoryStorage(),
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'https://cloud.clowdy.app',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: ({ daemonId }) => (daemonId.endsWith(':m1') ? peerTransport : legacyTransport),
+        });
+
+        await root.load();
+        const peer = await root.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm1', backendId: 'b1' });
+        const legacyPeer = await root.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm2', backendId: 'b1' });
+
+        expect([
+            root.activity.chatCompletionsForDaemon(peer.daemonId),
+            root.activity.chatCompletionsForDaemon(legacyPeer.daemonId),
+            root.activity.readSyncSupportedForDaemon(peer.daemonId),
+            root.activity.readSyncSupportedForDaemon(legacyPeer.daemonId),
+        ]).toEqual([true, false, true, false]);
+
+        expect(root.projectUi(peerProjectId).hasUnreadChatCompletion(peerChat, peerRun, true)).toBe(true);
+        root.projectUi(peerProjectId).markChatCompletionSeen(peerChat, peerRun, true);
+        await vi.waitFor(() =>
+            expect(updateSpy).toHaveBeenCalledWith(peerProjectId, { seen: { [peerChat.id]: 'gen-peer-1' } })
+        );
+        expect(root.projectUi(peerProjectId).hasUnreadChatCompletion(peerChat, peerRun, true)).toBe(false);
+
+        root.dispose();
+    });
+
+    it('keeps local read state working on older daemons and retries failed read pushes after reconnect', async () => {
+        const doneRun = run('retry-read', 'succeeded', { finishedAt: 200 });
+        const target: Chat = {
+            ...chat('chat-retry-read', doneRun.id),
+            completion: { id: 'gen-retry-1', at: 200, runId: doneRun.id },
+        };
+        const data = createFixtureData();
+        data.chats = [target];
+        data.runs = [doneRun];
+
+        // Older daemon without `readStates`: marking seen never calls `updateChatReadState`.
+        const legacyBase = new FixtureTransport({ data, chatCompletions: true });
+        const legacySpy = vi.spyOn(legacyBase, 'updateChatReadState');
+        const legacyRoot = new RootStore(legacyBase, { storage: memoryStorage() });
+        await legacyRoot.load();
+        legacyRoot.activity.markSeen(projectId, doneRun.id, 200, 'gen-retry-1');
+        expect([activityOf(legacyRoot).unread, legacySpy.mock.calls.length]).toEqual([false, 0]);
+        legacyRoot.dispose();
+
+        // Sync-capable daemon where the first push fails transiently: local UI clears immediately, ignores stale remote state while queued, and reconnect retries.
+        const syncBase = new FixtureTransport({
+            data,
+            chatCompletions: true,
+            readStates: { [projectId]: { since: 100, seen: { [target.id]: 'gen-retry-0' } } },
+        });
+        let failOnce = false;
+        const seenCalls: Array<[string, unknown]> = [];
+        const flakyTransport = overrideTransport(syncBase, {
+            updateChatReadState: async (id, update) => {
+                if (id === projectId && update.seen) {
+                    seenCalls.push([id, update]);
+                    if (failOnce) {
+                        failOnce = false;
+                        throw new TransportError('Offline', 503);
+                    }
+                }
+                return syncBase.updateChatReadState(id, update);
+            },
+        });
+        const root = new RootStore(flakyTransport, { storage: memoryStorage() });
+        await root.load();
+        await vi.waitFor(() => expect(root.ui.forProject(projectId).hasMigratedReadState(projectId)).toBe(true));
+        expect(activityOf(root).unread).toBe(true);
+
+        failOnce = true;
+        root.activity.markSeen(projectId, doneRun.id, 200, 'gen-retry-1');
+        expect(activityOf(root).unread).toBe(false);
+        await vi.waitFor(() => expect(seenCalls).toHaveLength(1));
+
+        // Stale remote read state arriving before reconnect retry must not revert the queued mark to unread.
+        root.handleEvent({
+            cursor: 99,
+            projectId,
+            at: 210,
+            data: { type: 'chatRead.upserted', readState: { since: 100, seen: { [target.id]: 'gen-retry-0' } } },
+        });
+        expect(activityOf(root).unread).toBe(false);
+
+        // Reconnect triggers snapshot reconciliation, which keeps the chat read and pushes the queued mark to the daemon.
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        expect(activityOf(root).unread).toBe(false);
+        await vi.waitFor(() => expect(seenCalls).toHaveLength(2));
+        expect(seenCalls[1]).toEqual([projectId, { seen: { [target.id]: 'gen-retry-1' } }]);
         root.dispose();
     });
 });

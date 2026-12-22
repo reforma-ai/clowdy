@@ -4,8 +4,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { RootStore, RootStoreProvider } from '../../stores';
+import { overrideTransport } from '../../daemon/testing';
+import { ProjectProvider, RootStore, RootStoreProvider } from '../../stores';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
@@ -303,5 +305,103 @@ it.each(['closed', 'archived', 'covered', 'blurred'])('does not read an Ask comp
         )
     );
     expect(ui.hasUnreadChatCompletion(chat, undefined, true)).toBe(true);
+    vi.restoreAllMocks();
+});
+
+it('uses per-daemon chatCompletionsForDaemon and includes projectId for Ask intermediate replies on peers', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const peerProjectId = 'prj_ask_peer';
+    const peerData = createFixtureData();
+    peerData.projects = [{ ...peerData.projects[0]!, id: peerProjectId, name: 'Peer Space', personal: false }];
+    peerData.chats = peerData.chats.map(candidate => ({ ...candidate, projectId: peerProjectId }));
+    peerData.runs = peerData.runs.map(candidate => ({ ...candidate, projectId: peerProjectId }));
+    const c1 = peerData.chats.find(candidate => candidate.id === 'c-1')!;
+    const c2 = peerData.chats.find(candidate => candidate.id === 'c-2')!;
+    const r1 = peerData.runs.find(candidate => candidate.id === c1.orchestratorRunId)!;
+    r1.status = 'succeeded';
+    r1.finishedAt = 1;
+    c1.sideChat = true;
+    c1.completion = { id: 'ask-peer-done', at: 1, runId: r1.id };
+    c2.sideChat = true;
+    c2.intermediateReply = { id: 'ask-peer-reply', at: 1200, runId: c2.orchestratorRunId! };
+
+    const peerBase = new FixtureTransport({
+        data: peerData,
+        chatCompletions: true,
+        readStates: { [peerProjectId]: { since: 1000, seen: {} } },
+    });
+    const updateSpy = vi.spyOn(peerBase, 'updateChatReadState');
+    const peerTransport = overrideTransport(peerBase, {
+        isLocal: false,
+        getRootSnapshot: async () => ({
+            ...(await peerBase.getRootSnapshot()),
+            spaceLinks: [{ projectId: peerProjectId, backendId: 'b1', spaceId: 's1' }],
+        }),
+    });
+
+    root.dispose();
+    root = new RootStore(new FixtureTransport({ chatCompletions: false }), {
+        ensureWorkspace: async ({ connectionId, machineId }) => ({
+            daemonId: `enrolled:${connectionId}:${machineId}`,
+            url: 'https://cloud.clowdy.app',
+            token: 'tok',
+            status: 'connected',
+        }),
+        createEnrolledTransport: () => peerTransport,
+    });
+    await root.load();
+    await root.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm1', backendId: 'b1' });
+    root.selectProject(peerProjectId, { instant: true });
+    await vi.waitFor(() => expect(root.projectState(peerProjectId)?.status).toBe('ready'));
+
+    const peerState = root.projectState(peerProjectId)!;
+    const ui = root.projectUi(peerProjectId);
+    const side = sideChatsOf(peerProjectId);
+    act(() => {
+        ui.noteChatCompletion(c1.id, 'ask-peer-done');
+        side.tabs = [];
+        side.selected = undefined;
+        side.setDocked(false);
+        side.add(c1.id);
+    });
+
+    expect(root.activity.chatCompletions).toBe(false);
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <ProjectProvider value={peerState}>
+                    <View docked={false} onDock={() => {}} onClose={() => {}} />
+                </ProjectProvider>
+            </RootStoreProvider>
+        )
+    );
+    await vi.waitFor(() =>
+        expect(updateSpy).toHaveBeenCalledWith(peerProjectId, { seen: { [c1.id]: 'ask-peer-done' } })
+    );
+    expect(ui.hasUnreadChatCompletion(peerState.chats.get(c1.id)!, peerState.runs.get(r1.id), true)).toBe(false);
+
+    // Switching to an Ask tab with an intermediateReply passes projectId so baseline lookup and sync target the peer project.
+    act(() => {
+        side.add(c2.id);
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <ProjectProvider value={peerState}>
+                    <View docked={false} onDock={() => {}} onClose={() => {}} />
+                </ProjectProvider>
+            </RootStoreProvider>
+        )
+    );
+    await vi.waitFor(() =>
+        expect(updateSpy).toHaveBeenCalledWith(peerProjectId, { seen: { [`reply:${c2.id}`]: 'ask-peer-reply' } })
+    );
+    expect(
+        ui.hasUnreadChatCompletion(
+            { id: `reply:${c2.id}`, projectId: peerProjectId, completion: c2.intermediateReply },
+            undefined,
+            true
+        )
+    ).toBe(false);
     vi.restoreAllMocks();
 });

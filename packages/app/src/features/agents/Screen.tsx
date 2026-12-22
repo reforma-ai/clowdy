@@ -103,15 +103,20 @@ export function Screen() {
         return release;
     }, [root, activeStreamRunId, activeProject, activeTransport]);
 
+    const activeChatCompletions =
+        typeof root.activity.chatCompletionsForDaemon === 'function'
+            ? root.activity.chatCompletionsForDaemon(activeBinding?.daemonId)
+            : root.activity.chatCompletions;
+
     useEffect(() => {
         if (expanded || settingsOpen || run || !chat) return;
 
         const markSeen = () => {
             if (document.visibilityState === 'visible' && document.hasFocus()) {
-                ui.markChatCompletionSeen(chat, chatRun, root.activity.chatCompletions);
+                ui.markChatCompletionSeen(chat, chatRun, activeChatCompletions);
                 if (chat.intermediateReply)
                     ui.markChatCompletionSeen(
-                        { id: `reply:${chat.id}`, completion: chat.intermediateReply },
+                        { id: `reply:${chat.id}`, projectId: chat.projectId, completion: chat.intermediateReply },
                         undefined,
                         true
                     );
@@ -125,7 +130,7 @@ export function Screen() {
             window.removeEventListener('focus', markSeen);
             document.removeEventListener('visibilitychange', markSeen);
         };
-    }, [expanded, settingsOpen, run, chat, chatRun, ui, root.activity.chatCompletions]);
+    }, [expanded, settingsOpen, run, chat, chatRun, ui, activeChatCompletions]);
 
     // The list and the new-chat page share the read that detects folders gone from disk.
     const { info } = useProjectsInfo({

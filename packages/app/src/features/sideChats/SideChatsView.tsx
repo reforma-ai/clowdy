@@ -37,6 +37,14 @@ export function SideChatsView({
     const view = useRef<HTMLDivElement>(null);
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const ui = root.selectedProjectUi;
+    const daemonId =
+        chat && typeof root.resolveDaemonId === 'function'
+            ? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id })
+            : undefined;
+    const chatCompletions =
+        typeof root.activity.chatCompletionsForDaemon === 'function'
+            ? root.activity.chatCompletionsForDaemon(daemonId)
+            : root.activity.chatCompletions;
     const visible =
         root.selectedProjectId === uiProjectId &&
         store.visible &&
@@ -54,10 +62,10 @@ export function SideChatsView({
             const focused = doc.visibilityState === 'visible' && doc.hasFocus();
             store.setFocused(focused);
             if (!focused) return;
-            ui.markChatCompletionSeen(chat, run, root.activity.chatCompletions);
+            ui.markChatCompletionSeen(chat, run, chatCompletions);
             if (chat.intermediateReply)
                 ui.markChatCompletionSeen(
-                    { id: `reply:${chat.id}`, completion: chat.intermediateReply },
+                    { id: `reply:${chat.id}`, projectId: chat.projectId, completion: chat.intermediateReply },
                     undefined,
                     true
                 );
@@ -73,7 +81,7 @@ export function SideChatsView({
             win?.removeEventListener('focus', markSeen);
             doc.removeEventListener('visibilitychange', markSeen);
         };
-    }, [visible, chat, run, ui, store, root.activity.chatCompletions]);
+    }, [visible, chat, run, ui, store, chatCompletions]);
     return (
         <div ref={view} className={styles.view}>
             <TabStrip

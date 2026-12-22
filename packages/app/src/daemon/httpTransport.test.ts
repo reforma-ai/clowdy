@@ -1267,4 +1267,39 @@ describe('HttpTransport over backend tunnel', () => {
             transport.close();
         }
     });
+
+    it('sends PUT /v1/projects/:id/chat-read over the interactive socket and surfaces daemon errors', async () => {
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+
+        try {
+            const updated = transport.updateChatReadState('p1', { seedSince: 100, seen: { c1: 'g1' } });
+            await vi.waitFor(() => expect(sockets).toHaveLength(1));
+            sockets[0]!.ready();
+            expect(sockets[0]!.sent[0]).toMatchObject({
+                method: 'PUT',
+                path: '/v1/projects/p1/chat-read',
+                body: { seedSince: 100, seen: { c1: 'g1' } },
+            });
+            sockets[0]!.reply({
+                type: 'response',
+                id: sockets[0]!.sent[0]!.id,
+                status: 200,
+                body: { since: 100, seen: { c1: 'g1' } },
+            });
+            expect(await updated).toEqual({ since: 100, seen: { c1: 'g1' } });
+
+            const missing = transport.updateChatReadState('p1', { seen: { missing: 'g2' } });
+            await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(2));
+            sockets[0]!.reply({
+                type: 'response',
+                id: sockets[0]!.sent[1]!.id,
+                status: 404,
+                body: { error: { code: 'not_found', message: 'Chat not found' } },
+            });
+            await expect(missing).rejects.toMatchObject({ status: 404, message: 'Chat not found' });
+        } finally {
+            transport.close();
+        }
+    });
 });
