@@ -8,9 +8,11 @@ import {
     emptyBodySchema,
     issueInvitationSchema,
     parseJson,
+    revokeInvitationSchema,
     roleSchema,
     safeNonNegativeInt,
     safePositiveInt,
+    setMemberSchema,
     spaceAccessSchema,
 } from '../validation';
 
@@ -29,7 +31,8 @@ const putGitHubGrantSchema = z.strictObject({
     installationId: safePositiveInt,
     repositoryId: safePositiveInt,
     operations: z.array(githubOperationSchema),
-    revision: safeNonNegativeInt,
+    // Validated against stored revision inside github.put so missing/stale values both return 409 conflict.
+    revision: z.unknown().optional(),
 });
 
 const authorizeGitHubSchema = z.strictObject({
@@ -47,23 +50,6 @@ const settingsDocumentSchema = z.strictObject({
 const createTeamSchema = z.strictObject({
     name: z.string(),
     adminUserId: z.string(),
-});
-
-const revokeInvitationSchema = z.strictObject({
-    teamId: z.string(),
-    id: z.string(),
-});
-
-const membershipObjectSchema = z.strictObject({
-    role: roleSchema,
-    spaceAccess: spaceAccessSchema.optional(),
-    spaceIds: z.array(z.string()).max(1000).optional(),
-});
-
-const setMemberSchema = z.strictObject({
-    teamId: z.string(),
-    userId: z.string(),
-    membership: z.union([z.null(), roleSchema, membershipObjectSchema]),
 });
 
 const setMembershipSchema = z.strictObject({

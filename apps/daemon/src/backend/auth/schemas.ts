@@ -2,19 +2,12 @@ import { backendSettingsSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { digest } from '../crypto';
-import {
-    createOrganizationSchema,
-    issueInvitationSchema,
-    profileUpdateSchema,
-    roleSchema,
-    safeNonNegativeInt,
-    spaceAccessSchema,
-} from '../http/validation';
+import { roleSchema, safeNonNegativeInt, spaceAccessSchema } from '../http/validation';
 
 import type { JsonObject } from '../http/validation';
 
 /** Public routes whose one-time link is their credential; rate limited per link like setup and invitation links. */
-export const AUTH_TOKEN_ROUTES = new Set([
+const AUTH_TOKEN_ROUTES = new Set([
     '/auth/register/inspect',
     '/auth/register/complete',
     '/auth/reset',
@@ -215,25 +208,6 @@ export const authAcceptInvitationSchema = z.union([
 
 export const authIdSchema = z.strictObject({
     id: authText,
-});
-
-export const authRevokeInvitationSchema = z.strictObject({
-    teamId: authText,
-    id: authText,
-});
-
-export const authSetMemberSchema = z.strictObject({
-    teamId: authText,
-    userId: authText,
-    membership: z.union([
-        z.null(),
-        roleSchema,
-        z.strictObject({
-            role: roleSchema,
-            spaceAccess: spaceAccessSchema.optional(),
-            spaceIds: z.array(z.string()).max(1000).optional(),
-        }),
-    ]),
 });
 
 export const authDesktopAuthorizeSchema = z.strictObject({

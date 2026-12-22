@@ -21,7 +21,7 @@ export interface TunnelHost {
     send(peer: TunnelPeer, message: Record<string, unknown>): boolean;
 }
 
-export async function spaceEpochsFor(
+async function spaceEpochsFor(
     tx: BackendTransaction,
     store: BackendStore,
     machineId: string,
@@ -55,7 +55,7 @@ export async function spaceIdsFor(
         .map(([spaceId]) => spaceId);
 }
 
-export async function computeWorkspaceEpochs(
+async function computeWorkspaceEpochs(
     tx: BackendTransaction,
     store: BackendStore,
     machineId: string,

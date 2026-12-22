@@ -104,7 +104,7 @@ export function decodeSegment(segment: string, detail?: string): string {
 }
 
 /** An execution ID header: short printable text, since it is stored with claims, locations and authorship. */
-export function executionHeader(request: Request, name: string): string | undefined {
+function executionHeader(request: Request, name: string): string | undefined {
     const value = request.headers.get(name);
     if (!value) return undefined;
     if (value.length > 200 || !/^[\x21-\x7e]+$/.test(value))
@@ -139,7 +139,7 @@ export const emptyBodySchema = z.strictObject({});
 export const roleSchema = z.enum(['admin', 'member']);
 export const spaceAccessSchema = z.enum(['all', 'selected']);
 
-export const profileAvatarSchema = z.union([
+const profileAvatarSchema = z.union([
     z.strictObject({ kind: z.enum(['gaze', 'gravatar']) }),
     z.strictObject({ kind: z.literal('upload'), dataUrl: z.string() }),
 ]);
@@ -161,4 +161,22 @@ export const issueInvitationSchema = z.strictObject({
     spaceIds: z.array(z.string()).max(100).optional(),
     email: z.string().optional(),
     expiresIn: z.number().int().safe().optional(),
+});
+
+export const revokeInvitationSchema = z.strictObject({
+    teamId: z.string(),
+    id: z.string(),
+});
+
+// Uses z.object (stripping extra row fields like teamId/userId) because UI callers spread listed membership rows.
+const membershipChangeSchema = z.object({
+    role: roleSchema,
+    spaceAccess: spaceAccessSchema.optional(),
+    spaceIds: z.array(z.string()).max(1000).optional(),
+});
+
+export const setMemberSchema = z.strictObject({
+    teamId: z.string(),
+    userId: z.string(),
+    membership: z.union([z.null(), roleSchema, membershipChangeSchema]),
 });

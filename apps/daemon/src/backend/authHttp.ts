@@ -156,8 +156,6 @@ export class BackendAuthHttp {
                 origin,
                 body,
                 headers,
-                cookies,
-                proof,
                 cookieNames,
                 setSessionCookie,
                 reply,

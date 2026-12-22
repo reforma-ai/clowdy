@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { preserveImportedTaskArchive } from '../../taskRetention';
 import { emptyBodySchema, parseJson, safeNonNegativeInt } from '../validation';
 
-import type { BackendSpaceImport } from '@clowdy/protocol';
+import type { BackendSpaceImport, BackendTaskInput } from '@clowdy/protocol';
 import type { BackendRouteServices, RouteEntry } from './types';
 
 const retentionDaysSchema = z.union([
@@ -50,7 +50,7 @@ const taskBaseFields = {
 };
 
 const createTaskSchema = z.strictObject({
-    title: z.string(),
+    title: z.unknown().optional(),
     ...taskBaseFields,
 });
 
@@ -94,8 +94,8 @@ const archiveSingleSchema = z.strictObject({
 });
 
 const archiveBatchSchema = z.strictObject({
-    taskIds: z.array(z.string()).min(1).max(1000),
-    cancel: z.boolean().optional(),
+    taskIds: z.unknown().optional(),
+    cancel: z.unknown().optional(),
 });
 
 const localChatSchema = z.strictObject({
@@ -421,7 +421,13 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks$/,
             ({ tx, actor, params: [space], body, execution }) =>
-                tasks.create(tx, actor, space!, parseJson(body, createTaskSchema), execution),
+                tasks.create(
+                    tx,
+                    actor,
+                    space!,
+                    parseJson(body, createTaskSchema) as BackendTaskInput & { title: string },
+                    execution
+                ),
         ],
         [
             'GET',

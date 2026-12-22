@@ -52,6 +52,7 @@ interface OutgoingRequestRow {
     expiresAt: number | bigint;
 }
 
+// seq is intentionally omitted from REQUEST_COLUMNS; it can exceed Number.MAX_SAFE_INTEGER and must never pass through queryOne/queryAll.
 const REQUEST_COLUMNS =
     'id, "machineId", "requesterUserId", op, payload, "spaceId", "chatId", "runId", state, result, error, "createdAt", "updatedAt", "expiresAt"';
 

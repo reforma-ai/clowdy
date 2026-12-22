@@ -17,7 +17,7 @@ export interface UserRow {
     disabledAt: number | null;
 }
 
-export function formatUserView(row: UserRow): BackendUser {
+function formatUserView(row: UserRow): BackendUser {
     return { id: row.id, name: row.name, ...(row.disabledAt !== null && { disabled: true }) };
 }
 

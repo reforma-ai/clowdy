@@ -41,8 +41,6 @@ export interface PublicAuthRouteContext {
     origin: string;
     body: JsonObject;
     headers: Headers;
-    cookies: string[];
-    proof: string;
     cookieNames: ReturnType<typeof buildAuthCookieNames>;
     setSessionCookie: (value: string, age: number) => void;
     reply: (payload: unknown) => Response;

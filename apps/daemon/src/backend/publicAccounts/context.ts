@@ -18,7 +18,7 @@ import type { BackendPublicAuthConfig } from '../publicAuthConfig';
 export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
 /** Link lifetimes: a registration or address confirmation lasts a day, a password reset half an hour. */
-export const LIFETIME = { register: DAY, email: DAY, reset: 30 * MINUTE, notice: DAY } as const;
+const LIFETIME = { register: DAY, email: DAY, reset: 30 * MINUTE, notice: DAY } as const;
 /** Mails to one address: at most this many live links of a kind, at least a minute apart. Extra requests send nothing. */
 const LINKS_PER_ADDRESS = 5;
 /** Mails the backend sends a minute; over it, requests answer the same and send nothing. */

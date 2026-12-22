@@ -53,7 +53,7 @@ export function isLocalPeer(address: string | undefined, interfaces = networkInt
 export const hasForwardedHeaders = (request: Request): boolean =>
     FORWARDED_HEADERS.some(name => request.headers.has(name));
 
-export function forwardedClientIp(request: Request): string | undefined {
+function forwardedClientIp(request: Request): string | undefined {
     const header = request.headers.get('x-forwarded-for');
     if (!header) return undefined;
     const parts = header.split(',');
@@ -148,10 +148,10 @@ export function browserWsProtocolOk(
 export const isSpaceImportRoute = (method: string, pathname: string): boolean =>
     method === 'POST' && /^\/v1\/(?:spaces\/[^/]+\/(?:memory\/)?|memory\/)import$/.test(pathname);
 
-export const isTaskAttachmentUploadRoute = (method: string, pathname: string): boolean =>
+const isTaskAttachmentUploadRoute = (method: string, pathname: string): boolean =>
     method === 'POST' && /^\/v1\/spaces\/[^/]+\/tasks\/[^/]+\/attachments$/.test(pathname);
 
-export const isSpaceIconUploadRoute = (method: string, pathname: string): boolean =>
+const isSpaceIconUploadRoute = (method: string, pathname: string): boolean =>
     method === 'PUT' && /^\/v1\/spaces\/[^/]+\/icon$/.test(pathname);
 
 export const isLargeBodyRoute = (method: string, pathname: string): boolean =>
@@ -175,7 +175,7 @@ export const isCredentialRateLimitedRoute = (method: string, pathname: string): 
     // A provider callback spends a one-time state and calls the provider: counted per peer as well.
     /^\/auth\/social\/[^/]+\/callback$/.test(pathname);
 
-export function acceptsGzip(request: Request): boolean {
+function acceptsGzip(request: Request): boolean {
     const header = request.headers.get('accept-encoding');
     if (!header) return false;
     let gzipQ: number | undefined;

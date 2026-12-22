@@ -1,5 +1,4 @@
 import {
-    BACKEND_MACHINE_PLATFORMS,
     BACKEND_WORKSPACE_CONFIRMATION,
     INTERACTIVE_SUBPROTOCOL,
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
@@ -23,25 +22,24 @@ import type { BackendMachines } from '../../machines';
 import type { WorkerSocketData } from '../workerHub';
 import type { BackendRouteServices, RouteEntry } from './types';
 
-const platformSchema = z.enum(BACKEND_MACHINE_PLATFORMS as [string, ...string[]]);
-
 const createPairingSchema = z.strictObject({
     ownerUserId: z.string().optional(),
 });
 
+// Field shapes are validated inside machines.pair to preserve exact domain error codes and messages.
 const pairSchema = z.strictObject({
-    code: z.string(),
-    machineKey: z.string(),
-    name: z.string(),
-    platform: platformSchema,
-    arch: z.string(),
-    remoteAccess: z.boolean().optional(),
+    code: z.unknown().optional(),
+    machineKey: z.unknown().optional(),
+    name: z.unknown().optional(),
+    platform: z.unknown().optional(),
+    arch: z.unknown().optional(),
+    remoteAccess: z.unknown().optional(),
 });
 
 const patchMachineSchema = z.strictObject({
     name: z.string().optional(),
     teamId: z.string().nullable().optional(),
-    allowedUserIds: z.array(z.string()).nullable().optional(),
+    allowedUserIds: z.unknown().optional(),
     controllerRequired: z.boolean().optional(),
 });
 
@@ -61,7 +59,7 @@ const createMachineRequestSchema = z.strictObject({
     spaceId: z.string().nullable().optional(),
     chatId: z.string().nullable().optional(),
     runId: z.string().nullable().optional(),
-    ttlMs: z.number().int().min(1000).max(3_600_000).optional(),
+    ttlMs: z.unknown().optional(),
 });
 
 const ensureSpaceSchema = z.strictObject({

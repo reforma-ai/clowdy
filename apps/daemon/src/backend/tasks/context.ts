@@ -204,7 +204,7 @@ export async function authenticateActor(
 }
 
 /** Statuses and numbering are made with the first task access of a Space, in the same write. */
-export async function ensureSpace(tx: BackendTransaction, space: BackendSpace): Promise<void> {
+async function ensureSpace(tx: BackendTransaction, space: BackendSpace): Promise<void> {
     if (await queryOne(tx, 'SELECT 1 FROM task_spaces WHERE "spaceId"=$1', [space.id])) return;
     const letters = space.name.toUpperCase().replace(/[^A-Z]/g, '');
     await tx.execute('INSERT INTO task_spaces ("spaceId",prefix,"nextNumber",revision) VALUES ($1,$2,1,0)', [

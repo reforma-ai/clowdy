@@ -3,7 +3,7 @@ import { BackendError } from '../errors';
 export const AUTH_RATE_WINDOW_MS = 60_000;
 export const AUTH_RATE_PEER_LIMIT = 300;
 export const AUTH_RATE_ACCOUNT_LIMIT = 60;
-export const AUTH_RATE_MAX_BUCKETS = 10_000;
+const AUTH_RATE_MAX_BUCKETS = 10_000;
 
 /** Shared across listeners, bounded even when identifiers are continually replaced. */
 export class BackendAuthRateLimiter {

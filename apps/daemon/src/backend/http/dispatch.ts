@@ -23,8 +23,8 @@ import type { BackendTransaction } from '../database';
 import type { BackendMachines } from '../machines';
 import type { WorkerSocketData } from './workerHub';
 
-export const TASK_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/;
-export const GITHUB_EXECUTE_ROUTE = /^\/v1\/spaces\/([^/]+)\/github\/execute$/;
+const TASK_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/;
+const GITHUB_EXECUTE_ROUTE = /^\/v1\/spaces\/([^/]+)\/github\/execute$/;
 
 const UPLOAD_ATTACHMENT_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments$/;
 const SPACE_ICON_ROUTE = /^\/v1\/spaces\/([^/]+)\/icon$/;

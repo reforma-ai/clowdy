@@ -23,7 +23,7 @@ export function databaseNumber(value: number | bigint): number {
 }
 
 /** Storage retains int64 exactly; application rows convert bigint columns to checked safe numbers. */
-export function databaseRow<Row>(row: Row): Row {
+function databaseRow<Row>(row: Row): Row {
     if (row === null) return row;
     return Object.fromEntries(
         Object.entries(row as Record<string, unknown>).map(([key, value]) => [

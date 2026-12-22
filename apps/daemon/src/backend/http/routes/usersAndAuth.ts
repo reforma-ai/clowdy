@@ -21,13 +21,8 @@ const clientTrustRequestSchema = z.strictObject({
     numberMatch: z.boolean().optional(),
 });
 
-export const clientTrustRequestIdSchema = z.strictObject({
+const clientTrustRequestIdSchema = z.strictObject({
     requestId: z.string(),
-});
-
-export const clientTrustRecoverySchema = z.strictObject({
-    requestId: z.string(),
-    email: z.string().optional(),
 });
 
 const clientTrustConfirmSchema = z.strictObject({

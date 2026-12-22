@@ -9,6 +9,8 @@ import {
     type JsonObject,
     parseJson,
     profileUpdateSchema,
+    revokeInvitationSchema,
+    setMemberSchema,
 } from '../http/validation';
 import { BackendProfiles } from '../profiles';
 import { BackendSettingsService } from '../settings';
@@ -24,8 +26,6 @@ import {
     authPolicySchema,
     authPreferencesSchema,
     authRequestEmailSchema,
-    authRevokeInvitationSchema,
-    authSetMemberSchema,
     authSocialUnlinkSchema,
     authSpaceSettingsSchema,
     authUpdateSpaceSchema,
@@ -250,23 +250,25 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
         return reply(await write(async tx => invitations.declineById(tx, session.userId, id)));
     }
     if (path === '/auth/invitations') {
-        if (typeof body.teamId === 'string') {
-            await write(async tx => auth.store.assertTeamAdmin(tx, actor, body.teamId as string));
-        }
-        const input = parseJson(body, issueInvitationSchema);
-        return reply(await write(async tx => invitations.issue(tx, actor, input as BackendInvitationInput)));
+        return reply(
+            await write(async tx => {
+                if (typeof body.teamId === 'string') await auth.store.assertTeamAdmin(tx, actor, body.teamId);
+                const input = parseJson(body, issueInvitationSchema);
+                return invitations.issue(tx, actor, input as BackendInvitationInput);
+            })
+        );
     }
     if (path === '/auth/invitations/revoke') {
-        const { teamId, id } = parseJson(body, authRevokeInvitationSchema);
+        const { teamId, id } = parseJson(body, revokeInvitationSchema);
         await write(async tx => invitations.revoke(tx, actor, teamId, id));
         return reply({ ok: true });
     }
     if (path === '/auth/members') {
-        if (typeof body.teamId === 'string') {
-            await write(async tx => auth.store.assertTeamAdmin(tx, actor, body.teamId as string));
-        }
-        const { teamId, userId, membership } = parseJson(body, authSetMemberSchema);
-        await write(async tx => auth.store.setMembership(tx, actor, teamId, userId, membership));
+        await write(async tx => {
+            if (typeof body.teamId === 'string') await auth.store.assertTeamAdmin(tx, actor, body.teamId);
+            const { teamId, userId, membership } = parseJson(body, setMemberSchema);
+            await auth.store.setMembership(tx, actor, teamId, userId, membership);
+        });
         return reply({ ok: true });
     }
     if (path === '/auth/logout') {
