@@ -125,40 +125,6 @@ export function machineDescription(
         : m.desktop_connections__v0_last_seen_v1({ v0: platform, v1: formatAgo(machine.lastSeenAt, now) });
 }
 
-export interface MachineGroup {
-    /** `null` is the personal group. */
-    teamId: string | null;
-    title: string;
-    machines: BackendMachineView[];
-}
-
-const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-
-/**
- * Personal machines first (only the person's own are ever listed), then one group per team by name. A team the list does not name
- * (the person left it) is still a group, so no machine drops out of the page.
- */
-export function groupMachines(machines: readonly BackendMachineView[], teams: readonly BackendTeam[]): MachineGroup[] {
-    const groups: MachineGroup[] = [];
-    const personal = machines.filter(machine => machine.teamId === null).sort(byName);
-
-    if (personal.length > 0) groups.push({ teamId: null, title: m.desktop_connections_personal(), machines: personal });
-
-    const teamIds = new Set(machines.flatMap(machine => (machine.teamId === null ? [] : [machine.teamId])));
-    const named = [...teams].sort(byName).filter(team => teamIds.has(team.id));
-    const unknown = [...teamIds].filter(id => !teams.some(team => team.id === id)).sort();
-
-    for (const { id, name } of [...named, ...unknown.map(id => ({ id, name: m.desktop_connections_other_team() }))]) {
-        groups.push({
-            teamId: id,
-            title: name,
-            machines: machines.filter(machine => machine.teamId === id).sort(byName),
-        });
-    }
-
-    return groups;
-}
-
 /** This computer's membership on a backend, or nothing when it never paired with it. */
 export const membershipOn = (
     memberships: readonly WorkerBackendMembership[],

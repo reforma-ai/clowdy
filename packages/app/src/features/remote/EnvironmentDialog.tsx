@@ -26,6 +26,7 @@ export interface EnvironmentDialogProps {
     bridge: RemoteBridge;
     /** The environment to edit; absent adds a new one. */
     environment?: RemoteEnvironment;
+    onSaved?: (saved: RemoteEnvironment) => Promise<void> | void;
 }
 
 /** Opens the form that adds a remote environment, or edits `environment`. */
@@ -94,6 +95,7 @@ function Field({
 export function useEnvironmentForm({
     bridge,
     environment,
+    onSaved,
     onDone,
 }: Omit<EnvironmentDialogProps, 'bridge'> & { bridge?: RemoteBridge; onDone: () => void }) {
     const [fields, setFields] = useState<EnvironmentFields>(() => fieldsOf(environment));
@@ -135,6 +137,7 @@ export function useEnvironmentForm({
         try {
             const input = inputOf(fields, environment?.id);
             saved = await bridge.save(input);
+            await onSaved?.(saved);
         } catch (error) {
             // The main process checks the fields again and may refuse what this form let through: its words are the answer.
             setFailure(error instanceof Error ? error : String(error));
@@ -195,9 +198,9 @@ export function EnvironmentFormFields({ form }: { form: ReturnType<typeof useEnv
     );
 }
 
-function EnvironmentForm({ bridge, environment }: EnvironmentDialogProps) {
+function EnvironmentForm({ bridge, environment, onSaved }: EnvironmentDialogProps) {
     const { modal } = useModalContext();
-    const form = useEnvironmentForm({ bridge, environment, onDone: () => modal.cancel() });
+    const form = useEnvironmentForm({ bridge, environment, onSaved, onDone: () => modal.cancel() });
 
     return (
         <DialogLayout

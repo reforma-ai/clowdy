@@ -50,7 +50,6 @@ describe('cloudOnly workspace UI', () => {
     let reactRoot: Root;
     let root: RootStore;
     let backends: Backends;
-    let failNextSpaceGrant: boolean;
     let routes: Record<string, unknown>;
     let confirmationRequests: unknown[];
 
@@ -59,7 +58,6 @@ describe('cloudOnly workspace UI', () => {
         document.body.append(container);
         reactRoot = createRoot(container);
         backends = new Backends();
-        failNextSpaceGrant = false;
         confirmationRequests = [];
 
         const firstDevice = {
@@ -68,7 +66,6 @@ describe('cloudOnly workspace UI', () => {
             ownerUserId: 'usr_1',
             platform: 'darwin',
             online: false,
-            spaceIds: [],
             workspace: { access: 'owner' },
         };
         routes = {
@@ -125,18 +122,6 @@ describe('cloudOnly workspace UI', () => {
                 }
                 routes['/v1/machines'] = [firstDevice];
                 return Response.json({ machine: firstDevice });
-            }
-            if (init?.method === 'POST' && url.pathname === '/v1/machines/first_device/spaces') {
-                expect(JSON.parse(String(init.body))).toEqual({ spaceId: 'spc_1', granted: true });
-                if (failNextSpaceGrant) {
-                    failNextSpaceGrant = false;
-                    return Response.json(
-                        { error: 'unreachable', message: 'Could not add device to Space' },
-                        { status: 503 }
-                    );
-                }
-                routes['/v1/machines'] = [{ ...firstDevice, spaceIds: ['spc_1'] }];
-                return Response.json({ ok: true });
             }
             const key = `${url.pathname}${url.search}`;
             const body = routes[key] ?? routes[url.pathname];
@@ -242,7 +227,6 @@ describe('cloudOnly workspace UI', () => {
     });
 
     it('guides first-device setup without a chat sidebar or composer and connects directly to this Space', async () => {
-        failNextSpaceGrant = true;
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
@@ -265,9 +249,6 @@ describe('cloudOnly workspace UI', () => {
 
         await type(code!, 'ABCD2345');
         await press(buttonNamed(document.body, m.desktop_connections_connect()));
-        await settle();
-        expect(container.querySelector('[role="alert"]')?.textContent).toBe('Could not add device to Space');
-        await press(buttonNamed(container, m.web_try_again()));
         await settle();
 
         expect(container.textContent).not.toContain(m.desktop_first_device_title());
@@ -1526,7 +1507,9 @@ describe('cloudOnly workspace UI', () => {
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
-        // 2. Switching to a Space that has both an online and an offline machine shows both device headers in the sidebar.
+        // 2. Switching to a Space when an online and an offline machine are both registered shows both device headers in the sidebar.
+        const studioSpace = root.navigationProjects.find(p => p.name === 'Studio')!;
+        act(() => root.selectProject(studioSpace.id, { instant: true }));
         machines = [
             ...machines,
             {
@@ -1535,7 +1518,6 @@ describe('cloudOnly workspace UI', () => {
                 platform: 'linux',
                 ownerUserId: 'usr_1',
                 online: true,
-                spaceIds: ['spc_online'],
                 createdAt: 2,
                 workspace: { access: 'owner' },
             },
@@ -1543,8 +1525,6 @@ describe('cloudOnly workspace UI', () => {
         await act(async () => {
             await backends.refresh();
         });
-        const studioSpace = root.navigationProjects.find(p => p.name === 'Studio')!;
-        act(() => root.selectProject(studioSpace.id, { instant: true }));
         await vi.waitFor(() => {
             expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
         });

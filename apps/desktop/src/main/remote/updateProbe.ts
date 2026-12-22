@@ -35,7 +35,10 @@ export async function probeUpdateTarget(
     signal?.throwIfAborted();
     if (result.code === 255 || result.error || result.timedOut)
         throw new Error(classifySsh(result, environment.host, environment.user).message);
-    const match = !result.truncated && result.code === 0 && /^(x64|arm64) (0|[1-9][0-9]*)$/.exec(result.stdout);
+    const match =
+        !result.truncated &&
+        result.code === 0 &&
+        /^(x64|arm64) (0|[1-9][0-9]*)(?:-dev\.[A-Za-z0-9._-]+)?$/.exec(result.stdout);
     if (!match || !Number.isSafeInteger(Number(match[2])))
         throw new Error('Could not identify the installed server version. Check the server installation');
     const version = Number(match[2]);

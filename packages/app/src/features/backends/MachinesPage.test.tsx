@@ -92,7 +92,7 @@ async function draw(
                 ...OTHER,
                 online: true,
                 controllerRequired: true,
-                workspace: { access: 'owner', grants: [] },
+                workspace: { access: 'owner' },
             };
             currentMachines = currentMachines.some(item => item.id === redeemed.id)
                 ? currentMachines.map(item => (item.id === redeemed.id ? redeemed : item))
@@ -478,7 +478,7 @@ describe('Machines page', () => {
         expect(document.body.querySelector('[role="alert"]')?.textContent).toContain('Backend offline');
 
         failMachines = false;
-        machines.push({ ...OTHER, id: 'unrelated', ownerUserId: 'someone-else', workspace: { access: 'granted' } });
+        machines.push({ ...OTHER, id: 'unrelated', ownerUserId: 'someone-else' });
         await press(buttonNamed(document.body, 'Check connection'));
         await settle();
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
@@ -543,7 +543,7 @@ describe('Machines page', () => {
             id: 'machine_locked',
             name: 'Office Mac',
             controllerRequired: true,
-            workspace: { access: 'none', grants: [] },
+            workspace: { access: 'none' },
         });
         await draw(
             [LOCAL, CLOUD_IN],
@@ -696,7 +696,7 @@ describe('Machines page', () => {
             name: 'clowdy-linux-2',
             platform: 'linux',
             online: false,
-            workspace: { access: 'owner', grants: [] },
+            workspace: { access: 'owner' },
         });
         await draw(
             [LOCAL, CLOUD_IN],
@@ -727,7 +727,7 @@ describe('Machines page', () => {
             platform: 'linux',
             online: true,
             controllerRequired: true,
-            workspace: { access: 'owner', grants: [] },
+            workspace: { access: 'owner' },
         });
         await draw(
             [LOCAL, CLOUD_IN],
@@ -746,7 +746,7 @@ describe('Machines page', () => {
             name: 'clowdy-linux-2',
             platform: 'linux',
             online: true,
-            workspace: { access: 'owner', grants: [] },
+            workspace: { access: 'owner' },
         });
         let mode: 'reject' | 'defer' = 'reject';
         let resolvePatch: (() => void) | undefined;
@@ -1276,42 +1276,210 @@ describe('Machines page', () => {
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
 
-    it('opens scoped Sharing dialog for owned paired remote machines', async () => {
-        await draw([CLOUD_IN], [OTHER], []);
-        bridge.request.mockImplementation(async req => {
-            if (req.method === 'GET' && req.path === '/v1/teams') {
-                return ok([
-                    { id: 'team_personal', name: 'Personal', role: 'owner' },
-                    { id: 'team_acme', name: 'Acme', role: 'admin' },
-                ]);
-            }
-            if (req.method === 'GET' && req.path === '/v1/machines') {
-                return ok([OTHER]);
-            }
-            if (req.method === 'GET' && req.path.startsWith('/v1/machines/machine_other/workspace-grants')) {
-                return ok([]);
-            }
-            if (req.method === 'GET' && req.path.startsWith('/v1/members')) {
-                return ok({ users: [], memberships: [] });
-            }
-            return ok({});
+    it('merges SSH and Paired rows via remoteMachineIds, hides Scoped sharing, renames both, and removes all paired registrations', async () => {
+        const sshEnv = {
+            ...BUILD,
+            id: 'env_merged',
+            name: 'Docker 2',
+            remoteMachineIds: { [CLOUD_IN.backendId!]: OTHER.id },
+        };
+        const pairedRemote = {
+            ...OTHER,
+            name: 'Docker 2',
+            platform: 'linux' as const,
+            online: true,
+            workspace: { access: 'owner' as const },
+        };
+        const ssh = mockBridge({
+            environments: [sshEnv],
+            statuses: { [sshEnv.id]: { state: 'idle' } },
         });
-        await store().refreshDirectory(CLOUD_IN);
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
 
-        const row = container.querySelector('[aria-label="Build box"]') as HTMLElement;
-        await press(buttonNamed(row, 'Build box actions'));
-        await settle();
-
-        const sharingItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
-            node.textContent?.includes(m.desktop_connections_scoped_sharing())
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, pairedRemote],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ],
+            {
+                'PATCH /v1/machines/machine_other': req => {
+                    const name = String((req.body as { name?: unknown }).name ?? '');
+                    pairedRemote.name = name;
+                    return ok({ ...pairedRemote, name });
+                },
+                'GET /v1/machines': () => ok([MINE, { ...pairedRemote }]),
+            }
         );
-        expect(sharingItem).not.toBeUndefined();
-        await press(sharingItem);
+
+        const section = [...container.querySelectorAll('section')].find(
+            el => el.querySelector('h2')?.textContent === 'Remote devices'
+        )!;
+        const rows = section.querySelectorAll('li[aria-label="Docker 2"]');
+        expect(rows).toHaveLength(1);
+        expect(text(rows[0])).toContain('SSH');
+        expect(text(rows[0])).toContain('Paired');
+        expect(text(rows[0])).toContain('Online');
+        expect(text(container)).not.toContain('Scoped sharing');
+
+        await press(buttonNamed(rows[0] as HTMLElement, 'Docker 2 actions'));
+        await settle();
+        const menuTexts = Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(el => el.textContent);
+        expect(menuTexts.some(t => t?.includes(m.common_rename()))).toBe(true);
+        expect(menuTexts.some(t => t?.includes('Scoped sharing'))).toBe(false);
+
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await settle();
+        const renameDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        const input = renameDialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        expect(input.maxLength).toBe(60);
+        type(input, 'Docker 2 Renamed');
+        await press(renameDialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
         await settle();
 
-        const dialog = document.body.querySelector('[role="dialog"]')!;
-        expect(text(dialog)).toContain('Build box');
-        expect(text(dialog)).toContain('Full workspace access');
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({
+                method: 'PATCH',
+                path: `/v1/machines/${OTHER.id}`,
+                body: { name: 'Docker 2 Renamed' },
+            })
+        );
+        expect(ssh.save).toHaveBeenCalledWith(expect.objectContaining({ id: sshEnv.id, name: 'Docker 2 Renamed' }));
+
+        await press(buttonNamed(section.querySelector('li')!, 'Docker 2 Renamed actions'));
+        await settle();
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
+        await settle();
+        const dialog = document.body.querySelector('[role="alertdialog"]')!;
+        await press(buttonNamed(dialog, 'Remove machine'));
+        await settle();
+
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({ method: 'DELETE', path: `/v1/machines/${OTHER.id}` })
+        );
+        expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(sshEnv.id);
+    });
+
+    it('shows confirmation CTA on merged SSH row when needsCode is true and surfaces unpair failure on uninstall', async () => {
+        const sshEnv = {
+            ...BUILD,
+            id: 'env_needs_code',
+            name: 'Docker 2',
+            remoteMachineIds: { [CLOUD_IN.backendId!]: OTHER.id },
+        };
+        const needsCodeRemote = {
+            ...OTHER,
+            name: 'Docker 2',
+            platform: 'linux' as const,
+            online: true,
+            controllerRequired: true,
+            workspace: { access: 'none' as const },
+        };
+        const ssh = mockBridge({
+            environments: [sshEnv],
+            statuses: { [sshEnv.id]: { state: 'connected', serverVersion: '1', protocol: 1 } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, needsCodeRemote],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ],
+            {
+                'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }),
+                'DELETE /v1/machines/machine_other': {
+                    ok: false,
+                    status: 503,
+                    error: 'unavailable',
+                    message: 'Cloud unavailable',
+                },
+            }
+        );
+
+        const row = container.querySelector<HTMLElement>('li[aria-label="Docker 2"]')!;
+        expect(row).not.toBeNull();
+        expect(text(row)).toContain('SSH');
+        expect(text(row)).not.toContain('Paired');
+        expect(buttonNamed(row, m.web_enter_confirmation_code())).toBeDefined();
+
+        await press(buttonNamed(row, 'Docker 2 actions'));
+        await settle();
+        const menuTexts = Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(el => el.textContent);
+        expect(menuTexts.some(t => t?.includes(m.common_rename()))).toBe(false);
+
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
+        await settle();
+        const dialog = document.body.querySelector('[role="alertdialog"]')!;
+        const uninstallSwitch = dialog.querySelector('input[role="switch"]') as HTMLInputElement;
+        await act(async () => {
+            uninstallSwitch.click();
+        });
+        await press(buttonNamed(dialog, 'Remove machine'));
+        await settle();
+
+        expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(sshEnv.id, false);
+        expect(ssh.remove).not.toHaveBeenCalled();
+        expect(toasts.success).not.toHaveBeenCalled();
+        expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Cloud unavailable');
+    });
+
+    it('unpairs merged Cloud machines when deleting an SSH row while Cloud client-trust is locked', async () => {
+        const sshEnv = {
+            ...BUILD,
+            id: 'env_locked',
+            name: 'Docker Locked',
+            remoteMachineIds: { [CLOUD_IN.backendId!]: OTHER.id },
+        };
+        const pairedRemote = {
+            ...OTHER,
+            name: 'Docker Locked',
+            platform: 'linux' as const,
+            online: true,
+            controllerRequired: true,
+            workspace: { access: 'none' as const },
+        };
+        const ssh = mockBridge({
+            environments: [sshEnv],
+            statuses: { [sshEnv.id]: { state: 'idle' } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, pairedRemote],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ],
+            {
+                'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: false, requests: [], clients: [] }),
+            }
+        );
+
+        const row = container.querySelector<HTMLElement>('li[aria-label="Docker Locked"]')!;
+        expect(text(row)).not.toContain('Paired');
+        await press(buttonNamed(row, 'Docker Locked actions'));
+        await settle();
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
+        await settle();
+        const dialog = document.body.querySelector('[role="alertdialog"]')!;
+        await press(buttonNamed(dialog, 'Remove machine'));
+        await settle();
+
+        expect(bridge.request).toHaveBeenCalledWith(
+            expect.objectContaining({ method: 'DELETE', path: `/v1/machines/${OTHER.id}` })
+        );
+        expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(sshEnv.id);
     });
 
     it('renders Linux distro icons for local, paired, and SSH machines with OsLinux and Server fallbacks', async () => {

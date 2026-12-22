@@ -148,9 +148,6 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                 <SettingsLayout.Block className={styles.stack}>
                     <CopyField label={m.desktop_connections_pairing_code()} value={pairing.code} />
                     <Expiry expiresAt={pairing.expiresAt} />
-                    <Text variant="sm" color="secondary">
-                        {m.desktop_connections_enrollment_starts_as_personal_access_organization_sharing_and_space_grants_are_managed_separately()}
-                    </Text>
                     {local && (
                         <Text variant="sm" color="secondary">
                             {m.desktop_connections_if_this_backend_uses_a_private_certificate_authority_copy_its_public_ca_certificate_to_the_other_computer_as_ca_pem_and_add_ca_ca_pem_to_the_command()}

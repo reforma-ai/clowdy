@@ -30,8 +30,6 @@ const MACHINES: BackendMachineView[] = [
         ownerUserId: 'user_max',
         platform: 'darwin',
         arch: 'arm64',
-        teamId: null,
-        restricted: false,
         capabilities: null,
         online: true,
         lastSeenAt: NOW,
@@ -42,8 +40,6 @@ const MACHINES: BackendMachineView[] = [
         ownerUserId: 'user_max',
         platform: 'linux',
         arch: 'x64',
-        teamId: TEAM.id,
-        restricted: false,
         capabilities: null,
         online: false,
         lastSeenAt: NOW - 3 * 60 * 60_000,
@@ -587,7 +583,7 @@ export function fixtureBackends(): BackendsBridge {
         if (method === 'POST' && path === '/v1/controller-pairings/redeem') {
             const target = MACHINES.find(m => m.id !== 'machine_macbook') ?? MACHINES[0];
             if (target) {
-                target.workspace = { access: 'owner', grants: [] };
+                target.workspace = { access: 'owner' };
                 return answer({ machine: target });
             }
         }

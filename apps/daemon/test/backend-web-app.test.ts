@@ -129,7 +129,7 @@ test('loads built apps/web bundle and serves authenticated SPA, /v1/* apiToken, 
     const spaces = (await spacesRes.json()) as Array<{ name: string }>;
     expect(spaces.some(space => space.name === 'Browser Cloud Space')).toBe(true);
 
-    // 5. Pair a live local daemon and talk to it over the tunneled interactive WebSocket from browser subprotocols.
+    // 5. Pair a live local daemon with remote access, confirm browser client trust, and talk to it over the tunneled interactive WebSocket.
     const h = await startHarness({}, {});
     cleanup.push(() => h.stop());
     const machines = new BackendMachines(store);
@@ -137,10 +137,31 @@ test('loads built apps/web bundle and serves authenticated SPA, /v1/* apiToken, 
     const pairRes = await h.fetch('/v1/backend-worker/pair', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ url: origin, code, name: 'Mac Build' }),
+        body: JSON.stringify({ url: origin, code, name: 'Mac Build', remoteAccess: true }),
     });
     expect(pairRes.status).toBe(200);
     const { machine } = (await pairRes.json()) as { machine: { id: string } };
+
+    const trustReqRes = await fetch(`${origin}/v1/client-trust/request`, {
+        method: 'POST',
+        headers: { ...apiHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Browser' }),
+    });
+    expect(trustReqRes.status).toBe(200);
+    const trustReq = (await trustReqRes.json()) as { id: string };
+    const codeRes = await h.fetch(`/v1/backend-worker/client-trust/${encodeURIComponent(store.backendId)}/code`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ requestId: trustReq.id }),
+    });
+    expect(codeRes.status).toBe(200);
+    const { code: trustCode } = (await codeRes.json()) as { code: string };
+    const confirmRes = await fetch(`${origin}/v1/client-trust/confirm`, {
+        method: 'POST',
+        headers: { ...apiHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ requestId: trustReq.id, code: trustCode }),
+    });
+    expect(confirmRes.status).toBe(200);
 
     for (let i = 0; i < 150; i++) {
         const probe = await fetch(`${origin}/v1/machines/${machine.id}/daemon/v1/health`, { headers: apiHeaders });

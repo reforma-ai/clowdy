@@ -102,12 +102,9 @@ describe('Enrolled machines in one Space', () => {
             ownerUserId: 'user_max',
             platform: 'linux',
             arch: 'x64',
-            teamId: 'team_design',
-            restricted: false,
             capabilities: null,
             online: true,
             lastSeenAt: Date.now(),
-            spaceIds: ['space_site'],
             workspace: { access: 'owner' },
         };
         const bridge: BackendsBridge = {
@@ -775,9 +772,6 @@ describe('Enrolled machines in one Space', () => {
             if (req.method === 'POST' && req.path === '/v1/spaces') {
                 return { ok: true, status: 200, body: { id: 'space_new', name: 'GPU App' } };
             }
-            if (req.method === 'POST' && req.path === '/v1/machines/machine_build/spaces') {
-                return { ok: true, status: 200, body: { ok: true } };
-            }
             return { ok: true, status: 200, body: [] };
         });
 
@@ -816,7 +810,7 @@ describe('Enrolled machines in one Space', () => {
         );
         expect(added.ok).toBe(true);
         if (added.ok) expect(added.data.project.id).toBe('prj_remote_new');
-        expect(remoteRequest).toHaveBeenCalledWith(
+        expect(remoteRequest).not.toHaveBeenCalledWith(
             expect.objectContaining({ method: 'POST', path: '/v1/machines/machine_build/spaces' })
         );
 
@@ -979,8 +973,6 @@ describe('Enrolled machines in one Space', () => {
             ownerUserId: 'user_max',
             platform: 'darwin',
             arch: 'arm64',
-            teamId: null,
-            restricted: false,
             capabilities: null,
             online: true,
             lastSeenAt: Date.now(),
@@ -992,8 +984,6 @@ describe('Enrolled machines in one Space', () => {
             ownerUserId: 'user_max',
             platform: 'linux',
             arch: 'x64',
-            teamId: null,
-            restricted: false,
             capabilities: null,
             online: true,
             lastSeenAt: Date.now(),
@@ -1005,8 +995,6 @@ describe('Enrolled machines in one Space', () => {
             ownerUserId: 'user_local',
             platform: 'linux',
             arch: 'x64',
-            teamId: null,
-            restricted: false,
             capabilities: null,
             online: true,
             lastSeenAt: Date.now(),
@@ -1018,8 +1006,6 @@ describe('Enrolled machines in one Space', () => {
             ownerUserId: 'user_local',
             platform: 'linux',
             arch: 'x64',
-            teamId: null,
-            restricted: false,
             capabilities: null,
             online: true,
             lastSeenAt: Date.now(),
@@ -1031,8 +1017,6 @@ describe('Enrolled machines in one Space', () => {
             ownerUserId: 'user_local',
             platform: 'darwin',
             arch: 'arm64',
-            teamId: null,
-            restricted: false,
             capabilities: null,
             online: true,
             lastSeenAt: Date.now(),
@@ -1122,20 +1106,17 @@ describe('Enrolled machines in one Space', () => {
             user: { id: 'usr_1', email: 'ada@clowdy.app', name: 'Ada' },
             error: null,
         };
-        const offlineMachine = {
+        const offlineMachine: BackendMachineView = {
             id: 'mach_offline',
             name: 'MacBook',
             ownerUserId: 'usr_1',
-            platform: 'darwin' as const,
-            arch: 'arm64' as const,
-            teamId: 'team_1',
-            restricted: false,
+            platform: 'darwin',
+            arch: 'arm64',
             capabilities: null,
             online: false,
             lastSeenAt: Date.now() - 3600_000,
             controllerRequired: false,
-            spaceIds: ['spc_shared'],
-            workspace: { access: 'owner' as const },
+            workspace: { access: 'owner' },
         };
         const bridge: BackendsBridge = {
             ...fixtureBackends(),
@@ -1198,6 +1179,68 @@ describe('Enrolled machines in one Space', () => {
 
         act(() => uiRoot.unmount());
         host.remove();
+        root.dispose();
+    });
+
+    it('includes newly paired online owner machines in spaceMachineChoices without per-Space grants or bindings', async () => {
+        const localTransport = new FixtureTransport();
+        const cloudConn = {
+            id: 'cloud',
+            kind: 'remote' as const,
+            name: 'Clowdy Cloud',
+            url: 'https://cloud.clowdy.app',
+            status: 'connected' as const,
+            backendId: 'backend_cloud',
+            ca: null,
+            user: { id: 'usr_1', email: 'ada@clowdy.app', name: 'Ada' },
+            error: null,
+        };
+        const docker2: BackendMachineView = {
+            id: 'mach_docker_2',
+            name: 'Docker 2',
+            ownerUserId: 'usr_1',
+            platform: 'linux',
+            arch: 'x64',
+            capabilities: null,
+            online: true,
+            lastSeenAt: Date.now(),
+            workspace: { access: 'owner' },
+        };
+        const bridge: BackendsBridge = {
+            ...fixtureBackends(),
+            list: async () => [cloudConn],
+            request: (async ({ path }) => {
+                if (path === '/v1/machines') return { ok: true, status: 200, body: [docker2] };
+                if (path === '/v1/teams') return { ok: true, status: 200, body: [] };
+                return { ok: false, status: 404, error: { code: 'not_found', message: 'Not found' } };
+            }) as BackendsBridge['request'],
+        };
+
+        const backends = new Backends();
+        const root = new RootStore(localTransport, { backends });
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('cloud')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [
+                    { backendId: 'backend_cloud', url: cloudConn.url, machineId: 'mach_me', pinnedCa: false },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_cloud', spaceId: 'spc_shared' }],
+            };
+        });
+        await root.load();
+
+        expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID)).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ daemonId: 'local', isLocal: true }),
+                expect.objectContaining({
+                    daemonId: 'enrolled:cloud:mach_docker_2',
+                    name: 'Docker 2',
+                    online: true,
+                    linked: false,
+                }),
+            ])
+        );
         root.dispose();
     });
 });

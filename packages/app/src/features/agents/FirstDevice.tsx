@@ -70,13 +70,6 @@ export const FirstDevice = observer(function FirstDevice({
             ) {
                 throw new Error(m.desktop_connections_backend_connection_unavailable());
             }
-            if (machine.ownerUserId === connection.user?.id && !machine.spaceIds?.includes(space.spaceId)) {
-                await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machine.id)}/spaces`, {
-                    spaceId: space.spaceId,
-                    granted: true,
-                });
-                await store.refreshDirectory(connection);
-            }
             if (machine.online) {
                 await root.openEnrolledDaemon({
                     connectionId: connection.id,

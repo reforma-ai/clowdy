@@ -351,11 +351,6 @@ export class BackendService implements BackendsBridge {
             daemon: options.daemon,
             name: options.name,
         });
-        if (result.kind !== 'failed' && result.machineId) {
-            await this.#grantOwnerSpaces(LOCAL_BACKEND_CONNECTION_ID, { machineId: result.machineId }).catch(
-                () => undefined
-            );
-        }
         if (result.kind === 'paired') this.#emit();
         return result;
     }
@@ -548,73 +543,11 @@ export class BackendService implements BackendsBridge {
         const changed = entry.remoteMachineIds[backendId] !== machineId;
         entry.remoteMachineIds[backendId] = machineId;
         if (changed) await this.#onSshRemoteMachineIds?.(entry.environmentId, { ...entry.remoteMachineIds });
-        await this.#grantOwnerSpaces(remoteId, { machineId }).catch(() => undefined);
         this.#refreshMatchingWorkspaces(entry);
-    }
-
-    async #grantOwnerSpaces(connectionId: string, filter?: { machineId?: string; spaceId?: string }): Promise<void> {
-        if (this.#closed) return;
-        const resolved = await this.#target(connectionId);
-        if ('failure' in resolved) return;
-        const stored =
-            connectionId === LOCAL_BACKEND_CONNECTION_ID
-                ? undefined
-                : connectionId === CLOUD_BACKEND_CONNECTION_ID
-                  ? this.#cloudStored()
-                  : this.#store.get(connectionId);
-        const userId =
-            connectionId === LOCAL_BACKEND_CONNECTION_ID
-                ? this.#local.user?.id
-                : (this.#entry(connectionId).user?.id ?? stored?.userId);
-        if (!userId) return;
-
-        const [machinesRes, spacesRes] = await Promise.all([
-            this.#call(resolved.target, {
-                method: 'GET',
-                path: '/v1/machines',
-                timeoutMs: 8000,
-                lane: 'background',
-            }),
-            filter?.spaceId
-                ? Promise.resolve({ ok: true, status: 200, body: [{ id: filter.spaceId }] } satisfies BackendResponse)
-                : this.#call(resolved.target, {
-                      method: 'GET',
-                      path: '/v1/spaces',
-                      timeoutMs: 8000,
-                      lane: 'background',
-                  }),
-        ]);
-        if (!machinesRes.ok || !Array.isArray(machinesRes.body) || !spacesRes.ok || !Array.isArray(spacesRes.body)) {
-            return;
-        }
-
-        const targetSpaces = (spacesRes.body as { id?: unknown }[]).filter(s => typeof s?.id === 'string');
-
-        for (const candidate of machinesRes.body as {
-            id?: unknown;
-            ownerUserId?: unknown;
-            spaceIds?: unknown;
-        }[]) {
-            if (typeof candidate?.id !== 'string') continue;
-            if (candidate.ownerUserId !== userId) continue;
-            if (filter?.machineId && candidate.id !== filter.machineId) continue;
-            const grantedIds = Array.isArray(candidate.spaceIds) ? candidate.spaceIds : [];
-            for (const space of targetSpaces) {
-                if (typeof space.id !== 'string' || grantedIds.includes(space.id)) continue;
-                await this.#call(resolved.target, {
-                    method: 'POST',
-                    path: `/v1/machines/${encodeURIComponent(candidate.id)}/spaces`,
-                    body: { spaceId: space.id, granted: true },
-                    timeoutMs: 8000,
-                    lane: 'control',
-                }).catch(() => undefined);
-            }
-        }
     }
 
     async #syncOnConnected(connectionId: string): Promise<void> {
         if (this.#closed) return;
-        await this.#grantOwnerSpaces(connectionId).catch(() => undefined);
         const activeRemoteId = this.activeRemoteConnectionId();
         if (activeRemoteId === connectionId) {
             for (const entry of this.#sshDaemons.values()) {
@@ -708,11 +641,7 @@ export class BackendService implements BackendsBridge {
                       workspace?: { access?: unknown };
                   })
                 : undefined;
-            if (
-                !machine ||
-                machine.id !== machineId ||
-                (machine.workspace?.access !== 'owner' && machine.workspace?.access !== 'granted')
-            )
+            if (!machine || machine.id !== machineId || machine.workspace?.access !== 'owner')
                 throw new BackendInputError('Workspace access is unavailable');
             const selected = {
                 connectionId,
@@ -1383,18 +1312,6 @@ export class BackendService implements BackendsBridge {
                 const after = await this.#call(resolved.target, { method, path });
                 if (after.ok) return after as BackendResponse<T>;
             }
-        }
-
-        if (
-            response.ok &&
-            method === 'POST' &&
-            path.split('?')[0] === '/v1/spaces' &&
-            response.body &&
-            typeof (response.body as { id?: unknown }).id === 'string'
-        ) {
-            void this.#grantOwnerSpaces(connectionId, { spaceId: (response.body as { id: string }).id }).catch(
-                () => undefined
-            );
         }
 
         return response as BackendResponse<T>;

@@ -1153,8 +1153,7 @@ test('automatically retries an unreachable cloud backend on the reconnect interv
     }
 });
 
-test('enrolls connected SSH machines into active remote, grants only owner Spaces, and routes via direct tunnel', async () => {
-    const grantedCalls: { machineId: string; spaceId: string; granted: boolean }[] = [];
+test('enrolls connected SSH machines into active remote and routes via direct tunnel', async () => {
     const sshDaemonCalls: { method: string; path: string; body?: unknown }[] = [];
     let sshPaired = false;
 
@@ -1173,43 +1172,15 @@ test('enrolls connected SSH machines into active remote, grants only owner Space
         if (request.url === '/v1/machines' && request.method === 'GET') {
             response.writeHead(200, { 'content-type': 'application/json' });
             response.end(
-                JSON.stringify([
-                    ...(sshPaired
-                        ? [{ id: 'm_ssh_cloud', ownerUserId: 'u1', spaceIds: [], workspace: { access: 'owner' } }]
-                        : []),
-                    { id: 'm_teammate', ownerUserId: 'u_teammate', spaceIds: [], workspace: { access: 'granted' } },
-                ])
+                JSON.stringify(
+                    sshPaired ? [{ id: 'm_ssh_cloud', ownerUserId: 'u1', workspace: { access: 'owner' } }] : []
+                )
             );
             return;
         }
         if (request.url === '/v1/machines/m_ssh_cloud' && request.method === 'GET') {
             response.writeHead(200, { 'content-type': 'application/json' });
             response.end(JSON.stringify({ id: 'm_ssh_cloud', ownerUserId: 'u1', controllerRequired: true }));
-            return;
-        }
-        if (request.url === '/v1/spaces' && request.method === 'GET') {
-            response.writeHead(200, { 'content-type': 'application/json' });
-            response.end(JSON.stringify([{ id: 'spc_owner', teamId: 't_owner', name: 'Owner Space' }]));
-            return;
-        }
-        if (request.url === '/v1/spaces' && request.method === 'POST') {
-            response.writeHead(200, { 'content-type': 'application/json' });
-            response.end(JSON.stringify({ id: 'spc_new', teamId: 't_owner', name: 'New Space' }));
-            return;
-        }
-        const grantMatch = /^\/v1\/machines\/([^/]+)\/spaces$/.exec(request.url ?? '');
-        if (grantMatch && request.method === 'POST') {
-            const chunks: Buffer[] = [];
-            request.on('data', c => chunks.push(Buffer.from(c)));
-            request.on('end', () => {
-                const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-                    spaceId: string;
-                    granted: boolean;
-                };
-                grantedCalls.push({ machineId: grantMatch[1]!, ...parsed });
-                response.writeHead(200, { 'content-type': 'application/json' });
-                response.end(JSON.stringify({ ok: true }));
-            });
             return;
         }
         originalHandler(request, response);
@@ -1287,19 +1258,6 @@ test('enrolls connected SSH machines into active remote, grants only owner Space
                 desktopToken: CLIENT,
             },
         });
-        expect(grantedCalls).toContainEqual({ machineId: 'm_ssh_cloud', spaceId: 'spc_owner', granted: true });
-        expect(grantedCalls.some(g => g.machineId === 'm_teammate')).toBe(false);
-
-        await instance.request({
-            connectionId: 'cloud',
-            method: 'POST',
-            path: '/v1/spaces',
-            body: { name: 'New Space' },
-        });
-        await vi.waitFor(() =>
-            expect(grantedCalls).toContainEqual({ machineId: 'm_ssh_cloud', spaceId: 'spc_new', granted: true })
-        );
-
         const workspace = await instance.ensureWorkspace({ connectionId: 'cloud', machineId: 'm_ssh_cloud' });
         const snapshot = await fetch(`${workspace.url}/v1/snapshot`, {
             headers: { authorization: `Bearer ${workspace.token}`, origin: 'app://clowdy' },

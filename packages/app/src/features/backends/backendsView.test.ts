@@ -5,13 +5,12 @@ import {
     connectionNextStep,
     connectionStatus,
     expiryLabel,
-    groupMachines,
     isThisComputer,
     machineDescription,
     pairCommand,
     remotePairCommand,
 } from './backendsView';
-import { DOWN, LOCAL, machine, TEAM_BACKEND } from './testing';
+import { DOWN, LOCAL, TEAM_BACKEND } from './testing';
 
 describe('next step for a connection', () => {
     const ssh = { ...TEAM_BACKEND, ssh: { host: 'build-host' } };
@@ -58,37 +57,6 @@ describe('connection status', () => {
     it('calls the local connection This computer whatever its name', () => {
         expect(connectionName({ ...LOCAL, name: 'local' })).toBe('This computer');
         expect(connectionName(TEAM_BACKEND)).toBe('Design team');
-    });
-});
-
-describe('machine groups', () => {
-    const teams = [
-        { id: 't2', name: 'Zeta' },
-        { id: 't1', name: 'Alpha' },
-    ];
-
-    it('puts the personal machines first, then a group per team by name, and leaves out the empty ones', () => {
-        const groups = groupMachines(
-            [
-                machine({ id: 'a', name: 'B box', teamId: 't2' }),
-                machine({ id: 'b', name: 'Zed' }),
-                machine({ id: 'c', name: 'Aye' }),
-            ],
-            teams
-        );
-
-        expect(groups.map(group => [group.title, group.machines.map(item => item.id)])).toEqual([
-            ['Personal', ['c', 'b']],
-            ['Zeta', ['a']],
-        ]);
-    });
-
-    it('keeps a machine shared with a team that is no longer listed', () => {
-        const groups = groupMachines([machine({ id: 'a', name: 'Box', teamId: 'gone' })], teams);
-
-        expect(groups).toEqual([
-            { teamId: 'gone', title: 'Other team', machines: [expect.objectContaining({ id: 'a' })] },
-        ]);
     });
 });
 

@@ -35,11 +35,17 @@ import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
 import { EnvironmentNotice } from '../remote/EnvironmentNotice';
+import { fieldsOf, inputOf, NAME_MAX_LENGTH } from '../remote/environmentFields';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { addressOf, failureAdvice, type StatusView, statusView } from '../remote/remoteView';
 import styles from './Backends.module.css';
+import { renameMachine, unpairMachine } from './backendActions';
+import { backends } from './backendsStore';
+import { openRenameMachineDialog } from './RenameMachineDialog';
 
+import type { BackendMachineView } from '@clowdy/protocol';
+import type { BackendConnection } from '../../bridge/backends';
 import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../bridge/remote';
 
 const LINUX_DISTRO_ICONS: Record<KnownLinuxDistro, typeof OsLinux> = {
@@ -66,10 +72,25 @@ export function linuxDistroIcon(distro: string | undefined): typeof OsLinux {
     return known ? LINUX_DISTRO_ICONS[known] : OsLinux;
 }
 
+export interface PairedMachineRef {
+    connection: BackendConnection;
+    machine: BackendMachineView;
+}
+
+export interface PairedSshMachine {
+    connection: BackendConnection;
+    machine: BackendMachineView;
+    isOwner: boolean;
+    needsCode: boolean;
+}
+
 export interface RemoteMachineSshRowProps {
     bridge: RemoteBridge;
     environment: RemoteEnvironment;
     status: RemoteStatus;
+    paired?: PairedSshMachine;
+    unpairTargets?: readonly PairedMachineRef[];
+    onConfirmClient?: (connection: BackendConnection) => void;
     isInstalling?: boolean;
     isUpdating?: boolean;
     isUninstalling?: boolean;
@@ -84,14 +105,19 @@ function sshStatusDisplay(
     isUninstalling: boolean,
     checkingUpdate: boolean,
     checkingInstall: boolean,
-    installChecked: boolean
+    installChecked: boolean,
+    pairedOnline: boolean
 ): StatusView & { busy?: boolean } {
     if (isInstalling) return { label: m.desktop_installing(), tone: 'neutral', busy: true };
     if (isUninstalling) return { label: m.desktop_ssh_uninstalling(), tone: 'neutral', busy: true };
     if (checkingUpdate) return { label: m.desktop_settings_checking(), tone: 'neutral', busy: true };
     if (updating && status.state !== 'idle') return { label: m.desktop_connections_online(), tone: 'success' };
     if (status.state === 'connected') return { label: m.desktop_connections_online(), tone: 'success' };
-    if (status.state === 'idle') return { label: m.desktop_conversation_offline(), tone: 'neutral' };
+    if (status.state === 'idle') {
+        return pairedOnline
+            ? { label: m.desktop_connections_online(), tone: 'success' }
+            : { label: m.desktop_conversation_offline(), tone: 'neutral' };
+    }
     if (status.state === 'connecting')
         return { label: m.desktop_connections_connecting(), tone: 'neutral', busy: true };
     if (status.state === 'reconnecting')
@@ -112,20 +138,33 @@ function isSshConnected(status: RemoteStatus, environment: RemoteEnvironment): b
 function RemoveMachineModal({
     bridge,
     environment,
+    paired,
+    unpairTargets,
     canUninstall,
     onRemoved,
 }: {
     bridge: RemoteBridge;
     environment: RemoteEnvironment;
+    paired?: PairedSshMachine;
+    unpairTargets?: readonly PairedMachineRef[];
     canUninstall: boolean;
     onRemoved: () => void;
 }) {
     const [uninstall, setUninstall] = useState(false);
     const [purge, setPurge] = useState(false);
+    const displayName = paired?.machine.name ?? environment.name;
+    const targets =
+        unpairTargets ?? (paired?.isOwner ? [{ connection: paired.connection, machine: paired.machine }] : []);
+
+    const unpairAll = async () => {
+        for (const target of targets) {
+            await unpairMachine(backends, target.connection, target.machine);
+        }
+    };
 
     return (
         <ConfirmModalContent
-            title={m.desktop_connections_confirm_remove({ v0: environment.name })}
+            title={m.desktop_connections_confirm_remove({ v0: displayName })}
             message={
                 <div className={styles.uninstallBody}>
                     <Text variant="sm" color="secondary">
@@ -166,6 +205,7 @@ function RemoveMachineModal({
             onConfirm={async () => {
                 if (!uninstall) {
                     try {
+                        await unpairAll();
                         await bridge.remove(environment.id);
                         onRemoved();
                     } catch (error) {
@@ -180,6 +220,7 @@ function RemoveMachineModal({
                 });
                 try {
                     await bridge.uninstall(environment.id, purge);
+                    await unpairAll();
                     await bridge.remove(environment.id);
                     toast.success({ message: 'Server uninstalled' });
                     onRemoved();
@@ -198,6 +239,9 @@ export function RemoteMachineSshRow({
     bridge,
     environment,
     status,
+    paired,
+    unpairTargets,
+    onConfirmClient,
     isInstalling = false,
     isUpdating = false,
     isUninstalling = false,
@@ -358,9 +402,10 @@ export function RemoteMachineSshRow({
         });
     };
 
+    const displayName = paired?.machine.name ?? environment.name;
     const confirmInstallServer = () => {
         openConfirmModal({
-            title: m.desktop_connections_install_clowdy_server_on_v0({ v0: environment.name }),
+            title: m.desktop_connections_install_clowdy_server_on_v0({ v0: displayName }),
             message: m.desktop_connections_clowdy_will_download_and_install_the_linux_server_package_on_v0_over_ssh({
                 v0: environment.host,
             }),
@@ -448,6 +493,8 @@ export function RemoteMachineSshRow({
                 <RemoveMachineModal
                     bridge={bridge}
                     environment={environment}
+                    paired={paired}
+                    unpairTargets={unpairTargets}
                     canUninstall={canUninstall}
                     onRemoved={() => {
                         if (useSharedCache) {
@@ -468,9 +515,13 @@ export function RemoteMachineSshRow({
         isUninstalling,
         checkingUpdate,
         checkingInstall,
-        installChecked
+        installChecked,
+        Boolean(paired?.machine.online)
     );
     const sshConnected = isSshConnected(status, environment) || updating;
+    const subtitle = [addressOf(environment), paired?.needsCode ? m.web_confirm_this_client() : undefined]
+        .filter(Boolean)
+        .join(', ');
     const showNotInstalled = Boolean(
         needsInstallCheck && !isInstalling && !isUninstalling && !checkingInstall && installChecked
     );
@@ -495,11 +546,14 @@ export function RemoteMachineSshRow({
               failureAdvice(status.failure, environment).title
             : '';
 
-    const distro = (status.state === 'connected' ? status.distro : undefined) ?? environment.distro;
+    const distro =
+        (status.state === 'connected' ? status.distro : undefined) ??
+        environment.distro ??
+        paired?.machine.capabilities?.distro;
     const RowIcon = distro ? linuxDistroIcon(distro) : Server;
 
     return (
-        <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={environment.name}>
+        <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={displayName}>
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>
@@ -508,14 +562,15 @@ export function RemoteMachineSshRow({
                     <div className={styles.pairedIdentity}>
                         <div className={styles.pairedNameRow}>
                             <Text variant="sm" weight="medium" truncate>
-                                {environment.name}
+                                {displayName}
                             </Text>
                             <Chip size="xs" tone={sshConnected ? 'success' : undefined}>
                                 SSH
                             </Chip>
+                            {paired && !paired.needsCode && <Chip size="xs">{m.desktop_connections_paired()}</Chip>}
                         </div>
                         <Text variant="xs" color="secondary" truncate>
-                            {addressOf(environment)}
+                            {subtitle}
                         </Text>
                     </div>
                 </div>
@@ -528,6 +583,16 @@ export function RemoteMachineSshRow({
                     >
                         {badge.label}
                     </Chip>
+                    {paired?.needsCode && onConfirmClient && (
+                        <Button
+                            variant="bordered"
+                            color="secondary"
+                            size="sm"
+                            onPress={() => onConfirmClient(paired.connection)}
+                        >
+                            {m.web_enter_confirmation_code()}
+                        </Button>
+                    )}
                     {status.state === 'idle' && (
                         <Button
                             variant="bordered"
@@ -549,21 +614,48 @@ export function RemoteMachineSshRow({
                             color="secondary"
                             size="sm"
                             iconOnly
-                            aria-label={`${environment.name} actions`}
+                            aria-label={`${displayName} actions`}
                         >
                             <More size={14} aria-hidden />
                         </Button>
                         <Popover placement="bottom end" width={220}>
                             <Menu
-                                aria-label={`${environment.name} actions`}
+                                aria-label={`${displayName} actions`}
                                 size="md"
                                 onAction={key => {
                                     if (key === 'connect') connect();
                                     else if (key === 'disconnect') {
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
-                                    else if (key === 'edit') openEnvironmentDialog({ bridge, environment });
-                                    else if (key === 'remove') confirmRemoveMachine();
+                                    else if (key === 'rename' && paired) {
+                                        openRenameMachineDialog(backends, paired.connection, paired.machine, {
+                                            maxLength: NAME_MAX_LENGTH,
+                                            onRenamed: async nextName => {
+                                                await bridge.save({
+                                                    ...inputOf(fieldsOf(environment), environment.id),
+                                                    name: nextName,
+                                                });
+                                            },
+                                        });
+                                    } else if (key === 'edit') {
+                                        openEnvironmentDialog({
+                                            bridge,
+                                            environment,
+                                            ...(paired?.isOwner &&
+                                                !paired.needsCode && {
+                                                    onSaved: async saved => {
+                                                        if (saved.name !== paired.machine.name) {
+                                                            await renameMachine(
+                                                                backends,
+                                                                paired.connection,
+                                                                paired.machine,
+                                                                saved.name
+                                                            );
+                                                        }
+                                                    },
+                                                }),
+                                        });
+                                    } else if (key === 'remove') confirmRemoveMachine();
                                 }}
                             >
                                 {(status.state === 'idle' || canRetry) && (
@@ -600,6 +692,9 @@ export function RemoteMachineSshRow({
                                     icon={<EditPen />}
                                     isDisabled={live || waiting || isUninstalling}
                                 />
+                                {paired && paired.isOwner && !paired.needsCode && (
+                                    <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />
+                                )}
                                 <MenuSeparator />
                                 <MenuItem
                                     id="remove"

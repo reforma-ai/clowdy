@@ -9,7 +9,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, EditPen, More, Mug, Plug, Plus, Refresh, Sliders, Trash } from '@clowdy/icons/14';
+import { Desktop, EditPen, More, Mug, Plug, Plus, Refresh, Trash } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -27,9 +27,13 @@ import { disableRemoteControl, enableRemoteControl, unpairMachine } from './back
 import { BackendRequestError, backends } from './backendsStore';
 import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
-import { openMachineSharingDialog } from './MachineSharingDialog';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
-import { linuxDistroIcon, RemoteMachineSshRow } from './RemoteMachineSshRow';
+import {
+    linuxDistroIcon,
+    type PairedMachineRef,
+    type PairedSshMachine,
+    RemoteMachineSshRow,
+} from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
 
 import type {
@@ -339,7 +343,7 @@ export const MachinesPage = observer(function MachinesPage() {
         ...(cloud && isConnected(cloud) ? [cloud] : []),
         ...backends.connected.filter(c => c.kind !== 'local' && c.id !== CLOUD_BACKEND_CONNECTION_ID),
     ];
-    const remoteMachines: Array<{ connection: BackendConnection; machine: BackendMachineView; teamName?: string }> = [];
+    const remoteMachines: Array<{ connection: BackendConnection; machine: BackendMachineView }> = [];
     const seenMachineIds = new Set<string>();
     for (const connection of remoteConnections) {
         const directory = backends.directories.get(connection.id);
@@ -347,8 +351,7 @@ export const MachinesPage = observer(function MachinesPage() {
             if (isThisComputer(item, connection.backendId, backends.worker.memberships)) continue;
             if (seenMachineIds.has(item.id)) continue;
             seenMachineIds.add(item.id);
-            const teamName = item.teamId ? directory?.teams.find(t => t.id === item.teamId)?.name : undefined;
-            remoteMachines.push({ connection, machine: item, teamName });
+            remoteMachines.push({ connection, machine: item });
         }
     }
     const sshBridge = root?.cloudOnly ? undefined : remoteEnvironments.bridge;
@@ -537,30 +540,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 />
                                             </SettingsLayout.Row>
                                         )}
-                                        {cloudMachine &&
-                                            isConnected(cloud) &&
-                                            Boolean(cloud.user && cloudMachine.ownerUserId === cloud.user.id) && (
-                                                <SettingsLayout.Row
-                                                    icon={<Sliders size={16} />}
-                                                    title={m.desktop_connections_scoped_sharing()}
-                                                    description={m.desktop_connections_organization_and_space_sharing_allows_scoped_work_and_does_not_grant_full_workspace_access()}
-                                                >
-                                                    <Button
-                                                        variant="bordered"
-                                                        size="sm"
-                                                        onPress={() =>
-                                                            openMachineSharingDialog(
-                                                                backends,
-                                                                cloud,
-                                                                cloudMachine,
-                                                                true
-                                                            )
-                                                        }
-                                                    >
-                                                        {m.desktop_settings_delegation_configure()}
-                                                    </Button>
-                                                </SettingsLayout.Row>
-                                            )}
                                     </SettingsLayout.Card>
                                 </>
                             )}
@@ -574,6 +553,46 @@ export const MachinesPage = observer(function MachinesPage() {
                         const visibleMachines = locked
                             ? remoteMachines.filter(({ connection }) => connection.id !== confirmationConnection?.id)
                             : remoteMachines;
+                        const mergedMachineIds = new Set<string>();
+                        const pairedByEnvironmentId = new Map<string, PairedSshMachine>();
+                        const unpairTargetsByEnvironmentId = new Map<string, PairedMachineRef[]>();
+                        for (const environment of sshEnvironments) {
+                            const ownedTargets = remoteMachines
+                                .filter(
+                                    ({ connection, machine }) =>
+                                        Boolean(connection.backendId) &&
+                                        environment.remoteMachineIds?.[connection.backendId!] === machine.id &&
+                                        Boolean(connection.user && machine.ownerUserId === connection.user.id)
+                                )
+                                .map(({ connection, machine }) => ({ connection, machine }));
+                            if (ownedTargets.length > 0) unpairTargetsByEnvironmentId.set(environment.id, ownedTargets);
+
+                            const visibleMatches = visibleMachines.filter(
+                                ({ connection, machine }) =>
+                                    Boolean(connection.backendId) &&
+                                    environment.remoteMachineIds?.[connection.backendId!] === machine.id
+                            );
+                            if (visibleMatches.length === 0) continue;
+                            for (const match of visibleMatches) mergedMachineIds.add(match.machine.id);
+                            const primary = visibleMatches[0]!;
+                            const isOwner = Boolean(
+                                primary.connection.user && primary.machine.ownerUserId === primary.connection.user.id
+                            );
+                            const needsCode = Boolean(
+                                isOwner &&
+                                    primary.machine.controllerRequired &&
+                                    primary.machine.workspace?.access !== 'owner'
+                            );
+                            pairedByEnvironmentId.set(environment.id, {
+                                connection: primary.connection,
+                                machine: primary.machine,
+                                isOwner,
+                                needsCode,
+                            });
+                        }
+                        const unmergedMachines = visibleMachines.filter(
+                            ({ machine }) => !mergedMachineIds.has(machine.id)
+                        );
                         const hasMachines = visibleMachines.length > 0 || sshEnvironments.length > 0;
                         return (
                             <>
@@ -608,13 +627,12 @@ export const MachinesPage = observer(function MachinesPage() {
                                 )}
                                 {hasMachines && (
                                     <ul className={styles.machinesList}>
-                                        {visibleMachines.map(({ connection, machine: item, teamName }) => {
+                                        {unmergedMachines.map(({ connection, machine: item }) => {
                                             const ItemIcon =
                                                 item.platform === 'linux'
                                                     ? linuxDistroIcon(item.capabilities?.distro)
                                                     : PLATFORM_ICONS[item.platform];
-                                            const access = item.workspace?.access;
-                                            const canControl = access === 'owner' || access === 'granted';
+                                            const canControl = item.workspace?.access === 'owner';
                                             const isOwner = Boolean(
                                                 connection.user && item.ownerUserId === connection.user.id
                                             );
@@ -623,7 +641,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                             );
                                             const details = [
                                                 machineDescription(item, now),
-                                                teamName,
                                                 needsCode ? m.web_confirm_this_client() : undefined,
                                             ]
                                                 .filter(Boolean)
@@ -699,13 +716,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                                     connection,
                                                                                     item
                                                                                 );
-                                                                            } else if (key === 'sharing') {
-                                                                                openMachineSharingDialog(
-                                                                                    backends,
-                                                                                    connection,
-                                                                                    item,
-                                                                                    false
-                                                                                );
                                                                             } else if (key === 'remove') {
                                                                                 confirmRemoveMachine(connection, item);
                                                                             }
@@ -715,11 +725,6 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                             id="rename"
                                                                             text={m.common_rename()}
                                                                             icon={<EditPen />}
-                                                                        />
-                                                                        <MenuItem
-                                                                            id="sharing"
-                                                                            text={m.desktop_connections_scoped_sharing()}
-                                                                            icon={<Sliders />}
                                                                         />
                                                                         <MenuSeparator />
                                                                         <MenuItem
@@ -743,6 +748,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     bridge={sshBridge}
                                                     environment={environment}
                                                     status={remoteEnvironments.statusOf(environment.id)}
+                                                    paired={pairedByEnvironmentId.get(environment.id)}
+                                                    unpairTargets={unpairTargetsByEnvironmentId.get(environment.id)}
+                                                    onConfirmClient={conn => void confirmClient(conn)}
                                                     isInstalling={sshState?.installingId === environment.id}
                                                     isUpdating={sshState?.updatingId === environment.id}
                                                     isUninstalling={sshState?.uninstallingId === environment.id}

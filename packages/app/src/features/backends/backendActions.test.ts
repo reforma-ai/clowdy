@@ -182,14 +182,10 @@ describe('linking a Space to a backend Space', () => {
         const steps = [
             requestAt('/v1/pairings'),
             daemon.pairBackendWorker.mock.invocationCallOrder[0]!,
-            requestAt('/v1/machines/machine_me/spaces'),
             daemon.linkProjectToBackend.mock.invocationCallOrder[0]!,
         ];
 
         expect(steps).toEqual([...steps].sort((a, b) => a - b));
-        expect(bridge.request).toHaveBeenCalledWith(
-            expect.objectContaining({ body: { spaceId: 's1', granted: true } })
-        );
         expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', { backendId: 'backend_team', spaceId: 's1' });
         expect(store.linkOf('p1')).toEqual({ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' });
     });
@@ -239,16 +235,6 @@ describe('linking a Space to a backend Space', () => {
             step: 'pair',
             message: "Couldn't make this computer a machine of the backend: Already paired with another user",
         });
-        expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
-    });
-
-    it('names the grant step when the backend refuses the machine the Space, and links nothing', async () => {
-        await start({ 'POST /v1/machines/machine_me/spaces': refused('forbidden', 'Not a member of the team') });
-
-        const result = await linkProjectToBackend(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } });
-
-        expect(result).toMatchObject({ ok: false, step: 'grant' });
-        expect(daemon.pairBackendWorker).toHaveBeenCalledTimes(1);
         expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
     });
 
@@ -352,7 +338,6 @@ describe('canonical task backend choice', () => {
         await start(
             {
                 'GET /v1/spaces': ok([{ id: 's1', teamId: 't1', name: 'New' }]),
-                'GET /v1/machines': ok([machine({ id: 'machine_me', name: 'Mine', spaceIds: ['s1'] })]),
             },
             {
                 memberships: [
@@ -369,37 +354,13 @@ describe('canonical task backend choice', () => {
         expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
     });
 
-    it('does not establish a remote link without an existing grant', async () => {
-        await start(
-            { 'GET /v1/spaces': ok([{ id: 's1' }]), 'GET /v1/machines': ok([]) },
-            {
-                memberships: [
-                    { backendId: 'backend_team', machineId: 'machine_me', url: TEAM_BACKEND.url, pinnedCa: true },
-                ],
-                links: [],
-            }
-        );
-        expect(
-            await selectAuthorizedSpace(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } })
-        ).toMatchObject({ ok: false });
-        expect(daemon.linkProjectToBackend).not.toHaveBeenCalled();
-        expect(bridge.request.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
-    });
-
-    it('provisions a remote Space and grants this computer plus other owned machines', async () => {
+    it('provisions a remote Space for owned machines without posting per-machine grants', async () => {
         await start({
             'GET /v1/teams': ok([
                 { id: 'personal', name: 'Personal', role: 'admin' },
                 { id: 'org', name: 'Acme', role: 'owner' },
             ]),
             'POST /v1/spaces': ok({ id: 'remote_space', name: 'Cloud Space', teamId: 'personal' }),
-            'GET /v1/machines': ok([
-                machine({ id: 'machine_me', name: 'Mac', ownerUserId: 'user_max' }),
-                machine({ id: 'machine_linux', name: 'Linux', ownerUserId: 'user_max' }),
-                machine({ id: 'machine_other', name: 'Bob', ownerUserId: 'user_bob' }),
-            ]),
-            'POST /v1/machines/machine_me/spaces': ok({}),
-            'POST /v1/machines/machine_linux/spaces': ok({}),
         });
 
         expect(await prepareRemoteSpace(store, TEAM_BACKEND, 'Cloud Space')).toEqual({
@@ -410,7 +371,7 @@ describe('canonical task backend choice', () => {
         const grants = bridge.request.mock.calls
             .filter(([req]) => req.method === 'POST' && req.path.includes('/machines/') && req.path.endsWith('/spaces'))
             .map(([req]) => req.path);
-        expect(grants).toEqual(['/v1/machines/machine_me/spaces', '/v1/machines/machine_linux/spaces']);
+        expect(grants).toEqual([]);
     });
 });
 
