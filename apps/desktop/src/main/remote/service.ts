@@ -630,8 +630,8 @@ export class RemoteService implements RemoteActions {
             return;
         }
         const pairDaemon = this.#deps.pairDaemon;
-        if (!pairDaemon || address.relayPort === undefined) return;
-        const signature = `${address.url}|${address.token}|${address.relayPort}|${address.reverseLocalPort ?? ''}|${environment.name}`;
+        if (!pairDaemon) return;
+        const signature = `${address.url}|${address.token}|${address.relayPort ?? ''}|${address.reverseLocalPort ?? ''}|${environment.name}`;
         if (this.#pairedSignatures.get(environment.id) === signature) return;
         this.#pairQueue = this.#pairQueue
             .then(async () => {
@@ -644,7 +644,7 @@ export class RemoteService implements RemoteActions {
             })
             .catch(error => {
                 const detail = error instanceof Error ? error.message : String(error);
-                this.#deps.log(`Pairing ${environment.name} with the local backend failed: ${detail}`);
+                this.#deps.log(`Pairing ${environment.name} with a backend failed: ${detail}`);
             });
     }
 

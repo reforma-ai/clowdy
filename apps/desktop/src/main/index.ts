@@ -701,27 +701,31 @@ function start(): void {
                     backendsRef?.unregisterSshDaemon(environmentId);
                 },
                 pairDaemon: async (environment, address) => {
-                    if (!backendsRef || address.relayPort === undefined) return;
+                    if (!backendsRef) return;
                     const sshDaemon = daemonCaller({
                         port: Number(new URL(address.url).port),
                         token: address.token,
                         protocol: PROTOCOL_VERSION,
                     });
-                    const result = await backendsRef.pairLocalDaemon({
-                        daemon: sshDaemon,
-                        name: environment.name,
-                        relayPort: address.relayPort,
-                    });
-                    if (result.kind === 'failed') throw new Error(result.detail);
+                    let localMachineId: string | undefined;
+                    if (address.relayPort !== undefined) {
+                        const result = await backendsRef.pairLocalDaemon({
+                            daemon: sshDaemon,
+                            name: environment.name,
+                            relayPort: address.relayPort,
+                        });
+                        if (result.kind === 'failed') throw new Error(result.detail);
+                        localMachineId = result.machineId;
+                    }
                     await backendsRef.enrollSshDaemon({
                         environmentId: environment.id,
                         name: environment.name,
                         address,
                         daemon: sshDaemon,
-                        localMachineId: result.machineId,
+                        localMachineId,
                         remoteMachineIds: environment.remoteMachineIds,
                     });
-                    return result.machineId ? { machineId: result.machineId } : undefined;
+                    return localMachineId ? { machineId: localMachineId } : undefined;
                 },
                 onMachineRemoved: async machineId => {
                     await backendsRef?.revokeLocalMachine(machineId);

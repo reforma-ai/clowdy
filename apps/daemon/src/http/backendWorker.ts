@@ -20,6 +20,7 @@ const pairBody = z.object({
         .min(1)
         .max(64 * 1024)
         .optional(),
+    remoteAccess: z.boolean().optional(),
 });
 const linkBody = z.object({ backendId: z.string().min(1).max(200), spaceId: z.string().min(1).max(200) });
 const clientTrustCodeBody = z.strictObject({ requestId: z.string().min(1).max(200) });

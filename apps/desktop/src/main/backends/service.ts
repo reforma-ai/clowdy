@@ -252,6 +252,7 @@ export class BackendService implements BackendsBridge {
     readonly #reconnectIntervalMs: number;
     readonly #onSshRemoteMachineIds?: BackendServiceDeps['onSshRemoteMachineIds'];
     readonly #sshDaemons = new Map<string, SshDaemonEntry>();
+    readonly #sshPairings = new Map<string, Promise<void>>();
     #signIn: SignInAttempt | undefined;
     /** What the page may show of the waiting sign-in: its code, never its poll secret or state. */
     #pending: BackendSignInPending | null = null;
@@ -455,7 +456,23 @@ export class BackendService implements BackendsBridge {
         }
     }
 
-    async #pairSshWithRemote(entry: SshDaemonEntry, remoteId: string): Promise<void> {
+    #pairSshWithRemote(entry: SshDaemonEntry, remoteId: string): Promise<void> {
+        const key = `${entry.environmentId}\0${remoteId}`;
+        const previous = this.#sshPairings.get(key) ?? Promise.resolve();
+        const current = previous
+            .catch(() => undefined)
+            .then(() => {
+                if (this.#closed || this.#sshDaemons.get(entry.environmentId) !== entry) return;
+                return this.#runPairSshWithRemote(entry, remoteId);
+            });
+        const tracked = current.finally(() => {
+            if (this.#sshPairings.get(key) === tracked) this.#sshPairings.delete(key);
+        });
+        this.#sshPairings.set(key, tracked);
+        return tracked;
+    }
+
+    async #runPairSshWithRemote(entry: SshDaemonEntry, remoteId: string): Promise<void> {
         const resolved = await this.#target(remoteId);
         if ('failure' in resolved) return;
         const stored = remoteId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(remoteId);
@@ -471,6 +488,7 @@ export class BackendService implements BackendsBridge {
         let machineId = memberships.find(
             m => m.backendId === backendId && m.url === resolved.target.url && typeof m.machineId === 'string'
         )?.machineId;
+        let newlyPaired = false;
 
         if (!machineId) {
             const made = await this.#call(resolved.target, {
@@ -485,12 +503,46 @@ export class BackendService implements BackendsBridge {
                 url: resolved.target.url,
                 code,
                 name: entry.name,
+                remoteAccess: true,
                 ...(resolved.target.ca && { ca: resolved.target.ca }),
             });
             if (paired.status !== 200) return;
             const id = (paired.body as { machine?: { id?: unknown } } | null)?.machine?.id;
             if (typeof id !== 'string') return;
             machineId = id;
+            newlyPaired = true;
+        }
+
+        if (newlyPaired) {
+            const view = await this.#call(resolved.target, {
+                method: 'GET',
+                path: `/v1/machines/${encodeURIComponent(machineId)}`,
+                timeoutMs: 8000,
+                lane: 'background',
+            }).catch(() => undefined);
+            const controllerRequired = view?.ok
+                ? (view.body as { controllerRequired?: unknown } | null)?.controllerRequired
+                : undefined;
+            if (controllerRequired === false) {
+                await this.#call(resolved.target, {
+                    method: 'PATCH',
+                    path: `/v1/machines/${encodeURIComponent(machineId)}`,
+                    body: { controllerRequired: true },
+                    timeoutMs: 8000,
+                    lane: 'control',
+                }).catch(() => undefined);
+            }
+        }
+
+        if (resolved.target.token) {
+            await entry
+                .daemon('POST', ROUTES.backendWorkerClientTrustConfirmDesktop(backendId), {
+                    backendUrl: resolved.target.url,
+                    backendCa: resolved.target.ca ?? null,
+                    machineId,
+                    desktopToken: resolved.target.token,
+                })
+                .catch(() => undefined);
         }
 
         const changed = entry.remoteMachineIds[backendId] !== machineId;
@@ -554,7 +606,7 @@ export class BackendService implements BackendsBridge {
                     path: `/v1/machines/${encodeURIComponent(candidate.id)}/spaces`,
                     body: { spaceId: space.id, granted: true },
                     timeoutMs: 8000,
-                    lane: 'background',
+                    lane: 'control',
                 }).catch(() => undefined);
             }
         }
@@ -1354,19 +1406,34 @@ export class BackendService implements BackendsBridge {
             connectionId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(connectionId);
         if (!stored?.backendId || stored.ssh || stored.url !== target.url) return false;
 
+        const body = {
+            backendUrl: target.url,
+            backendCa: target.ca ?? null,
+            machineId,
+            desktopToken: target.token,
+        };
+        const route = ROUTES.backendWorkerClientTrustConfirmDesktop(stored.backendId);
         try {
             const daemon = await this.#daemon();
-            const result = await daemon?.('POST', ROUTES.backendWorkerClientTrustConfirmDesktop(stored.backendId), {
-                backendUrl: target.url,
-                backendCa: target.ca ?? null,
-                machineId,
-                desktopToken: target.token,
-            });
-            return result?.status === 200 && (result.body as { confirmed?: unknown } | null)?.confirmed === true;
+            const result = await daemon?.('POST', route, body);
+            if (result?.status === 200 && (result.body as { confirmed?: unknown } | null)?.confirmed === true) {
+                return true;
+            }
         } catch {
-            // Old daemons and unreachable memberships leave the interactive code flow available.
-            return false;
+            // Old daemons and unreachable memberships leave SSH confirmation and the interactive code flow available.
         }
+        for (const entry of this.#sshDaemons.values()) {
+            if (entry.remoteMachineIds[stored.backendId] !== machineId) continue;
+            try {
+                const result = await entry.daemon('POST', route, body);
+                if (result.status === 200 && (result.body as { confirmed?: unknown } | null)?.confirmed === true) {
+                    return true;
+                }
+            } catch {
+                // Unreachable or older SSH daemons leave the interactive code flow available.
+            }
+        }
+        return false;
     }
 
     async readBinary(request: Omit<BackendRequest, 'body' | 'binary'>): Promise<BackendBinaryResponse> {
@@ -2242,11 +2309,7 @@ export class BackendService implements BackendsBridge {
 
         if (membership === null) return;
 
-        if (
-            membership === undefined &&
-            !(await this.#revoke(stored.id, stored.revocationPending.machineId, 'background'))
-        )
-            return;
+        if (membership === undefined && !(await this.#revoke(stored.id, stored.revocationPending.machineId))) return;
 
         const { revocationPending: _done, ...rest } = stored;
 

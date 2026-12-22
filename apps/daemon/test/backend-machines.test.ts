@@ -879,3 +879,21 @@ function rawBackend(store: BackendStore): Database {
     cleanup.push(() => db.close());
     return db;
 }
+
+test('POST /v1/backend-worker/pair forwards remoteAccess to enable controllerRequired on the paired machine', async () => {
+    const b = await backend();
+    const h = await startHarness();
+    cleanup.push(() => h.stop());
+    const { body } = await b.call(b.alice.token, 'POST', 'pairings', {});
+    const response = await h.fetch('/v1/backend-worker/pair', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: b.url, code: body.code, name: 'SSH Box', remoteAccess: true }),
+    });
+    expect(response.status).toBe(200);
+    const { machine } = (await response.json()) as { machine: { id: string } };
+    expect((await machineOf(b, b.alice.token, machine.id)).body).toMatchObject({
+        id: machine.id,
+        controllerRequired: true,
+    });
+});
