@@ -1,15 +1,22 @@
-import { backendSettingsSchema, MEMORY_LIMITS, MEMORY_NOTE_TYPES } from '@clowdy/protocol';
+import { backendSettingsSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from '../../errors';
 import { OWN_ORGANIZATION_LIMIT } from '../../publicAccounts';
-import { emptyBodySchema, parseJson, safeNonNegativeInt, safePositiveInt } from '../validation';
+import {
+    createOrganizationSchema,
+    emptyBodySchema,
+    issueInvitationSchema,
+    parseJson,
+    roleSchema,
+    safeNonNegativeInt,
+    safePositiveInt,
+    spaceAccessSchema,
+} from '../validation';
 
 import type { BackendInvitationInput } from '@clowdy/protocol';
 import type { BackendRouteServices, RouteEntry } from './types';
 
-const roleSchema = z.enum(['admin', 'member']);
-const spaceAccessSchema = z.enum(['all', 'selected']);
 const githubOperationSchema = z.enum(['clone', 'fetch', 'push', 'create_pull_request']);
 
 const bindGitHubInstallationSchema = z.strictObject({
@@ -37,41 +44,9 @@ const settingsDocumentSchema = z.strictObject({
     revision: safeNonNegativeInt,
 });
 
-const memoryNoteSchema = z.strictObject({
-    name: z.string(),
-    description: z.string(),
-    type: z.enum(MEMORY_NOTE_TYPES),
-    body: z.string(),
-});
-
-const memoryUpdateSchema = z.strictObject({
-    name: z.string().optional(),
-    description: z.string().optional(),
-    type: z.enum(MEMORY_NOTE_TYPES).optional(),
-    body: z.string().optional(),
-    expectedRevision: safeNonNegativeInt.optional(),
-});
-
-const memoryImportSchema = z.strictObject({
-    notes: z.array(memoryNoteSchema).max(MEMORY_LIMITS.notes),
-});
-
-const createOrganizationSchema = z.strictObject({
-    name: z.string(),
-});
-
 const createTeamSchema = z.strictObject({
     name: z.string(),
     adminUserId: z.string(),
-});
-
-const issueInvitationSchema = z.strictObject({
-    teamId: z.string(),
-    role: roleSchema,
-    spaceAccess: spaceAccessSchema,
-    spaceIds: z.array(z.string()).max(100).optional(),
-    email: z.string().optional(),
-    expiresIn: z.number().int().safe().optional(),
 });
 
 const revokeInvitationSchema = z.strictObject({
@@ -135,22 +110,12 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             [
                 'POST',
                 at(),
-                ({ tx, actor, params, body, execution }) => {
-                    const parsed = memoryNoteSchema.safeParse(body);
-                    return memory.create(tx, actor, spaceOf(params), parsed.success ? parsed.data : body, execution);
-                },
+                ({ tx, actor, params, body, execution }) => memory.create(tx, actor, spaceOf(params), body, execution),
             ],
             [
                 'POST',
                 at('/import'),
-                ({ tx, actor, params, body, execution }) => {
-                    // Reject unknown top-level keys while letting `memory.import` run authorization and detailed messages.
-                    if (Object.keys(body).some(key => key !== 'notes')) {
-                        return memory.import(tx, actor, spaceOf(params), body, execution);
-                    }
-                    const parsed = memoryImportSchema.safeParse(body);
-                    return memory.import(tx, actor, spaceOf(params), parsed.success ? parsed.data : body, execution);
-                },
+                ({ tx, actor, params, body, execution }) => memory.import(tx, actor, spaceOf(params), body, execution),
             ],
             [
                 'GET',
@@ -160,17 +125,8 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             [
                 'PATCH',
                 at('/([^/]+)'),
-                ({ tx, actor, params, body, execution }) => {
-                    const parsed = memoryUpdateSchema.safeParse(body);
-                    return memory.update(
-                        tx,
-                        actor,
-                        spaceOf(params),
-                        noteOf(params),
-                        parsed.success ? parsed.data : body,
-                        execution
-                    );
-                },
+                ({ tx, actor, params, body, execution }) =>
+                    memory.update(tx, actor, spaceOf(params), noteOf(params), body, execution),
             ],
             [
                 'DELETE',

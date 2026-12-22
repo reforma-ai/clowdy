@@ -135,3 +135,30 @@ export const printableIdSchema = z
     .regex(/^[\x21-\x7e]+$/);
 
 export const emptyBodySchema = z.strictObject({});
+
+export const roleSchema = z.enum(['admin', 'member']);
+export const spaceAccessSchema = z.enum(['all', 'selected']);
+
+export const profileAvatarSchema = z.union([
+    z.strictObject({ kind: z.enum(['gaze', 'gravatar']) }),
+    z.strictObject({ kind: z.literal('upload'), dataUrl: z.string() }),
+]);
+
+export const profileUpdateSchema = z.strictObject({
+    name: z.string().optional(),
+    avatar: profileAvatarSchema.optional(),
+    preferredLocale: z.unknown().optional(),
+});
+
+export const createOrganizationSchema = z.strictObject({
+    name: z.string(),
+});
+
+export const issueInvitationSchema = z.strictObject({
+    teamId: z.string(),
+    role: roleSchema,
+    spaceAccess: spaceAccessSchema,
+    spaceIds: z.array(z.string()).max(100).optional(),
+    email: z.string().optional(),
+    expiresIn: z.number().int().safe().optional(),
+});

@@ -2,7 +2,14 @@ import { randomBytes } from 'node:crypto';
 
 import { digest } from '../crypto';
 import { BackendError } from '../errors';
-import { emptyBodySchema, type JsonObject, parseJson } from '../http/validation';
+import {
+    createOrganizationSchema,
+    emptyBodySchema,
+    issueInvitationSchema,
+    type JsonObject,
+    parseJson,
+    profileUpdateSchema,
+} from '../http/validation';
 import { BackendProfiles } from '../profiles';
 import { BackendSettingsService } from '../settings';
 import { BackendTasks } from '../tasks';
@@ -10,15 +17,12 @@ import {
     authAcceptInvitationSchema,
     authAiMemberSchema,
     authConfirmEmailSchema,
-    authCreateOrganizationSchema,
     authCreateSpaceSchema,
     authDesktopAuthorizeSchema,
     authDesktopGrantSchema,
     authIdSchema,
-    authIssueInvitationSchema,
     authPolicySchema,
     authPreferencesSchema,
-    authProfileUpdateSchema,
     authRequestEmailSchema,
     authRevokeInvitationSchema,
     authSetMemberSchema,
@@ -153,7 +157,7 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
     } = ctx;
 
     if (path === '/auth/profile') {
-        const input = parseJson(body, authProfileUpdateSchema);
+        const input = parseJson(body, profileUpdateSchema);
         return reply(await write(async tx => new BackendProfiles(auth.store).update(tx, session.userId, input)));
     }
     if (path === '/auth/ai-members') {
@@ -232,7 +236,7 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
     }
     if (path === '/auth/organizations') {
         if (!accounts.capabilities(origin).organizationCreation) throw new BackendError('not_found');
-        const { name } = parseJson(body, authCreateOrganizationSchema);
+        const { name } = parseJson(body, createOrganizationSchema);
         return reply(await accounts.createOrganization(origin, session.userId, name, validateSession));
     }
     if (path === '/auth/invitations/accept') {
@@ -249,7 +253,7 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
         if (typeof body.teamId === 'string') {
             await write(async tx => auth.store.assertTeamAdmin(tx, actor, body.teamId as string));
         }
-        const input = parseJson(body, authIssueInvitationSchema);
+        const input = parseJson(body, issueInvitationSchema);
         return reply(await write(async tx => invitations.issue(tx, actor, input as BackendInvitationInput)));
     }
     if (path === '/auth/invitations/revoke') {

@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { BackendError } from '../../errors';
 import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
-import { emptyBodySchema, parseJson } from '../validation';
+import { emptyBodySchema, parseJson, profileUpdateSchema } from '../validation';
 import { AfterBackendCommit } from './types';
 
 import type { BackendRouteServices, RouteEntry } from './types';
@@ -14,17 +14,6 @@ const createUserSchema = z.strictObject({
 
 const setUserStateSchema = z.strictObject({
     disabled: z.boolean(),
-});
-
-const profileAvatarSchema = z.union([
-    z.strictObject({ kind: z.enum(['gaze', 'gravatar']) }),
-    z.strictObject({ kind: z.literal('upload'), dataUrl: z.string() }),
-]);
-
-const profileUpdateSchema = z.strictObject({
-    name: z.string().optional(),
-    avatar: profileAvatarSchema.optional(),
-    preferredLocale: z.unknown().optional(),
 });
 
 const clientTrustRequestSchema = z.strictObject({

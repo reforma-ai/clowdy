@@ -2,7 +2,14 @@ import { backendSettingsSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { digest } from '../crypto';
-import { safeNonNegativeInt } from '../http/validation';
+import {
+    createOrganizationSchema,
+    issueInvitationSchema,
+    profileUpdateSchema,
+    roleSchema,
+    safeNonNegativeInt,
+    spaceAccessSchema,
+} from '../http/validation';
 
 import type { JsonObject } from '../http/validation';
 
@@ -61,8 +68,6 @@ export function buildAuthCookieNames(backendId: string, origin: string, secure: 
 }
 
 const authText = z.string().max(1024);
-const roleSchema = z.enum(['admin', 'member']);
-const spaceAccessSchema = z.enum(['all', 'selected']);
 
 // --- Public `/auth/*` POST schemas ---
 
@@ -152,17 +157,6 @@ export const loginSchema = z.strictObject({
 
 // --- Authenticated `/auth/*` POST schemas ---
 
-const profileAvatarSchema = z.union([
-    z.strictObject({ kind: z.enum(['gaze', 'gravatar']) }),
-    z.strictObject({ kind: z.literal('upload'), dataUrl: z.string() }),
-]);
-
-export const authProfileUpdateSchema = z.strictObject({
-    name: z.string().optional(),
-    avatar: profileAvatarSchema.optional(),
-    preferredLocale: z.unknown().optional(),
-});
-
 export const authAiMemberSchema = z.strictObject({
     spaceId: authText,
     profile: z.unknown(),
@@ -214,10 +208,6 @@ export const authSocialUnlinkSchema = z.strictObject({
     provider: z.unknown(),
 });
 
-export const authCreateOrganizationSchema = z.strictObject({
-    name: z.string(),
-});
-
 export const authAcceptInvitationSchema = z.union([
     z.strictObject({ id: z.string().min(1) }),
     z.strictObject({ token: authText }),
@@ -225,15 +215,6 @@ export const authAcceptInvitationSchema = z.union([
 
 export const authIdSchema = z.strictObject({
     id: authText,
-});
-
-export const authIssueInvitationSchema = z.strictObject({
-    teamId: z.string(),
-    role: roleSchema,
-    spaceAccess: spaceAccessSchema,
-    spaceIds: z.array(z.string()).max(100).optional(),
-    email: z.string().optional(),
-    expiresIn: z.number().int().safe().optional(),
 });
 
 export const authRevokeInvitationSchema = z.strictObject({
