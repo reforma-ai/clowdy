@@ -1,0 +1,469 @@
+import {
+    backendWorkspaceBody,
+    backendWorkspaceDeadlineMs,
+    backendWorkspaceMaxBodyBytes,
+    classifyBackendWorkspaceRoute,
+    isBackendWorkspaceLiveOperation,
+    isOwnerOnlyWorkspaceMutation,
+    parseBackendWorkspaceBody,
+} from '@clowdy/protocol';
+
+import { BackendError } from '../errors';
+import {
+    authorizeTunnelWorkspace,
+    spaceIdsFor,
+    type TunnelHost,
+    type TunnelPeer,
+    validateTunnelContext,
+} from './authorization';
+import {
+    CHUNK,
+    Credit,
+    type CreditedStream,
+    creditedStream,
+    encodeChunk,
+    MAX_ACTOR_REQUESTS,
+    MAX_ACTOR_STREAMS,
+    MAX_MACHINE_REQUESTS,
+    pickHeaders,
+    REQUEST_HEADERS,
+    RESPONSE_HEADERS,
+    readCapped,
+} from './wire';
+
+import type { BackendMachines } from '../machines';
+
+const MAX_TUNNEL_REQUESTS = 512;
+const DEADLINE_MARGIN_MS = 2000;
+const MAX_IDLE_SECONDS = 250;
+const MAX_STREAM_LIFETIME_MS = 12 * 60 * 60 * 1000;
+const NO_BODY = new Set([204, 205, 304]);
+
+interface PendingRequest {
+    policy: BackendMachines;
+    token: string;
+    userId: string;
+    ownerUserId: string;
+    machineId: string;
+    epochs: string;
+    peer: TunnelPeer;
+    upload: Credit;
+    download: CreditedStream;
+    stream: boolean;
+    expiresAt: number;
+    started: boolean;
+    hasBody?: boolean;
+    output?: ReadableStreamDefaultController<Uint8Array>;
+    removeAbort: () => void;
+    resolve: (response: Response) => void;
+    reject: (error: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Forwards allowlisted HTTP, SSE, and WebSocket-bridged requests over a live workspace tunnel peer
+ * with credit-based streaming, per-actor quotas, and continuous revocation-epoch validation.
+ */
+export class TunnelRequestProxy {
+    private requests = new Map<string, PendingRequest>();
+
+    constructor(private readonly host: TunnelHost) {}
+
+    async request(
+        token: string,
+        machineId: string,
+        request: Request,
+        rest: string,
+        search: string,
+        keepOpen: (idleSeconds: number) => void,
+        websocket: boolean,
+        policy: BackendMachines
+    ): Promise<Response> {
+        const { access, epochs } = await authorizeTunnelWorkspace(this.host.store, policy, token, machineId);
+        const peer = this.host.getPeer(machineId);
+        if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
+
+        let target = `/v1/${rest}${search}`;
+        const lastEventId = request.headers.get('last-event-id');
+        if (rest === 'events' && lastEventId !== null && !new URLSearchParams(search).has('cursor'))
+            target += `${search ? '&' : '?'}cursor=${encodeURIComponent(lastEventId.trim())}`;
+
+        const route = websocket
+            ? classifyBackendWorkspaceRoute('GET', target, 'websocket')
+            : (classifyBackendWorkspaceRoute(request.method, target, 'http') ??
+              classifyBackendWorkspaceRoute(request.method, target, 'sse'));
+        if (!route || !isBackendWorkspaceLiveOperation(route.operation))
+            throw new BackendError('invalid', 'This daemon request is not supported');
+        if (!peer.data.operations?.includes(route.operation))
+            throw new BackendError('invalid', 'This machine does not support this daemon request');
+        if (route.ownerOnly && access.access !== 'owner')
+            throw new BackendError('forbidden', 'Only the machine owner can access this endpoint');
+
+        const kind = backendWorkspaceBody(route.operation);
+        const hasBody = kind !== 'none';
+        for (const name of REQUEST_HEADERS) {
+            const value = request.headers.get(name);
+            if (value !== null && (value.length > 1024 || /[\r\n]/.test(value))) throw new BackendError('invalid');
+        }
+        const limit = route.transport === 'websocket' ? Infinity : backendWorkspaceMaxBodyBytes(route.operation);
+        if (hasBody && Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
+
+        let onMachine = 0;
+        let forActor = 0;
+        let actorStreams = 0;
+        for (const p of this.requests.values()) {
+            if (p.peer === peer) onMachine++;
+            if (p.machineId === machineId && p.userId === access.userId) {
+                forActor++;
+                if (p.stream) actorStreams++;
+            }
+        }
+        const isStream = route.transport !== 'http';
+        if (
+            this.requests.size >= MAX_TUNNEL_REQUESTS ||
+            onMachine >= MAX_MACHINE_REQUESTS ||
+            forActor >= MAX_ACTOR_REQUESTS ||
+            (isStream && actorStreams >= MAX_ACTOR_STREAMS)
+        )
+            throw new BackendError('conflict', 'Too many tunnel requests');
+
+        const requestId = crypto.randomUUID();
+        const bodyAbort = new AbortController();
+        const onAbort = () => this.cancel(requestId);
+        const response = new Promise<Response>((resolve, reject) => {
+            const pending: PendingRequest = {
+                policy,
+                token,
+                userId: access.userId,
+                ownerUserId: access.ownerUserId,
+                machineId,
+                epochs,
+                peer,
+                upload: new Credit(),
+                download: creditedStream(
+                    bytes => this.host.send(peer, { type: 'credit', id: requestId, bytes }),
+                    () => this.cancel(requestId)
+                ),
+                stream: isStream,
+                expiresAt: isStream ? Date.now() + MAX_STREAM_LIFETIME_MS : Number.POSITIVE_INFINITY,
+                started: false,
+                removeAbort: () => {
+                    bodyAbort.abort();
+                    request.signal.removeEventListener('abort', onAbort);
+                },
+                resolve,
+                reject,
+                timer: setTimeout(
+                    () => this.cancel(requestId, new BackendError('conflict', 'The machine did not answer')),
+                    backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS
+                ),
+            };
+            this.requests.set(requestId, pending);
+        });
+        request.signal.addEventListener('abort', onAbort, { once: true });
+
+        const begin = async () => {
+            try {
+                let body = request.body;
+                if (kind === 'json') {
+                    const read = await readCapped(body, limit, bodyAbort.signal);
+                    if (!this.requests.has(requestId)) return;
+                    if (read === 'too_large') throw new BackendError('too_large');
+                    const canonical = read === 'failed' ? null : parseBackendWorkspaceBody(route.operation, read.text);
+                    if (canonical === null)
+                        throw new BackendError('invalid', 'This daemon request body is not supported');
+                    if (access.access !== 'owner' && isOwnerOnlyWorkspaceMutation(route.operation, canonical))
+                        throw new BackendError('forbidden', 'Only the machine owner can run this command');
+                    body = new Response(canonical).body;
+                }
+                if (!this.requests.has(requestId)) return;
+                const spaceIds = await this.host.store.db.write(async tx => {
+                    await validateTunnelContext(
+                        tx,
+                        this.host,
+                        token,
+                        machineId,
+                        access.ownerUserId,
+                        epochs,
+                        peer,
+                        policy
+                    );
+                    return access.access === 'owner'
+                        ? (await this.host.store.access.spacesOf(tx, access.userId)).map(space => space.id)
+                        : spaceIdsFor(tx, this.host.store, machineId, access.userId, access.ownerUserId);
+                });
+                if (!this.requests.has(requestId) || this.host.getPeer(machineId) !== peer || this.host.isStopped())
+                    return;
+                if (
+                    !this.host.send(peer, {
+                        type: 'request',
+                        id: requestId,
+                        operation: route.operation,
+                        method: route.method,
+                        target: route.target,
+                        transport: route.transport,
+                        headers: pickHeaders(request.headers, REQUEST_HEADERS),
+                        body: hasBody,
+                        actor: {
+                            userId: access.userId,
+                            owner: access.access === 'owner',
+                            spaceIds,
+                        },
+                    })
+                )
+                    this.cancel(requestId, new BackendError('conflict'));
+                else if (hasBody) void this.upload(requestId, body, limit);
+            } catch (error) {
+                this.cancel(requestId, error);
+            }
+        };
+        if (request.signal.aborted) this.cancel(requestId);
+        else void begin();
+
+        const idleSeconds = Math.max(
+            60,
+            Math.ceil((backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS) / 1000) + 10
+        );
+        keepOpen(isStream || idleSeconds > MAX_IDLE_SECONDS ? 0 : idleSeconds);
+        return response;
+    }
+
+    async handleBinaryChunk(peer: TunnelPeer, id: string, payload: Uint8Array): Promise<void> {
+        const p = this.requests.get(id);
+        if (!p) return;
+        await this.host.store.db.write(tx =>
+            validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
+        );
+        if (this.requests.get(id) !== p) return;
+        if (p.peer !== peer || !p.started || !p.download.push(payload)) throw new Error();
+    }
+
+    async handleControlMessage(peer: TunnelPeer, message: Record<string, unknown> & { id: string }): Promise<void> {
+        const p = this.requests.get(message.id);
+        if (!p) return;
+        if (p.peer !== peer) throw new Error();
+        await this.host.store.db.write(tx =>
+            validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
+        );
+        if (this.requests.get(message.id) !== p) return;
+        if (message.type === 'credit') {
+            if (typeof message.bytes !== 'number' || !p.upload.grant(message.bytes)) throw new Error();
+        } else if (message.type === 'response') {
+            if (
+                p.started ||
+                typeof message.status !== 'number' ||
+                !Number.isInteger(message.status) ||
+                message.status < 200 ||
+                message.status > 599
+            )
+                throw new Error();
+            await this.respond(message.id, p, message.status, pickHeaders(message.headers, RESPONSE_HEADERS));
+        } else if (message.type === 'end') {
+            if (!p.started) throw new Error();
+            p.download.end();
+            if (!p.hasBody) this.finish(message.id);
+        } else if (message.type === 'error') {
+            this.finish(message.id);
+            if (p.started) this.interrupt(p, new Error('Worker stream error'));
+            else p.resolve(Response.json({ error: 'unavailable' }, { status: 502 }));
+        } else throw new Error();
+    }
+
+    closePeer(peer: TunnelPeer): void {
+        for (const [id, p] of this.requests) if (p.peer === peer) this.cancel(id);
+    }
+
+    async sweep(now: number): Promise<void> {
+        for (const [id, p] of this.requests) {
+            if (this.host.isStopped()) return;
+            try {
+                if (now >= p.expiresAt) throw new Error('Stream expired');
+                await this.host.store.db.write(tx =>
+                    validateTunnelContext(
+                        tx,
+                        this.host,
+                        p.token,
+                        p.machineId,
+                        p.ownerUserId,
+                        p.epochs,
+                        p.peer,
+                        p.policy
+                    )
+                );
+            } catch {
+                if (this.requests.get(id) === p) this.cancel(id);
+            }
+        }
+    }
+
+    stop(): void {
+        for (const id of [...this.requests.keys()]) this.cancel(id);
+    }
+
+    private async upload(requestId: string, body: ReadableStream<Uint8Array> | null, limit: number): Promise<void> {
+        const p = this.requests.get(requestId);
+        if (!p) return;
+        let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+        const removeClose = p.upload.onClose(() => {
+            void reader?.cancel().catch(() => {});
+        });
+        try {
+            reader = body?.getReader();
+            let total = 0;
+            if (reader)
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    total += value.length;
+                    if (total > limit) throw new BackendError('too_large');
+                    for (let at = 0; at < value.length; at += CHUNK) {
+                        const part = value.subarray(at, at + CHUNK);
+                        if (!(await p.upload.take(part.length))) return;
+                        await this.host.store.db.write(tx =>
+                            validateTunnelContext(
+                                tx,
+                                this.host,
+                                p.token,
+                                p.machineId,
+                                p.ownerUserId,
+                                p.epochs,
+                                p.peer,
+                                p.policy
+                            )
+                        );
+                        if (
+                            this.requests.get(requestId) !== p ||
+                            this.host.getPeer(p.machineId) !== p.peer ||
+                            this.host.isStopped()
+                        )
+                            return;
+                        if (p.peer.send(encodeChunk(requestId, part)) === 0) throw new BackendError('conflict');
+                    }
+                }
+            await this.host.store.db.write(tx =>
+                validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
+            );
+            if (
+                this.requests.get(requestId) === p &&
+                this.host.getPeer(p.machineId) === p.peer &&
+                !this.host.isStopped()
+            )
+                this.host.send(p.peer, { type: 'end', id: requestId });
+        } catch (error) {
+            this.cancel(requestId, error);
+        } finally {
+            removeClose();
+            void reader?.cancel().catch(() => {});
+        }
+    }
+
+    private async respond(
+        requestId: string,
+        p: PendingRequest,
+        status: number,
+        headers: Record<string, string>
+    ): Promise<void> {
+        try {
+            await this.host.store.db.write(tx =>
+                validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
+            );
+        } catch {
+            this.cancel(requestId);
+            return;
+        }
+        if (this.requests.get(requestId) !== p || this.host.getPeer(p.machineId) !== p.peer || this.host.isStopped())
+            return;
+        p.started = true;
+        clearTimeout(p.timer);
+        if (NO_BODY.has(status)) {
+            p.download.end();
+            p.resolve(new Response(null, { status, headers }));
+        } else {
+            p.hasBody = true;
+            const reader = p.download.stream.getReader();
+            const stream = new ReadableStream<Uint8Array>(
+                {
+                    start: controller => {
+                        p.output = controller;
+                    },
+                    pull: async controller => {
+                        try {
+                            const result = await reader.read();
+                            await this.host.store.db.write(tx =>
+                                validateTunnelContext(
+                                    tx,
+                                    this.host,
+                                    p.token,
+                                    p.machineId,
+                                    p.ownerUserId,
+                                    p.epochs,
+                                    p.peer,
+                                    p.policy
+                                )
+                            );
+                            if (
+                                this.requests.get(requestId) !== p ||
+                                this.host.getPeer(p.machineId) !== p.peer ||
+                                this.host.isStopped()
+                            )
+                                return;
+                            if (result.done) {
+                                controller.close();
+                                this.finish(requestId);
+                            } else controller.enqueue(result.value);
+                        } catch (error) {
+                            if (this.requests.has(requestId)) {
+                                this.finish(requestId);
+                                try {
+                                    controller.error(error);
+                                } catch {
+                                    // Consumer may already have closed or errored the stream.
+                                }
+                            }
+                        }
+                    },
+                    cancel: () => {
+                        void reader.cancel().catch(() => {});
+                        this.cancel(requestId);
+                    },
+                },
+                new ByteLengthQueuingStrategy({ highWaterMark: 256 * 1024 })
+            );
+            p.resolve(new Response(stream, { status, headers }));
+        }
+        if (!p.hasBody) this.finish(requestId);
+    }
+
+    private finish(requestId: string): PendingRequest | undefined {
+        const p = this.requests.get(requestId);
+        if (!p) return;
+        this.requests.delete(requestId);
+        clearTimeout(p.timer);
+        p.removeAbort();
+        p.upload.close();
+        return p;
+    }
+
+    private cancel(requestId: string, error?: unknown): void {
+        const p = this.finish(requestId);
+        if (!p) return;
+        if (p.started) {
+            this.interrupt(p);
+        } else {
+            p.download.fail(new Error('Cancelled'));
+            p.reject(error instanceof BackendError ? error : new BackendError('conflict'));
+        }
+        this.host.send(p.peer, { type: 'cancel', id: requestId });
+    }
+
+    private interrupt(p: PendingRequest, error?: Error): void {
+        p.download.fail(error ?? new Error('Cancelled'));
+        if (!p.hasBody) return;
+        try {
+            if (error) p.output?.error(error);
+            else p.output?.close();
+        } catch {
+            // Consumer may already have closed or errored the stream.
+        }
+    }
+}
