@@ -146,9 +146,15 @@ test('expiry and verified email recovery bind to the pending client and cannot f
     await store.db.write(tx =>
         tx.execute(`INSERT INTO account_emails VALUES ($1,$2,$3)`, [userId, 'verified@example.test', Date.now()])
     );
-    const mail = await store.db.write(tx => trust.recovery(tx, userId, credentialId, request.id));
+    await store.db.write(tx => tx.execute(`UPDATE users SET preferred_locale='ru' WHERE id=$1`, [userId]));
+    const mail = await store.db.write(tx =>
+        trust.recovery(tx, userId, credentialId, request.id, 'https://cloud.clowdy.app')
+    );
     const code = mail.text.match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)![0];
     expect(mail.to).toBe('verified@example.test');
+    expect(mail.html).toContain('Подтвердите удалённый доступ');
+    expect(mail.html).toContain(`>${code}</p>`);
+    expect(mail.html).toContain('https://cloud.clowdy.app');
     await store.db.write(tx =>
         tx.execute(`UPDATE account_emails SET email=$1 WHERE "userId"=$2`, ['changed@example.test', userId])
     );

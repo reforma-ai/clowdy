@@ -4,7 +4,7 @@ import * as messages from '@clowdy/i18n/messages';
 import { hashPassword, normalizeEmail, validPassword } from './auth';
 import { databaseNumber } from './database';
 import { type MailLocale } from './locale';
-import { renderLetterHtml } from './mailLetter';
+import { renderLetterMessage } from './mailLetter';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
 import { BackendError, digest, nameOf } from './store';
 
@@ -111,13 +111,7 @@ export class BackendPublicAccounts {
     }
     /** Preserve the English plain-text copy and build the translated alternatives from the letter. */
     private letter(to: string, englishText: string, letter: BackendLetter, locale: MailLocale): BackendMailMessage {
-        const text =
-            locale === 'en'
-                ? englishText
-                : [letter.headline, letter.lead, letter.code, letter.action?.url, letter.note]
-                      .filter(Boolean)
-                      .join('\n\n');
-        return { to, subject: letter.subject, text, html: renderLetterHtml(letter, this.config.publicOrigin!, locale) };
+        return renderLetterMessage(to, englishText, letter, this.config.publicOrigin!, locale);
     }
     private link(purpose: Purpose, token: string) {
         const path = purpose === 'register' ? '/signup' : purpose === 'reset' ? '/reset-password' : '/login';

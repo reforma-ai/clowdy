@@ -1,6 +1,7 @@
 import * as messages from '@clowdy/i18n/messages';
 
 import type { MailLocale } from './locale';
+import type { BackendMailMessage } from './mail';
 /**
  * The HTML part of a public-account mail, ported from Reforma's transactional letter (`transactional.hbs`): the same
  * layout, type and colors, with Clowdy's name and icon. It loads nothing remote: no web font, no tracking, and the icon
@@ -133,4 +134,24 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
 </body>
 </html>
 `;
+}
+
+/** Preserve the English plain-text copy and build translated text and HTML alternatives from the letter. */
+export function renderLetterMessage(
+    to: string,
+    englishText: string,
+    letter: BackendLetter,
+    publicOrigin?: string,
+    locale: MailLocale = 'en'
+): BackendMailMessage {
+    const text =
+        locale === 'en'
+            ? englishText
+            : [letter.headline, letter.lead, letter.code, letter.action?.url, letter.note].filter(Boolean).join('\n\n');
+    return {
+        to,
+        subject: letter.subject,
+        text,
+        ...(publicOrigin && { html: renderLetterHtml(letter, publicOrigin, locale) }),
+    };
 }

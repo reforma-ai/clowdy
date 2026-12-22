@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { BackendAuth } from '../src/backend/auth';
+import { MAIL_LOGO_CID } from '../src/backend/mailLetter';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { type RemotePrompt, setupRemoteAccess } from '../src/backend/worker/remoteSetup';
@@ -244,5 +245,8 @@ test('client recovery emails the confirmed address and keeps the code out of the
     expect(letters.map(letter => letter.to)).toEqual([email]);
     const code = letters[0]?.text.match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0];
     expect(code).toBeDefined();
+    expect(letters[0]?.html).toContain(`cid:${MAIL_LOGO_CID}`);
+    expect(letters[0]?.html).toContain(`>${code!}</p>`);
+    expect(letters[0]?.html).toContain('Confirm remote access');
     expect((await call('confirm', { requestId, code })).status).toBe(200);
 });

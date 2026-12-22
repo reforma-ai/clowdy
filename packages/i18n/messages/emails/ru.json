@@ -30,5 +30,9 @@
     "emails_signin": "Войти",
     "emails_sent": "Отправлено сервером Clowdy по адресу",
     "emails_changed_lead": "Новый адрес вашего аккаунта Clowdy — {email}. Старый адрес больше нельзя использовать для входа или восстановления доступа.",
-    "emails_code_preheader": "Ваш код подтверждения Clowdy: {code}"
+    "emails_code_preheader": "Ваш код подтверждения Clowdy: {code}",
+    "emails_trust_recovery_subject": "Подтверждение удалённого доступа Clowdy",
+    "emails_trust_recovery_headline": "Подтвердите удалённый доступ",
+    "emails_trust_recovery_lead": "Введите этот код в клиенте с активной сессией, из которого запрошен удалённый доступ.",
+    "emails_trust_recovery_note": "Код действует 10 минут. Если вы его не запрашивали, проигнорируйте это письмо."
 }
