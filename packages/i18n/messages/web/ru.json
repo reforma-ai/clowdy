@@ -147,6 +147,7 @@
     "web_enter_this_code_on_your_new_device": "Введите этот код на новом устройстве",
     "web_enter_pairing_code": "Введите код подключения",
     "web_email_confirmation_code": "Код из письма",
+    "web_dont_have_access_to_the_device": "Нет доступа к устройству?",
     "web_did_not_get_the_confirmation_code": "Не получили код?",
     "web_resend_confirmation_code": "Отправить снова",
     "web_resend_confirmation_code_in": "Повтор через {seconds} с",

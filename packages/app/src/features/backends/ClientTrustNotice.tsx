@@ -727,7 +727,7 @@ function ConfirmClient({
                 )}
                 {!number && (
                     <Text className={styles.recovery} variant="sm" color="secondary">
-                        {emailSent && <>{m.web_did_not_get_the_confirmation_code()} </>}
+                        {emailSent ? m.web_did_not_get_the_confirmation_code() : m.web_dont_have_access_to_the_device()}{' '}
                         <Button
                             variant="inline"
                             size="unset"
