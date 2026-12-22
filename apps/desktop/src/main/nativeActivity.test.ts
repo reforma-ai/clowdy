@@ -311,11 +311,18 @@ describe('native activity tray', () => {
                 title: 'Build',
                 body: 'Chat finished',
                 projectName: 'Clowdy',
+                projectIcon: { hue: 145 },
+                projectIconDataUrl: 'data:image/png;base64,AAAA',
                 projectId: 'p1',
                 chatId: 'c1',
             })
         ).toBe(true);
         expect(notchNotifies).toHaveLength(1);
+        expect(notchNotifies[0]).toMatchObject({
+            projectName: 'Clowdy',
+            projectIcon: { hue: 145 },
+            projectIconDataUrl: 'data:image/png;base64,AAAA',
+        });
         callbacks!.onNotificationClick?.({ projectId: 'p1', chatId: 'c1' });
         expect(openNotification).toHaveBeenCalledWith({ projectId: 'p1', chatId: 'c1' });
 
@@ -475,6 +482,7 @@ describe('native activity tray', () => {
                 title: 'Approve deploy',
                 body: 'Chat needs your attention',
                 projectName: 'Clowdy',
+                projectIcon: { hue: 145, personal: false },
                 projectId: 'p1',
                 chatId: 'c2',
             })
@@ -485,6 +493,8 @@ describe('native activity tray', () => {
             title: 'Approve deploy',
             body: 'Chat needs your attention',
             projectName: 'Clowdy',
+            projectHue: 145,
+            projectPersonal: false,
             projectId: 'p1',
             chatId: 'c2',
         });

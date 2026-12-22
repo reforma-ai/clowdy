@@ -22,6 +22,8 @@ bool clowdy_live_activity_notify(
     const char *title,
     const char *body,
     const char *projectName,
+    int32_t projectHue,
+    bool projectPersonal,
     const char *projectId,
     const char *chatId,
     int32_t working,
@@ -136,6 +138,13 @@ static napi_value Notify(napi_env env, napi_callback_info info) {
     std::string title = getStringProp(env, argv[0], "title");
     std::string body = getStringProp(env, argv[0], "body");
     std::string projectName = getStringProp(env, argv[0], "projectName");
+    napi_value vHue;
+    int32_t projectHue = -1;
+    if (napi_get_named_property(env, argv[0], "projectHue", &vHue) == napi_ok) {
+        int32_t val = -1;
+        if (napi_get_value_int32(env, vHue, &val) == napi_ok) projectHue = val;
+    }
+    bool projectPersonal = getBoolProp(env, argv[0], "projectPersonal", false);
     std::string projectId = getStringProp(env, argv[0], "projectId");
     std::string chatId = getStringProp(env, argv[0], "chatId");
     int32_t working = getIntProp(env, argv[0], "working");
@@ -150,6 +159,8 @@ static napi_value Notify(napi_env env, napi_callback_info info) {
         title.c_str(),
         body.c_str(),
         projectName.c_str(),
+        projectHue,
+        projectPersonal,
         projectId.c_str(),
         chatId.c_str(),
         working,

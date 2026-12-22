@@ -90,6 +90,8 @@ export interface LiveActivityNotifyPayload {
     title: string;
     body: string;
     projectName?: string;
+    projectHue: number;
+    projectPersonal: boolean;
     projectId: string;
     chatId: string;
     working: number;
@@ -283,6 +285,8 @@ export class NativeActivity {
                         title: notification.title,
                         body: notification.body,
                         ...(notification.projectName && { projectName: notification.projectName }),
+                        projectHue: notification.projectIcon?.hue ?? -1,
+                        projectPersonal: notification.projectIcon?.personal ?? false,
                         projectId: notification.projectId,
                         chatId: notification.chatId,
                         working: snapshot.counts.working,

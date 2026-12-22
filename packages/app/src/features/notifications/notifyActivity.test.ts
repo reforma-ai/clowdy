@@ -409,12 +409,20 @@ describe('chat notifications', () => {
         notificationPreferences.setDelivery('island');
 
         const state = root();
+        Object.assign(state, {
+            projects: [{ id: 'p1', name: 'Flexbe', personal: false }],
+            sharedSpaces: [],
+            projectIcons: { src: () => 'data:image/png;base64,AAAA' },
+        });
         notifyActivity(completion('gen-1'), state);
         expect(notify).toHaveBeenCalledWith(
             expect.objectContaining({
                 kind: 'completion',
                 title: 'A chat',
                 body: 'Chat finished',
+                projectName: 'Flexbe',
+                projectIcon: { hue: expect.any(Number) },
+                projectIconDataUrl: 'data:image/png;base64,AAAA',
                 projectId: 'p1',
                 chatId: 'c1',
             })

@@ -11,9 +11,12 @@ import type {
 } from '../../bridge/nativeActivity';
 import type { RootStore } from '../../stores/RootStore';
 
-function projectGroupIcon(root: RootStore, project: RootStore['projects'][number]): NativeActivityGroupIcon {
+export function projectGroupIcon(
+    root: Pick<RootStore, 'sharedSpaces'> & Partial<Pick<RootStore, 'allSharedSpaces'>>,
+    project: Pick<RootStore['projects'][number], 'id' | 'name' | 'personal'>
+): NativeActivityGroupIcon {
     if (project.personal) return { personal: true };
-    const shared = root.sharedSpaces.find(choice => keyOf(choice) === project.id);
+    const shared = (root.allSharedSpaces ?? root.sharedSpaces)?.find(choice => keyOf(choice) === project.id);
     const name = project.name.trim();
     const colorKey = shared ? `${name}:${shared.connection.backendId}` : name;
     let hash = 0;
