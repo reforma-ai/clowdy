@@ -29,6 +29,13 @@ const html = (text: string, links: StreamLinks = {}, props: { streaming?: boolea
     );
 
 describe('Markdown', () => {
+    it('draws numbered items that continue the numbering under a heading line as a list', () => {
+        const out = html('**First**\n1. One\n2. Two\n\n**Second**\n3. Three\n4. Four');
+
+        expect(out).toMatch(/<ol [^>]*start="3"/);
+        expect(out).not.toMatch(/Second[^<]*<\/strong>[^<]*3\./);
+    });
+
     describe('agent recaps', () => {
         const reply = (text: string, streaming = false) =>
             renderToStaticMarkup(
