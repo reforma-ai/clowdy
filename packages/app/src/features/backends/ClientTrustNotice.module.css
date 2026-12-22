@@ -73,6 +73,15 @@
     margin-inline: var(--spacing-2);
 }
 
+.banner .icon {
+    box-sizing: content-box;
+    margin-inline: 0;
+    padding: var(--spacing-8);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary);
+}
+
 .caption {
     display: flex;
     min-width: 0;

@@ -433,7 +433,12 @@ function TrustCard({
             <div className={styles.header}>
                 <Icon aria-hidden className={styles.icon} />
                 <div className={styles.caption}>
-                    <Text id={titleId} as="h2" variant={placement === 'center' ? 'heading-5' : 'heading-6'}>
+                    <Text
+                        id={titleId}
+                        as="h2"
+                        variant={placement === 'center' ? 'heading-5' : 'heading-6'}
+                        weight="semibold"
+                    >
                         {title}
                     </Text>
                     {device && (
