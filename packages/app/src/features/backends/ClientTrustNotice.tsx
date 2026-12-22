@@ -713,7 +713,7 @@ function ConfirmClient({
                     </Text>
                 ) : (
                     <CodeInput
-                        appearance="joined"
+                        size="md"
                         mode="alphanumeric"
                         length={CODE_LENGTH}
                         groupSize={4}
