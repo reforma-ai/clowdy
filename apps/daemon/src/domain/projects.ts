@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
-import { chatsForRemovedFolders, isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
+import { chatsForRemovedFolders, isTerminalRunStatus, mainFolder, normalizeAutopilotProfiles } from '@clowdy/protocol';
 
 import {
     type ActorContext,
@@ -342,6 +342,17 @@ function mergeSettings(current: ProjectSettings, patch: SettingsPatch = {}): Pro
     for (const [key, value] of Object.entries(patch)) {
         // The agent, its model and that model's level are one choice.
         if (key === 'engine' || key === 'model' || key === 'effort') continue;
+
+        if (key === 'autopilotProfiles') {
+            if (value === null) {
+                delete merged.autopilotProfiles;
+            } else if (value !== undefined) {
+                const normalized = normalizeAutopilotProfiles(value as ProjectSettings['autopilotProfiles']);
+                if (Object.keys(normalized).length > 0) merged.autopilotProfiles = normalized;
+                else delete merged.autopilotProfiles;
+            }
+            continue;
+        }
 
         if (value === null) {
             delete merged[key];

@@ -1,23 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import {
     type ArchiveRetention,
-    type AutopilotLevel,
     type AutopilotLevelProfiles,
     archiveRetentionSchema,
     autopilotLevelProfilesSchema,
     branchPrefixOf,
     branchPrefixProblem,
-    clampAutopilotPolicyForLevel,
     DEFAULT_ARCHIVE_RETENTION,
-    defaultAutopilotPolicy,
     delegationProfiles,
     delegationSettingsSchema,
     mergeContext,
     mergeContextPolicy,
     mergeToolDeny,
+    normalizeAutopilotProfiles,
     parseArchiveRetention,
-    preferencesFromAutopilotPolicy,
-    resolveAutopilotTriage,
 } from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
@@ -203,31 +199,6 @@ export function writeMemorySettings(db: Database, update: Partial<MemorySettings
         "INSERT INTO app_settings (key, value) VALUES ('memory', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
     ).run(JSON.stringify(next));
     return next;
-}
-
-const AUTOPILOT_LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
-
-function normalizeAutopilotProfiles(input: Partial<AutopilotLevelProfiles>): Partial<AutopilotLevelProfiles> {
-    const normalized: Partial<AutopilotLevelProfiles> = {};
-    for (const level of AUTOPILOT_LEVELS) {
-        const profile = input[level];
-        if (!profile) continue;
-        const clamped = clampAutopilotPolicyForLevel({
-            ...defaultAutopilotPolicy(level),
-            level,
-            ...(profile.permissions !== undefined && { permissions: profile.permissions }),
-            grill: profile.grill,
-            ...(profile.grillTimeoutMinutes !== undefined && { grillTimeoutMinutes: profile.grillTimeoutMinutes }),
-            tests: profile.tests ?? true,
-            review: { ...profile.review },
-            delivery: {
-                mode: profile.delivery.mode,
-                triage: resolveAutopilotTriage(profile.delivery.triage),
-            },
-        });
-        normalized[level] = preferencesFromAutopilotPolicy(clamped);
-    }
-    return normalized;
 }
 
 /** Per-level Autopilot profiles (`off`, `safe`, `full`) shared across clients and daemon-started chats. */

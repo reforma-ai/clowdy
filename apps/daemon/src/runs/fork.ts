@@ -2,9 +2,10 @@ import { resolveAutopilotPolicy, STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clo
 
 import { getChatOwner } from '../actor';
 import { toAttachment } from '../attachments/service';
-import { getDelegationSnapshot, readAutopilotProfiles, setDelegationSnapshot } from '../db/appSettings';
+import { getDelegationSnapshot, setDelegationSnapshot } from '../db/appSettings';
 import { upsertChat } from '../db/chats';
 import { itemRef, latestForkItemId, listItemsWithRefs } from '../db/items';
+import { effectiveAutopilotProfiles } from '../db/projects';
 import { countRunsWithRole, getRunWork, setRunWork, upsertRun } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, requireChat } from '../domain/chats';
 import { copyItems, streamItem } from '../domain/items';
@@ -162,7 +163,7 @@ export async function prepareFork(services: ForkDeps, chatId: string, itemId?: s
                     autopilotPolicy: resolveAutopilotPolicy(
                         source.autopilotPolicy,
                         source.mode,
-                        readAutopilotProfiles(store.db)
+                        effectiveAutopilotProfiles(store.db, source.projectId)
                     ),
                 }),
             ...choiceOf(run),

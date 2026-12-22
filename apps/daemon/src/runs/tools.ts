@@ -3,8 +3,9 @@ import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
-import { getDelegationSnapshot, readAutopilotProfiles, readBrowserEnabled } from '../db/appSettings';
+import { getDelegationSnapshot, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
+import { effectiveAutopilotProfiles } from '../db/projects';
 import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
 import { folderIdForPath } from '../domain/places';
 import { backendTaskTools } from './backend-task-tools';
@@ -128,7 +129,13 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     const memory = role ? memoryTools(deps, run, role) : [];
     const allowAskUser =
         !chat?.parentChatId &&
-        Boolean(resolveAutopilotPolicy(chat?.autopilotPolicy, mode, readAutopilotProfiles(deps.store.db)).grill);
+        Boolean(
+            resolveAutopilotPolicy(
+                chat?.autopilotPolicy,
+                mode,
+                effectiveAutopilotProfiles(deps.store.db, run.projectId)
+            ).grill
+        );
 
     return [
         ...gitTools(deps, run),

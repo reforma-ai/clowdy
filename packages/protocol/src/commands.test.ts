@@ -25,10 +25,12 @@ import {
     MAX_TASK_REFERENCES,
     minimumAutopilotLevelForPolicy,
     normalizeAutopilotPolicy,
+    normalizeAutopilotProfiles,
     preferencesFromAutopilotPolicy,
     promoteAutopilotPolicyLevel,
     resolveAutopilotPolicy,
     resolveAutopilotTriage,
+    resolveSpaceAutopilotProfiles,
     toggleAutopilotPolicy,
 } from './domain';
 
@@ -938,6 +940,55 @@ describe('autopilot policies', () => {
                 },
             }).success
         ).toBe(true);
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'project.update',
+                projectId: 'p1',
+                settings: {
+                    autopilotProfiles: {
+                        safe: {
+                            ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                            permissions: 'accept-edits',
+                        },
+                    },
+                },
+            }).success
+        ).toBe(true);
+        expect(
+            commandSchema.safeParse({
+                requestId,
+                type: 'project.update',
+                projectId: 'p1',
+                settings: { autopilotProfiles: null },
+            }).success
+        ).toBe(true);
+
+        const normalizedSpace = normalizeAutopilotProfiles({
+            safe: {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                delivery: {
+                    mode: 'pr',
+                    triage: { ...defaultAutopilotPolicy('full').delivery.triage, mergeWhenReady: true },
+                },
+            },
+        });
+        expect(normalizedSpace.safe?.delivery.triage.mergeWhenReady).toBe(false);
+        const mergedProfiles = resolveSpaceAutopilotProfiles(
+            {
+                off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), permissions: 'full' },
+                safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+            },
+            {
+                off: undefined,
+                safe: {
+                    ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                    delivery: { ...defaultAutopilotPolicy('safe').delivery, mode: 'keep' },
+                },
+            }
+        );
+        expect(mergedProfiles.off?.permissions).toBe('full');
+        expect(mergedProfiles.safe?.delivery.mode).toBe('keep');
     });
 
     test('enforces Off/Safe/Full ceilings while preserving remembered preferences across slider moves', () => {

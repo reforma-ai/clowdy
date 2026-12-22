@@ -675,6 +675,7 @@ export const commandSchema = z.discriminatedUnion('type', [
                     .nullable()
                     .optional(),
                 targetBranch: z.string().nullable().optional(),
+                autopilotProfiles: autopilotLevelProfilesSchema.nullable().optional(),
                 icon: z
                     .union([
                         z.literal(NO_PROJECT_ICON),

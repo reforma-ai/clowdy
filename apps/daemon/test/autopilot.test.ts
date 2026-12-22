@@ -1229,4 +1229,104 @@ describe('granular Autopilot policies', () => {
         expect(updated.autopilotPolicy?.delivery.triage.autoReply).toBe(false);
         expect(updated.autopilotPolicy?.delivery.triage.mergeWhenReady).toBe(false);
     });
+
+    test('layers per-space project.settings.autopilotProfiles over global profiles and falls back for unedited tabs', async () => {
+        const seen: Array<{ permissionPreset?: string; hasApprove: boolean }> = [];
+        const { h, project } = await setup(
+            stopsWith([], async function* (turn) {
+                seen.push({
+                    permissionPreset: turn.options.permissionPreset,
+                    hasApprove: typeof turn.options.approve === 'function',
+                });
+                yield* [];
+            })
+        );
+        const otherProject = h.openRepo('other');
+
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: {
+                off: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')), permissions: 'full' },
+                safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+            },
+        });
+
+        const updatedProject = h.ok('project.update', {
+            projectId: project.id,
+            settings: {
+                autopilotProfiles: {
+                    safe: {
+                        ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                        permissions: 'accept-edits',
+                        delivery: {
+                            mode: 'pr',
+                            triage: {
+                                ...defaultAutopilotPolicy('safe').delivery.triage,
+                                autoReply: true,
+                                mergeWhenReady: true,
+                            },
+                        },
+                    },
+                },
+            },
+        }) as { project: { settings: { autopilotProfiles?: Record<string, unknown> } } };
+
+        // Safe ceiling is clamped on space overrides, and untouched tabs remain absent so global fallback applies.
+        expect(updatedProject.project.settings.autopilotProfiles).toMatchObject({
+            safe: {
+                permissions: 'accept-edits',
+                delivery: { mode: 'pr', triage: { autoReply: false, mergeWhenReady: false } },
+            },
+        });
+        expect(updatedProject.project.settings.autopilotProfiles?.off).toBeUndefined();
+
+        const spaceSafe = createChat(h.daemon.services.store, {
+            projectId: project.id,
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+        });
+        const spaceOff = createChat(h.daemon.services.store, {
+            projectId: project.id,
+            mode: 'default',
+            autopilotPolicy: defaultAutopilotPolicy('off'),
+        });
+        const otherSafe = createChat(h.daemon.services.store, {
+            projectId: otherProject.id,
+            mode: 'autopilot',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+        });
+
+        expect(spaceSafe.autopilotPolicy?.permissions).toBe('accept-edits');
+        expect(spaceOff.autopilotPolicy?.permissions).toBe('full');
+        expect(otherSafe.autopilotPolicy?.permissions).toBe('full');
+        expect(otherSafe.autopilotPolicy?.grill).toBe(false);
+
+        const rSpaceSafe = (h.ok('chat.send', { chatId: spaceSafe.id, text: 'Go' }) as { runId: string }).runId;
+        await waitFor(() => h.run(rSpaceSafe).status === 'succeeded', 'space run to succeed');
+        const rOtherSafe = (h.ok('chat.send', { chatId: otherSafe.id, text: 'Go' }) as { runId: string }).runId;
+        await waitFor(() => h.run(rOtherSafe).status === 'succeeded', 'fallback run to succeed');
+
+        expect(seen).toEqual([
+            { permissionPreset: 'accept-edits', hasApprove: false },
+            { permissionPreset: 'full', hasApprove: false },
+        ]);
+
+        // Clearing space overrides falls back to global profiles again.
+        const cleared = h.ok('project.update', {
+            projectId: project.id,
+            settings: { autopilotProfiles: null },
+        }) as { project: { settings: { autopilotProfiles?: unknown } } };
+        expect(cleared.project.settings.autopilotProfiles).toBeUndefined();
+        const resetRun = h.daemon.services.runs.createRun({
+            project: getProject(h.daemon.services.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: spaceSafe.id,
+            summary: 'Fallback after clear',
+            nextPrompt: 'Check fallback',
+        });
+        expect(h.daemon.services.runs.policyOf(resetRun)).toMatchObject({
+            level: 'safe',
+            permissions: 'full',
+            grill: false,
+        });
+    });
 });
