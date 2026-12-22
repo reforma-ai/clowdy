@@ -1,8 +1,9 @@
 import { randomInt } from 'node:crypto';
 
 import { normalizeVerificationCode, verificationCode } from './auth';
+import { digest } from './crypto';
 import { databaseNumber } from './database';
-import { BackendError, digest } from './store';
+import { BackendError } from './errors';
 
 import type { BackendClientTrustRequest } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';

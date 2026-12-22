@@ -14,7 +14,7 @@ import {
 
 import { clientTrustEpoch } from '../clientTrust';
 import { type BackendTransaction, databaseNumber } from '../database';
-import { BackendError, type BackendStore } from '../store';
+import { BackendError } from '../errors';
 import {
     CHUNK,
     Credit,
@@ -38,6 +38,7 @@ import {
 
 import type { ServerWebSocket } from 'bun';
 import type { BackendMachines } from '../machines';
+import type { BackendStore } from '../store';
 
 const MAX_TUNNEL_REQUESTS = 512;
 const DEADLINE_MARGIN_MS = 2000;

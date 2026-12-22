@@ -13,9 +13,11 @@ import {
 
 import { mediaTypeOf, safeFileName } from '../attachments/names';
 import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
+import { digest } from './crypto';
 import { databaseNumber } from './database';
+import { BackendError } from './errors';
 import { BackendMachines } from './machines';
-import { BackendError, digest, nameOf } from './store';
+import { nameOf } from './names';
 import { clearTaskRetentionRestores, rememberTaskRetentionRestores } from './taskRetention';
 
 import type {

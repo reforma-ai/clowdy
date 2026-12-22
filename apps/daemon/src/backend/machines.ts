@@ -8,8 +8,10 @@ import {
 
 import { normalizeVerificationCode, verificationCode } from './auth';
 import { BackendClientTrust, clientTrustApproved } from './clientTrust';
+import { digest } from './crypto';
 import { databaseNumber } from './database';
-import { BackendError, digest, nameOf } from './store';
+import { BackendError } from './errors';
+import { nameOf } from './names';
 
 import type {
     BackendControllerPairing,
@@ -30,7 +32,8 @@ import type {
     BackendWorkerMessage,
 } from '@clowdy/protocol';
 import type { BackendTransaction, DatabaseBinding } from './database';
-import type { BackendStore, WorkspaceRevocationReason } from './store';
+import type { BackendStore } from './store';
+import type { WorkspaceRevocationReason } from './store/revocation';
 
 const PAIRING_TTL = 10 * 60000;
 const REQUEST_TTL = 5 * 60000;

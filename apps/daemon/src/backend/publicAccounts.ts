@@ -2,11 +2,13 @@ import { randomBytes, randomInt } from 'node:crypto';
 import * as messages from '@clowdy/i18n/messages';
 
 import { hashPassword, normalizeEmail, validPassword } from './auth';
+import { digest } from './crypto';
 import { databaseNumber } from './database';
+import { BackendError } from './errors';
 import { type MailLocale } from './locale';
 import { renderLetterHtml } from './mailLetter';
+import { nameOf } from './names';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
-import { BackendError, digest, nameOf } from './store';
 
 import type { BackendAuthCapabilities, BackendBrowserAccount, BackendBrowserOrganization } from '@clowdy/protocol';
 import type { BackendAuth } from './auth';

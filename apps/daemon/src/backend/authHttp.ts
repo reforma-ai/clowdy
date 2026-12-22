@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
 import { BackendAuth } from './auth';
+import { digest } from './crypto';
+import { BackendError } from './errors';
 import { BackendInvitations } from './invitations';
 import { explicitLocale, headerLocale } from './locale';
 import { BackendProfiles } from './profiles';
@@ -8,7 +10,6 @@ import { BackendPublicAccounts } from './publicAccounts';
 import { backendAuthMode } from './publicAuthConfig';
 import { BackendSettingsService } from './settings';
 import { SOCIAL_FLOW_LIFETIME_MS } from './social';
-import { BackendError, digest } from './store';
 import { BackendTasks } from './tasks';
 
 import type { BackendTransaction } from './database';

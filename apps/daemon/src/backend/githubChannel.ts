@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { BackendError } from './store';
+import { BackendError } from './errors';
 
 import type { RemovalGitScope } from './github';
 

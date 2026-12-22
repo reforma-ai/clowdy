@@ -1,9 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
+import { digest } from './crypto';
 import { databaseNumber } from './database';
+import { BackendError } from './errors';
 import { backendAuthMode, SOCIAL_PROVIDERS } from './publicAuthConfig';
 import { socialProvider } from './socialProviders';
-import { BackendError, digest } from './store';
 
 import type {
     BackendAccountSignIn,
