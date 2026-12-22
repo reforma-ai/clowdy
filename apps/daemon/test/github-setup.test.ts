@@ -328,6 +328,7 @@ withStandIns('GitHubSetupService reading', () => {
         });
         expect(read.signIn).toBeUndefined();
         expect(read.signInSession).toBeUndefined();
+        expect(read.installGitWithGh).toBe(true);
     });
 
     test('a machine with no installer for gh offers the guide alone', async () => {
@@ -515,6 +516,51 @@ withStandIns('GitHubSetupService install', () => {
         await installIn(setup, 'gh', ['done']);
 
         expect(machine.read('installs.log').trim().split('\n')).toHaveLength(1);
+    });
+
+    test('one GitHub CLI install on Windows installs Git first and excludes a competing Git install', async () => {
+        const machine = new Machine();
+        machine.manager('winget');
+        const packages: string[] = [];
+        const { setup } = start(machine, { platform: 'win32' }, async command => {
+            const packageId = command.args[2]!;
+            packages.push(packageId);
+            await waitUntil(() => (machine.has('hold') ? undefined : true));
+            machine.install(packageId === 'Git.Git' ? 'git' : 'gh');
+            return 0;
+        });
+        machine.set('hold');
+
+        await setup.install('gh');
+        await expect(setup.install('git')).rejects.toMatchObject({ code: 'conflict' });
+        machine.unset('hold');
+
+        expect(await installIn(setup, 'gh', ['done'])).toMatchObject({
+            git: { installed: true },
+            gh: { installed: true },
+        });
+        expect(packages).toEqual(['Git.Git', 'GitHub.cli']);
+    });
+
+    test('does not start the GitHub CLI installer when Git fails to install', async () => {
+        const machine = new Machine();
+        machine.manager('brew');
+        machine.set('install-fails');
+        const { setup } = start(machine);
+
+        await setup.install('gh');
+
+        expect(await installIn(setup, 'gh', ['failed'])).toMatchObject({
+            git: { installed: false },
+            gh: { installed: false, maintenance: { state: 'failed' } },
+        });
+        expect(
+            machine
+                .read('installs.log')
+                .trim()
+                .split('\n')
+                .map(line => line.split(' ').at(-1))
+        ).toEqual(['git']);
     });
 
     test('has no installer where the daemon cannot give the person a terminal', async () => {

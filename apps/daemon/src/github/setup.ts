@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { parseVersion } from '../engine/acp/discovery';
 import { conflict, errorMessage, invalid } from '../errors';
-import { inheritedEnv } from '../process/env';
+import { inheritedEnv, windowsGitDirectories } from '../process/env';
 import { runProgram } from '../process/run';
 import { LoginSessions, SignInError } from '../providers/login';
 import { outputLog, outputTail, SECRET_NAMES } from '../providers/updater';
@@ -96,7 +96,7 @@ function isFile(path: string): boolean {
 /** Where `git` is when it is not on the `PATH`: the usual places a package manager puts it. */
 function usualGitPaths(platform: NodeJS.Platform, env: Env): string[] {
     if (platform === 'win32') {
-        return [join(env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'cmd', 'git.exe')];
+        return windowsGitDirectories(env).map(path => join(path, 'git.exe'));
     }
 
     return ['/opt/homebrew/bin/git', '/usr/local/bin/git'];
@@ -169,6 +169,7 @@ export class GitHubSetupService {
         return {
             git: this.#decorate(git),
             gh: this.#decorate(gh),
+            ...(!git.installed && git.canInstall && gh.canInstall && { installGitWithGh: true }),
             ...(signIn && { signIn }),
             ...(session && { signInSession: session }),
         };
@@ -180,23 +181,32 @@ export class GitHubSetupService {
      */
     async install(tool: GitHubToolId): Promise<void> {
         const name = NAMES[tool];
+        const previous = this.#jobs.get(tool);
 
-        if (this.#jobs.get(tool)?.state === 'running') throw conflict(`${name} is being installed already`);
+        if (previous?.state === 'running') throw conflict(`${name} is being installed already`);
 
         if ((await this.#tool(tool)).installed) throw invalid(`${name} is installed already`);
 
         const plan = this.#plan(tool);
+        const gitPlan = tool === 'gh' && !(await this.#findGit()) ? this.#plan('git') : undefined;
 
         if (!plan || !this.#operationRunner) throw invalid(`Clowdy has no installer for ${name} on this machine`);
 
-        // The reads above took time: a second press that came in meanwhile has started its install already, and no await stands between this check and the job it guards.
-        if (this.#jobs.get(tool)?.state === 'running') throw conflict(`${name} is being installed already`);
+        // The reads above took time: another press may have started or even finished an install in the meantime.
+        const current = this.#jobs.get(tool);
+        if (current && current !== previous) throw conflict(`${name} installation status has changed`);
+        if (
+            (gitPlan && this.#jobs.get('git')?.state === 'running') ||
+            (tool === 'git' && this.#jobs.get('gh')?.state === 'running')
+        ) {
+            throw conflict('A source control installation is already running');
+        }
 
         const job: Job = { state: 'running', output: '', announcedAt: 0 };
 
         this.#jobs.set(tool, job);
         this.#announce();
-        void this.#run(tool, plan, job).catch(error => this.#fail(tool, job, errorMessage(error)));
+        void this.#run(tool, plan, job, gitPlan).catch(error => this.#fail(tool, job, errorMessage(error)));
     }
 
     /** `POST /v1/github/sign-in`: starts `gh auth login --web --hostname github.com`; the link and one-time code are `signInSession`. */
@@ -357,7 +367,27 @@ export class GitHubSetupService {
         this.#announce();
     }
 
-    async #run(tool: GitHubToolId, plan: InstallPlan, job: Job): Promise<void> {
+    async #run(tool: GitHubToolId, plan: InstallPlan, job: Job, gitPlan?: InstallPlan): Promise<void> {
+        if (gitPlan && !(await this.#findGit())) {
+            job.message = 'Installing Git';
+            this.#announce();
+            await this.#install('git', gitPlan, job);
+            job.output = '';
+            job.message = 'Installing GitHub CLI';
+            this.#announce();
+        }
+
+        const installed = await this.#install(tool, plan, job);
+        if (this.#stopper.signal.aborted) return;
+
+        job.state = 'done';
+        job.message = installed.version ? `Installed ${installed.version}` : 'Installed';
+        job.doneAt = this.#now();
+        this.#announce();
+    }
+
+    async #install(tool: GitHubToolId, plan: InstallPlan, job: Job): Promise<GitHubTool> {
+        this.#stopper.signal.throwIfAborted();
         const signal = AbortSignal.any([this.#stopper.signal, AbortSignal.timeout(INSTALL_TIMEOUT_MS)]);
         const env = Object.fromEntries(
             Object.entries(inheritedEnv(this.#env())).filter(([name]) => !SECRET_NAMES.test(name))
@@ -383,9 +413,7 @@ export class GitHubSetupService {
             const interrupted = error instanceof Error && error.message === 'The operation was interrupted';
             const tooLong = interrupted && signal.aborted && !this.#stopper.signal.aborted;
 
-            return this.#fail(
-                tool,
-                job,
+            throw new Error(
                 tooLong
                     ? 'The installation took too long'
                     : interrupted
@@ -394,47 +422,33 @@ export class GitHubSetupService {
             );
         }
 
-        if (code !== 0) {
-            return this.#fail(tool, job, outputTail(job.output) || `The installer ended with exit code ${code}`);
-        }
+        if (code !== 0) throw new Error(outputTail(job.output) || `The installer ended with exit code ${code}`);
 
         if (plan.dialog) {
             job.message = 'Finish the installation in the window macOS opened';
             this.#announce();
 
-            return this.#finishWhenThere(tool, job);
+            await this.#finishWhenThere(tool);
         }
 
-        await this.#verify(tool, job);
+        this.#stopper.signal.throwIfAborted();
+        this.#forget();
+        const after = await this.#tool(tool);
+        if (!after.installed) throw new Error(`The installer finished, but ${NAMES[tool]} was not found`);
+        return after;
     }
 
     /** After a command that only opened the system's installer: waits until the program answers, the person has the window to finish. */
-    async #finishWhenThere(tool: GitHubToolId, job: Job): Promise<void> {
+    async #finishWhenThere(tool: GitHubToolId): Promise<void> {
         const giveUpAt = this.#now() + DIALOG_GIVE_UP_MS;
 
         while (!this.#stopper.signal.aborted && this.#now() < giveUpAt) {
             await new Promise(resolve => setTimeout(resolve, this.#pollMs));
 
-            if ((await this.#findGit()) !== undefined) return this.#verify(tool, job);
+            if ((await this.#findGit()) !== undefined) return;
         }
 
-        this.#fail(tool, job, `${NAMES[tool]} was not installed: the window of macOS was not finished`);
-    }
-
-    /** The installer is over: what was believed is forgotten, and the tool must be where the installer says it put it, whatever its exit code was. */
-    async #verify(tool: GitHubToolId, job: Job): Promise<void> {
-        this.#forget();
-
-        const after = await this.#tool(tool);
-
-        if (this.#stopper.signal.aborted || this.#jobs.get(tool) !== job) return;
-
-        if (!after.installed) return this.#fail(tool, job, `The installer finished, but ${NAMES[tool]} was not found`);
-
-        job.state = 'done';
-        job.message = after.version ? `Installed ${after.version}` : 'Installed';
-        job.doneAt = this.#now();
-        this.#announce();
+        throw new Error(`${NAMES[tool]} was not installed: the window of macOS was not finished`);
     }
 
     /** `gh` signed in: what was believed of it is forgotten, git is told to ask `gh` for the password of github.com where nobody else is, and the clients read again. */

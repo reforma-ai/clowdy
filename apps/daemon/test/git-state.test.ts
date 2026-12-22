@@ -79,6 +79,19 @@ describe('folderGit', () => {
         await expect(folderGit(join(tempDir('git-state'), 'missing'))).rejects.toMatchObject({ code: 'unavailable' });
     });
 
+    test('identifies missing Git when the project folder exists', async () => {
+        const path = process.env.PATH;
+        process.env.PATH = tempDir('git-state-empty-path');
+        try {
+            await expect(folderGit(tempDir('git-state'))).rejects.toMatchObject({
+                code: 'unavailable',
+                details: { reason: 'git_not_installed' },
+            });
+        } finally {
+            process.env.PATH = path;
+        }
+    });
+
     test("lists the branches, local first and then the remote's without its HEAD, the default one and the folder's own worktree", async () => {
         const { work } = clone();
 

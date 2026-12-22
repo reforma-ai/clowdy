@@ -2,11 +2,17 @@ import { loadConfig } from './config';
 import { startDaemon } from './daemon';
 import { errorMessage } from './errors';
 import { systemSleepBlocker } from './power';
+import { windowsGitDirectories } from './process/env';
 import { PROVIDERS } from './providers/builtin';
 
 import type { Daemon } from './daemon';
 
 let daemon: Daemon;
+
+// Git for Windows may be installed after the daemon starts, before it can inherit the new PATH.
+if (process.platform === 'win32') {
+    process.env.PATH = [process.env.PATH, ...windowsGitDirectories(process.env)].filter(Boolean).join(';');
+}
 
 try {
     daemon = await startDaemon(loadConfig(process.env, process.platform, PROVIDERS), {

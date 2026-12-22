@@ -35,6 +35,10 @@ export type CardTool = GitHubTool | GitLabTool;
 
 export interface ToolCardProps {
     tool: CardTool;
+    /** The card can show a CLI while running the installer for its prerequisite. */
+    identity?: CardTool;
+    installLabel?: string;
+    installMenuItems?: ReactNode;
     /** What the card says of the program on its line. */
     line: ToolLine;
     commands: ToolCommands;
@@ -43,8 +47,6 @@ export interface ToolCardProps {
      * `glab` left running ends with its toast too.
      */
     watch?: { id: string; source: WatchSource };
-    /** The card waits for another program (Git): its install is off. */
-    isWaiting?: boolean;
     /** Buttons at the end of the first row, after the install's (Sign in). */
     actions?: ReactNode;
     /** Plates and notices under the first row, each spanning the card's width (`providerStyles.signIn`). */
@@ -115,9 +117,11 @@ export function GitHubToolLoadingCard({
  */
 export const ToolCard = observer(function ToolCard({
     tool,
+    identity = tool,
+    installLabel,
+    installMenuItems,
     line,
     commands,
-    isWaiting,
     watch,
     actions,
     children,
@@ -142,9 +146,9 @@ export const ToolCard = observer(function ToolCard({
     const checking = commands.pending.has('check');
 
     return (
-        <SettingsLayout.Card as="section" divided aria-label={tool.name} className={providerStyles.card}>
+        <SettingsLayout.Card as="section" divided aria-label={identity.name} className={providerStyles.card}>
             <SettingsLayout.Block className={providerStyles.identity}>
-                <ToolIdentity tool={tool} versionLabel={tool.version && `v${tool.version}`} line={line} />
+                <ToolIdentity tool={identity} versionLabel={identity.version && `v${identity.version}`} line={line} />
 
                 <div className={providerStyles.actions}>
                     {!tool.installed && (
@@ -155,8 +159,11 @@ export const ToolCard = observer(function ToolCard({
                             isRunning={tool.maintenance?.state === 'running'}
                             isPending={commands.pending.has(`install:${tool.id}`)}
                             isChecking={checking}
-                            isDisabled={isWaiting}
-                            fallbackTooltip={localizedMessages.desktop_settings_git_install_tool({ name: tool.name })}
+                            label={installLabel}
+                            menuItems={installMenuItems}
+                            fallbackTooltip={
+                                installLabel ?? localizedMessages.desktop_settings_git_install_tool({ name: tool.name })
+                            }
                             commandTooltip={command =>
                                 localizedMessages.desktop_settings_git_run_install_command({ command })
                             }

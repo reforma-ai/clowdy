@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1074,6 +1075,34 @@ describe('a folder that offers no worktree', () => {
             'Git unavailable'
         );
         expect(await hint()).toBe('Git did not answer');
+    });
+
+    it('opens Source Control for missing Git and rereads the folder when installation finishes', async () => {
+        const transport = new FixtureTransport({ gitWrites: { github: 'no_git' } });
+        const read = vi
+            .spyOn(transport, 'getFolderGit')
+            .mockRejectedValueOnce(
+                new TransportError('Git is not installed', 503, undefined, { reason: 'git_not_installed' })
+            );
+        await start({ transport });
+
+        const setup = [...container.querySelectorAll('button')].find(
+            button => button.textContent === m.desktop_git_not_installed()
+        );
+        await press(setup!);
+        expect(store.ui).toMatchObject({ settingsOpen: true, settingsPage: 'source-control' });
+
+        await act(async () => {
+            await store.github.refresh();
+            await transport.installGitHubTool('git');
+        });
+        await draw(() => store.ui.closeSettings());
+        await vi.waitFor(async () => {
+            await settle();
+            expect(chip()?.disabled).toBe(false);
+        }, 2500);
+
+        expect(read).toHaveBeenCalledTimes(2);
     });
 
     it('says something when the daemon gave no reason', async () => {

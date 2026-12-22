@@ -110,7 +110,12 @@ export function DraftChat({
     const target = draftTarget(folders, ui.draftFolderId);
     // The main folder is what a chat works in when it names no folder.
     const folderId = target.isMain ? undefined : target.folder.id;
-    const repository = useFolderRepository(project.id, target.folder.id);
+    const daemonId = selectedDaemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const repository = useFolderRepository(project.id, target.folder.id, daemonId);
+    const canSetUpGit =
+        repository.status === 'failed' &&
+        repository.gitNotInstalled &&
+        root.availableCreateMachines({ ownerOnly: true }).some(machine => machine.daemonId === daemonId);
     const folderHead = useFolderGit(project.id, target.folder.id);
     const selected = ui.draftWorkspace;
     // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.
@@ -373,6 +378,14 @@ export function DraftChat({
                                         disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                         onChoose={choice => ui.setDraftWorkspace(choice)}
                                         onManage={() => root.ui.openWorktreeSettings(project.id, target.folder.id)}
+                                        onSetUpGit={
+                                            canSetUpGit
+                                                ? () => {
+                                                      root.ui.setSettingsDaemonId(daemonId);
+                                                      root.ui.openSettings('source-control');
+                                                  }
+                                                : undefined
+                                        }
                                     />
                                     {locked && !sending && (
                                         <Text color="secondary">{m.desktop_conversation_message_ready_to_retry()}</Text>

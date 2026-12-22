@@ -1,6 +1,9 @@
+import { reaction } from 'mobx';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { useOptionalRootStore } from '../../stores';
+import { daemonGitHub } from '../../stores/daemonScope';
 import { onFolderGitRefresh } from '../openWith';
 import { type RepositoryRead, worktreeCache } from '../worktrees/worktreeCache';
 
@@ -9,8 +12,11 @@ import type { FolderId, ProjectId } from '@clowdy/protocol';
 export type FolderRepository = RepositoryRead;
 
 /** Keep the last answer for this daemon and folder while refreshing on access and focus. */
-export function useFolderRepository(projectId: ProjectId, folderId: FolderId): FolderRepository {
-    const cache = worktreeCache(usePlaceTransport({ projectId }));
+export function useFolderRepository(projectId: ProjectId, folderId: FolderId, daemonId?: string): FolderRepository {
+    const transport = usePlaceTransport({ projectId, daemonId });
+    const root = useOptionalRootStore();
+    const github = root ? daemonGitHub(root, transport) : undefined;
+    const cache = worktreeCache(transport);
     const key = JSON.stringify([projectId, folderId]);
     const subscribe = useCallback((listener: () => void) => cache.repositories.subscribe(key, listener), [cache, key]);
     const snapshot = useCallback(() => cache.repositories.entry(key).value, [cache, key]);
@@ -23,10 +29,20 @@ export function useFolderRepository(projectId: ProjectId, folderId: FolderId): F
         const stop = onFolderGitRefresh((project, folder) => {
             if (project === projectId && folder === folderId) read();
         });
+        const stopSetup = reaction(
+            () => github?.setup?.git.installed,
+            installed => {
+                const repository = snapshot();
+                if (installed && repository.status === 'failed' && repository.gitNotInstalled) {
+                    read();
+                }
+            }
+        );
         return () => {
             stop();
+            stopSetup();
             window.removeEventListener('focus', read);
         };
-    }, [cache, projectId, folderId]);
+    }, [cache, projectId, folderId, github, snapshot]);
     return current;
 }

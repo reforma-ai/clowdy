@@ -670,6 +670,7 @@ export interface WorkspaceChipsProps extends FolderChoices {
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
     /** Opens the dialog of the project's worktrees, on this chat's folder; the menu's last row calls it. */
     onManage: () => void;
+    onSetUpGit?: () => void;
     onOpen: () => void;
     /** The first message has already chosen the place: the pill stays and does not open. */
     disabled?: boolean;
@@ -680,8 +681,7 @@ export interface WorkspaceChipsProps extends FolderChoices {
 /**
  * Where the new chat works, after the folder, in the line under the message box: one pill (`WorkspaceChip`) that says the branch of the folder's own checkout (the default),
  * a new worktree and the ref it starts from, or an existing worktree and its branch, and opens the menu to change it. Only a folder that is a repository offers a worktree; a
- * folder that is no repository, or whose read is still on its way, has nothing here, and one that git could not be asked about has a dim `Main worktree` that says why on
- * hover. The lists come from `useFolderRepository`.
+ * folder with missing Git offers setup where available. Other failed reads show their reason on hover. The lists come from `useFolderRepository`.
  */
 export function WorkspaceChips({
     worktreeStart,
@@ -699,6 +699,7 @@ export function WorkspaceChips({
     main,
     onChoose,
     onManage,
+    onSetUpGit,
     onOpen,
     disabled = false,
     disabledReason,
@@ -755,6 +756,23 @@ export function WorkspaceChips({
                 disabledReason={disabledReason}
             />
         );
+
+    if (repository.status === 'failed' && repository.gitNotInstalled) {
+        return onSetUpGit ? (
+            <Button
+                size="sm"
+                variant="bordered"
+                color="secondary"
+                rounded
+                tooltip={m.desktop_source_control()}
+                onPress={onSetUpGit}
+            >
+                {m.desktop_git_not_installed()}
+            </Button>
+        ) : (
+            <Text color="secondary">{m.desktop_git_not_installed()}</Text>
+        );
+    }
 
     if (choice?.mode === 'existing') return <WorkspaceLabel worktree={choice.path} branch={workspaceRow?.branch} />;
 

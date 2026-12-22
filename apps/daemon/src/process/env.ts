@@ -1,4 +1,13 @@
+import { join } from 'node:path';
+
 type Env = Record<string, string | undefined>;
+
+export function windowsGitDirectories(env: Env): string[] {
+    return [
+        join(env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'cmd'),
+        ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, 'Programs', 'Git', 'cmd')] : []),
+    ];
+}
 
 /**
  * Variables no program the daemon starts inherits from it (`inheritedEnv`). The daemon's own settings and secrets (`CLOWDY_TOKEN`, an API key

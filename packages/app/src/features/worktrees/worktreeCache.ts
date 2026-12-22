@@ -57,7 +57,7 @@ class Cache<T> {
 
 export type RepositoryRead =
     | { status: 'loading'; worktrees?: GitWorktree[] }
-    | { status: 'failed'; reason: string }
+    | { status: 'failed'; reason: string; gitNotInstalled?: true }
     | { status: 'ready'; git: FolderGit };
 
 export interface WorktreesRead {
@@ -96,10 +96,16 @@ export class WorktreeCache {
                 });
             } else this.repositories.replace(entry, { status: 'ready', git });
         } catch (error) {
-            if (!this.repositories.current(key, entry, version) || entry.value.status === 'ready') return;
-            const reason = error instanceof TransportError && error.status === 503 ? error.message : '';
-            if (this.repositories.current(key, entry, version))
-                this.repositories.set(entry, { status: 'failed', reason });
+            const unavailable = error instanceof TransportError && error.status === 503 ? error : undefined;
+            const details = unavailable?.details as { reason?: string } | undefined;
+            const gitNotInstalled = details?.reason === 'git_not_installed';
+            if (!this.repositories.current(key, entry, version) || (entry.value.status === 'ready' && !gitNotInstalled))
+                return;
+            this.repositories.replace(entry, {
+                status: 'failed',
+                reason: unavailable?.message ?? '',
+                ...(gitNotInstalled && { gitNotInstalled: true }),
+            });
         }
     }
 
