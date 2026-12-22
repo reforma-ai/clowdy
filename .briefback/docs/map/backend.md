@@ -1,6 +1,6 @@
 # Collaboration Backend
 
-**Status:** verified 2026-12-22 @ 3d47648a1
+**Status:** verified 2026-12-22 @ a9897823c
 
 ## What it is
 
@@ -10,9 +10,9 @@ Clowdy's standalone collaboration server (`apps/daemon/src/backend/`), run local
 
 - **Bun runtime + dual storage (`BackendDatabase`):** Keeps Desktop local mode, `clowdy-server`, and the execution daemon on a single Bun runtime (`backend.js`, `backend-admin.js`, `machine.js`) supporting both `bun:sqlite` and PostgreSQL (`Bun.SQL`). Revisit only if the hosted cloud backend splits into a separate standalone service.
 - **Leaf primitives outside `store.ts`:** `BackendError`, `digest`, `nameOf`, and BigInt-safe row helpers (`databaseRow`, `queryOne`, `queryAll`) sit in leaf modules (`errors.ts`, `crypto.ts`, `names.ts`, `database.ts`) instead of `store.ts`, eliminating circular imports across domain slices.
-- **Domain slices behind composition roots:** `BackendStore` (`store.ts`), `BackendTasks` (`tasks.ts`), `BackendMachines` (`machines.ts`), `BackendDaemonTunnel` (`workspace/tunnel.ts`), `BackendAuthHttp` (`authHttp.ts`), `BackendPublicAccounts` (`publicAccounts.ts`), and `startBackend` (`server.ts`) compose focused slice modules rather than exposing pure forwarding barrels, keeping existing external callers and 62 backend test files working cleanly.
+- **Domain slices behind composition roots:** `BackendStore` (`store.ts`), `BackendTasks` (`tasks.ts`), `BackendMachines` (`machines.ts`), `BackendDaemonTunnel` (`workspace/tunnel.ts`), `BackendAuthHttp` (`authHttp.ts`), `BackendPublicAccounts` (`publicAccounts.ts`), and `startBackend` (`server.ts`) compose focused slice modules rather than exposing pure forwarding barrels, keeping existing external callers and 59 `backend-*.test.ts` suites working cleanly.
 - **Caller-owned `BackendTransaction`:** `database.ts` uses `AsyncLocalStorage` to forbid nested `db.read`/`db.write` calls. All domain slices accept `tx: BackendTransaction` from their caller and preserve SQLite/PostgreSQL dialect branches.
-- **Strict Zod boundary preserving `BackendError`:** HTTP JSON bodies are parsed with streaming byte caps (`http/validation.ts`) and `z.strictObject(...)`, mapping validation failures to `BackendError('invalid', ...)` with no `issues` array so Desktop, `apps/web`, and worker contracts stay unchanged. Revisit only on a coordinated protocol bump.
+- **Strict Zod boundary preserving `BackendError`:** HTTP JSON bodies are parsed with streaming byte caps (`http/validation.ts`) and `z.strictObject(...)` (with `z.object(...)` on `membershipChangeSchema` so spread row keys are stripped, and `z.unknown()` pass-throughs where domain checks emit specific error messages or status codes), mapping validation failures to `BackendError('invalid', ...)` with no `issues` array. Disabled-feature `404` checks on `/auth/*` run before body parsing, and routes using `readJson` require valid JSON or empty bodies (not whitespace-only). Revisit error formatting only on a coordinated protocol bump.
 
 ## Owners
 
@@ -26,7 +26,7 @@ Clowdy's standalone collaboration server (`apps/daemon/src/backend/`), run local
 
 ## Connected to
 
-- `packages/protocol/src/{backend,backendWorkspace}.ts` — route types, shared Zod schemas (`aiMemberSchema`, `backendSettingsSchema`), and tunnel allowlist
+- `packages/protocol/src/{backend,backendWorkspace}.ts` — route types and tunnel allowlist (`packages/protocol/src/commands.ts` supplies `aiMemberSchema`, and `packages/protocol/src/backendSettings.ts` supplies `backendSettingsSchema`)
 - `apps/daemon/scripts/{bundle,server-bundle}.ts` — bundles `backend/main.ts`, `backend/admin.ts`, and `backend/worker/cli.ts`
 - `apps/daemon/src/{daemon,commands/*,http/*,runs/*}` — consumes `backend/client.ts`, `backend/taskStart.ts`, and `backend/worker/*` only (never backend server/DB modules)
 - `apps/desktop/src/main/backends/` and `apps/desktop/scripts/check-transport-baseline.ts` — launches `backend/main.ts` in local mode and checks backend/task contracts
