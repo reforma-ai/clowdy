@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
-import { INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
+import { INTERACTIVE_SUBPROTOCOL, ROUTES, terminalTokenProtocol } from '@clowdy/protocol';
 
 import { MAX_INTERACTIVE_SOCKETS } from '../src/http/interactive-socket';
 import { openFolder } from './fs-helpers';
@@ -117,6 +117,23 @@ test('runs a command once per request id, as over HTTP', async () => {
     client.send({ type: 'request', id: 'again', lane: 'control', method: 'POST', path: '/v1/commands', body: add });
     const again = await client.answer('again');
     expect([first.status, again.body, projects() - before]).toEqual([200, first.body, 1]);
+});
+
+test('saves the auto-sync choice and reads it back over the interactive socket', async () => {
+    const client = await ready();
+    const path = ROUTES.gitAutoSync;
+    client.send({
+        type: 'request',
+        id: 'disable',
+        lane: 'interactive',
+        method: 'POST',
+        path,
+        body: { enabled: false },
+    });
+    expect(await client.answer('disable')).toMatchObject({ type: 'response', status: 200, body: { enabled: false } });
+
+    client.send({ type: 'request', id: 'read', lane: 'interactive', method: 'GET', path });
+    expect(await client.answer('read')).toMatchObject({ type: 'response', status: 200, body: { enabled: false } });
 });
 
 test('runs a route that lifts the idle timeout of its HTTP connection', async () => {
