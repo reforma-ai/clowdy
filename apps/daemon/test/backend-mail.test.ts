@@ -87,11 +87,13 @@ test('the development file mailer keeps the HTML beside the text', async () => {
 });
 
 /** A minimal SMTP sink on loopback without TLS: it accepts every message and keeps its raw DATA. */
-async function smtpSink() {
+async function smtpSink(options?: { auth?: boolean }) {
     const messages: string[] = [];
+    const authPayloads: string[] = [];
     const server: Server = createServer(socket => {
         let buffer = '';
         let data = false;
+        let authenticated = !options?.auth;
         socket.write('220 sink ESMTP\r\n');
         socket.on('data', chunk => {
             buffer += chunk.toString('utf8');
@@ -107,10 +109,22 @@ async function smtpSink() {
                 }
                 const line = buffer.indexOf('\r\n');
                 if (line < 0) return;
-                const command = buffer.slice(0, line).toUpperCase();
+                const rawLine = buffer.slice(0, line);
+                const command = rawLine.toUpperCase();
                 buffer = buffer.slice(line + 2);
-                if (command.startsWith('EHLO')) socket.write('250-sink\r\n250 8BITMIME\r\n');
-                else if (command === 'DATA') {
+                if (command.startsWith('EHLO'))
+                    socket.write(
+                        options?.auth
+                            ? '250-sink\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n'
+                            : '250-sink\r\n250 8BITMIME\r\n'
+                    );
+                else if (command.startsWith('AUTH PLAIN ')) {
+                    authPayloads.push(Buffer.from(rawLine.slice('AUTH PLAIN '.length), 'base64').toString('utf8'));
+                    authenticated = true;
+                    socket.write('235 2.7.0 Authentication successful\r\n');
+                } else if (command.startsWith('MAIL FROM') && !authenticated) {
+                    socket.write('530 5.7.0 Authentication required\r\n');
+                } else if (command === 'DATA') {
                     data = true;
                     socket.write('354 go on\r\n');
                 } else if (command === 'QUIT') socket.end('221 bye\r\n');
@@ -120,7 +134,7 @@ async function smtpSink() {
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     cleanup.push(() => server.close());
-    return { port: (server.address() as AddressInfo).port, messages };
+    return { port: (server.address() as AddressInfo).port, messages, authPayloads };
 }
 
 // Break: send HTML without the plain-text alternative, leave the icon out, or attach it to plain-text mail.
@@ -147,4 +161,24 @@ test('SMTP delivers plain text with the HTML letter and its inline icon', async 
     expect(rich).toContain('reset-password#reset=abc');
     expect(plain).not.toMatch(/text\/html|image\/png|multipart/);
     expect(plain).toContain('Only text');
+});
+
+// Break: forward `password` to nodemailer without mapping it to `pass`, causing AUTH PLAIN to fail.
+test('SMTP passes configured user and password to nodemailer for verify and send', async () => {
+    const sink = await smtpSink({ auth: true });
+    const mailer = createBackendMailer({
+        from: 'Clowdy <dev@clowdy.localtest.me>',
+        development: true,
+        transport: {
+            kind: 'smtp',
+            host: '127.0.0.1',
+            port: sink.port,
+            tls: 'none',
+            auth: { user: 'resend', password: 're_test_password' },
+        },
+    });
+    await mailer.verify!();
+    await mailer.send({ to: letter.to, subject: 'Auth', text: 'Authenticated body' });
+    expect(sink.authPayloads).toEqual(['\0resend\0re_test_password', '\0resend\0re_test_password']);
+    expect(sink.messages).toHaveLength(1);
 });
