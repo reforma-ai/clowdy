@@ -514,6 +514,10 @@ createInterface({ input: process.stdin }).on('line', line => {
         }
         send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1 } });
     } else if (req.method === 'session/new') {
+        if (typeof req.params._meta?.antigravity?.systemPrompt?.append !== 'string') {
+            send({ jsonrpc: '2.0', id: req.id, error: { code: -32602, message: 'Missing text-writing instructions' } });
+            return;
+        }
         send({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'agy-text-1', configOptions } });
     } else if (req.method === 'session/set_config_option') {
         configOptions = configOptions.map(opt =>
@@ -560,7 +564,7 @@ createInterface({ input: process.stdin }).on('line', line => {
             .trim()
             .split('\n')
             .map(line => JSON.parse(line) as { method: string; params: Record<string, unknown> });
-        expect(events[0]?.params._meta).toEqual({
+        expect(events[1]?.params._meta).toEqual({
             antigravity: {
                 systemPrompt: {
                     append: expect.stringContaining(
