@@ -27,6 +27,7 @@ import {
     normalizeAutopilotProfiles,
     PROTOCOL_VERSION,
     parsePullRequestUrl,
+    projectUiOrderInputSchema,
     resolveAutopilotPolicy,
     resolveSpaceAutopilotProfiles,
     STOPPED_TOOL,
@@ -174,6 +175,8 @@ import type {
     ProjectId,
     ProjectInfo,
     ProjectSnapshot,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     ProjectWorkspaceInfo,
     QuestionNoteInput,
     QueuedMessage,
@@ -241,6 +244,8 @@ export interface FixtureTransportOptions {
     composerDrafts?: readonly SyncedComposerDraft[];
     /** Seeds initial synced new-chat drafts (also enables draft sync). */
     newChatDrafts?: readonly SyncedNewChatDraft[];
+    /** Seeds initial per-actor sidebar worktree and root chat order by project ID. */
+    uiOrders?: Record<ProjectId, ProjectUiOrder>;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -436,6 +441,7 @@ export class FixtureTransport implements Transport {
     readonly #draftSyncEnabled: boolean;
     readonly #composerDrafts = new Map<string, SyncedComposerDraft>();
     readonly #newChatDrafts = new Map<string, SyncedNewChatDraft>();
+    readonly #uiOrders = new Map<ProjectId, ProjectUiOrder>();
 
     constructor({
         data = createFixtureData(),
@@ -451,6 +457,7 @@ export class FixtureTransport implements Transport {
         draftSync,
         composerDrafts,
         newChatDrafts,
+        uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
@@ -470,6 +477,11 @@ export class FixtureTransport implements Transport {
         if (newChatDrafts) {
             for (const draft of newChatDrafts) {
                 this.#newChatDrafts.set(`${draft.projectId}\0${draft.id}`, structuredClone(draft));
+            }
+        }
+        if (uiOrders) {
+            for (const [projectId, order] of Object.entries(uiOrders)) {
+                this.#uiOrders.set(projectId, structuredClone(order));
             }
         }
         this.#servers = new FixtureServers(
@@ -802,6 +814,24 @@ export class FixtureTransport implements Transport {
         if (this.#newChatDrafts.delete(mapKey)) {
             this.#emit(projectId, { type: 'newChatDraft.deleted', draftId });
         }
+    }
+
+    async saveProjectUiOrder(projectId: ProjectId, order: ProjectUiOrderInput): Promise<ProjectUiOrder> {
+        this.#project(projectId);
+        const parsed = projectUiOrderInputSchema.safeParse(order);
+        if (!parsed.success) {
+            throw new TransportError('Invalid UI order', 400);
+        }
+
+        const existing = this.#uiOrders.get(projectId);
+        const saved: ProjectUiOrder = {
+            ...structuredClone(parsed.data),
+            revision: (existing?.revision ?? 0) + 1,
+            updatedAt: Date.now(),
+        };
+        this.#uiOrders.set(projectId, saved);
+        this.#emit(projectId, { type: 'projectOrder.upserted', uiOrder: structuredClone(saved) });
+        return structuredClone(saved);
     }
 
     async getFolderRemovalPreview(projectId: ProjectId, folderId: FolderId): Promise<FolderRemovalPreview> {
@@ -2311,6 +2341,7 @@ export class FixtureTransport implements Transport {
                 composerDrafts: [...this.#composerDrafts.values()].filter(draft => draft.projectId === projectId),
                 newChatDrafts: [...this.#newChatDrafts.values()].filter(draft => draft.projectId === projectId),
             }),
+            ...(this.#uiOrders.has(projectId) && { uiOrder: structuredClone(this.#uiOrders.get(projectId)!) }),
         });
     }
 

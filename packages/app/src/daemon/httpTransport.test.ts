@@ -1393,4 +1393,45 @@ describe('HttpTransport over backend tunnel', () => {
             transport.close();
         }
     });
+
+    it('sends PUT /v1/projects/:id/ui-order over the interactive socket and surfaces daemon errors', async () => {
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+
+        try {
+            const payload = {
+                worktreeOrder: ['@worktree:fld_1:%2Ftmp%2Fw2', '@worktree:fld_1:%2Ftmp%2Fw1'],
+                worktreeCreations: { '@worktree:fld_1:%2Ftmp%2Fw2': { time: 200, chatId: 'c-2' } },
+                worktreeMoves: ['@worktree:fld_1:%2Ftmp%2Fw2'],
+                chatOrder: ['c-2', 'c-1'],
+            };
+            const saved = transport.saveProjectUiOrder('p1', payload);
+            await vi.waitFor(() => expect(sockets).toHaveLength(1));
+            sockets[0]!.ready();
+            expect(sockets[0]!.sent[0]).toMatchObject({
+                method: 'PUT',
+                path: '/v1/projects/p1/ui-order',
+                body: payload,
+            });
+            sockets[0]!.reply({
+                type: 'response',
+                id: sockets[0]!.sent[0]!.id,
+                status: 200,
+                body: { ...payload, revision: 3, updatedAt: 500 },
+            });
+            expect(await saved).toEqual({ ...payload, revision: 3, updatedAt: 500 });
+
+            const missing = transport.saveProjectUiOrder('missing', payload);
+            await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(2));
+            sockets[0]!.reply({
+                type: 'response',
+                id: sockets[0]!.sent[1]!.id,
+                status: 404,
+                body: { error: { code: 'not_found', message: 'Project not found' } },
+            });
+            await expect(missing).rejects.toMatchObject({ status: 404, message: 'Project not found' });
+        } finally {
+            transport.close();
+        }
+    });
 });

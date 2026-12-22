@@ -119,6 +119,8 @@ import type {
     ProjectId,
     ProjectInfo,
     ProjectSnapshot,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
@@ -1650,6 +1652,17 @@ export class HttpTransport implements Transport {
         const route = ROUTES.projectNewChatDraft(projectId, draftId);
         const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
         if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async saveProjectUiOrder(projectId: ProjectId, order: ProjectUiOrderInput): Promise<ProjectUiOrder> {
+        const route = ROUTES.projectUiOrder(projectId);
+        const response = await this.#fetch(this.#base + route, {
+            method: 'PUT',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(order),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as ProjectUiOrder;
     }
 
     getDatabaseInfo(): Promise<DatabaseInfo> {

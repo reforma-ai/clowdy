@@ -1780,4 +1780,28 @@ describe('the place of the page', () => {
         expect(ui().draftWorkspaceRow).toBeNull();
         expect(placeOfPage().workspace).toBeUndefined();
     });
+
+    it('pushes new worktree placement to the daemon without echoing on projectOrder.upserted', async () => {
+        const transport = new FixtureTransport();
+        const saveSpy = vi.spyOn(transport, 'saveProjectUiOrder');
+        await start({ transport });
+
+        const before = new Set(store.selectedProject!.chats.keys());
+        await chooseMode('New worktree');
+        await send('Sync this worktree');
+
+        const created = made(before)[0]!;
+        const expectedKey = worktreeKey(created.workspace!.folderId, created.workspace!.path);
+        await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+        expect(saveSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+            worktreeOrder: [expectedKey],
+            worktreeCreations: { [expectedKey]: { time: created.createdAt, chatId: created.id } },
+            worktreeMoves: [],
+            chatOrder: [],
+        });
+
+        // Allow the emitted `projectOrder.upserted` echo to settle; it must not trigger a second PUT.
+        await settle();
+        expect(saveSpy).toHaveBeenCalledTimes(1);
+    });
 });

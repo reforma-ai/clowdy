@@ -48,7 +48,18 @@ import { ProjectIconsStore } from './ProjectIconsStore';
 import { ProjectState } from './ProjectState';
 import { StreamStore } from './StreamStore';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from './storage';
-import { type InitialProjectUi, type MarkChatReadPayload, type ProjectUi, UiStore } from './UiStore';
+import {
+    folderIdFromWorktreeKey,
+    type InitialProjectUi,
+    isEmptyProjectUiOrder,
+    isWorktreeKeyInScope,
+    type MarkChatReadPayload,
+    type ProjectUi,
+    sameProjectUiOrder,
+    sanitizeProjectUiOrderInput,
+    type UiOrderPreserveScope,
+    UiStore,
+} from './UiStore';
 
 import type {
     AgentInfo,
@@ -69,6 +80,8 @@ import type {
     Project,
     ProjectId,
     ProjectSnapshot,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     WorkerBackendLink,
     WorkspaceId,
     WorktreeStart,
@@ -91,6 +104,16 @@ export type SyncStatus = 'connected' | 'reconnecting';
 interface SelectedProjectRecord {
     projectId: ProjectId;
     daemonId: string;
+}
+
+interface ProjectUiOrderSyncEntry {
+    inFlight: boolean;
+    pendingPush: boolean;
+    localVersion: number;
+    deferredRemote?: ProjectUiOrder;
+    lastSyncedOrder?: ProjectUiOrderInput;
+    migrated: boolean;
+    unsupported: boolean;
 }
 
 function readSelectedProject(storage: KeyValueStorage | undefined): SelectedProjectRecord | undefined {
@@ -723,6 +746,8 @@ export class RootStore {
     readonly #syncedSpaceIcons = new Set<string>();
     readonly #pendingReadUpdates = new Map<string, Record<string, string>>();
     readonly #draftSyncProjects = new Set<string>();
+    readonly #uiOrderSync = new Map<string, ProjectUiOrderSyncEntry>();
+    readonly #uiOrderPushScheduled = new Set<ProjectId>();
     readonly #pendingSpaceEnsure = new Map<
         string,
         Map<
@@ -824,7 +849,8 @@ export class RootStore {
                 onDeleted: (_daemonId, _projectId, draftId) => {
                     this.activity.clearRemoteNewChatDraft(draftId);
                 },
-            }
+            },
+            uiProjectId => this.#scheduleUiOrderPush(uiProjectId)
         );
         this.activity = new ActivityStore({
             projects: () => this.navigationProjects,
@@ -1583,6 +1609,284 @@ export class RootStore {
                 isLocal,
                 snapshot.newChatDrafts
             );
+        }
+        this.#reconcileProjectUiOrder(daemonId, snapshot);
+    }
+
+    #uiOrderSyncEntry(syncKey: string): ProjectUiOrderSyncEntry {
+        let entry = this.#uiOrderSync.get(syncKey);
+        if (!entry) {
+            entry = {
+                inFlight: false,
+                pendingPush: false,
+                localVersion: 0,
+                migrated: false,
+                unsupported: false,
+            };
+            this.#uiOrderSync.set(syncKey, entry);
+        }
+        return entry;
+    }
+
+    #uiOrderTargets(uiProjectId: ProjectId): DaemonProjectBinding[] {
+        const bindings = this.projectBindings(uiProjectId);
+        if (bindings.length > 0) return bindings;
+        const enrolledState = this.#enrolledUiStates.get(uiProjectId);
+        if (enrolledState) {
+            for (const peer of this.enrolled.values()) {
+                if (peer.states.get(uiProjectId) === enrolledState) {
+                    const entry = this.daemons.entryOf(peer.daemonId);
+                    return [
+                        {
+                            daemonId: peer.daemonId,
+                            machineId: peer.machineId,
+                            isLocal: false,
+                            status: entry?.status ?? 'connected',
+                            ...(entry?.error && { error: entry.error }),
+                            transport: entry ? this.daemons.transportOf(peer.daemonId) : peer.transport,
+                            project: enrolledState.project,
+                            state: enrolledState,
+                        },
+                    ];
+                }
+            }
+        }
+        return [];
+    }
+
+    #otherDaemonUiOrderScope(
+        uiProjectId: ProjectId,
+        daemonId: string,
+        daemonProjectId: ProjectId
+    ): UiOrderPreserveScope | undefined {
+        const targets = this.#uiOrderTargets(uiProjectId);
+        const others = targets.filter(
+            binding => !(binding.daemonId === daemonId && binding.project.id === daemonProjectId)
+        );
+        if (others.length === 0) return undefined;
+
+        const selfFolderIds = new Set<string>();
+        const selfChatIds = new Set<ChatId>();
+        const selfBinding = targets.find(
+            binding => binding.daemonId === daemonId && binding.project.id === daemonProjectId
+        );
+        if (selfBinding) {
+            for (const folder of selfBinding.project.folders) selfFolderIds.add(folder.id);
+            for (const folder of selfBinding.state?.project.folders ?? []) selfFolderIds.add(folder.id);
+            for (const chatId of selfBinding.state?.chats.keys() ?? []) selfChatIds.add(chatId);
+        }
+        for (const chat of this.activity.chats.values()) {
+            if (chat.projectId === daemonProjectId) selfChatIds.add(chat.id);
+        }
+
+        const folderIds = new Set<string>();
+        const chatIds = new Set<ChatId>();
+        const worktreeKeys = new Set<string>();
+
+        for (const other of others) {
+            for (const folder of other.project.folders) {
+                if (!selfFolderIds.has(folder.id)) folderIds.add(folder.id);
+            }
+            for (const folder of other.state?.project.folders ?? []) {
+                if (!selfFolderIds.has(folder.id)) folderIds.add(folder.id);
+            }
+            for (const chatId of other.state?.chats.keys() ?? []) {
+                if (!selfChatIds.has(chatId)) chatIds.add(chatId);
+            }
+            for (const chat of this.activity.chats.values()) {
+                if (chat.projectId === other.project.id && !selfChatIds.has(chat.id)) chatIds.add(chat.id);
+            }
+            const otherSynced = this.#uiOrderSync.get(`${other.daemonId}\0${other.project.id}`)?.lastSyncedOrder;
+            if (otherSynced) {
+                const addWorktreeKey = (key: string) => {
+                    const folderId = folderIdFromWorktreeKey(key);
+                    if (folderId === undefined || !selfFolderIds.has(folderId)) worktreeKeys.add(key);
+                };
+                for (const key of otherSynced.worktreeOrder) addWorktreeKey(key);
+                for (const key of otherSynced.worktreeMoves) addWorktreeKey(key);
+                for (const key of Object.keys(otherSynced.worktreeCreations)) addWorktreeKey(key);
+                for (const chatId of otherSynced.chatOrder) {
+                    if (!selfChatIds.has(chatId)) chatIds.add(chatId);
+                }
+            }
+        }
+
+        return { folderIds, chatIds, worktreeKeys };
+    }
+
+    #scopedUiOrderForDaemon(ui: ProjectUi, daemonId: string, daemonProjectId: ProjectId): ProjectUiOrderInput {
+        const raw = ui.uiOrderInput();
+        const otherScope = this.#otherDaemonUiOrderScope(ui.projectId, daemonId, daemonProjectId);
+        if (!otherScope) return raw;
+
+        const belongsToOtherWorktree = (key: string) => isWorktreeKeyInScope(key, otherScope);
+
+        const worktreeCreations: ProjectUiOrderInput['worktreeCreations'] = {};
+        for (const [key, entry] of Object.entries(raw.worktreeCreations)) {
+            if (!belongsToOtherWorktree(key)) worktreeCreations[key] = entry;
+        }
+
+        return sanitizeProjectUiOrderInput({
+            worktreeOrder: raw.worktreeOrder.filter(key => !belongsToOtherWorktree(key)),
+            worktreeCreations,
+            worktreeMoves: raw.worktreeMoves.filter(key => !belongsToOtherWorktree(key)),
+            chatOrder: raw.chatOrder.filter(id => !otherScope.chatIds.has(id)),
+        });
+    }
+
+    #reconcileProjectUiOrder(daemonId: string, snapshot: ProjectSnapshot): void {
+        const projectId = snapshot.project.id;
+        if (snapshot.uiOrder) {
+            this.#applyRemoteProjectUiOrder(daemonId, projectId, snapshot.uiOrder);
+            return;
+        }
+
+        // Only a local daemon client auto-migrates non-empty localStorage order once when the daemon has none yet;
+        // remote/Web clients never upload stale browser localStorage order until the user mutates order.
+        if (!this.#isLocalDaemon(daemonId)) return;
+
+        const syncKey = `${daemonId}\0${projectId}`;
+        const entry = this.#uiOrderSyncEntry(syncKey);
+        if (entry.migrated || entry.unsupported || entry.inFlight || entry.pendingPush) return;
+
+        const ui = this.projectUi(projectId);
+        const scoped = this.#scopedUiOrderForDaemon(ui, daemonId, projectId);
+        if (isEmptyProjectUiOrder(scoped)) return;
+
+        entry.migrated = true;
+        entry.localVersion++;
+        entry.pendingPush = true;
+        void this.#pushProjectUiOrder(daemonId, projectId);
+    }
+
+    #applyRemoteProjectUiOrder(daemonId: string, daemonProjectId: ProjectId, uiOrder: ProjectUiOrder): void {
+        if (this.disposed) return;
+        const syncKey = `${daemonId}\0${daemonProjectId}`;
+        const entry = this.#uiOrderSyncEntry(syncKey);
+        const ui = this.projectUi(daemonProjectId);
+        if (uiOrder.revision <= ui.uiOrderRevision(syncKey)) return;
+
+        if (entry.inFlight || entry.pendingPush) {
+            if (!entry.deferredRemote || uiOrder.revision > entry.deferredRemote.revision) {
+                entry.deferredRemote = uiOrder;
+            }
+            return;
+        }
+
+        entry.unsupported = false;
+        entry.migrated = true;
+        entry.lastSyncedOrder = sanitizeProjectUiOrderInput(uiOrder);
+        const preserve = this.#otherDaemonUiOrderScope(ui.projectId, daemonId, daemonProjectId);
+        ui.applyRemoteUiOrder(syncKey, uiOrder, preserve);
+    }
+
+    #scheduleUiOrderPush(uiProjectId: ProjectId): void {
+        if (this.disposed) return;
+        const targets = this.#uiOrderTargets(uiProjectId);
+        if (targets.length === 0) return;
+
+        const ui = this.ui.forProject(uiProjectId);
+        let anyDirty = false;
+
+        for (const binding of targets) {
+            const syncKey = `${binding.daemonId}\0${binding.project.id}`;
+            const entry = this.#uiOrderSyncEntry(syncKey);
+            if (entry.unsupported) continue;
+            const scoped = this.#scopedUiOrderForDaemon(ui, binding.daemonId, binding.project.id);
+            if (!entry.inFlight) {
+                if (entry.lastSyncedOrder === undefined && isEmptyProjectUiOrder(scoped)) continue;
+                if (sameProjectUiOrder(scoped, entry.lastSyncedOrder)) {
+                    entry.pendingPush = false;
+                    continue;
+                }
+            }
+            entry.localVersion++;
+            entry.pendingPush = true;
+            entry.deferredRemote = undefined;
+            anyDirty = true;
+        }
+
+        if (!anyDirty || this.#uiOrderPushScheduled.has(uiProjectId)) return;
+        this.#uiOrderPushScheduled.add(uiProjectId);
+        queueMicrotask(() => {
+            this.#uiOrderPushScheduled.delete(uiProjectId);
+            this.#flushUiOrderPush(uiProjectId);
+        });
+    }
+
+    #flushUiOrderPush(uiProjectId: ProjectId): void {
+        if (this.disposed) return;
+        for (const binding of this.#uiOrderTargets(uiProjectId)) {
+            const syncKey = `${binding.daemonId}\0${binding.project.id}`;
+            const entry = this.#uiOrderSync.get(syncKey);
+            if (!entry || !entry.pendingPush || entry.inFlight || entry.unsupported) continue;
+            void this.#pushProjectUiOrder(binding.daemonId, binding.project.id);
+        }
+    }
+
+    async #pushProjectUiOrder(daemonId: string, daemonProjectId: ProjectId): Promise<void> {
+        if (this.disposed) return;
+        const syncKey = `${daemonId}\0${daemonProjectId}`;
+        const entry = this.#uiOrderSyncEntry(syncKey);
+        if (entry.inFlight || entry.unsupported) return;
+
+        const transport = this.daemons.transportOf(daemonId);
+        const saveProjectUiOrder = transport.saveProjectUiOrder;
+        if (typeof saveProjectUiOrder !== 'function') {
+            entry.pendingPush = false;
+            return;
+        }
+
+        const ui = this.projectUi(daemonProjectId);
+        const scoped = this.#scopedUiOrderForDaemon(ui, daemonId, daemonProjectId);
+        if (
+            (entry.lastSyncedOrder === undefined && isEmptyProjectUiOrder(scoped)) ||
+            sameProjectUiOrder(scoped, entry.lastSyncedOrder)
+        ) {
+            entry.pendingPush = false;
+            return;
+        }
+
+        const sendVersion = entry.localVersion;
+        entry.pendingPush = false;
+        entry.deferredRemote = undefined;
+        entry.inFlight = true;
+
+        try {
+            const saved = await saveProjectUiOrder.call(transport, daemonProjectId, scoped);
+            if (this.disposed) return;
+            runInAction(() => {
+                ui.recordSyncedUiOrderRevision(syncKey, saved.revision);
+                entry.migrated = true;
+                entry.lastSyncedOrder = sanitizeProjectUiOrderInput(saved);
+            });
+        } catch (error) {
+            if (
+                error instanceof TransportError &&
+                ((error.status === 404 && !error.message.includes('Project')) || error.status === 501)
+            ) {
+                entry.unsupported = true;
+            }
+        } finally {
+            entry.inFlight = false;
+        }
+
+        if (this.disposed) return;
+
+        if ((entry.localVersion > sendVersion || entry.pendingPush) && !entry.unsupported) {
+            entry.pendingPush = false;
+            void this.#pushProjectUiOrder(daemonId, daemonProjectId);
+            return;
+        }
+
+        const deferred = (entry as ProjectUiOrderSyncEntry).deferredRemote;
+        if (deferred) {
+            entry.deferredRemote = undefined;
+            if (deferred.revision > ui.uiOrderRevision(syncKey)) {
+                runInAction(() => {
+                    this.#applyRemoteProjectUiOrder(daemonId, daemonProjectId, deferred);
+                });
+            }
         }
     }
 
@@ -3052,6 +3356,7 @@ export class RootStore {
                     if (this.#projectDaemons.get(project.id) === existing.daemonId) {
                         this.#projectDaemons.delete(project.id);
                     }
+                    this.#uiOrderSync.delete(`${existing.daemonId}\0${project.id}`);
                 }
             }
             const makePeer = (): EnrolledDaemonSession => {
@@ -3404,6 +3709,7 @@ export class RootStore {
                     dropped.source?.dispose();
                 }
                 this.#clearProjectIndexes(event.projectId, peer.daemonId, dropped);
+                this.#uiOrderSync.delete(`${peer.daemonId}\0${event.projectId}`);
                 if (this.#enrolledUiStates.get(event.projectId) === dropped)
                     this.#enrolledUiStates.delete(event.projectId);
                 peer.states.delete(event.projectId);
@@ -3435,6 +3741,8 @@ export class RootStore {
                     peer.daemonId,
                     event.projectId
                 );
+            } else if (data.type === 'projectOrder.upserted') {
+                this.#applyRemoteProjectUiOrder(peer.daemonId, event.projectId, data.uiOrder);
             } else if (data.type === 'chat.upserted') {
                 this.#chatDaemons.set(data.chat.id, peer.daemonId);
                 if (data.chat.workspace?.id) this.#workspaceDaemons.set(data.chat.workspace.id, peer.daemonId);
@@ -3587,6 +3895,8 @@ export class RootStore {
         this.disposed = true;
         this.#pendingReadUpdates.clear();
         this.#draftSyncProjects.clear();
+        this.#uiOrderSync.clear();
+        this.#uiOrderPushScheduled.clear();
         this.ui.dispose();
         for (const callback of this.#disposeCallbacks) callback();
         this.#disposeCallbacks.clear();
@@ -3703,6 +4013,8 @@ export class RootStore {
                 this.daemons.primaryId,
                 event.projectId
             );
+        } else if (data.type === 'projectOrder.upserted') {
+            this.#applyRemoteProjectUiOrder(this.daemons.primaryId, event.projectId, data.uiOrder);
         } else if (data.type === 'notice') {
             this.#notify?.({ level: data.level, text: data.text });
         } else if (data.type === 'skills.changed') {
@@ -3859,6 +4171,7 @@ export class RootStore {
 
         if (state) this.streams.forget([...state.runs.keys()]);
         this.#clearProjectIndexes(projectId, this.daemons.primaryId, state);
+        this.#uiOrderSync.delete(`${this.daemons.primaryId}\0${projectId}`);
 
         this.#states.delete(projectId);
         this.projects = this.projects.filter(project => project.id !== projectId);

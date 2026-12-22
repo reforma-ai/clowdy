@@ -1,3 +1,4 @@
+import { MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
 import {
     type IObservableValue,
     makeAutoObservable,
@@ -25,6 +26,8 @@ import type {
     ChatWorkspaceChoice,
     FolderId,
     ProjectId,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     Run,
     RunId,
     SyncedNewChatDraft,
@@ -130,6 +133,140 @@ export interface MarkChatReadPayload {
 }
 
 export type OnMarkChatRead = (payload: MarkChatReadPayload) => void;
+
+export type OnUiOrderChange = (uiProjectId: ProjectId) => void;
+
+export interface UiOrderPreserveScope {
+    folderIds: ReadonlySet<FolderId>;
+    chatIds: ReadonlySet<ChatId>;
+    worktreeKeys: ReadonlySet<string>;
+}
+
+const SAFE_ORDER_ID = /^[A-Za-z0-9_-]{1,200}$/;
+const MAX_ORDER_KEY_LENGTH = 4096;
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isValidOrderKey(key: string): boolean {
+    return key.length > 0 && key.length <= MAX_ORDER_KEY_LENGTH;
+}
+
+/** Extracts `folderId` from a `@worktree:<encodedFolderId>:<encodedPath>` key, or `undefined` if not in that form. */
+export function folderIdFromWorktreeKey(key: string): string | undefined {
+    if (!key.startsWith('@worktree:')) return undefined;
+    const rest = key.slice('@worktree:'.length);
+    const separator = rest.indexOf(':');
+    if (separator <= 0) return undefined;
+    try {
+        return decodeURIComponent(rest.slice(0, separator));
+    } catch {
+        return undefined;
+    }
+}
+
+/** Returns whether `key` belongs to a preserved/other-daemon worktree scope. */
+export function isWorktreeKeyInScope(key: string, scope: UiOrderPreserveScope): boolean {
+    const folderId = folderIdFromWorktreeKey(key);
+    if (folderId !== undefined && scope.folderIds.has(folderId)) return true;
+    return scope.worktreeKeys.has(key);
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+    return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function sameWorktreeCreations(
+    a: Readonly<Record<string, { time: number; chatId: ChatId }>>,
+    b: Readonly<Record<string, { time: number; chatId: ChatId }>>
+): boolean {
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const key of aKeys) {
+        const aEntry = a[key];
+        const bEntry = Object.hasOwn(b, key) ? b[key] : undefined;
+        if (!aEntry || !bEntry || aEntry.time !== bEntry.time || aEntry.chatId !== bEntry.chatId) return false;
+    }
+    return true;
+}
+
+/** Normalizes and bounds a `ProjectUiOrderInput` so it strictly matches `projectUiOrderInputSchema`. */
+export function sanitizeProjectUiOrderInput(order: {
+    worktreeOrder: readonly string[];
+    worktreeCreations: Readonly<Record<string, { time: number; chatId: ChatId }>>;
+    worktreeMoves: readonly string[];
+    chatOrder: readonly ChatId[];
+}): ProjectUiOrderInput {
+    const worktreeOrder: string[] = [];
+    const seenWorktreeOrder = new Set<string>();
+    for (const key of order.worktreeOrder) {
+        if (worktreeOrder.length >= MAX_UI_ORDER_ITEMS) break;
+        if (typeof key !== 'string' || !isValidOrderKey(key) || seenWorktreeOrder.has(key)) continue;
+        seenWorktreeOrder.add(key);
+        worktreeOrder.push(key);
+    }
+
+    const worktreeMoves: string[] = [];
+    const seenWorktreeMoves = new Set<string>();
+    for (const key of order.worktreeMoves) {
+        if (worktreeMoves.length >= MAX_UI_ORDER_ITEMS) break;
+        if (typeof key !== 'string' || !isValidOrderKey(key) || seenWorktreeMoves.has(key)) continue;
+        seenWorktreeMoves.add(key);
+        worktreeMoves.push(key);
+    }
+
+    const worktreeCreations: Record<string, { time: number; chatId: ChatId }> = {};
+    let creationsCount = 0;
+    for (const [key, entry] of Object.entries(order.worktreeCreations)) {
+        if (creationsCount >= MAX_UI_ORDER_ITEMS) break;
+        if (
+            !isValidOrderKey(key) ||
+            FORBIDDEN_RECORD_KEYS.has(key) ||
+            !entry ||
+            typeof entry.time !== 'number' ||
+            !Number.isFinite(entry.time) ||
+            entry.time < 0 ||
+            typeof entry.chatId !== 'string' ||
+            !SAFE_ORDER_ID.test(entry.chatId)
+        ) {
+            continue;
+        }
+        worktreeCreations[key] = {
+            time: Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.trunc(entry.time))),
+            chatId: entry.chatId,
+        };
+        creationsCount++;
+    }
+
+    const chatOrder: ChatId[] = [];
+    const seenChats = new Set<ChatId>();
+    for (const id of order.chatOrder) {
+        if (chatOrder.length >= MAX_UI_ORDER_ITEMS) break;
+        if (typeof id !== 'string' || !SAFE_ORDER_ID.test(id) || seenChats.has(id)) continue;
+        seenChats.add(id);
+        chatOrder.push(id);
+    }
+
+    return { worktreeOrder, worktreeCreations, worktreeMoves, chatOrder };
+}
+
+export function isEmptyProjectUiOrder(order: ProjectUiOrderInput): boolean {
+    return (
+        order.worktreeOrder.length === 0 &&
+        Object.keys(order.worktreeCreations).length === 0 &&
+        order.worktreeMoves.length === 0 &&
+        order.chatOrder.length === 0
+    );
+}
+
+export function sameProjectUiOrder(a: ProjectUiOrderInput | undefined, b: ProjectUiOrderInput | undefined): boolean {
+    if (!a || !b) return a === b;
+    return (
+        sameStringList(a.worktreeOrder, b.worktreeOrder) &&
+        sameStringList(a.worktreeMoves, b.worktreeMoves) &&
+        sameStringList(a.chatOrder, b.chatOrder) &&
+        sameWorktreeCreations(a.worktreeCreations, b.worktreeCreations)
+    );
+}
 
 interface StoredProjectUi {
     chatId: ChatId | null;
@@ -437,6 +574,9 @@ export class ProjectUi {
     readonly #pendingReadPushes = new Map<string, string>();
     readonly #syncedGenerations = new Map<string, string>();
     readonly #onMarkChatRead: OnMarkChatRead | undefined;
+    readonly #onUiOrderChange: OnUiOrderChange | undefined;
+    readonly #uiOrderRevisions = new Map<string, number>();
+    #applyingRemoteOrder = false;
     readonly #seenChatCompletions = observable.map<RunId, number>();
     readonly #seenGenerations = observable.map<string, string>();
     readonly #arrivedGenerations = observable.map<string, string>();
@@ -452,7 +592,8 @@ export class ProjectUi {
         globalPanel: SidePanelState = observable({ open: false, tab: 'files', expandedTabs: {} }),
         panelScope: PanelScopeResolvers = {},
         onMarkChatRead?: OnMarkChatRead,
-        newChatDraftSync?: NewChatDraftSync
+        newChatDraftSync?: NewChatDraftSync,
+        onUiOrderChange?: OnUiOrderChange
     ) {
         this.newChatDrafts = new NewChatDrafts(projectId, storage, newChatDraftSync);
         this.taskDraft = new TaskComposerDraft(projectId, storage);
@@ -488,6 +629,7 @@ export class ProjectUi {
         this.#initialPanelOpen = initialSidePanelOpen;
         this.#initialPanelTab = initialSidePanelTab;
         this.#onMarkChatRead = onMarkChatRead;
+        this.#onUiOrderChange = onUiOrderChange;
         this.#spacePanel = observable({
             open: initialSidePanelOpen ?? false,
             tab: initialSidePanelTab ?? 'files',
@@ -1259,11 +1401,16 @@ export class ProjectUi {
     }
 
     setWorktreeOrder(order: readonly string[]): void {
+        if (sameStringList(this.worktreeOrder, order)) return;
         this.worktreeOrder = order;
+        this.#notifyUiOrderChanged();
     }
 
     markWorktreesMoved(keys: readonly string[]): void {
-        this.worktreeMoves = [...new Set([...this.worktreeMoves, ...keys])];
+        const next = [...new Set([...this.worktreeMoves, ...keys])];
+        if (sameStringList(this.worktreeMoves, next)) return;
+        this.worktreeMoves = next;
+        this.#notifyUiOrderChanged();
     }
 
     placeNewWorktree(folderId: FolderId, keys: readonly string[], createdAt: number, chatId: ChatId): void {
@@ -1291,12 +1438,19 @@ export class ProjectUi {
             });
             order.splice(insertAt, 0, ...unique);
         }
-        this.worktreeCreations = {
+        const nextCreations = {
             ...this.worktreeCreations,
             ...Object.fromEntries(unique.map(key => [key, { time: createdAt, chatId }])),
         };
-        this.worktreeMoves = this.worktreeMoves.filter(key => !unique.includes(key));
+        const nextMoves = this.worktreeMoves.filter(key => !unique.includes(key));
+        const changed =
+            !sameStringList(this.worktreeOrder, order) ||
+            !sameStringList(this.worktreeMoves, nextMoves) ||
+            !sameWorktreeCreations(this.worktreeCreations, nextCreations);
+        this.worktreeCreations = nextCreations;
+        this.worktreeMoves = nextMoves;
         this.worktreeOrder = order;
+        if (changed) this.#notifyUiOrderChanged();
     }
 
     toggleWorktreeCollapsed(key: string): void {
@@ -1311,9 +1465,89 @@ export class ProjectUi {
     }
 
     setChatOrder(order: readonly ChatId[], visibleChatId?: ChatId): void {
-        this.chatOrder = order;
+        const changed = !sameStringList(this.chatOrder, order);
+        if (changed) this.chatOrder = order;
         // The first listed chat can be on screen without a remembered selection.
         if (!this.draft && visibleChatId !== undefined) this.chatId = visibleChatId;
+        if (changed) this.#notifyUiOrderChanged();
+    }
+
+    /** Returns the sanitized synced order payload (`worktreeOrder`, `worktreeCreations`, `worktreeMoves`, `chatOrder`). */
+    uiOrderInput(): ProjectUiOrderInput {
+        return sanitizeProjectUiOrderInput({
+            worktreeOrder: this.worktreeOrder,
+            worktreeCreations: this.worktreeCreations,
+            worktreeMoves: this.worktreeMoves,
+            chatOrder: this.chatOrder,
+        });
+    }
+
+    /** Last synced or applied daemon UI-order revision for `daemonKey`. */
+    uiOrderRevision(daemonKey: string): number {
+        return this.#uiOrderRevisions.get(daemonKey) ?? 0;
+    }
+
+    /** Records a confirmed daemon UI-order revision from a local push response to suppress its echo event. */
+    recordSyncedUiOrderRevision(daemonKey: string, revision: number): void {
+        const current = this.#uiOrderRevisions.get(daemonKey) ?? 0;
+        if (revision > current) this.#uiOrderRevisions.set(daemonKey, revision);
+    }
+
+    /**
+     * Hydrates `worktreeOrder`, `worktreeCreations`, `worktreeMoves`, and `chatOrder` from a daemon snapshot or
+     * `projectOrder.upserted` event without triggering an outbound push or modifying per-device layout/collapse state.
+     */
+    applyRemoteUiOrder(daemonKey: string, uiOrder: ProjectUiOrder, preserve?: UiOrderPreserveScope): boolean {
+        const currentRevision = this.#uiOrderRevisions.get(daemonKey) ?? 0;
+        if (uiOrder.revision <= currentRevision) return false;
+        this.#uiOrderRevisions.set(daemonKey, uiOrder.revision);
+
+        const remote = sanitizeProjectUiOrderInput(uiOrder);
+        let next: ProjectUiOrderInput = remote;
+
+        if (preserve) {
+            const belongsToPreservedWorktree = (key: string) => isWorktreeKeyInScope(key, preserve);
+            const remoteWorktrees = new Set(remote.worktreeOrder);
+            const remoteMoves = new Set(remote.worktreeMoves);
+            const remoteChats = new Set(remote.chatOrder);
+            const preservedCreations: Record<string, { time: number; chatId: ChatId }> = {};
+            for (const [key, entry] of Object.entries(this.worktreeCreations)) {
+                if (!Object.hasOwn(remote.worktreeCreations, key) && belongsToPreservedWorktree(key)) {
+                    preservedCreations[key] = entry;
+                }
+            }
+            next = sanitizeProjectUiOrderInput({
+                worktreeOrder: [
+                    ...remote.worktreeOrder,
+                    ...this.worktreeOrder.filter(key => !remoteWorktrees.has(key) && belongsToPreservedWorktree(key)),
+                ],
+                worktreeCreations: { ...preservedCreations, ...remote.worktreeCreations },
+                worktreeMoves: [
+                    ...remote.worktreeMoves,
+                    ...this.worktreeMoves.filter(key => !remoteMoves.has(key) && belongsToPreservedWorktree(key)),
+                ],
+                chatOrder: [
+                    ...remote.chatOrder,
+                    ...this.chatOrder.filter(id => !remoteChats.has(id) && preserve.chatIds.has(id)),
+                ],
+            });
+        }
+
+        this.#applyingRemoteOrder = true;
+        try {
+            if (!sameStringList(this.worktreeOrder, next.worktreeOrder)) this.worktreeOrder = next.worktreeOrder;
+            if (!sameWorktreeCreations(this.worktreeCreations, next.worktreeCreations))
+                this.worktreeCreations = next.worktreeCreations;
+            if (!sameStringList(this.worktreeMoves, next.worktreeMoves)) this.worktreeMoves = next.worktreeMoves;
+            if (!sameStringList(this.chatOrder, next.chatOrder)) this.chatOrder = next.chatOrder;
+        } finally {
+            this.#applyingRemoteOrder = false;
+        }
+        return true;
+    }
+
+    #notifyUiOrderChanged(): void {
+        if (!this.#applyingRemoteOrder) this.#onUiOrderChange?.(this.projectId);
     }
 
     /** Folds the group of a folder in the list, or opens it again. */
@@ -1682,7 +1916,8 @@ export class UiStore {
         private readonly browserEnabled: () => boolean = () => true,
         private readonly panelScope: PanelScopeResolvers = {},
         private readonly onMarkChatRead?: OnMarkChatRead,
-        private readonly newChatDraftSync?: NewChatDraftSync
+        private readonly newChatDraftSync?: NewChatDraftSync,
+        private readonly onUiOrderChange?: OnUiOrderChange
     ) {
         this.#globalPanel = observable(
             normalizeSidePanelState(
@@ -1695,7 +1930,14 @@ export class UiStore {
         if (initial?.sidePanelTab !== undefined) this.#globalPanel.tab = initial.sidePanelTab;
         makeAutoObservable<
             UiStore,
-            'storage' | 'initial' | 'tasksOf' | 'browserEnabled' | 'panelScope' | 'onMarkChatRead' | 'newChatDraftSync'
+            | 'storage'
+            | 'initial'
+            | 'tasksOf'
+            | 'browserEnabled'
+            | 'panelScope'
+            | 'onMarkChatRead'
+            | 'newChatDraftSync'
+            | 'onUiOrderChange'
         >(this, {
             storage: false,
             initial: false,
@@ -1704,6 +1946,7 @@ export class UiStore {
             panelScope: false,
             onMarkChatRead: false,
             newChatDraftSync: false,
+            onUiOrderChange: false,
         });
         reaction(
             (): StoredSidePanelState => ({
@@ -1729,7 +1972,8 @@ export class UiStore {
                 this.#globalPanel,
                 this.panelScope,
                 this.onMarkChatRead,
-                this.newChatDraftSync
+                this.newChatDraftSync,
+                this.onUiOrderChange
             );
             this.#projects.set(projectId, ui);
         }

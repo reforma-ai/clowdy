@@ -76,6 +76,8 @@ import type {
     ProjectId,
     ProjectInfo,
     ProjectSnapshot,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
@@ -652,6 +654,8 @@ export interface Transport {
     ) => Promise<SyncedNewChatDraft>;
     /** Deletes a per-actor synced pre-creation new-chat draft (`DELETE /v1/projects/:id/new-chat-drafts/:draftId`). */
     deleteNewChatDraft?: (projectId: ProjectId, draftId: string) => Promise<void>;
+    /** Upserts per-actor sidebar worktree and root chat order (`PUT /v1/projects/:id/ui-order`). */
+    saveProjectUiOrder?: (projectId: ProjectId, order: ProjectUiOrderInput) => Promise<ProjectUiOrder>;
     /** The icon the daemon finds in the project's main folder (a favicon, an app icon), or `undefined` when there is none. */
     getProjectIcon: (projectId: ProjectId) => Promise<Blob | undefined>;
     /** The skills agents get: system and user ones, and with a project also that project's. */

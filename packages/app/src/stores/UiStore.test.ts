@@ -1883,4 +1883,138 @@ describe('UiStore', () => {
         expect(ui.newChatDrafts.get(ui.draftId!)).toBeDefined();
         ui.dispose();
     });
+
+    it('hydrates remote UI order echo-free without altering per-device layout, folds, or selection', () => {
+        const storage = memoryStorage();
+        const onOrderChange = vi.fn();
+        const ui = new UiStore(
+            storage,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            onOrderChange
+        ).forProject('p1');
+
+        ui.setChatListLayout('folder');
+        ui.toggleFolderCollapsed('fld-1');
+        ui.toggleWorktreeCollapsed('@worktree:fld-1:wt-a');
+        ui.toggleChatExpanded('c-1');
+        ui.openChat('c-1');
+
+        const applied = ui.applyRemoteUiOrder('local\0p1', {
+            worktreeOrder: ['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a'],
+            worktreeCreations: { '@worktree:fld-1:wt-b': { time: 500, chatId: 'c-2' } },
+            worktreeMoves: ['@worktree:fld-1:wt-b'],
+            chatOrder: ['c-2', 'c-1'],
+            revision: 2,
+            updatedAt: 1000,
+        });
+
+        expect(applied).toBe(true);
+        expect(onOrderChange).not.toHaveBeenCalled();
+        expect({
+            worktreeOrder: ui.worktreeOrder,
+            worktreeCreations: ui.worktreeCreations,
+            worktreeMoves: ui.worktreeMoves,
+            chatOrder: ui.chatOrder,
+            groupByFolder: ui.groupByFolder,
+            groupByWorktree: ui.groupByWorktree,
+            collapsedFolders: ui.collapsedFolders,
+            collapsedWorktrees: ui.collapsedWorktrees,
+            expandedChats: ui.expandedChats,
+            chatId: ui.chatId,
+        }).toEqual({
+            worktreeOrder: ['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a'],
+            worktreeCreations: { '@worktree:fld-1:wt-b': { time: 500, chatId: 'c-2' } },
+            worktreeMoves: ['@worktree:fld-1:wt-b'],
+            chatOrder: ['c-2', 'c-1'],
+            groupByFolder: true,
+            groupByWorktree: false,
+            collapsedFolders: ['fld-1'],
+            collapsedWorktrees: ['@worktree:fld-1:wt-a'],
+            expandedChats: ['c-1'],
+            chatId: 'c-1',
+        });
+
+        // Duplicate or older revisions are ignored without touching current order.
+        expect(
+            ui.applyRemoteUiOrder('local\0p1', {
+                worktreeOrder: ['@worktree:fld-1:stale'],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-stale'],
+                revision: 2,
+                updatedAt: 900,
+            })
+        ).toBe(false);
+        expect(ui.worktreeOrder).toEqual(['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a']);
+
+        // No-op mutations do not fire outbound notifications; real mutations do.
+        ui.setWorktreeOrder(['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a']);
+        ui.markWorktreesMoved(['@worktree:fld-1:wt-b']);
+        ui.setChatOrder(['c-2', 'c-1']);
+        expect(onOrderChange).not.toHaveBeenCalled();
+
+        ui.setChatOrder(['c-1', 'c-2']);
+        expect(onOrderChange).toHaveBeenCalledTimes(1);
+        expect(onOrderChange).toHaveBeenCalledWith('p1');
+        ui.dispose();
+    });
+
+    it('sanitizes invalid legacy UI order keys and preserves other daemons during multi-daemon merge', () => {
+        const storage = memoryStorage({
+            'clowdy:ui:space-1': JSON.stringify({
+                worktreeOrder: ['', '@worktree:fld_a:%2Fa', '@worktree:fld_b:%2Fb'],
+                worktreeCreations: {
+                    '@worktree:fld_a:%2Fa': { time: 123.9, chatId: 'c-a1' },
+                    '@worktree:fld_bad:%2Fbad': { time: 10, chatId: 'bad id with spaces' },
+                    '@worktree:fld_b:%2Fb': { time: 456, chatId: 'c-b1' },
+                },
+                worktreeMoves: ['', '@worktree:fld_b:%2Fb'],
+                chatOrder: ['c-a1', 'invalid chat!', 'c-b1'],
+            }),
+        });
+        const ui = new UiStore(storage).forProject('space-1');
+
+        expect(ui.uiOrderInput()).toEqual({
+            worktreeOrder: ['@worktree:fld_a:%2Fa', '@worktree:fld_b:%2Fb'],
+            worktreeCreations: {
+                '@worktree:fld_a:%2Fa': { time: 123, chatId: 'c-a1' },
+                '@worktree:fld_b:%2Fb': { time: 456, chatId: 'c-b1' },
+            },
+            worktreeMoves: ['@worktree:fld_b:%2Fb'],
+            chatOrder: ['c-a1', 'c-b1'],
+        });
+
+        ui.applyRemoteUiOrder(
+            'daemon-a\0prj-a',
+            {
+                worktreeOrder: ['@worktree:fld_a:%2Fa2', '@worktree:fld_a:%2Fa'],
+                worktreeCreations: { '@worktree:fld_a:%2Fa2': { time: 999, chatId: 'c-a2' } },
+                worktreeMoves: ['@worktree:fld_a:%2Fa2'],
+                chatOrder: ['c-a2', 'c-a1'],
+                revision: 1,
+                updatedAt: 1000,
+            },
+            {
+                folderIds: new Set(['fld_b']),
+                chatIds: new Set(['c-b1']),
+                worktreeKeys: new Set(['@worktree:fld_b:%2Fb']),
+            }
+        );
+
+        expect(ui.uiOrderInput()).toEqual({
+            worktreeOrder: ['@worktree:fld_a:%2Fa2', '@worktree:fld_a:%2Fa', '@worktree:fld_b:%2Fb'],
+            worktreeCreations: {
+                '@worktree:fld_b:%2Fb': { time: 456, chatId: 'c-b1' },
+                '@worktree:fld_a:%2Fa2': { time: 999, chatId: 'c-a2' },
+            },
+            worktreeMoves: ['@worktree:fld_a:%2Fa2', '@worktree:fld_b:%2Fb'],
+            chatOrder: ['c-a2', 'c-a1', 'c-b1'],
+        });
+        ui.dispose();
+    });
 });

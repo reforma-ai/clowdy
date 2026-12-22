@@ -26,11 +26,13 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
+import { TransportError } from '../../daemon/transport';
 import { hotkeys, installDispatcher } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
 import { TitleBand } from '../../shell/TitleBand';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { Backends } from '../backends/backendsStore';
 import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
@@ -4929,5 +4931,498 @@ describe('worktree cards', () => {
         });
         expect(store.selectedProjectId).toBe(FIXTURE_PERSONAL_PROJECT_ID);
         expect(store.selectedProject?.status).toBe('failed');
+    });
+});
+
+describe('synced sidebar worktree and chat order', () => {
+    it('hydrates snapshot uiOrder, coalesces worktree moves into one push, and live-syncs to another client without syncing layout or folds', async () => {
+        const wtA = worktreeKey('fld_main', '/Users/dev/car-rental-a');
+        const wtB = worktreeKey('fld_main', '/Users/dev/car-rental-b');
+        const transport = new FixtureTransport({
+            uiOrders: {
+                [FIXTURE_PROJECT_ID]: {
+                    worktreeOrder: [wtA, wtB],
+                    worktreeCreations: { [wtA]: { time: 100, chatId: 'c-1' } },
+                    worktreeMoves: [],
+                    chatOrder: ['c-3', 'c-2', 'c-1'],
+                    revision: 1,
+                    updatedAt: 1000,
+                },
+            },
+        });
+        const saveSpy = vi.spyOn(transport, 'saveProjectUiOrder');
+        const peerTransport = overrideTransport(transport, { isLocal: false });
+
+        store.dispose();
+        store = new RootStore(transport, { storage: memoryStorage() });
+        const secondClient = new RootStore(peerTransport, { storage: memoryStorage() });
+
+        try {
+            await store.load();
+            await secondClient.load();
+            await vi.waitFor(() => expect(store.projectState(FIXTURE_PROJECT_ID)?.status).toBe('ready'));
+            await vi.waitFor(() => expect(secondClient.projectState(FIXTURE_PROJECT_ID)?.status).toBe('ready'));
+            await draw();
+
+            // Both clients hydrated from snapshot without echoing a PUT back to the daemon.
+            expect(store.projectUi(FIXTURE_PROJECT_ID).chatOrder).toEqual(['c-3', 'c-2', 'c-1']);
+            expect(secondClient.projectUi(FIXTURE_PROJECT_ID).worktreeOrder).toEqual([wtA, wtB]);
+            expect(saveSpy).not.toHaveBeenCalled();
+
+            // Give the second client distinct per-device layout, collapse, and selection state.
+            runInAction(() => {
+                const otherUi = secondClient.projectUi(FIXTURE_PROJECT_ID);
+                otherUi.setChatListLayout('folder');
+                otherUi.toggleFolderCollapsed('fld_main');
+                otherUi.toggleWorktreeCollapsed(wtA);
+                otherUi.toggleChatExpanded('c-1');
+                otherUi.openChat('c-2');
+            });
+
+            // Reorder worktrees (markWorktreesMoved + setWorktreeOrder in one turn) and chats on client 1.
+            await draw(() => {
+                ui().markWorktreesMoved([wtB, wtA]);
+                ui().setWorktreeOrder([wtB, wtA]);
+            });
+            await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+            expect(saveSpy).toHaveBeenLastCalledWith(FIXTURE_PROJECT_ID, {
+                worktreeOrder: [wtB, wtA],
+                worktreeCreations: { [wtA]: { time: 100, chatId: 'c-1' } },
+                worktreeMoves: [wtB, wtA],
+                chatOrder: ['c-3', 'c-2', 'c-1'],
+            });
+
+            await draw(() => ui().setChatOrder(['c-1', 'c-3', 'c-2']));
+            await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2));
+
+            // Client 2 receives live `projectOrder.upserted` updates, preserves its per-device state, and does not echo.
+            await vi.waitFor(() =>
+                expect(secondClient.projectUi(FIXTURE_PROJECT_ID).chatOrder).toEqual(['c-1', 'c-3', 'c-2'])
+            );
+            const otherUi = secondClient.projectUi(FIXTURE_PROJECT_ID);
+            expect({
+                worktreeOrder: otherUi.worktreeOrder,
+                worktreeMoves: otherUi.worktreeMoves,
+                groupByFolder: otherUi.groupByFolder,
+                groupByWorktree: otherUi.groupByWorktree,
+                collapsedFolders: otherUi.collapsedFolders,
+                collapsedWorktrees: otherUi.collapsedWorktrees,
+                expandedChats: otherUi.expandedChats,
+                chatId: otherUi.chatId,
+            }).toEqual({
+                worktreeOrder: [wtB, wtA],
+                worktreeMoves: [wtB, wtA],
+                groupByFolder: true,
+                groupByWorktree: false,
+                collapsedFolders: ['fld_main'],
+                collapsedWorktrees: [wtA],
+                expandedChats: ['c-1'],
+                chatId: 'c-2',
+            });
+            await draw();
+            expect(saveSpy).toHaveBeenCalledTimes(2);
+        } finally {
+            secondClient.dispose();
+        }
+    });
+
+    it('auto-migrates localStorage order once for a local daemon but never auto-uploads stale browser order from a remote client', async () => {
+        const wtLocal = worktreeKey('fld_main', '/Users/dev/local-wt');
+        const wtStaleWeb = worktreeKey('fld_main', '/Users/dev/stale-web-wt');
+
+        const remoteTransport = overrideTransport(new FixtureTransport(), { isLocal: false });
+        const remoteSaveSpy = vi.spyOn(remoteTransport, 'saveProjectUiOrder');
+        const webStorage = memoryStorage();
+        webStorage.setItem(
+            `clowdy:ui:${FIXTURE_PROJECT_ID}`,
+            JSON.stringify({
+                worktreeOrder: [wtStaleWeb],
+                chatOrder: ['c-4', 'c-1'],
+            })
+        );
+        const webStore = new RootStore(remoteTransport, { storage: webStorage });
+
+        try {
+            await webStore.load();
+            await vi.waitFor(() => expect(webStore.projectState(FIXTURE_PROJECT_ID)?.status).toBe('ready'));
+            await act(async () => {
+                await Promise.resolve();
+            });
+            // Stale browser localStorage must NOT be pushed when snapshot.uiOrder is undefined.
+            expect(remoteSaveSpy).not.toHaveBeenCalled();
+
+            // An explicit user reorder on the remote client DOES push to the daemon.
+            runInAction(() => {
+                webStore.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-2', 'c-1']);
+            });
+            await vi.waitFor(() => expect(remoteSaveSpy).toHaveBeenCalledTimes(1));
+            expect(remoteSaveSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+                worktreeOrder: [wtStaleWeb],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-2', 'c-1'],
+            });
+        } finally {
+            webStore.dispose();
+        }
+
+        // Local Desktop daemon auto-migrates non-empty localStorage order once when daemon has none.
+        const localTransport = new FixtureTransport();
+        const localSaveSpy = vi.spyOn(localTransport, 'saveProjectUiOrder');
+        const desktopStorage = memoryStorage();
+        desktopStorage.setItem(
+            `clowdy:ui:${FIXTURE_PROJECT_ID}`,
+            JSON.stringify({
+                worktreeOrder: [wtLocal],
+                chatOrder: ['c-3', 'c-1'],
+            })
+        );
+        const desktopStore = new RootStore(localTransport, { storage: desktopStorage });
+        try {
+            await desktopStore.load();
+            await vi.waitFor(() => expect(localSaveSpy).toHaveBeenCalledTimes(1));
+            expect(localSaveSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+                worktreeOrder: [wtLocal],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-3', 'c-1'],
+            });
+        } finally {
+            desktopStore.dispose();
+        }
+    });
+
+    it('guards newer local mutations against stale in-flight events and falls back to localStorage on 404 daemons', async () => {
+        const base = new FixtureTransport();
+        let releaseFirst!: () => void;
+        let call = 0;
+        const saveSpy = vi.fn(
+            async (projectId: string, order: Parameters<FixtureTransport['saveProjectUiOrder']>[1]) => {
+                call++;
+                if (call === 1) {
+                    await new Promise<void>(resolve => {
+                        releaseFirst = resolve;
+                    });
+                }
+                return base.saveProjectUiOrder(projectId, order);
+            }
+        );
+        const transport = overrideTransport(base, { saveProjectUiOrder: saveSpy });
+        const client = new RootStore(transport, { storage: memoryStorage() });
+
+        try {
+            await client.load();
+            await vi.waitFor(() => expect(client.projectState(FIXTURE_PROJECT_ID)?.status).toBe('ready'));
+
+            // First mutation starts an in-flight push.
+            runInAction(() => {
+                client.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-2', 'c-1']);
+            });
+            await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+
+            // While push #1 is in flight, user makes a newer local reorder AND a stale remote event arrives.
+            runInAction(() => {
+                client.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-3', 'c-2', 'c-1']);
+                client.handleEvent({
+                    cursor: 9999,
+                    at: Date.now(),
+                    projectId: FIXTURE_PROJECT_ID,
+                    data: {
+                        type: 'projectOrder.upserted',
+                        uiOrder: {
+                            worktreeOrder: [],
+                            worktreeCreations: {},
+                            worktreeMoves: [],
+                            chatOrder: ['c-stale'],
+                            revision: 5,
+                            updatedAt: Date.now(),
+                        },
+                    },
+                });
+            });
+            expect(client.projectUi(FIXTURE_PROJECT_ID).chatOrder).toEqual(['c-3', 'c-2', 'c-1']);
+
+            releaseFirst();
+            await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2));
+            expect(saveSpy).toHaveBeenLastCalledWith(FIXTURE_PROJECT_ID, {
+                worktreeOrder: [],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-3', 'c-2', 'c-1'],
+            });
+            expect(client.projectUi(FIXTURE_PROJECT_ID).chatOrder).toEqual(['c-3', 'c-2', 'c-1']);
+        } finally {
+            client.dispose();
+        }
+
+        // Older daemon returning 404 stops retrying and keeps localStorage order intact.
+        const legacyStorage = memoryStorage();
+        const legacySaveSpy = vi.fn(async () => {
+            throw new TransportError('Not found', 404);
+        });
+        const legacyTransport = overrideTransport(new FixtureTransport(), { saveProjectUiOrder: legacySaveSpy });
+        const legacyClient = new RootStore(legacyTransport, { storage: legacyStorage });
+        try {
+            await legacyClient.load();
+            await vi.waitFor(() => expect(legacyClient.projectState(FIXTURE_PROJECT_ID)?.status).toBe('ready'));
+
+            runInAction(() => {
+                legacyClient.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-4', 'c-1']);
+            });
+            await vi.waitFor(() => expect(legacySaveSpy).toHaveBeenCalledTimes(1));
+
+            // Subsequent local mutations stay in localStorage without spamming the 404 route.
+            runInAction(() => {
+                legacyClient.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-2', 'c-4', 'c-1']);
+            });
+            await act(async () => {
+                await Promise.resolve();
+            });
+            expect(legacySaveSpy).toHaveBeenCalledTimes(1);
+            expect(legacyClient.projectUi(FIXTURE_PROJECT_ID).chatOrder).toEqual(['c-2', 'c-4', 'c-1']);
+        } finally {
+            legacyClient.dispose();
+        }
+    });
+
+    it('syncs worktree and chat order on an enrolled peer daemon via snapshot, live events, and outbound pushes', async () => {
+        const peerProjectId = 'prj_peer_order';
+        const peerData = createFixtureData();
+        peerData.projects = [{ ...peerData.projects[0]!, id: peerProjectId, name: 'Peer Space', personal: false }];
+        peerData.chats = peerData.chats.map(candidate => ({ ...candidate, projectId: peerProjectId }));
+        peerData.runs = peerData.runs.map(candidate => ({ ...candidate, projectId: peerProjectId }));
+        const peerWt = worktreeKey(peerData.projects[0]!.folders[0]!.id, '/Users/dev/peer-wt');
+        const peerBase = new FixtureTransport({
+            data: peerData,
+            uiOrders: {
+                [peerProjectId]: {
+                    worktreeOrder: [peerWt],
+                    worktreeCreations: {},
+                    worktreeMoves: [],
+                    chatOrder: ['c-3', 'c-1'],
+                    revision: 1,
+                    updatedAt: 500,
+                },
+            },
+        });
+        const peerSaveSpy = vi.spyOn(peerBase, 'saveProjectUiOrder');
+        const peerTransport = overrideTransport(peerBase, {
+            isLocal: false,
+            getRootSnapshot: async () => ({
+                ...(await peerBase.getRootSnapshot()),
+                spaceLinks: [{ projectId: peerProjectId, backendId: 'b1', spaceId: 's1' }],
+            }),
+        });
+
+        const client = new RootStore(new FixtureTransport(), {
+            storage: memoryStorage(),
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'https://cloud.clowdy.app',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => peerTransport,
+        });
+
+        try {
+            await client.load();
+            await client.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm1', backendId: 'b1' });
+            runInAction(() => {
+                client.selectProject(peerProjectId, { instant: true });
+            });
+            await vi.waitFor(() => expect(client.projectState(peerProjectId)?.status).toBe('ready'));
+
+            expect(client.projectUi(peerProjectId).worktreeOrder).toEqual([peerWt]);
+            expect(client.projectUi(peerProjectId).chatOrder).toEqual(['c-3', 'c-1']);
+            expect(peerSaveSpy).not.toHaveBeenCalled();
+
+            // Live `projectOrder.upserted` from another client on the peer updates local UI without echoing.
+            await act(async () => {
+                await peerBase.saveProjectUiOrder(peerProjectId, {
+                    worktreeOrder: [peerWt],
+                    worktreeCreations: {},
+                    worktreeMoves: [peerWt],
+                    chatOrder: ['c-4', 'c-3', 'c-1'],
+                });
+            });
+            await vi.waitFor(() => expect(client.projectUi(peerProjectId).chatOrder).toEqual(['c-4', 'c-3', 'c-1']));
+            expect(client.projectUi(peerProjectId).worktreeMoves).toEqual([peerWt]);
+            expect(peerSaveSpy).toHaveBeenCalledTimes(1);
+
+            // Local reorder on the enrolled peer pushes to the peer daemon.
+            runInAction(() => {
+                client.projectUi(peerProjectId).setChatOrder(['c-1', 'c-4', 'c-3']);
+            });
+            await vi.waitFor(() => expect(peerSaveSpy).toHaveBeenCalledTimes(2));
+            expect(peerSaveSpy).toHaveBeenLastCalledWith(peerProjectId, {
+                worktreeOrder: [peerWt],
+                worktreeCreations: {},
+                worktreeMoves: [peerWt],
+                chatOrder: ['c-1', 'c-4', 'c-3'],
+            });
+        } finally {
+            client.dispose();
+        }
+    });
+
+    it('pushes when reverting back to lastSyncedOrder while a newer edit is in flight', async () => {
+        const base = new FixtureTransport({
+            uiOrders: {
+                [FIXTURE_PROJECT_ID]: {
+                    worktreeOrder: [],
+                    worktreeCreations: {},
+                    worktreeMoves: [],
+                    chatOrder: ['c-2', 'c-1'],
+                    revision: 1,
+                    updatedAt: 100,
+                },
+            },
+        });
+        let releasePush!: () => void;
+        let call = 0;
+        const saveSpy = vi.fn(
+            async (projectId: string, order: Parameters<FixtureTransport['saveProjectUiOrder']>[1]) => {
+                call++;
+                if (call === 1) {
+                    await new Promise<void>(resolve => {
+                        releasePush = resolve;
+                    });
+                }
+                return base.saveProjectUiOrder(projectId, order);
+            }
+        );
+        const client = new RootStore(overrideTransport(base, { saveProjectUiOrder: saveSpy }), {
+            storage: memoryStorage(),
+        });
+
+        try {
+            await client.load();
+            await vi.waitFor(() => expect(client.projectState(FIXTURE_PROJECT_ID)?.status).toBe('ready'));
+
+            runInAction(() => {
+                client.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-3', 'c-2', 'c-1']);
+            });
+            await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+
+            // Revert back to the prior synced order while push #1 is still in flight.
+            runInAction(() => {
+                client.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-2', 'c-1']);
+            });
+
+            releasePush();
+            await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(2));
+            expect(saveSpy).toHaveBeenLastCalledWith(FIXTURE_PROJECT_ID, {
+                worktreeOrder: [],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-2', 'c-1'],
+            });
+            expect(client.projectUi(FIXTURE_PROJECT_ID).chatOrder).toEqual(['c-2', 'c-1']);
+        } finally {
+            client.dispose();
+        }
+    });
+
+    it('partitions multi-daemon Space order without letting stale peer order strip a daemon own chats', async () => {
+        const peerProjectId = 'prj_space_peer';
+        const peerData = createFixtureData();
+        peerData.projects = [
+            {
+                ...peerData.projects[0]!,
+                id: peerProjectId,
+                name: 'Peer Space',
+                personal: false,
+                folders: [{ ...peerData.projects[0]!.folders[0]!, id: 'fld_peer' }],
+            },
+        ];
+        peerData.chats = ['c-p1', 'c-p2'].map((id, index) => ({
+            ...peerData.chats[0]!,
+            id,
+            projectId: peerProjectId,
+            folderId: 'fld_peer',
+            createdAt: 1000 + index,
+        }));
+        peerData.runs = [];
+
+        // Simulate local daemon having an older order that already mentions peer's chat id `c-p1`.
+        const localBase = new FixtureTransport({
+            uiOrders: {
+                [FIXTURE_PROJECT_ID]: {
+                    worktreeOrder: [],
+                    worktreeCreations: {},
+                    worktreeMoves: [],
+                    chatOrder: ['c-1', 'c-p1'],
+                    revision: 1,
+                    updatedAt: 500,
+                },
+            },
+        });
+        const peerBase = new FixtureTransport({ data: peerData });
+        const localSaveSpy = vi.spyOn(localBase, 'saveProjectUiOrder');
+        const peerSaveSpy = vi.spyOn(peerBase, 'saveProjectUiOrder');
+        const peerTransport = overrideTransport(peerBase, {
+            isLocal: false,
+            getRootSnapshot: async () => ({
+                ...(await peerBase.getRootSnapshot()),
+                spaceLinks: [{ projectId: peerProjectId, backendId: 'b1', spaceId: 's1' }],
+            }),
+        });
+
+        const backends = new Backends();
+        backends.worker = {
+            memberships: [],
+            links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'b1', spaceId: 's1' }],
+        };
+        const client = new RootStore(localBase, {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'https://cloud.clowdy.app',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => peerTransport,
+        });
+
+        try {
+            await client.load();
+            await client.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm1', backendId: 'b1' });
+            runInAction(() => {
+                client.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            });
+            await vi.waitFor(() => expect(client.projectState(FIXTURE_PROJECT_ID)?.status).toBe('ready'));
+            await vi.waitFor(() =>
+                expect(client.enrolled.get('enrolled:c1:m1')?.states.get(peerProjectId)?.status).toBe('ready')
+            );
+
+            runInAction(() => {
+                client.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-1', 'c-p2', 'c-p1']);
+            });
+            await vi.waitFor(() => expect(peerSaveSpy).toHaveBeenCalledTimes(1));
+            expect(peerSaveSpy).toHaveBeenCalledWith(peerProjectId, {
+                worktreeOrder: [],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-p2', 'c-p1'],
+            });
+            // Local also drops the stale peer chat id once its peer binding is known, and stays quiet on later peer-only edits.
+            await vi.waitFor(() => expect(localSaveSpy).toHaveBeenCalledTimes(1));
+            expect(localSaveSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+                worktreeOrder: [],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-1'],
+            });
+
+            runInAction(() => {
+                client.projectUi(FIXTURE_PROJECT_ID).setChatOrder(['c-1', 'c-p1', 'c-p2']);
+            });
+            await vi.waitFor(() => expect(peerSaveSpy).toHaveBeenCalledTimes(2));
+            expect(localSaveSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            client.dispose();
+        }
     });
 });
