@@ -8,6 +8,8 @@ import type { Provider } from './types';
  */
 export const kimi: Provider = {
     installGuide: 'https://moonshotai.github.io/kimi-code/en/guides/getting-started.html',
+    wingetPackage: 'MoonshotAI.KimiCodeCLI',
+    windowsPrograms: ['kimi', 'kimi-code-win32-x64.exe', 'kimi-code-win32-arm64.exe'],
     updateGuide: 'https://moonshotai.github.io/kimi-code/en/guides/getting-started.html',
     // Clowdy's own copy comes from npm, installed with `--ignore-scripts`. The package's one script, `postinstall`, only takes a legacy `kimi` shim out of the way of a
     // global install (`isGlobalInstall()` ends it for a copy in a folder of its own: read in `scripts/postinstall.mjs` of 2.8.1), so the copy needs nothing from it. The vendor's

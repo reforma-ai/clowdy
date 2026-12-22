@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 
 import { killTree } from '../process/kill';
+import { windowsScriptCommand } from '../process/windows-command';
 
 import type { ChildProcess } from 'node:child_process';
 
@@ -150,9 +151,10 @@ export async function stderrOf(proc: AgentProcess): Promise<string> {
  */
 export function spawnInOwnGroup({ command, args, cwd, env }: ProcessSpec): Promise<AgentProcess> {
     return new Promise((resolve, reject) => {
-        const child = spawn(command, args, {
+        const launch = windowsScriptCommand(command, args, process.platform, env);
+        const child = spawn(launch.command, launch.args, {
             cwd,
-            env,
+            env: launch.env,
             stdio: ['pipe', 'pipe', 'pipe'],
             detached: process.platform !== 'win32',
             windowsHide: true,

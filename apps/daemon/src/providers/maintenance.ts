@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { parseVersion } from '../engine/acp/discovery';
 import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
+import { windowsPowerShell } from '../process/powershell';
 import { wingetInstall } from '../process/winget';
 import {
     chooseNode,
@@ -34,6 +35,7 @@ import {
     runUpdater,
     SECRET_NAMES,
     updateCommand,
+    windowsInstallCommand,
 } from './updater';
 
 import type { AgentInfo, AgentMaintenance, AgentNode, AgentNodeJob, TerminalInfo } from '@clowdy/protocol';
@@ -164,16 +166,21 @@ export class Maintenance {
     }
 
     private windowsInstall(provider: Provider | undefined) {
-        if (this.platform !== 'win32' || !this.operationRunner || !provider?.wingetPackage) return undefined;
-        const winget = Bun.which('winget.exe');
-        return winget
-            ? wingetInstall(winget, provider.wingetPackage, [
-                  '--scope',
-                  'user',
-                  '--no-upgrade',
-                  '--disable-interactivity',
-              ])
-            : undefined;
+        if (this.platform !== 'win32' || !this.operationRunner || !provider) return undefined;
+        const winget = provider.wingetPackage && Bun.which('winget.exe');
+        if (winget && provider.wingetPackage) {
+            const plan = wingetInstall(winget, provider.wingetPackage, [
+                ...(provider.wingetMachineDependencies ? [] : ['--scope', 'user']),
+                '--no-upgrade',
+                '--disable-interactivity',
+            ]);
+            return { kind: 'winget' as const, ...plan };
+        }
+        const installer = provider.windowsInstaller;
+        const powershell = installer && windowsPowerShell(process.env.SystemRoot);
+        if (powershell && installer && existsSync(powershell)) {
+            return { kind: 'powershell' as const, powershell, installer, command: windowsInstallCommand(installer) };
+        }
     }
 
     /**
@@ -431,11 +438,14 @@ export class Maintenance {
         this.upToDate.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
-        const run = windowsInstall
-            ? this.runWindowsInstall(id, provider, windowsInstall)
-            : mode === 'global'
-              ? this.runGlobalInstall(id, provider)
-              : this.run(id, action, provider);
+        const run =
+            windowsInstall?.kind === 'winget'
+                ? this.runWindowsInstall(id, provider, windowsInstall)
+                : windowsInstall?.kind === 'powershell'
+                  ? this.runVendorInstall(id, provider, windowsInstall)
+                  : mode === 'global'
+                    ? this.runGlobalInstall(id, provider)
+                    : this.run(id, action, provider);
         void run.catch(error => {
             if (this.stopped) return;
             this.jobs.set(id, {
@@ -683,14 +693,18 @@ export class Maintenance {
      * (`installCommand`), the installer's last line while it runs, and its own words if it fails. The registry looks again afterwards: a client that was not found
      * where the installer says it put it is a failure, whatever the exit code was.
      */
-    private async runVendorInstall(id: string, provider: Provider): Promise<void> {
-        const installer = provider.installer!;
+    private async runVendorInstall(
+        id: string,
+        provider: Provider,
+        windows?: { powershell: string; installer: NonNullable<Provider['windowsInstaller']> }
+    ): Promise<void> {
+        const interpreter = windows ? 'PowerShell' : provider.installer!.shell;
         this.registry.refresh();
         const before = (await this.registry.list()).find(info => info.id === id);
         if (!before || before.path || before.overrides?.path) throw new Error('The client is already installed');
         const path = await this.registry.path();
-        const shell = Bun.which(installer.shell, { PATH: path });
-        if (!shell) throw new Error(`Install ${installer.shell} in the selected environment, then try again`);
+        const shell = windows?.powershell ?? Bun.which(interpreter, { PATH: path });
+        if (!shell) throw new Error(`Install ${interpreter} in the selected environment, then try again`);
         // A script from the internet gets the home folder, the search path and the proxy, and no key or token of the person's, whichever provider's.
         const env = buildAgentEnv({
             daemonEnv: process.env,
@@ -705,12 +719,14 @@ export class Maintenance {
             ...(this.downloadTimeoutMs !== undefined && { downloadTimeoutMs: this.downloadTimeoutMs }),
             onOutput: text => this.progress(id, 'install', text),
             runner: this.terminalRunner(id),
+            ...(windows && { windows: windows.installer }),
         });
         if (this.stopped) throw new Error('The installation was interrupted');
         this.registry.refresh();
         const after = (await this.registry.list()).find(info => info.id === id);
         if (!run.ok) throw new Error(run.message);
-        if (!after?.path)
+        if (windows && after?.overrides?.path) throw new Error('The selected client changed during installation');
+        if (!after?.path || (windows && !after.version))
             throw new Error(
                 `The installer finished, but ${provider.spec.programs[0]} was not found${run.message ? `: ${run.message}` : ''}`
             );

@@ -10,6 +10,10 @@ import { readCursorAbout } from './update';
 import type { Provider } from '../types';
 
 export const cursor: Provider = {
+    windowsInstaller: { url: 'https://cursor.com/install?win32=true' },
+    windowsPrograms: ['cursor-agent.exe', 'cursor-agent.ps1', 'cursor-agent'],
+    windowsInstallGuide:
+        'https://forum.cursor.com/t/native-windows-build-of-cursor-cli-without-wsl-requirement/150073/4',
     // `cursor-agent update` (its `--help`: "Update Cursor Agent to the latest version"; run without `--channel`, which would move the copy to another channel), and
     // `cursor-agent about --format json` as its check (`readCursorAbout`).
     updater: { args: ['update'], check: { args: ['about', '--format', 'json'], read: readCursorAbout } },

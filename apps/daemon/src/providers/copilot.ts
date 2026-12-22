@@ -109,6 +109,7 @@ export const copilot: Provider = {
     // `copilot update` ("Download the latest version", read in `copilot update --help` of 1.0.119; it does not touch a managed copy).
     updater: { args: ['update'] },
     installGuide: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
+    wingetPackage: 'GitHub.Copilot',
     updateGuide: 'https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli',
     // The device flow, which `copilot login` itself picks over SSH and on a Linux box with no display: it prints `To authenticate, visit https://github.com/login/device and
     // enter code XXXX-XXXX` (run to that line and stopped, nobody entered the code). The browser flow is its default on a desktop and was not run: it opens a browser.

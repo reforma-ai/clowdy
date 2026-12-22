@@ -633,8 +633,10 @@ export class AgentRegistry {
                 : (await this.discovery.find([entry.agent.command]))?.path;
         }
 
-        const external = (await this.discovery.find(entry.spec.programs))?.path;
-        const managed = this.providers.find(provider => provider.spec.id === entry.id)?.managedNpm;
+        const provider = this.providers.find(provider => provider.spec.id === entry.id);
+        const names = (this.platform === 'win32' && provider?.windowsPrograms) || entry.spec.programs;
+        const external = (await this.discovery.find([...names]))?.path;
+        const managed = provider?.managedNpm;
         return external ?? (managed && managedProgram(this.dataDir, entry.id, managed.binary));
     }
 
@@ -839,7 +841,8 @@ export class AgentRegistry {
         const enabled = this.isEnabled(entry.id);
         const missingRunner = program !== undefined && !resolution.ok && enabled;
         const provider = !entry.custom ? this.providers.find(candidate => candidate.spec.id === entry.id) : undefined;
-        const installGuide = provider?.installGuide;
+        const installGuide =
+            (this.platform === 'win32' ? provider?.windowsInstallGuide : undefined) ?? provider?.installGuide;
 
         return {
             id: entry.id,

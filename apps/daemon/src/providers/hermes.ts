@@ -214,6 +214,11 @@ export const hermes: Provider = {
         return version;
     },
     installGuide: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
+    windowsInstaller: {
+        url: 'https://hermesagent.com/install.ps1',
+        switches: ['-NonInteractive', '-NoGatewayService', '-SkipBrowser', '-SkipComputerUse'],
+        reportsExitCode: true,
+    },
     updateGuide: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
     // Nous Portal's own device sign-in, the one Hermes login with a link and a code to show (`Open: https://portal.nousresearch.com/manage-subscription?user_code=XXXX-XXXX`, run to that line
     // and stopped; nobody entered the code). Hermes takes other providers too, by key or by their own login: `hermes model` picks one in a terminal.

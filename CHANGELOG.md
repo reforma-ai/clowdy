@@ -8,7 +8,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-22
 
-- Install Claude Code from Providers on Windows when WinGet is available on the selected computer. The official installation guide is available for manual setup (awaiting integration).
+- Install the built-in provider CLIs from Providers on Windows through WinGet or the vendor's PowerShell installer. Official setup instructions are available when an installer cannot run on the selected computer (awaiting integration).
 
 ## 2026-12-21
 

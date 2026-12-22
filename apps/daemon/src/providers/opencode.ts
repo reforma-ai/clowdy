@@ -147,6 +147,7 @@ async function openCodeRead(context: ProbeContext): Promise<ProviderRead> {
 
 export const opencode: Provider = {
     installGuide: 'https://opencode.ai/docs/',
+    wingetPackage: 'Anomaly.OpenCode',
     managedNpm: {
         // The 2.x line. `opencode-ai` is the 1.x line: a copy of it on the person's PATH still runs as it is, but Clowdy installs 2.x.
         package: '@opencode/cli',
