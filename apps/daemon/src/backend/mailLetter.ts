@@ -34,7 +34,6 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
     const e = escapeHtml;
     const home = `${publicOrigin}/`;
     const login = `${publicOrigin}/login`;
-    const host = new URL(publicOrigin).host;
     const preheader = letter.code ? messages.emails_code_preheader({ code: letter.code }, { locale }) : letter.lead;
     const code = letter.code
         ? `
@@ -120,11 +119,6 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
                         <td style="background:#ffffff;border-radius:12px;box-shadow:0 0 0 1px #e9e5df;padding:32px;font-family:${FONT};text-align:left;${SMOOTH}">
                             <h1 style="margin:0;font-family:${FONT};font-size:24px;line-height:28px;font-weight:600;letter-spacing:0;color:#191715;">${e(letter.headline)}</h1>
                             <p style="margin:8px 0 0;font-family:${FONT};font-size:13px;line-height:18px;font-weight:400;color:#191715;overflow-wrap:anywhere;">${e(letter.lead)}</p>${code}${action}${note}
-                        </td>
-                    </tr>
-                    <tr>
-                        <td style="padding-top:32px;text-align:center;font-family:${FONT};${SMOOTH}">
-                            <p style="margin:0;font-size:12px;line-height:16px;font-weight:400;color:#282522;">${e(messages.emails_sent({}, { locale }))} <a class="link" href="${e(home)}" style="color:#191715;text-decoration:underline;">${e(host)}</a></p>
                         </td>
                     </tr>
                 </table>

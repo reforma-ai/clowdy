@@ -28,7 +28,6 @@
     "emails_8a65ec4364dc": "If you didn't make this change, contact the administrator of your Clowdy server.",
     "emails_paste": "Or paste this link into your browser:",
     "emails_signin": "Sign in",
-    "emails_sent": "Sent by the Clowdy server at",
     "emails_changed_lead": "The email for your Clowdy account was changed to {email}. You can no longer use your previous email address to sign in or recover your account.",
     "emails_code_preheader": "Your Clowdy verification code is {code}",
     "emails_trust_recovery_subject": "Confirm remote access to Clowdy",
