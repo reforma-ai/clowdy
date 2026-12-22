@@ -135,11 +135,15 @@
 
     [data-streamdown='inline-code-chip'] {
         display: inline;
-        vertical-align: middle;
+        vertical-align: baseline;
         margin-block: 0 !important;
     }
 
-    /* Keep chip labels in the text selection and on the same line when copied. */
+    /*
+     * Keep chip labels in the text selection and on the same line when copied.
+     * Scale from the surrounding text (`em`), matching `[data-streamdown='inline-code']`, and center `<button>` chips on the line:
+     * Blink lays out `<button>` as `inline-block` regardless of `display: inline`, so `vertical-align` must sit on `[data-shape]` itself.
+     */
     [data-streamdown='inline-code-chip'] > *,
     [data-streamdown='inline-code-chip'] [data-shape],
     [data-streamdown='code-block-header'] > * {
@@ -148,16 +152,46 @@
         user-select: text !important;
     }
 
+    [data-streamdown='inline-code-chip'] [data-shape] {
+        font-size: calc(var(--text-xs) / var(--text-md) * 1em);
+        line-height: calc(var(--leading-xs) / var(--text-xs) * 1em);
+        padding-inline: calc(var(--spacing-md) / var(--text-xs) * 1em);
+        border-radius: calc(var(--radius-sm) / var(--text-xs) * 1em * var(--squircle-radius-factor));
+        vertical-align: middle;
+    }
+
+    [data-streamdown='inline-code-chip'] button[data-shape] {
+        height: calc(var(--spacing-12) + var(--spacing-8) / var(--text-xs) * 1em);
+    }
+
+    [data-streamdown='inline-code-chip'] span[data-shape] {
+        padding-block: calc(var(--spacing-2) / var(--text-xs) * 1em);
+    }
+
+    [data-streamdown='inline-code-chip'] [data-shape]:has(> span:first-child:not(:last-child)) {
+        padding-inline-start: calc(var(--spacing-xs) / var(--text-xs) * 1em);
+    }
+
     [data-streamdown='inline-code-chip'] > * > span:first-child:not(:last-child),
     [data-streamdown='inline-code-chip'] [data-shape] > span:first-child:not(:last-child) {
         display: inline;
-        margin-inline-end: var(--spacing-xs);
+        margin-inline-end: calc(var(--spacing-xs) / var(--text-xs) * 1em);
         vertical-align: middle;
     }
 
     [data-streamdown='inline-code-chip'] [data-shape] > span:first-child:not(:last-child) > * {
         display: inline;
         vertical-align: middle;
+    }
+
+    [data-streamdown='inline-code-chip'] [data-shape] > span:first-child:not(:last-child) svg {
+        width: calc(var(--spacing-4) + var(--spacing-8) / var(--text-xs) * 1em);
+        height: calc(var(--spacing-4) + var(--spacing-8) / var(--text-xs) * 1em);
+    }
+
+    [data-streamdown='inline-code-chip'] [data-shape] > span:first-child:not(:last-child) img {
+        width: calc(var(--spacing-8) + var(--spacing-8) / var(--text-xs) * 1em);
+        height: calc(var(--spacing-8) + var(--spacing-8) / var(--text-xs) * 1em);
     }
 
     [data-streamdown='inline-code-chip'] > * > span:last-child,
