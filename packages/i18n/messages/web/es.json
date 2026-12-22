@@ -145,6 +145,7 @@
     "web_enter_this_code_on_your_new_device": "Introduce este código en tu dispositivo nuevo",
     "web_enter_pairing_code": "Introduce el código de vinculación",
     "web_email_confirmation_code": "Código del correo",
+    "web_invalid_confirmation_code": "Código incorrecto",
     "web_dont_have_access_to_the_device": "¿No tienes acceso al dispositivo?",
     "web_did_not_get_the_confirmation_code": "¿No recibiste el código?",
     "web_resend_confirmation_code": "Reenviar",

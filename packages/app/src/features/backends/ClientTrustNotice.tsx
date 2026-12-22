@@ -638,11 +638,13 @@ function ConfirmClient({
     const [action, setAction] = useState<'confirm' | 'recovery' | 'cancel' | 'useCode'>();
     const [resendAt, setResendAt] = useState<number>();
     const [error, setError] = useState('');
+    const [invalidCode, setInvalidCode] = useState(false);
     const now = useNow(1000);
     const emailSent = resendAt !== undefined;
     const resendIn = Math.max(0, Math.ceil(((resendAt ?? now) - now) / 1000));
     const number = request.numberMatch?.number;
     const instructionsId = useId();
+    const codeErrorId = useId();
     const secondaryVariant = placement === 'center' ? 'filling' : 'ghost';
     const title = number
         ? m.web_confirm_this_client()
@@ -659,6 +661,7 @@ function ConfirmClient({
         if (action || (next === 'recovery' && resendAt !== undefined && Date.now() < resendAt)) return;
         setAction(next);
         setError('');
+        setInvalidCode(false);
         try {
             if (next === 'cancel') {
                 await store.request(connectionId, 'DELETE', `/v1/client-trust/${encodeURIComponent(clientId)}`);
@@ -680,7 +683,11 @@ function ConfirmClient({
                 setResendAt(Date.now() + EMAIL_RESEND_DELAY_MS);
             }
         } catch (error) {
-            setError(reasonOf(error));
+            if (next === 'confirm' && error instanceof BackendRequestError && error.status === 400) {
+                setInvalidCode(true);
+            } else {
+                setError(reasonOf(error));
+            }
         } finally {
             setAction(undefined);
         }
@@ -713,17 +720,30 @@ function ConfirmClient({
                     </Text>
                 ) : (
                     <CodeInput
+                        className={styles.confirmationCode}
                         size="md"
                         mode="alphanumeric"
                         length={CODE_LENGTH}
                         groupSize={4}
                         aria-label={emailSent ? m.web_email_confirmation_code() : m.web_enter_confirmation_code()}
-                        aria-describedby={emailSent ? instructionsId : undefined}
+                        aria-describedby={
+                            [emailSent && instructionsId, invalidCode && codeErrorId].filter(Boolean).join(' ') ||
+                            undefined
+                        }
                         autoFocus={placement === 'center' || placement === 'dialog'}
                         value={code}
-                        onChange={setCode}
+                        onChange={value => {
+                            setCode(value);
+                            setInvalidCode(false);
+                        }}
+                        isInvalid={invalidCode}
                         isReadOnly={Boolean(action)}
                     />
+                )}
+                {invalidCode && (
+                    <Text id={codeErrorId} role="alert" variant="sm" color="danger">
+                        {m.web_invalid_confirmation_code()}
+                    </Text>
                 )}
                 {!number && (
                     <Text className={styles.recovery} variant="sm" color="secondary">

@@ -217,6 +217,9 @@ it('prompts a newly signed-in client to request and enter the account confirmati
             return ok(request);
         },
         'POST /v1/client-trust/confirm': ({ body }) => {
+            if ((body as { code: string }).code === 'DDDDDDDD') {
+                return { ok: false, status: 400, error: 'invalid' };
+            }
             expect(body).toEqual({ requestId: request.id, code: 'ABCD2345' });
             trusted = true;
             return ok({ ok: true });
@@ -232,14 +235,23 @@ it('prompts a newly signed-in client to request and enter the account confirmati
         await settle();
 
         const label = m.web_enter_confirmation_code();
-        const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-        expect(input).not.toBeNull();
-        await type(input!, 'abcd-2345');
-        await press(buttonNamed(container, m.common_confirm()));
+        const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+        const confirm = buttonNamed(container, m.common_confirm());
+        await type(input, 'dddd-dddd');
+        await press(confirm);
+        const alert = container.querySelector('[role="alert"]');
+        expect(alert?.textContent).toBe(m.web_invalid_confirmation_code());
+        expect(input.getAttribute('aria-invalid')).toBe('true');
+        expect(input.getAttribute('aria-describedby')).toBe(alert?.id);
+
+        await type(input, 'abcd-2345');
+        expect(input.hasAttribute('aria-invalid')).toBe(false);
+        expect(alert?.isConnected).toBe(false);
+        await press(confirm);
         await settle();
 
         expect(trusted).toBe(true);
-        expect(input?.isConnected).toBe(false);
+        expect(input.isConnected).toBe(false);
     } finally {
         started.stop();
     }

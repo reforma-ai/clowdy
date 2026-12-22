@@ -148,6 +148,27 @@
     text-align: center;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+    .confirmationCode[data-invalid] {
+        animation: shake-confirmation-code var(--transition-duration) var(--ease-in-out);
+    }
+}
+
+@keyframes shake-confirmation-code {
+    20% {
+        translate: calc(-1 * var(--spacing-4)) 0;
+    }
+    40% {
+        translate: var(--spacing-4) 0;
+    }
+    60% {
+        translate: calc(-1 * var(--spacing-2)) 0;
+    }
+    80% {
+        translate: var(--spacing-2) 0;
+    }
+}
+
 .center .footer {
     margin-block-start: calc(var(--spacing-lg) - var(--spacing-md));
     padding-block-start: var(--spacing-lg);
