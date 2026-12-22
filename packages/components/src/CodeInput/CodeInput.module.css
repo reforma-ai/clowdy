@@ -80,6 +80,35 @@
         opacity: var(--opacity-disabled);
     }
 
+    .root[data-appearance='joined'] {
+        justify-content: center;
+        gap: var(--spacing-2);
+        border: 1px solid var(--color-secondary-muted-border);
+        border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+        corner-shape: superellipse(var(--squircle-value));
+        background-color: var(--color-secondary);
+        transition: border-color var(--transition-duration-fast) var(--ease-in-out);
+
+        &:focus-within {
+            border-color: var(--color-primary);
+        }
+
+        &[data-invalid] {
+            border-color: var(--color-danger);
+        }
+    }
+
+    .root[data-appearance='joined'] .box {
+        flex: 0 1 1.25ch;
+        border: 0;
+        border-radius: var(--radius-xs);
+        background-color: transparent;
+    }
+
+    .root[data-appearance='joined'] .box[data-active][data-filled] {
+        background-color: var(--color-secondary-lighten);
+    }
+
     /* The real field: covers the boxes, takes every key, paste and autofill, and draws nothing of its own. */
     .input {
         position: absolute;

@@ -18,6 +18,8 @@ export type CodeInputProps = {
     mode?: 'numeric' | 'alphanumeric';
     /** `lg` is the large field height. `md` is a normal field height. Both fill the row. */
     size?: 'md' | 'lg';
+    /** Give the characters a single field background. */
+    appearance?: 'segmented' | 'joined';
     autoFocus?: boolean;
     isDisabled?: boolean;
     /** Keeps focus and the characters while a code is checked. */
@@ -53,6 +55,7 @@ export function CodeInput({
     groupSize,
     mode = 'numeric',
     size = 'lg',
+    appearance = 'segmented',
     autoFocus,
     isDisabled,
     isReadOnly,
@@ -93,6 +96,7 @@ export function CodeInput({
         <div
             className={cn(styles.root, className)}
             data-size={size}
+            data-appearance={appearance}
             data-grouped={groupSize ? 'true' : undefined}
             data-disabled={isDisabled || undefined}
             data-invalid={isInvalid || undefined}
