@@ -981,6 +981,13 @@ describe('autopilot policies', () => {
             ...defaultAutopilotPolicy('full'),
             grill: false,
             review: { code: false, visual: true },
+            delivery: {
+                ...defaultAutopilotPolicy('full').delivery,
+                triage: {
+                    ...defaultAutopilotPolicy('full').delivery.triage,
+                    mergeWhenReady: true,
+                },
+            },
         });
         const profiles = { off: offPrefs, safe: safePrefs, full: fullPrefs };
 
@@ -1096,7 +1103,7 @@ describe('autopilot policies', () => {
                 humans: true,
                 comments: 'all',
                 autoReply: true,
-                mergeWhenReady: true,
+                mergeWhenReady: false,
             },
         });
         expect(

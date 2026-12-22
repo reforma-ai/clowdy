@@ -4021,7 +4021,7 @@
     "desktop_autopilot_configure_description": "Configura permisos, revisión y entrega para cada modo",
     "desktop_autopilot_tab_manual_description": "Ejecuta un turno a la vez con entrega solo local",
     "desktop_autopilot_tab_safe_description": "Continúa tareas y pull requests sin fusionar ni responder automáticamente",
-    "desktop_autopilot_tab_full_description": "Ejecuta de forma autónoma, incluyendo fusión y respuestas en PR",
+    "desktop_autopilot_tab_full_description": "Ejecuta de forma autónoma; permite fusión y respuestas en PR",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Hace preguntas antes de empezar",
     "desktop_autopilot_grill_timeout": "Responder tras, minutos",

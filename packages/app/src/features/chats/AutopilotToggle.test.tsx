@@ -308,7 +308,7 @@ describe('AutopilotToggle', () => {
             fullStop.focus();
         });
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Runs autonomously including auto-merge and PR replies'
+            'Runs autonomously; allows auto-merge and PR replies'
         );
 
         const slider = popover.querySelector<HTMLElement>('[role="slider"]')!;
@@ -345,7 +345,7 @@ describe('AutopilotToggle', () => {
                 permissions: 'full',
                 delivery: expect.objectContaining({
                     mode: 'pr',
-                    triage: expect.objectContaining({ mergeWhenReady: true }),
+                    triage: expect.objectContaining({ mergeWhenReady: false }),
                 }),
             })
         );
@@ -543,7 +543,7 @@ describe('AutopilotToggle', () => {
         await draw(defaultAutopilotPolicy('full'));
         await reach();
         expect(tooltip()).toBe(
-            "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens and merges PR with full triage and auto-reply"
+            "Autopilot modeDoesn't ask about decisions, auto-reviews code and UI, and opens PR to main with full triage and auto-reply"
         );
 
         // Stale per-chat fields on an existing chat are overridden by global profiles.

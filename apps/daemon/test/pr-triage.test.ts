@@ -262,6 +262,18 @@ describe('evaluatePullRequestTriage', () => {
             })
         ).toEqual({ action: 'noop' });
 
+        // Full does not auto-merge a clean PR by default unless mergeWhenReady is enabled.
+        expect(
+            evaluatePullRequestTriage({
+                policy: defaultAutopilotPolicy('full'),
+                isThread: false,
+                archived: false,
+                chatBusy: false,
+                link: sampleLink(),
+                details: cleanDetails(),
+            })
+        ).toEqual({ action: 'noop' });
+
         expect(
             evaluatePullRequestTriage({
                 policy: {
@@ -519,11 +531,15 @@ describe('PrTriageService daemon integration', () => {
         harnesses.push(h);
 
         const repo = h.openRepo();
+        const mergePolicy = prPolicy({ mergeWhenReady: true });
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { full: preferencesFromAutopilotPolicy(mergePolicy) },
+        });
         const root = createChat(h.store, {
             projectId: repo.id,
             title: 'PR Coordinator',
             mode: 'autopilot',
-            autopilotPolicy: prPolicy({ mergeWhenReady: true }),
+            autopilotPolicy: mergePolicy,
         });
         const link = linkChatPullRequest(h.store, {
             chatId: root.id,
@@ -633,11 +649,15 @@ describe('PrTriageService daemon integration', () => {
         harnesses.push(h);
 
         const repo = h.openRepo();
+        const mergePolicy = prPolicy({ mergeWhenReady: true });
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { full: preferencesFromAutopilotPolicy(mergePolicy) },
+        });
         const root = createChat(h.store, {
             projectId: repo.id,
             title: 'Protected PR',
             mode: 'autopilot',
-            autopilotPolicy: prPolicy({ mergeWhenReady: true }),
+            autopilotPolicy: mergePolicy,
         });
         linkChatPullRequest(h.store, {
             chatId: root.id,

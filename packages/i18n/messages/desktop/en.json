@@ -4020,7 +4020,7 @@
     "desktop_autopilot_configure_description": "Configure permissions, review, and delivery for each mode",
     "desktop_autopilot_tab_manual_description": "Runs one turn at a time and delivers locally only",
     "desktop_autopilot_tab_safe_description": "Continues tasks and pull requests without auto-merging or replying",
-    "desktop_autopilot_tab_full_description": "Runs autonomously including auto-merge and PR replies",
+    "desktop_autopilot_tab_full_description": "Runs autonomously; allows auto-merge and PR replies",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Ask clarifying questions first",
     "desktop_autopilot_grill_timeout": "Auto-answer after, minutes",

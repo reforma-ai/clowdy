@@ -291,7 +291,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
                     humans: true,
                     comments: 'all',
                     autoReply: true,
-                    mergeWhenReady: true,
+                    mergeWhenReady: false,
                 },
             },
         };

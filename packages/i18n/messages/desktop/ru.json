@@ -4145,7 +4145,7 @@
     "desktop_autopilot_configure_description": "Настройка прав, ревью и доставки для каждого режима",
     "desktop_autopilot_tab_manual_description": "Выполняет один ход за раз и работает только локально",
     "desktop_autopilot_tab_safe_description": "Сам ведёт задачи и PR без автомёржа и автоответа",
-    "desktop_autopilot_tab_full_description": "Полная автономность, включая автомёрж и ответы на PR",
+    "desktop_autopilot_tab_full_description": "Полная автономность; допускает автомёрж и ответы на PR",
     "desktop_autopilot_grill": "Grill",
     "desktop_autopilot_grill_description": "Сначала уточняет детали",
     "desktop_autopilot_grill_timeout": "Автоответ через, мин",

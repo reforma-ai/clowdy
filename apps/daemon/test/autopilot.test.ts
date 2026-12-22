@@ -871,7 +871,16 @@ describe('granular Autopilot policies', () => {
         expect(fullPrompt).toContain('one child task per planned stage');
         expect(fullPrompt).toContain('Visual review enabled');
         expect(fullPrompt).toContain('Open PR');
-        expect(fullPrompt).toContain('merge when ready: enabled');
+        expect(fullPrompt).toContain('merge when ready: disabled');
+
+        const fullAutoMergePrompt = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('full'),
+            delivery: {
+                mode: 'pr',
+                triage: { ...defaultAutopilotPolicy('full').delivery.triage, mergeWhenReady: true },
+            },
+        });
+        expect(fullAutoMergePrompt).toContain('merge when ready: enabled');
 
         const localOnlyPrompt = systemPrompt(
             'autopilot',
