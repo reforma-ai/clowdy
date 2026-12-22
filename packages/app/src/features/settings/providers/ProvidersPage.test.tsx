@@ -468,7 +468,8 @@ describe('the cards', () => {
             })
         );
 
-        expect(card('Codex').textContent).toContain('Not installed, turn on to install');
+        expect(card('Codex').textContent).toContain('Not installed');
+        expect(card('Codex').textContent).not.toContain('turn on to install');
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;

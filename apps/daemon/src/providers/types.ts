@@ -161,6 +161,8 @@ export interface Provider {
     };
     /** The vendor's own installer, run for a missing client that has no managed copy to make. */
     installer?: ProviderInstaller;
+    /** Official WinGet portable package ID for installation in the current Windows user's account. */
+    wingetPackage?: string;
     /** The CLI's own updater, run for a copy the person installed. */
     updater?: ProviderUpdater;
     /** Fetch the latest stable release; reject when its source cannot be read. */

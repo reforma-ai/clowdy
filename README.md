@@ -201,6 +201,8 @@ Network access serves functionality such as updates, Git hosting integrations an
 
 **Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
 
+Windows installation of Claude Code through WinGet is awaiting integration. Clowdy offers the official setup guide if WinGet is unavailable on the selected computer.
+
 Capabilities and permissions vary by agent. For example, Pi does not ask for approval before running commands or changing files. To request another agent, [open an issue](https://github.com/reforma-ai/clowdy/issues/new).
 
 ## What's next — the bigger vision

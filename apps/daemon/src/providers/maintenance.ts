@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { parseVersion } from '../engine/acp/discovery';
 import { buildAgentEnv } from '../engine/acp/env';
 import { killTree } from '../process/kill';
+import { wingetInstall } from '../process/winget';
 import {
     chooseNode,
     highestMinNode,
@@ -128,7 +129,8 @@ export class Maintenance {
         private now: () => number = Date.now,
         private fetcher: typeof fetch = fetch,
         private downloadTimeoutMs?: number,
-        private operationRunner?: OperationRunner
+        private operationRunner?: OperationRunner,
+        private platform = process.platform
     ) {}
 
     /** What a running job last printed, for the card; and when the card was last told, so a chatty installer does not flood the clients. */
@@ -147,7 +149,7 @@ export class Maintenance {
      */
     private installMode(provider: Provider | undefined): 'managed' | 'vendor' | undefined {
         const spec = provider?.managedNpm;
-        const onPlatform = process.platform === 'darwin' || process.platform === 'linux';
+        const onPlatform = this.platform === 'darwin' || this.platform === 'linux';
         if (!provider || !onPlatform) return undefined;
         if (provider.installer?.preferred) return 'vendor';
         if (
@@ -159,6 +161,19 @@ export class Maintenance {
         )
             return 'managed';
         return provider.installer ? 'vendor' : undefined;
+    }
+
+    private windowsInstall(provider: Provider | undefined) {
+        if (this.platform !== 'win32' || !this.operationRunner || !provider?.wingetPackage) return undefined;
+        const winget = Bun.which('winget.exe');
+        return winget
+            ? wingetInstall(winget, provider.wingetPackage, [
+                  '--scope',
+                  'user',
+                  '--no-upgrade',
+                  '--disable-interactivity',
+              ])
+            : undefined;
     }
 
     /**
@@ -216,7 +231,7 @@ export class Maintenance {
 
         return (
             !!provider?.updater &&
-            (process.platform === 'darwin' || process.platform === 'linux') &&
+            (this.platform === 'darwin' || this.platform === 'linux') &&
             info.status === 'ready' &&
             !!info.path &&
             !info.overrides?.path &&
@@ -230,11 +245,12 @@ export class Maintenance {
         const supported =
             !!this.dataDir &&
             !!spec &&
-            (process.platform === 'darwin' || process.platform === 'linux') &&
+            (this.platform === 'darwin' || this.platform === 'linux') &&
             ['x64', 'arm64'].includes(process.arch);
         const installUnavailable = supported ? spec.unavailable?.('install') : undefined;
         const vendorInstall =
             !info.path && !info.overrides?.path && this.installMode(provider) === 'vendor' ? provider : undefined;
+        const windowsInstall = !info.path && !info.overrides?.path ? this.windowsInstall(provider) : undefined;
         const updateUnavailable = supported ? spec.unavailable?.('update') : undefined;
         const owned =
             supported &&
@@ -295,6 +311,7 @@ export class Maintenance {
                     ...(spec.installLabel && { installLabel: spec.installLabel }),
                 }),
             ...(vendorInstall && { canInstall: true, installCommand: installCommand(vendorInstall) }),
+            ...(windowsInstall && { canInstall: true, installCommand: windowsInstall.command }),
             ...(!info.path && !info.overrides?.path && this.globalPackage(provider) && { canInstallGlobally: true }),
             ...(supported &&
                 spec.note &&
@@ -389,7 +406,8 @@ export class Maintenance {
 
     start(id: string, action: 'install' | 'update', mode?: 'global'): void {
         const provider = this.providers.get(id);
-        const onPlatform = ['darwin', 'linux'].includes(process.platform);
+        const onPlatform = ['darwin', 'linux'].includes(this.platform);
+        const windowsInstall = action === 'install' && !mode ? this.windowsInstall(provider) : undefined;
         if (mode && (mode !== 'global' || action !== 'install' || !this.globalPackage(provider)))
             throw new Error('Global installation is not supported for this client');
         const managedCopy =
@@ -397,16 +415,13 @@ export class Maintenance {
             !!provider.latestRelease &&
             !!this.dataDir &&
             ['x64', 'arm64'].includes(process.arch);
-        if (
-            !provider ||
-            !onPlatform ||
-            !(
-                (mode === 'global' && !!this.globalPackage(provider)) ||
+        const unixAction =
+            onPlatform &&
+            ((mode === 'global' && !!this.globalPackage(provider)) ||
                 managedCopy ||
-                (action === 'update' && provider.updater) ||
-                (action === 'install' && this.installMode(provider) === 'vendor')
-            )
-        )
+                (action === 'update' && provider?.updater) ||
+                (action === 'install' && this.installMode(provider) === 'vendor'));
+        if (!provider || (!windowsInstall && !unixAction))
             throw new Error('Automatic installation is not supported in this environment');
         if (this.jobs.get(id)?.state === 'running') throw new Error('An installation is already running');
         this.completed.delete(id);
@@ -416,7 +431,12 @@ export class Maintenance {
         this.upToDate.delete(id);
         this.jobs.set(id, { state: 'running', action });
         this.announce();
-        void (mode === 'global' ? this.runGlobalInstall(id, provider) : this.run(id, action, provider)).catch(error => {
+        const run = windowsInstall
+            ? this.runWindowsInstall(id, provider, windowsInstall)
+            : mode === 'global'
+              ? this.runGlobalInstall(id, provider)
+              : this.run(id, action, provider);
+        void run.catch(error => {
             if (this.stopped) return;
             this.jobs.set(id, {
                 state: 'failed',
@@ -425,6 +445,35 @@ export class Maintenance {
             });
             this.announce();
         });
+    }
+
+    private async runWindowsInstall(id: string, provider: Provider, plan: ReturnType<typeof wingetInstall>) {
+        this.registry.refresh();
+        const before = (await this.registry.list()).find(info => info.id === id);
+        if (!before || before.path || before.overrides?.path)
+            throw new Error('The selected client is already configured');
+        const path = await this.registry.systemPath();
+        const env = buildAgentEnv({ daemonEnv: process.env, path, scrub: [SECRET_NAMES] });
+        const result = await this.terminalRunner(id)!(plan.program, plan.args, {
+            cwd: tmpdir(),
+            env,
+            timeoutMs: 5 * 60_000,
+            signal: this.stopper.signal,
+            onStdout: text => this.progress(id, 'install', text),
+        });
+        if (this.stopped || result.error === 'stopped') throw new Error('The installation was interrupted');
+        this.registry.refresh();
+        if (result.timedOut) throw new Error('The installation timed out');
+        if (result.error) throw new Error(`WinGet could not start: ${result.error}`);
+        if (result.code !== 0)
+            throw new Error(outputTail(result.stdout) || `WinGet ended with exit code ${result.code}`);
+        const after = (await this.registry.list()).find(info => info.id === id);
+        if (after?.overrides?.path) throw new Error('The selected client changed during installation');
+        if (!after?.path || !after.version)
+            throw new Error(`WinGet finished, but ${provider.spec.name} could not be found and verified`);
+        this.jobs.set(id, { state: 'done', action: 'install', message: `Installed ${after.version}` });
+        this.ownDone.set(id, this.now());
+        this.announce();
     }
 
     stop(): void {
@@ -676,7 +725,7 @@ export class Maintenance {
 
     /** Only commands explicitly documented by the vendor are offered. */
     private globalPackage(provider: Provider | undefined): string | undefined {
-        if (!this.operationRunner || !['darwin', 'linux'].includes(process.platform)) return undefined;
+        if (!this.operationRunner || !['darwin', 'linux'].includes(this.platform)) return undefined;
         const packages: Record<string, string> = {
             // https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex
             codex: '@openai/codex',

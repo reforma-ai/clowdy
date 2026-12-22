@@ -6,6 +6,10 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 - Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve.
 
+## 2026-12-22
+
+- Install Claude Code from Providers on Windows when WinGet is available on the selected computer. The official installation guide is available for manual setup (awaiting integration).
+
 ## 2026-12-21
 
 - Ask an agent to register a known MCP server for the current Space or globally on the chat’s machine. Approve the registration in chat and complete any required sign-in in Settings → MCPs (awaiting integration).

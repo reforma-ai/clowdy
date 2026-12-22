@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +39,7 @@ function setup(
         operationRunner?: (dir: string) => OperationRunner;
         explainFailure?: (output: string) => string | undefined;
         fallbackOnly?: boolean;
+        platform?: NodeJS.Platform;
     } = {}
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'clowdy-installer-'));
@@ -84,7 +85,8 @@ function setup(
         undefined,
         fetcher,
         options.downloadTimeoutMs,
-        options.operationRunner?.(dir)
+        options.operationRunner?.(dir),
+        options.platform
     );
     const info = async () => maintenance.decorate((await registry.list())[0]!);
     const settle = async () => {
@@ -107,6 +109,80 @@ printf '#!/bin/sh\\necho "${version} (fake)"\\n' > "${bin}/${name}"
 chmod +x "${bin}/${name}"
 echo "Installed ${name} to ${bin}"
 `;
+
+describe('WinGet installation', () => {
+    test.skipIf(process.platform === 'win32')(
+        'offers and verifies the documented Windows Claude Code package',
+        async () => {
+            const which = Bun.which;
+            const locate = spyOn(Bun, 'which').mockImplementation((name, options) =>
+                name === 'winget.exe' ? 'C:\\WindowsApps\\winget.exe' : which(name, options)
+            );
+            const s = setup('claude', () => '', {
+                platform: 'win32',
+                operationRunner:
+                    dir =>
+                    async ({ program, args }) => {
+                        expect(program).toBe('C:\\WindowsApps\\winget.exe');
+                        expect(args).toEqual([
+                            'install',
+                            '--id',
+                            'Anthropic.ClaudeCode',
+                            '--exact',
+                            '--source',
+                            'winget',
+                            '--accept-package-agreements',
+                            '--accept-source-agreements',
+                            '--scope',
+                            'user',
+                            '--no-upgrade',
+                            '--disable-interactivity',
+                        ]);
+                        writeFileSync(join(dir, 'bin', 'claude'), '#!/bin/sh\necho "2.1.100 (Claude Code)"\n', {
+                            mode: 0o755,
+                        });
+                        return 0;
+                    },
+            });
+
+            try {
+                expect(await s.info()).toMatchObject({ status: 'missing', canInstall: true });
+                s.maintenance.start('claude', 'install');
+                expect(await s.settle()).toMatchObject({
+                    path: join(s.bin, 'claude'),
+                    version: '2.1.100',
+                    maintenance: { state: 'done', action: 'install' },
+                });
+            } finally {
+                s.maintenance.stop();
+                locate.mockRestore();
+            }
+        }
+    );
+
+    test('keeps installation manual when WinGet is unavailable', async () => {
+        const which = Bun.which;
+        const locate = spyOn(Bun, 'which').mockImplementation((name, options) =>
+            name === 'winget.exe' ? null : which(name, options)
+        );
+        const s = setup('claude', () => '', {
+            platform: 'win32',
+            operationRunner: () => async () => {
+                throw new Error('WinGet must not run');
+            },
+        });
+
+        try {
+            expect((await s.info()).canInstall).toBeUndefined();
+            expect(() => s.maintenance.start('claude', 'install')).toThrow(
+                'Automatic installation is not supported in this environment'
+            );
+        } finally {
+            s.maintenance.stop();
+            locate.mockRestore();
+        }
+    });
+});
 
 describe('global installation', () => {
     test.skipIf(process.platform === 'win32')('runs interactively and discovers the user installation', async () => {

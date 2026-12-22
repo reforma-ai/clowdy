@@ -221,10 +221,11 @@ export function accountLine(agent: AgentInfo): AccountLine {
             };
         }
 
-        const canOfferSetup = Boolean(agent.canInstall || agent.canInstallGlobally || agent.installGuide);
-
         return {
-            text: canOfferSetup ? m.desktop_not_installed_turn_on_to_install() : m.desktop_connections_not_installed(),
+            text:
+                agent.canInstall || agent.canInstallGlobally
+                    ? m.desktop_not_installed_turn_on_to_install()
+                    : m.desktop_connections_not_installed(),
             tone: 'muted',
             detail,
         };

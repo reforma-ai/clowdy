@@ -315,6 +315,22 @@ describe('Discovery', () => {
         ]);
     });
 
+    test('discovers user-scoped WinGet packages before the running app receives a new PATH', async () => {
+        let userPath = '';
+        const discovery = new Discovery({
+            env: { LOCALAPPDATA: 'D:\\UserData', PATH: 'C:\\Windows' },
+            platform: 'win32',
+            loginPath: async () => userPath,
+        });
+
+        expect(await discovery.dirs()).not.toContain('D:\\CustomWinGetRoot\\Claude Code');
+        userPath = 'D:\\OtherTools;D:\\CustomWinGetRoot\\Claude Code';
+        discovery.refresh();
+        const dirs = await discovery.dirs();
+        expect(dirs.slice(0, 3)).toEqual(['C:\\Windows', 'D:\\OtherTools', 'D:\\CustomWinGetRoot\\Claude Code']);
+        expect(dirs).toContain('D:\\UserData\\Microsoft\\WinGet\\Links');
+    });
+
     test('finds a program on the search path, and the first of several names', async () => {
         const path = program('cursor-agent', 'x');
 
