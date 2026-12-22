@@ -23,6 +23,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { Shell } from '../../shell/Shell';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
+import { keyOf } from '../backends/sharedSpaceDirectory';
 import { createWebBackendsBridge } from '../backends/webBackends';
 import { buttonNamed, press, settle, type } from '../remote/testing';
 import { SettingsWindow } from '../settings/SettingsWindow';
@@ -1556,5 +1557,394 @@ describe('cloudOnly workspace UI', () => {
         expect(offlinePeerHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(
             m.desktop_conversation_offline()
         );
+    });
+
+    it('holds remembered enrolled selection while spaces load and does not auto-ensure another machine', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        let releaseMacRoot!: () => void;
+        const macRootGate = new Promise<void>(resolve => {
+            releaseMacRoot = resolve;
+        });
+        let releaseMacProject!: () => void;
+        const macProjectGate = new Promise<void>(resolve => {
+            releaseMacProject = resolve;
+        });
+
+        const dockerTransport = new FixtureTransport();
+        const dockerRootSnap = await dockerTransport.getRootSnapshot();
+        vi.spyOn(dockerTransport, 'getRootSnapshot').mockResolvedValue({
+            ...dockerRootSnap,
+            spaceLinks: [],
+        });
+
+        const macTransport = new FixtureTransport();
+        const macRootSnap = await macTransport.getRootSnapshot();
+        const macProjectId = macRootSnap.projects.find(p => !p.personal)!.id;
+        const macProjectSnap = await macTransport.getProjectSnapshot(macProjectId);
+        vi.spyOn(macTransport, 'getRootSnapshot').mockImplementation(async () => {
+            await macRootGate;
+            return {
+                ...macRootSnap,
+                spaceLinks: [{ projectId: macProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+            };
+        });
+        vi.spyOn(macTransport, 'getProjectSnapshot').mockImplementation(async () => {
+            await macProjectGate;
+            return macProjectSnap;
+        });
+
+        const ensureCalls: string[] = [];
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }],
+            '/v1/machines': [
+                {
+                    id: 'mach_docker',
+                    name: '4f8169414829',
+                    platform: 'linux',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+                {
+                    id: 'mach_mac',
+                    name: 'kachurun-macbook-pro',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 2,
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_docker/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_mac/daemon/v1/health': { ok: true },
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = new URL(String(input));
+            if (init?.method === 'POST' && url.pathname.endsWith('/ensure')) {
+                ensureCalls.push(url.pathname);
+                return Response.json(
+                    { error: 'conflict', message: 'Git could not clone this repository on this machine' },
+                    { status: 409 }
+                );
+            }
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        await backends.start(bridge, undefined).loaded;
+        const spaceUiId = keyOf({
+            connection: backends.connections[0]!,
+            space: { id: 'spc_1', teamId: 'team_1', name: 'clowdy' },
+        });
+        const storage = memoryStorage();
+        storage.setItem(
+            'clowdy:selected-project',
+            JSON.stringify({ projectId: spaceUiId, daemonId: 'enrolled:cloud:mach_mac' })
+        );
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage,
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: binding =>
+                binding.daemonId.endsWith(':mach_docker') ? dockerTransport : macTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        const loadPromise = root.load();
+        void backends.refresh();
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await loadPromise;
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        // Shared spaces arrived before mach_mac finished connecting: must remain on Connecting to your devices
+        // without dropping pendingSelection or auto-ensuring mach_docker.
+        expect(root.pendingRemoteSelection?.status).toBe('connecting');
+        expect(container.textContent).toContain(m.desktop_connecting_to_devices());
+        expect(container.textContent).not.toContain(
+            m.desktop_conversation_no_machine_is_available_for_this_space_yet()
+        );
+        expect(ensureCalls).toEqual([]);
+
+        await act(async () => {
+            releaseMacRoot();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        expect(container.textContent).toContain(
+            m.desktop_loading_chats_from_device({ machine: 'kachurun-macbook-pro' })
+        );
+        expect(ensureCalls).toEqual([]);
+
+        await act(async () => {
+            releaseMacProject();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        expect(container.textContent).toContain(macProjectSnap.chats[0]!.title);
+        expect(ensureCalls).toEqual([]);
+        expect(root.daemons.entryOf('enrolled:cloud:mach_docker')?.status).not.toBe('offline');
+    });
+
+    it('waits for slower online peers to finish loading snapshots before auto-ensuring another machine', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        let releaseMacRoot!: () => void;
+        const macRootGate = new Promise<void>(resolve => {
+            releaseMacRoot = resolve;
+        });
+
+        const dockerTransport = new FixtureTransport();
+        const dockerRootSnap = await dockerTransport.getRootSnapshot();
+        vi.spyOn(dockerTransport, 'getRootSnapshot').mockResolvedValue({
+            ...dockerRootSnap,
+            spaceLinks: [],
+        });
+
+        const macTransport = new FixtureTransport();
+        const macRootSnap = await macTransport.getRootSnapshot();
+        const macProjectId = macRootSnap.projects.find(p => !p.personal)!.id;
+        vi.spyOn(macTransport, 'getRootSnapshot').mockImplementation(async () => {
+            await macRootGate;
+            return {
+                ...macRootSnap,
+                spaceLinks: [{ projectId: macProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+            };
+        });
+
+        const ensureCalls: string[] = [];
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }],
+            '/v1/machines': [
+                {
+                    id: 'mach_docker',
+                    name: '4f8169414829',
+                    platform: 'linux',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+                {
+                    id: 'mach_mac',
+                    name: 'kachurun-macbook-pro',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 2,
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_docker/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_mac/daemon/v1/health': { ok: true },
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = new URL(String(input));
+            if (init?.method === 'POST' && url.pathname.endsWith('/ensure')) {
+                ensureCalls.push(url.pathname);
+                return Response.json(
+                    { error: 'conflict', message: 'Git could not clone this repository on this machine' },
+                    { status: 409 }
+                );
+            }
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: binding =>
+                binding.daemonId.endsWith(':mach_docker') ? dockerTransport : macTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        // mach_docker finished with no link, while mach_mac is still loading its root snapshot.
+        expect(root.isSpaceDevicesLoading(root.selectedProjectId!)).toBe(true);
+        expect(container.textContent).toContain(m.desktop_connecting_to_devices());
+        expect(ensureCalls).toEqual([]);
+
+        await act(async () => {
+            releaseMacRoot();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        await vi.waitFor(() => {
+            expect(container.textContent).toContain('kachurun-macbook-pro');
+        });
+        expect(ensureCalls).toEqual([]);
+    });
+
+    it('keeps a connected machine online when ensureEnrolledSpace fails with a git clone error', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        const dockerTransport = new FixtureTransport();
+        const dockerRootSnap = await dockerTransport.getRootSnapshot();
+        vi.spyOn(dockerTransport, 'getRootSnapshot').mockResolvedValue({
+            ...dockerRootSnap,
+            spaceLinks: [],
+        });
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }],
+            '/v1/machines': [
+                {
+                    id: 'mach_docker',
+                    name: '4f8169414829',
+                    platform: 'linux',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_docker/daemon/v1/health': { ok: true },
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = new URL(String(input));
+            if (init?.method === 'POST' && url.pathname === '/v1/machines/mach_docker/spaces/spc_1/ensure') {
+                return Response.json(
+                    { error: 'conflict', message: 'Git could not clone this repository on this machine' },
+                    { status: 409 }
+                );
+            }
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: () => dockerTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.openEnrolledDaemon({
+            connectionId: backends.connections[0]!.id,
+            machineId: 'mach_docker',
+            backendId: 'backend_cloud',
+        });
+
+        await expect(
+            root.ensureEnrolledSpace({
+                connectionId: backends.connections[0]!.id,
+                machineId: 'mach_docker',
+                backendId: 'backend_cloud',
+                spaceId: 'spc_1',
+            })
+        ).rejects.toThrow('Git could not clone this repository on this machine');
+
+        expect(root.daemons.entryOf('enrolled:cloud:mach_docker')?.status).toBe('connected');
+        expect(root.spaceMachineChoices(root.selectedProjectId!)[0]?.online).toBe(true);
     });
 });

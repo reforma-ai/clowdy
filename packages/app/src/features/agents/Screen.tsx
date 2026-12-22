@@ -296,16 +296,29 @@ export function Screen() {
         setMachineError(null);
     }, [spaceProject.id, activeDaemonId, ui.draftFolderId]);
 
+    const devicesLoading =
+        typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
+
     const autoEnsureTarget = (() => {
         if (disableRemoteReason) return undefined;
         if (ui.draft && ui.draftDaemonId && !activeBinding) {
+            const connectingTarget =
+                typeof root.isEnrolledDaemonConnecting === 'function' &&
+                root.isEnrolledDaemonConnecting(ui.draftDaemonId);
+            if (connectingTarget) return undefined;
             const targetChoice = machineChoices.find(
                 choice => choice.daemonId === ui.draftDaemonId && choice.online && choice.status !== 'revoked'
             );
             const entry = root.daemons.entryOf(ui.draftDaemonId);
             if (targetChoice && entry?.status !== 'offline' && entry?.status !== 'revoked') return targetChoice;
         }
-        if (bindings.length === 0 && machineChoices.length > 0 && spaceProject.backendOnly && !ui.draftDaemonId) {
+        if (
+            !devicesLoading &&
+            bindings.length === 0 &&
+            machineChoices.length > 0 &&
+            spaceProject.backendOnly &&
+            !ui.draftDaemonId
+        ) {
             return machineChoices.find(choice => choice.online && choice.status !== 'revoked');
         }
         return undefined;
@@ -393,10 +406,11 @@ export function Screen() {
             return <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />;
         }
         if (spaceProject.backendOnly && !hasReadyBinding) {
-            const devicesLoading =
-                typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
             const connectingMachine =
-                ensuringMachine !== null || activeBinding?.status === 'connecting' || autoEnsureTarget !== undefined;
+                ensuringMachine !== null ||
+                activeBinding?.status === 'connecting' ||
+                Boolean(activeBinding && activeBinding.status === 'connected' && !activeBinding.state) ||
+                autoEnsureTarget !== undefined;
             if (devicesLoading || connectingMachine) {
                 return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
             }
