@@ -1,0 +1,44 @@
+# Collaboration Backend
+
+**Status:** verified 2026-12-22 @ 3d47648a1
+
+## What it is
+
+Clowdy's standalone collaboration server (`apps/daemon/src/backend/`), run locally by Desktop (`CLOWDY_BACKEND_LOCAL=1`) or hosted via `clowdy-server` (`backend` role). It stores users, Organizations, Spaces, tasks, invitations, scoped settings, agent memory, and machine pairings over dual SQLite and PostgreSQL storage, and tunnels workspace requests to enrolled execution daemons.
+
+## Why this shape
+
+- **Bun runtime + dual storage (`BackendDatabase`):** Keeps Desktop local mode, `clowdy-server`, and the execution daemon on a single Bun runtime (`backend.js`, `backend-admin.js`, `machine.js`) supporting both `bun:sqlite` and PostgreSQL (`Bun.SQL`). Revisit only if the hosted cloud backend splits into a separate standalone service.
+- **Leaf primitives outside `store.ts`:** `BackendError`, `digest`, `nameOf`, and BigInt-safe row helpers (`databaseRow`, `queryOne`, `queryAll`) sit in leaf modules (`errors.ts`, `crypto.ts`, `names.ts`, `database.ts`) instead of `store.ts`, eliminating circular imports across domain slices.
+- **Domain slices behind composition roots:** `BackendStore` (`store.ts`), `BackendTasks` (`tasks.ts`), `BackendMachines` (`machines.ts`), `BackendDaemonTunnel` (`workspace/tunnel.ts`), `BackendAuthHttp` (`authHttp.ts`), `BackendPublicAccounts` (`publicAccounts.ts`), and `startBackend` (`server.ts`) compose focused slice modules rather than exposing pure forwarding barrels, keeping existing external callers and 62 backend test files working cleanly.
+- **Caller-owned `BackendTransaction`:** `database.ts` uses `AsyncLocalStorage` to forbid nested `db.read`/`db.write` calls. All domain slices accept `tx: BackendTransaction` from their caller and preserve SQLite/PostgreSQL dialect branches.
+- **Strict Zod boundary preserving `BackendError`:** HTTP JSON bodies are parsed with streaming byte caps (`http/validation.ts`) and `z.strictObject(...)`, mapping validation failures to `BackendError('invalid', ...)` with no `issues` array so Desktop, `apps/web`, and worker contracts stay unchanged. Revisit only on a coordinated protocol bump.
+
+## Owners
+
+- **Primitives & storage:** `errors.ts` (`BackendError`), `crypto.ts` (`digest`), `names.ts` (`nameOf`), `database.ts` (`SqliteBackendDatabase`, `PostgresBackendDatabase`, `queryOne`, `queryAll`, `databaseNumber`), `sqlite.ts` (`openBackendSqlite`, `SCHEMA_VERSION`), `postgres/schema.ts`, `postgres/sqliteSchema.ts`, `postgres/importSqlite.ts`, `access.ts` (`BackendAccess`)
+- **Accounts, orgs, spaces & audit:** `store.ts` (`BackendStore`) composing `store/{audit,credentials,organizations,revocation,spaceIcons,spaces,users}.ts`
+- **Tasks & retention:** `tasks.ts` (`BackendTasks`, `BackendTaskFileEffects`, `NeedsSpaceInitError`, `assertChatOwner`) composing `tasks/{aiMembers,archive,attachments,board,claims,comments,context,folders,import,labels,machineChats,mutations}.ts`, plus `taskRetention.ts` (`BackendTaskRetention`) and `attachmentQuota.ts` (`BackendAttachmentQuota`)
+- **Machines & workspace tunnel:** `machines.ts` (`BackendMachines`) composing `machines/{access,lifecycle,pairing,requests,workspaceGrants}.ts`; `workspace/tunnel.ts` (`BackendDaemonTunnel`) composing `workspace/{authorization,ensure,requestProxy,socket,wire}.ts`
+- **HTTP, browser auth & routes:** `server.ts` (`startBackend`), `http/{dispatch,guards,rateLimit,validation,workerHub}.ts`, `http/routes/{githubExecution,machines,organizationsAndSpaces,tasks,types,usersAndAuth}.ts`; `authHttp.ts` (`BackendAuthHttp`) composing `auth/{publicRoutes,schemas,sessionRoutes}.ts`; `publicAccounts.ts` (`BackendPublicAccounts`) composing `publicAccounts/{context,recoveryAndEmail,signup}.ts`; `auth.ts`, `social.ts`, `socialProviders.ts`, `clientTrust.ts`, `invitations.ts`, `profiles.ts`, `web.ts`
+- **Settings, memory & GitHub:** `settings.ts`, `memory.ts`, `github.ts`, `githubChannel.ts`, `githubIssuer.ts`, `githubOperations.ts`
+- **Entrypoints & daemon-side client:** `main.ts` (`backend.js`), `admin.ts` (`backend-admin.js`), `client.ts`, `taskStart.ts`, and `worker/` (`cli.ts` → `machine.js`, `worker.ts`, `tunnel.ts`, `store.ts`, etc.)
+
+## Connected to
+
+- `packages/protocol/src/{backend,backendWorkspace}.ts` — route types, shared Zod schemas (`aiMemberSchema`, `backendSettingsSchema`), and tunnel allowlist
+- `apps/daemon/scripts/{bundle,server-bundle}.ts` — bundles `backend/main.ts`, `backend/admin.ts`, and `backend/worker/cli.ts`
+- `apps/daemon/src/{daemon,commands/*,http/*,runs/*}` — consumes `backend/client.ts`, `backend/taskStart.ts`, and `backend/worker/*` only (never backend server/DB modules)
+- `apps/desktop/src/main/backends/` and `apps/desktop/scripts/check-transport-baseline.ts` — launches `backend/main.ts` in local mode and checks backend/task contracts
+- `apps/web/` — static SPA served by `web.ts` against `/auth/*` and `/v1/*`
+
+## If you change this
+
+- **Hits:** `http/validation.ts` for shared schemas (`roleSchema`, `spaceAccessSchema`, `profileUpdateSchema`, `createOrganizationSchema`, `issueInvitationSchema`) used by both `/v1/*` and `/auth/*`; `http/routes/*` for `/v1/*` schemas (respecting `z.strictObject` and caller-side empty-body `{}` defaults); `postgres/schema.ts` whenever changing SQLite tables/columns in `sqlite.ts`.
+- **Does not hit:** `apps/daemon/src/domain/` and `apps/daemon/src/http/` (those belong to the execution daemon's native SQLite/HTTP layer, not the collaboration backend); `apps/daemon/src/backend/worker/*` does not run inside the backend server process.
+
+## State of parts
+
+- **live:** All domain slices under `store/`, `tasks/`, `machines/`, `workspace/`, `http/`, `auth/`, and `publicAccounts/`; `BackendAuthRateLimiter` shared via `http/rateLimit.ts`; strict Zod parsing across `/v1/*` and `/auth/*` (except `memoryRoutes` which delegates validation to `memory.ts` after subject authorization).
+- **leftover:** `postgres/sqliteSchema.ts` remains a frozen baseline snapshot (2,631 lines).
+- **ghost:** None.

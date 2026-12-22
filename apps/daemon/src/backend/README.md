@@ -92,7 +92,7 @@ The daemon refuses its local `task.*` commands for a linked project, so nothing 
 
 ## Machines (Stage 3)
 
-A machine is an execution daemon paired with a backend. Routes and messages are in `BackendRoutes` and `BackendWorkerMessage`/`BackendServerMessage` (`packages/protocol/src/backend.ts`); the service is `machines.ts`, the connection hub is in `server.ts`, the machine side is `worker/`.
+A machine is an execution daemon paired with a backend. Routes and messages are in `BackendRoutes` and `BackendWorkerMessage`/`BackendServerMessage` (`packages/protocol/src/backend.ts`); the service is `machines.ts`, the connection hub is in `http/workerHub.ts`, the machine side is `worker/`.
 
 **Identity and pairing.** The worker keeps `backend-worker.sqlite` (0600) in the daemon's data folder: a `machineKey` made once, one membership per backend (`backendId`, URL, machine ID, worker credential, optional pinned CA) and the project links. A member makes a one-time code (`POST /v1/pairings`, 10 minutes, single use, stored as a hash; an administrator may make one for a user with `admin.ts pairing-create USER_ID`). The worker redeems it with `POST /v1/pair`, the only route without a bearer, sending its `machineKey`, name, platform (`linux`, `darwin` or `windows`) and arch. The machine belongs to the code's maker. Re-pairing by the owner keeps the machine ID, shares and Spaces and rotates the credential; a machine still paired with another user is a `409`; a removed machine pairs again as a fresh personal machine. One worker holds memberships with any number of backends, each with its own machine ID and credential; IDs and credentials of one backend mean nothing on another.
 
