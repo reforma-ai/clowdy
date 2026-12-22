@@ -4,7 +4,7 @@ import { normalizeEmail } from '../auth';
 import { digest } from '../crypto';
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
-import { renderLetterHtml } from '../mailLetter';
+import { renderLetterMessage } from '../mailLetter';
 import { backendAuthMode, SOCIAL_PROVIDERS } from '../publicAuthConfig';
 
 import type { BackendAuthCapabilities } from '@clowdy/protocol';
@@ -117,13 +117,7 @@ export class PublicAccountRuntime {
 
     /** Preserve the English plain-text copy and build the translated alternatives from the letter. */
     letter(to: string, englishText: string, letter: BackendLetter, locale: MailLocale): BackendMailMessage {
-        const text =
-            locale === 'en'
-                ? englishText
-                : [letter.headline, letter.lead, letter.code, letter.action?.url, letter.note]
-                      .filter(Boolean)
-                      .join('\n\n');
-        return { to, subject: letter.subject, text, html: renderLetterHtml(letter, this.config.publicOrigin!, locale) };
+        return renderLetterMessage(to, englishText, letter, this.config.publicOrigin!, locale);
     }
 
     link(purpose: LinkPurpose, token: string): string {

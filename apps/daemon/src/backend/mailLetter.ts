@@ -1,6 +1,7 @@
 import * as messages from '@clowdy/i18n/messages';
 
 import type { MailLocale } from './locale';
+import type { BackendMailMessage } from './mail';
 /**
  * The HTML part of a public-account mail, ported from Reforma's transactional letter (`transactional.hbs`): the same
  * layout, type and colors, with Clowdy's name and icon. It loads nothing remote: no web font, no tracking, and the icon
@@ -33,7 +34,6 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
     const e = escapeHtml;
     const home = `${publicOrigin}/`;
     const login = `${publicOrigin}/login`;
-    const host = new URL(publicOrigin).host;
     const preheader = letter.code ? messages.emails_code_preheader({ code: letter.code }, { locale }) : letter.lead;
     const code = letter.code
         ? `
@@ -121,11 +121,6 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
                             <p style="margin:8px 0 0;font-family:${FONT};font-size:13px;line-height:18px;font-weight:400;color:#191715;overflow-wrap:anywhere;">${e(letter.lead)}</p>${code}${action}${note}
                         </td>
                     </tr>
-                    <tr>
-                        <td style="padding-top:32px;text-align:center;font-family:${FONT};${SMOOTH}">
-                            <p style="margin:0;font-size:12px;line-height:16px;font-weight:400;color:#282522;">${e(messages.emails_sent({}, { locale }))} <a class="link" href="${e(home)}" style="color:#191715;text-decoration:underline;">${e(host)}</a></p>
-                        </td>
-                    </tr>
                 </table>
             </td>
         </tr>
@@ -133,4 +128,24 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
 </body>
 </html>
 `;
+}
+
+/** Preserve the English plain-text copy and build translated text and HTML alternatives from the letter. */
+export function renderLetterMessage(
+    to: string,
+    englishText: string,
+    letter: BackendLetter,
+    publicOrigin?: string,
+    locale: MailLocale = 'en'
+): BackendMailMessage {
+    const text =
+        locale === 'en'
+            ? englishText
+            : [letter.headline, letter.lead, letter.code, letter.action?.url, letter.note].filter(Boolean).join('\n\n');
+    return {
+        to,
+        subject: letter.subject,
+        text,
+        ...(publicOrigin && { html: renderLetterHtml(letter, publicOrigin, locale) }),
+    };
 }

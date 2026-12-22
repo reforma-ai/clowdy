@@ -6,13 +6,18 @@ import type {
     AutopilotLevelProfiles,
     Chat,
     ChatId,
+    ChatReadState,
     ChatTaskLink,
     DocsFolder,
     Project,
+    ProjectId,
+    ProjectUiOrder,
     Run,
     RunId,
     RunTaskLink,
     StreamItem,
+    SyncedComposerDraft,
+    SyncedNewChatDraft,
     Task,
     TaskAttachment,
     TaskComment,
@@ -120,6 +125,18 @@ export type EventData =
     | { type: 'github.changed' }
     /** What Settings > Source control > GitLab shows changed (`glab` installed, a sign-in that printed its code or ended, a host added). Clients refetch `GET /v1/gitlab`. */
     | { type: 'gitlab.changed' }
+    /** Per-actor chat read state for the event's `projectId`. Carries the full project read state so log coalescing is lossless. */
+    | { type: 'chatRead.upserted'; readState: ChatReadState }
+    /** Per-actor synced draft for an existing chat or `ask_user` question. */
+    | { type: 'composerDraft.upserted'; draft: SyncedComposerDraft }
+    /** A per-actor synced existing-chat or `ask_user` question draft was removed. */
+    | { type: 'composerDraft.deleted'; chatId: ChatId; key: string }
+    /** Per-actor synced pre-creation new-chat draft. */
+    | { type: 'newChatDraft.upserted'; draft: SyncedNewChatDraft }
+    /** A per-actor synced new-chat draft was removed. */
+    | { type: 'newChatDraft.deleted'; draftId: string }
+    /** Per-actor sidebar worktree and root chat order for the event's `projectId`. */
+    | { type: 'projectOrder.upserted'; uiOrder: ProjectUiOrder }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; textMessage?: MessageDescriptor };
 
 export type EventType = EventData['type'];
@@ -146,6 +163,12 @@ export interface ProjectSnapshot {
     runs: Run[];
     chatTaskLinks: ChatTaskLink[];
     runTaskLinks: RunTaskLink[];
+    /** Per-actor synced existing-chat and `ask_user` drafts for this project. */
+    composerDrafts?: SyncedComposerDraft[];
+    /** Per-actor synced pre-creation new-chat drafts for this project. */
+    newChatDrafts?: SyncedNewChatDraft[];
+    /** Per-actor synced sidebar worktree and root chat order for this project; absent until saved once. */
+    uiOrder?: ProjectUiOrder;
 }
 
 export interface RootSnapshot {
@@ -196,11 +219,32 @@ export type ActivityRun = Pick<
     | 'finishedAt'
 > &
     Partial<Pick<Run, 'engine'>>;
+export interface ActivityComposerDraft {
+    projectId: ProjectId;
+    chatId: ChatId;
+    key: string;
+    updatedAt: number;
+}
+
+export interface ActivityNewChatDraft {
+    id: string;
+    projectId: ProjectId;
+    title: string;
+    hasContent: boolean;
+    updatedAt: number;
+}
+
 export interface ActivitySnapshot {
     /** The daemon emits durable whole-chat completion generations. */
     chatCompletions?: boolean;
     chats: ActivityChat[];
     runs: ActivityRun[];
+    /** Per-actor chat read state indexed by `ProjectId`. Present on daemons that support synced read state. */
+    readStates?: Record<ProjectId, ChatReadState>;
+    /** Lightweight indicators for per-actor synced existing-chat and `ask_user` drafts with content. */
+    drafts?: ActivityComposerDraft[];
+    /** Lightweight indicators for per-actor synced new-chat drafts. */
+    newDrafts?: ActivityNewChatDraft[];
 }
 
 /**

@@ -374,12 +374,9 @@ function ClientTrustControl({
 
     return (
         <TrustCard placement={placement} title={m.web_confirm_this_client()} onDismiss={onDismiss}>
-            <Text color="secondary" variant="sm">
-                {m.web_use_code_from_trusted_client()}
-            </Text>
             {error && <Text role="alert">{error}</Text>}
             <div className={styles.actions}>
-                <Button size="sm" color="contrast" isPending={requesting} onPress={() => void requestCode(true)}>
+                <Button size="md" color="contrast" isPending={requesting} onPress={() => void requestCode(true)}>
                     {m.web_request_confirmation_code()}
                 </Button>
             </div>
@@ -641,11 +638,13 @@ function ConfirmClient({
     const [action, setAction] = useState<'confirm' | 'recovery' | 'cancel' | 'useCode'>();
     const [resendAt, setResendAt] = useState<number>();
     const [error, setError] = useState('');
+    const [invalidCode, setInvalidCode] = useState(false);
     const now = useNow(1000);
     const emailSent = resendAt !== undefined;
     const resendIn = Math.max(0, Math.ceil(((resendAt ?? now) - now) / 1000));
     const number = request.numberMatch?.number;
     const instructionsId = useId();
+    const codeErrorId = useId();
     const secondaryVariant = placement === 'center' ? 'filling' : 'ghost';
     const title = number
         ? m.web_confirm_this_client()
@@ -656,12 +655,13 @@ function ConfirmClient({
         ? m.web_enter_this_number_on_your_trusted_device()
         : emailSent
           ? m.web_confirmation_code_sent_by_email()
-          : m.web_use_code_from_trusted_client();
+          : undefined;
 
     const send = async (next: 'confirm' | 'recovery' | 'cancel' | 'useCode') => {
         if (action || (next === 'recovery' && resendAt !== undefined && Date.now() < resendAt)) return;
         setAction(next);
         setError('');
+        setInvalidCode(false);
         try {
             if (next === 'cancel') {
                 await store.request(connectionId, 'DELETE', `/v1/client-trust/${encodeURIComponent(clientId)}`);
@@ -683,7 +683,11 @@ function ConfirmClient({
                 setResendAt(Date.now() + EMAIL_RESEND_DELAY_MS);
             }
         } catch (error) {
-            setError(reasonOf(error));
+            if (next === 'confirm' && error instanceof BackendRequestError && error.status === 400) {
+                setInvalidCode(true);
+            } else {
+                setError(reasonOf(error));
+            }
         } finally {
             setAction(undefined);
         }
@@ -698,9 +702,11 @@ function ConfirmClient({
                     if (!number && code.length === CODE_LENGTH) void send('confirm');
                 }}
             >
-                <Text id={instructionsId} color="secondary" variant="sm" role={emailSent ? 'status' : undefined}>
-                    {instructions}
-                </Text>
+                {instructions && (
+                    <Text id={instructionsId} color="secondary" variant="sm" role={emailSent ? 'status' : undefined}>
+                        {instructions}
+                    </Text>
+                )}
                 {number ? (
                     <Text
                         as="code"
@@ -714,21 +720,34 @@ function ConfirmClient({
                     </Text>
                 ) : (
                     <CodeInput
-                        appearance="joined"
+                        className={styles.confirmationCode}
+                        size="md"
                         mode="alphanumeric"
                         length={CODE_LENGTH}
                         groupSize={4}
                         aria-label={emailSent ? m.web_email_confirmation_code() : m.web_enter_confirmation_code()}
-                        aria-describedby={instructionsId}
+                        aria-describedby={
+                            [emailSent && instructionsId, invalidCode && codeErrorId].filter(Boolean).join(' ') ||
+                            undefined
+                        }
                         autoFocus={placement === 'center' || placement === 'dialog'}
                         value={code}
-                        onChange={setCode}
+                        onChange={value => {
+                            setCode(value);
+                            setInvalidCode(false);
+                        }}
+                        isInvalid={invalidCode}
                         isReadOnly={Boolean(action)}
                     />
                 )}
+                {invalidCode && (
+                    <Text id={codeErrorId} role="alert" variant="sm" color="danger">
+                        {m.web_invalid_confirmation_code()}
+                    </Text>
+                )}
                 {!number && (
                     <Text className={styles.recovery} variant="sm" color="secondary">
-                        {emailSent && <>{m.web_did_not_get_the_confirmation_code()} </>}
+                        {emailSent ? m.web_did_not_get_the_confirmation_code() : m.web_dont_have_access_to_the_device()}{' '}
                         <Button
                             variant="inline"
                             size="unset"

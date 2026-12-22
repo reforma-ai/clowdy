@@ -375,7 +375,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     if (request.method === 'POST' && url.pathname === '/v1/client-trust/recovery') {
                         if (!publicAuth?.mailer) throw new BackendError('forbidden');
                         const rawBody = await readJson(request);
-                        const mail = await store.db.write(async tx => {
+                        const { expiresAt, ...message } = await store.db.write(async tx => {
                             const current = await store.authenticate(tx, token);
                             if (current.kind !== 'client') throw new BackendError('forbidden');
                             browserAuth.limiter.consume(`trust-recovery:${current.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
@@ -384,11 +384,12 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                                 tx,
                                 current.userId,
                                 await store.credentialId(tx, token),
-                                requestId
+                                requestId,
+                                publicAuth.config.publicOrigin ?? url.origin
                             );
                         });
-                        await publicAuth.mailer.send(mail);
-                        return Response.json({ ok: true, expiresAt: mail.expiresAt });
+                        await publicAuth.mailer.send(message);
+                        return Response.json({ ok: true, expiresAt });
                     }
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
                         if (suppliedOrigin !== null) throw new BackendError('forbidden');

@@ -1,3 +1,4 @@
+import { draftReferencedAttachmentKeys } from './clientState';
 import { clean } from './json';
 
 import type { Database } from 'bun:sqlite';
@@ -132,15 +133,33 @@ export function deleteAttachmentsOfProject(db: Database, projectId: string): str
     return ids;
 }
 
-/** Files uploaded before `before` (epoch ms) that no message claimed. */
+/** Files uploaded before `before` (epoch ms) that no message or synced draft claimed. */
 export function unsentAttachmentIdsBefore(db: Database, before: number): string[] {
-    return (
-        db
-            .query(
-                'SELECT id FROM attachments WHERE chat_id IS NULL AND annotation_draft_id IS NULL AND task_id IS NULL AND created_at < ?'
-            )
-            .all(before) as { id: string }[]
-    ).map(row => row.id);
+    const candidates = db
+        .query(
+            'SELECT id, project_id, owner_backend_id, owner_user_id FROM attachments WHERE chat_id IS NULL AND annotation_draft_id IS NULL AND task_id IS NULL AND created_at < ?'
+        )
+        .all(before) as Array<{
+        id: string;
+        project_id: string;
+        owner_backend_id: string | null;
+        owner_user_id: string | null;
+    }>;
+
+    if (candidates.length === 0) return [];
+
+    const referenced = draftReferencedAttachmentKeys(db);
+    if (referenced.size === 0) return candidates.map(row => row.id);
+
+    return candidates
+        .filter(row => {
+            const ownerKey =
+                row.owner_backend_id !== null && row.owner_user_id !== null
+                    ? `${row.owner_backend_id}\0${row.owner_user_id}`
+                    : 'owner';
+            return !referenced.has(`${row.project_id}\0${ownerKey}\0${row.id}`);
+        })
+        .map(row => row.id);
 }
 
 /** The files a task holds, oldest first. */

@@ -72,6 +72,13 @@ function resolveEventOwner(
             return data.artifact.runId
                 ? { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.artifact.runId) }
                 : { scoped: false };
+        case 'chatRead.upserted':
+        case 'composerDraft.upserted':
+        case 'composerDraft.deleted':
+        case 'newChatDraft.upserted':
+        case 'newChatDraft.deleted':
+        case 'projectOrder.upserted':
+            return { scoped: true, owner: explicitOwner };
         case 'notice':
             return ownerScoped ? { scoped: true, owner: explicitOwner } : { scoped: false };
         default:

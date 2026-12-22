@@ -5,6 +5,7 @@ import {
     archiveRetentionSchema,
     browserAnnotationSchema,
     browserSettingsUpdateSchema,
+    chatReadUpdateSchema,
     commandSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
@@ -14,7 +15,10 @@ import {
     PROTOCOL_VERSION,
     parseArchiveRetention,
     parseGitScope,
+    projectUiOrderInputSchema,
     SLEEP_MODES,
+    syncedComposerDraftInputSchema,
+    syncedNewChatDraftInputSchema,
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
@@ -41,6 +45,14 @@ import {
     writeGitAutoSync,
     writePullRequestAttribution,
 } from '../db/appSettings';
+import {
+    deleteComposerDraft,
+    deleteNewChatDraft,
+    upsertChatReadState,
+    upsertComposerDraft,
+    upsertNewChatDraft,
+    upsertProjectUiOrder,
+} from '../db/clientState';
 import { getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
@@ -1828,6 +1840,54 @@ export function createRoutes(context: RouteContext): Route[] {
                     actorOf(request)
                 );
                 return json({ ok: true });
+            },
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/chat-read$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, chatReadUpdateSchema);
+                return json(upsertChatReadState(store, id, body, actorOf(request)));
+            },
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/composer-drafts$/,
+            handle: async (request, url, [id]) => {
+                const draftKey = url.searchParams.get('key') ?? '';
+                const body = await readJson(request, syncedComposerDraftInputSchema);
+                return json(upsertComposerDraft(store, id, draftKey, body, actorOf(request)));
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/composer-drafts$/,
+            handle: (request, url, [id]) => {
+                const draftKey = url.searchParams.get('key') ?? '';
+                return json(deleteComposerDraft(store, id, draftKey, actorOf(request)));
+            },
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/new-chat-drafts\/([^/]+)$/,
+            handle: async (request, _url, [id, draftId]) => {
+                const body = await readJson(request, syncedNewChatDraftInputSchema);
+                return json(upsertNewChatDraft(store, id, draftId, body, actorOf(request)));
+            },
+        },
+        {
+            method: 'DELETE',
+            pattern: /^\/v1\/projects\/([^/]+)\/new-chat-drafts\/([^/]+)$/,
+            handle: (request, _url, [id, draftId]) => {
+                return json(deleteNewChatDraft(store, id, draftId, actorOf(request)));
+            },
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/ui-order$/,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, projectUiOrderInputSchema);
+                return json(upsertProjectUiOrder(store, id, body, actorOf(request)));
             },
         },
         {

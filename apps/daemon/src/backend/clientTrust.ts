@@ -1,9 +1,11 @@
 import { randomInt } from 'node:crypto';
+import * as messages from '@clowdy/i18n/messages';
 
 import { normalizeVerificationCode, verificationCode } from './auth';
 import { digest } from './crypto';
 import { databaseNumber } from './database';
 import { BackendError } from './errors';
+import { renderLetterMessage } from './mailLetter';
 
 import type { BackendClientTrustRequest } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';
@@ -330,7 +332,13 @@ export class BackendClientTrust {
         );
     }
     /** Returns mail material; callers send through BackendMailer after committing, and never return the code over HTTP. */
-    async recovery(tx: BackendTransaction, userId: string, credentialId: string | null, requestId: unknown) {
+    async recovery(
+        tx: BackendTransaction,
+        userId: string,
+        credentialId: string | null,
+        requestId: unknown,
+        publicOrigin?: string
+    ) {
         const id = await this.current(tx, userId, credentialId),
             row = await this.pending(tx, userId, requestId);
         if (row.clientId !== id) return deny();
@@ -338,12 +346,21 @@ export class BackendClientTrust {
         if (!email) throw new BackendError('conflict', 'A verified email address is required');
         const result = await this.issue(tx, row, null, null, true);
         await tx.execute(`UPDATE client_trust_requests SET "recoveryEmail"=$1 WHERE id=$2`, [email.email, row.id]);
-        return {
-            to: email.email,
-            subject: 'Confirm remote access to Clowdy',
-            text: `Enter ${result.code} in the signed-in client that requested remote access. This code expires in 10 minutes.`,
-            expiresAt: result.expiresAt,
-        };
+        const locale = (await this.store.preferredLocale(tx, userId)) ?? 'en';
+        const message = renderLetterMessage(
+            email.email,
+            `Enter ${result.code} in the signed-in client that requested remote access. This code expires in 10 minutes.`,
+            {
+                subject: messages.emails_trust_recovery_subject({}, { locale }),
+                headline: messages.emails_trust_recovery_headline({}, { locale }),
+                lead: messages.emails_trust_recovery_lead({}, { locale }),
+                code: result.code,
+                note: messages.emails_trust_recovery_note({}, { locale }),
+            },
+            publicOrigin,
+            locale
+        );
+        return { ...message, expiresAt: result.expiresAt };
     }
     /** Invalid codes return false so the route can commit a limiter reservation before rejecting. */
     async confirm(

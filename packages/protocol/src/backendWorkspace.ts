@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES } from './api';
+import {
+    chatIdFromComposerDraftKey,
+    chatReadUpdateSchema,
+    projectUiOrderInputSchema,
+    syncedComposerDraftInputSchema,
+    syncedNewChatDraftInputSchema,
+} from './clientState';
 import { commandSchema } from './commands';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
@@ -62,6 +69,12 @@ export type BackendWorkspaceOperation =
     | 'annotation-image-upload'
     | 'annotation-image-read'
     | 'annotation-image-delete'
+    | 'chat-read-put'
+    | 'composer-draft-put'
+    | 'composer-draft-delete'
+    | 'new-chat-draft-put'
+    | 'new-chat-draft-delete'
+    | 'project-ui-order-put'
     | 'task-detail'
     | 'task-comments'
     | 'archived-tasks'
@@ -206,6 +219,12 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'annotation-image-upload',
     'annotation-image-read',
     'annotation-image-delete',
+    'chat-read-put',
+    'composer-draft-put',
+    'composer-draft-delete',
+    'new-chat-draft-put',
+    'new-chat-draft-delete',
+    'project-ui-order-put',
     'task-detail',
     'task-comments',
     'archived-tasks',
@@ -325,6 +344,10 @@ const JSON_BODIES = [
     'server-start',
     'server-stop',
     'annotation-draft-state-put',
+    'chat-read-put',
+    'composer-draft-put',
+    'new-chat-draft-put',
+    'project-ui-order-put',
     'git-viewed-set',
     'git-pull-requests-archive',
     'chat-pull-requests-link',
@@ -469,6 +492,7 @@ const token = (value: string) => /^[A-Za-z0-9:._-]{1,256}$/.test(value);
 const hash = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
 const scope = (value: string) => value.length <= 200 && parseGitScope(value) !== undefined;
 const boolFlag = (value: string) => value === '1';
+const composerDraftKey = (value: string) => chatIdFromComposerDraftKey(value) !== undefined;
 
 type Checks = Record<string, (value: string) => boolean>;
 function queryOf(query: string, allowed: Checks): Map<string, string> | null {
@@ -595,6 +619,14 @@ const SHAPES: Shape[] = [
     }),
     shape('annotation-image-read', 'GET', `${P}/annotation-images/${ID_TEXT}`, { draftId: id }),
     shape('annotation-image-delete', 'DELETE', `${P}/annotation-images/${ID_TEXT}`, { draftId: id }),
+
+    // Per-actor synced client state (isolated by actorKey in daemon SQLite).
+    shape('chat-read-put', 'PUT', `${P}/chat-read`),
+    shape('composer-draft-put', 'PUT', `${P}/composer-drafts`, { key: composerDraftKey }, ['key']),
+    shape('composer-draft-delete', 'DELETE', `${P}/composer-drafts`, { key: composerDraftKey }, ['key']),
+    shape('new-chat-draft-put', 'PUT', `${P}/new-chat-drafts/${ID_TEXT}`),
+    shape('new-chat-draft-delete', 'DELETE', `${P}/new-chat-drafts/${ID_TEXT}`),
+    shape('project-ui-order-put', 'PUT', `${P}/ui-order`),
 
     shape('task-detail', 'GET', `/v1/tasks/${ID_TEXT}/detail`),
     shape('task-detail', 'GET', `${P}/tasks/${ID_TEXT}/detail`),
@@ -889,6 +921,10 @@ const BODIES = {
         name: z.string().min(1).max(100),
     }),
     'annotation-draft-state-put': jsonRecord$,
+    'chat-read-put': chatReadUpdateSchema,
+    'composer-draft-put': syncedComposerDraftInputSchema,
+    'new-chat-draft-put': syncedNewChatDraftInputSchema,
+    'project-ui-order-put': projectUiOrderInputSchema,
     'terminal-create': z
         .strictObject({
             projectId: z.string().refine(id),
