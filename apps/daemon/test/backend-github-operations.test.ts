@@ -144,7 +144,6 @@ test('backend PR consumes repository authorization, uses fixed REST path, return
             arch: 'x64',
         })
     );
-    await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, worker.machine.id, space.id, true));
     const github = new BackendGitHub(store);
     await store.db.write(tx => github.bindInstallation(tx, b.admin.principal, 1, b.team.id));
     await store.db.write(tx =>

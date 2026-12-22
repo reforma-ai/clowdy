@@ -306,10 +306,6 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     'INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
                     ['machine', 'key', 'Laptop', boot.user.id, 'linux', 'x64', 123]
                 );
-                await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
-                    'machine',
-                    spaceId,
-                ]);
             });
             const worker = { kind: 'worker' as const, backendId: store.backendId, machineId: 'machine' };
             await store.db.write(tx => tasks.registerMachineChat(tx, worker, spaceId, 'chat_one', {}, {}));
@@ -450,10 +446,6 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     'INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
                     ['machine_h', 'key_h', 'Laptop', boot.user.id, 'linux', 'x64', 123]
                 );
-                await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
-                    'machine_h',
-                    spaceId,
-                ]);
             });
             const worker = { kind: 'worker' as const, backendId: store.backendId, machineId: 'machine_h' };
             await store.db.write(tx => tasks.registerMachineChat(tx, worker, spaceId, 'chat_h', {}, {}));
@@ -575,10 +567,6 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     'INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
                     ['machine_s', 'key_s', 'ScaleBox', boot.user.id, 'linux', 'x64', 100]
                 );
-                await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
-                    'machine_s',
-                    spaceId,
-                ]);
                 await tx.execute(
                     'INSERT INTO machine_chats (id,"spaceId","machineId","projectId","ownerUserId","createdAt","updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7)',
                     ['chat_scale', spaceId, 'machine_s', '', boot.user.id, 100, 100]

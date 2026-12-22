@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_CONFIRMATION, MEMORY_LIMITS, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
+import { MEMORY_LIMITS, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 import { SQL } from 'bun';
 
 import { PostgresBackendDatabase } from '../src/backend/database';
@@ -77,6 +77,9 @@ async function fixture(dialect: Dialect) {
     const evesTeam = await store.db.write(async tx => store.createTeam(tx, admin.principal, 'Elsewhere'));
     await store.db.write(async tx => store.setMembership(tx, admin.principal, evesTeam.id, eve.user.id, 'admin'));
     const space = await store.db.write(async tx => store.createSpace(tx, alice.principal, team.id, 'Clowdy'));
+    const evesSpace = await store.db.write(async tx =>
+        store.createSpace(tx, eve.credential.principal, evesTeam.id, 'Secret')
+    );
     const machines = new BackendMachines(store);
     const pairing = await store.db.write(async tx => machines.createPairing(tx, admin.principal, aliceUser.id));
     const machine = await store.db.write(async tx =>
@@ -88,7 +91,7 @@ async function fixture(dialect: Dialect) {
             arch: 'x64',
         })
     );
-    return { store, machines, admin, call, alice, aliceUser, bob, eve, team, space, machine };
+    return { store, machines, admin, call, alice, aliceUser, bob, eve, team, space, evesSpace, machine };
 }
 const input = (name: string, extra: Partial<MemoryNoteInput> = {}): MemoryNoteInput => ({
     name,
@@ -258,17 +261,15 @@ for (const dialect of ['sqlite', 'postgres'] as const)
             });
         });
 
-        test('a worker writes Space notes as an agent, and personal notes for its owner or an accepted chat owner', async () => {
-            const { call, store, machines, admin, alice, aliceUser, bob, space, team, machine } =
+        test('a worker writes Space notes as an agent, and personal notes only for its owner', async () => {
+            const { call, store, machines, admin, alice, aliceUser, bob, space, evesSpace, machine } =
                 await fixture(dialect);
             const worker = machine.credential.token;
             const path = `spaces/${space.id}/memory`;
             const run = { 'x-clowdy-chat': 'cht_1', 'x-clowdy-run': 'run_1' };
-            // Without a grant the machine has no access to the Space.
-            expect((await call(worker, 'GET', path)).status).toBe(403);
-            await store.db.write(async tx =>
-                machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true)
-            );
+            // A worker cannot reach a Space its owner cannot access.
+            expect((await call(worker, 'GET', `spaces/${evesSpace.id}/memory`)).status).toBe(403);
+            // Alice's paired machine automatically works in every unarchived Space Alice can use.
             const written = await call(worker, 'POST', path, input('agent-note'), run);
             expect(written.status).toBe(200);
             expect(written.body.author).toEqual({
@@ -293,25 +294,31 @@ for (const dialect of ['sqlite', 'postgres'] as const)
             expect((await call(alice.token, 'GET', 'memory')).body.notes.map((note: MemoryNote) => note.name)).toEqual([
                 'owner-note',
             ]);
-            // Bob without workspace access on Alice's machine cannot be named as the chat owner.
+            // Machines are strictly owner-only: Bob cannot be named as the chat owner on Alice's machine.
             const asBob = { ...run, 'x-clowdy-chat-owner': bob.user.id };
             expect((await call(worker, 'GET', 'memory', undefined, asBob)).status).toBe(403);
             expect((await call(worker, 'GET', path, undefined, asBob)).status).toBe(403);
-            await store.db.write(async tx =>
-                machines.update(tx, alice.principal, machine.machine.id, { teamId: team.id }, false)
+            // Bob writes personal notes through his own paired machine.
+            const bobPairing = await store.db.write(async tx =>
+                machines.createPairing(tx, admin.principal, bob.user.id)
             );
-            await store.db.write(async tx =>
-                machines.grantWorkspace(tx, alice.principal, machine.machine.id, bob.user.id, {
-                    confirmation: BACKEND_WORKSPACE_CONFIRMATION,
+            const bobMachine = await store.db.write(async tx =>
+                machines.pair(tx, {
+                    code: bobPairing.code,
+                    machineKey: 'bob-laptop-key',
+                    name: 'Bob Laptop',
+                    platform: 'linux',
+                    arch: 'x64',
                 })
             );
-            const bobsNote = await call(worker, 'POST', 'memory', input('bob-note'), asBob);
+            const bobWorker = bobMachine.credential.token;
+            const bobsNote = await call(bobWorker, 'POST', 'memory', input('bob-note'), asBob);
             expect(bobsNote.status).toBe(200);
             expect(bobsNote.body.author).toMatchObject({ kind: 'agent', ownerUserId: bob.user.id });
             expect(
                 (await call(bob.credential.token, 'GET', 'memory')).body.notes.map((note: MemoryNote) => note.name)
             ).toEqual(['bob-note']);
-            expect((await call(worker, 'GET', 'memory', undefined, asBob)).body.notes).toHaveLength(1);
+            expect((await call(bobWorker, 'GET', 'memory', undefined, asBob)).body.notes).toHaveLength(1);
             expect((await call(worker, 'GET', 'memory/summary')).status).toBe(403);
         });
 

@@ -182,7 +182,6 @@ test('real authenticated worker socket executes without durable credential envel
             url: `http://127.0.0.1:${server.port}`,
             code: (await store.db.write(tx => machines.createPairing(tx, b.client.principal))).code,
         });
-        await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true));
         const tasks = new BackendTasks(store);
         const folder = await store.db.write(tx =>
             tasks.createFolder(tx, b.client.principal, space.id, {

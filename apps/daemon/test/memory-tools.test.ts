@@ -38,7 +38,7 @@ afterEach(async () => {
     for (const h of harnesses.splice(0)) await h.stop();
 });
 
-/** A real collaboration backend on SQLite: Alice owns a paired machine granted her Space, which the daemon reaches as its worker membership. */
+/** A real collaboration backend on SQLite: Alice owns a paired machine in her Space, which the daemon reaches as its worker membership. */
 async function realBackend() {
     const directory = tempDir();
     const store = await BackendStore.openSqlite(directory);
@@ -65,7 +65,6 @@ async function realBackend() {
             arch: 'x64',
         })
     );
-    await store.db.write(async tx => machines.setSpaceGrant(tx, admin.principal, machine.machine.id, space.id, true));
     /** The names of a scope's notes as Alice sees them in the app. */
     const names = async (scope: 'personal' | 'space') => {
         const response = await fetch(`${url}/v1/${scope === 'space' ? `spaces/${space.id}/` : ''}memory`, {

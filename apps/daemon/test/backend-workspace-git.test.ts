@@ -1,13 +1,14 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_CONFIRMATION, type GitChangedFile } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { Glab } from '../src/gitlab/glab';
 import { closeFixtures, confirmFixtureClient, fixture } from './backend-workspace-fixture';
 import { cleanTempDirs, git, makeRepo, tempDir } from './helpers';
+
+import type { GitChangedFile } from '@clowdy/protocol';
 
 /**
  * Local Git and worktree actions of the Changes and worktree views through an enrolled machine session, against
@@ -337,29 +338,12 @@ test('github access, pull request reads, and chat pull request links work on wor
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
     await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
-    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
-    expect(
-        (
-            await f.call(f.client.token, `/v1/machines/${f.machine.id}/workspace-grants/${bob.user.id}`, 'PUT', {
-                body: JSON.stringify({ confirmation: BACKEND_WORKSPACE_CONFIRMATION }),
-                headers: { 'content-type': 'application/json' },
-            })
-        ).status
-    ).toBe(200);
     expect(
         (
             await f.h.fetch(`/v1/backend-worker/links/${projectId}`, {
                 method: 'PUT',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ backendId: f.backendId, spaceId: f.space.id }),
-            })
-        ).status
-    ).toBe(200);
-    expect(
-        (
-            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
             })
         ).status
     ).toBe(200);
@@ -411,21 +395,21 @@ test('github access, pull request reads, and chat pull request links work on wor
     const ownerMcpProbe = await remote('mcp/probe', json({ id: 'missing-server', projectId }));
     expect(ownerMcpProbe).toEqual(await native('mcp/probe', json({ id: 'missing-server', projectId })));
 
-    // Granted members are blocked from owner-only endpoints and isolated from the owner's chats.
+    // Machines are strictly owner-only: non-owners receive 404 on every tunnel endpoint of the owner's machine.
     const memberRemote = async (target: string, init?: RequestInit) => {
         const response = await f.remote(bob.credential.token, target, init?.method ?? 'GET', init);
         return { status: response.status, body: await response.json() };
     };
-    for (const ownerOnlyTarget of [
+    for (const target of [
         `${P}/git/github-access?folderId=${folderId}&workspaceId=${workspaceId}`,
         `${P}/folder-removal?folderId=${folderId}`,
         'git/github/account',
         'git/gitlab/account?host=gitlab.com',
+        `${P}/git/pull-request?folderId=${folderId}`,
+        `${P}/git/pull-requests?folderId=${folderId}&branch=main`,
+        `${P}/chats/${chatId}/pull-requests`,
     ]) {
-        expect((await memberRemote(ownerOnlyTarget)).status).toBe(403);
+        expect((await memberRemote(target)).status).toBe(404);
     }
-    expect((await memberRemote('mcp/probe', json({ id: 'missing-server', projectId }))).status).toBe(403);
-    expect((await memberRemote(`${P}/git/pull-request?folderId=${folderId}`)).status).toBe(200);
-    expect((await memberRemote(`${P}/git/pull-requests?folderId=${folderId}&branch=main`)).status).toBe(200);
-    expect((await memberRemote(`${P}/chats/${chatId}/pull-requests`)).status).toBe(404);
+    expect((await memberRemote('mcp/probe', json({ id: 'missing-server', projectId }))).status).toBe(404);
 });

@@ -1074,28 +1074,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         ],
         [
             'POST',
-            /^\/v1\/machines\/([^/]+)\/spaces$/,
-            async ({ machines, tx, actor, params: [machine], body }) => {
-                await machines.setSpaceGrant(tx, actor, machine, body.spaceId, body.granted);
-                return { ok: true };
-            },
-        ],
-        [
-            'PUT',
-            /^\/v1\/machines\/([^/]+)\/workspace-grants\/([^/]+)$/,
-            ({ machines, tx, actor, params: [machine, user], body }) =>
-                machines.grantWorkspace(tx, actor, machine, user, body),
-        ],
-        [
-            'DELETE',
-            /^\/v1\/machines\/([^/]+)\/workspace-grants\/([^/]+)$/,
-            async ({ machines, tx, actor, params: [machine, user] }) => {
-                await machines.revokeWorkspace(tx, actor, machine, user);
-                return { ok: true };
-            },
-        ],
-        [
-            'POST',
             /^\/v1\/machines\/([^/]+)\/requests$/,
             async ({ machines, tx, token, actor, params: [machine], body }) => {
                 const request = await machines.createRequest(tx, actor, machine, body);

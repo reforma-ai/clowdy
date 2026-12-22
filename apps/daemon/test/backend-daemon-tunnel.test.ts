@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_CONFIRMATION, INTERACTIVE_SUBPROTOCOL, INTERACTIVE_VERSION } from '@clowdy/protocol';
+import { INTERACTIVE_SUBPROTOCOL, INTERACTIVE_VERSION } from '@clowdy/protocol';
 
 import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendMachines } from '../src/backend/machines';
@@ -14,9 +14,9 @@ import { cleanTempDirs, makeRepo, tempDir, waitFor } from './helpers';
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
 
-async function setupSharedMember(f: Awaited<ReturnType<typeof fixture>>) {
+async function setupOtherMember(f: Awaited<ReturnType<typeof fixture>>) {
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
-    // Bob confirms his own account client independently of the machine owner's share.
+    // Bob confirms his own account client; even in the same Organization he cannot reach Alice's machine.
     await f.store.db.write(async tx => {
         const trust = new BackendClientTrust(f.store);
         const pairing = await f.machines.createPairing(tx, bob.credential.principal);
@@ -32,20 +32,8 @@ async function setupSharedMember(f: Awaited<ReturnType<typeof fixture>>) {
         const code = await trust.physicalCode(tx, ownHost.credential.token, pending.id);
         expect(await trust.confirm(tx, bob.user.id, id, pending.id, code.code)).toBe(true);
     });
-    const carol = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Carol'));
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
-    await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, carol.user.id, 'member'));
-    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
-    const grantPath = `/v1/machines/${f.machine.id}/workspace-grants/${bob.user.id}`;
-    expect(
-        (
-            await f.call(f.client.token, grantPath, 'PUT', {
-                body: JSON.stringify({ confirmation: BACKEND_WORKSPACE_CONFIRMATION }),
-                headers: { 'content-type': 'application/json' },
-            })
-        ).status
-    ).toBe(200);
-    return { bob, carol, grantPath };
+    return { bob };
 }
 
 async function openInteractive(f: Awaited<ReturnType<typeof fixture>>, token: string) {
@@ -73,12 +61,13 @@ async function openInteractive(f: Awaited<ReturnType<typeof fixture>>, token: st
     return { socket, frames };
 }
 
-test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared machines, enforces ownerOnly, and revokes immediately', async () => {
+test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and admin routes, and revokes immediately', async () => {
     const f = await fixture();
-    const { bob, carol, grantPath } = await setupSharedMember(f);
+    const { bob } = await setupOtherMember(f);
 
-    // Carol has machine share access only (no workspace grant): denied everywhere.
-    expect((await f.remote(carol.credential.token, 'health')).status).toBe(403);
+    // A non-owner teammate (even with an approved client) gets 404 on every tunnel route.
+    expect((await f.remote(bob.credential.token, 'health')).status).toBe(404);
+    expect((await f.remote(bob.credential.token, 'snapshot')).status).toBe(404);
 
     // Owner has local unlinked project + Space-linked project.
     const secretLocal = openFolder(f.h, { 'secret.txt': 'owner only' });
@@ -92,24 +81,14 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
             })
         ).status
     ).toBe(200);
-    expect(
-        (
-            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
-            })
-        ).status
-    ).toBe(200);
-    // Owner and Bob run interactive WebSocket tunnels in parallel.
+
+    // Owner opens interactive WebSocket tunnel.
     const aliceWs = await openInteractive(f, f.client.token);
-    const bobWs = await openInteractive(f, bob.credential.token);
 
     try {
         aliceWs.socket.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribe', id: 'sub-a', cursor: 0 }));
-        bobWs.socket.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribe', id: 'sub-b', cursor: 0 }));
-        await waitFor(() => bobWs.frames.some(frame => frame.type === 'subscribed'), 'bob subscribed');
+        await waitFor(() => aliceWs.frames.some(frame => frame.type === 'subscribed'), 'alice subscribed');
 
-        // Same requestId from Bob and Alice uses separate actor-scoped idempotency cache entries!
         aliceWs.socket.send(
             JSON.stringify({
                 v: INTERACTIVE_VERSION,
@@ -119,59 +98,24 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
                 method: 'POST',
                 path: '/v1/commands',
                 body: {
-                    requestId: 'shared-req-id-1234',
+                    requestId: 'owner-req-id-1234',
                     type: 'chat.create',
                     projectId: shared.project.id,
                     title: 'Alice Private Chat',
                 },
             })
         );
-        bobWs.socket.send(
-            JSON.stringify({
-                v: INTERACTIVE_VERSION,
-                type: 'request',
-                id: 'req-b1',
-                lane: 'control',
-                method: 'POST',
-                path: '/v1/commands',
-                body: {
-                    requestId: 'shared-req-id-1234',
-                    type: 'chat.create',
-                    projectId: shared.project.id,
-                    title: 'Bob Private Chat',
-                },
-            })
-        );
 
         await waitFor(
-            () =>
-                aliceWs.frames.some(frame => frame.id === 'req-a1' && frame.type === 'response') &&
-                bobWs.frames.some(frame => frame.id === 'req-b1' && frame.type === 'response'),
-            'both chat.create responses'
+            () => aliceWs.frames.some(frame => frame.id === 'req-a1' && frame.type === 'response'),
+            'alice chat.create response'
         );
         const aliceChat = (
             aliceWs.frames.find(frame => frame.id === 'req-a1' && frame.type === 'response') as {
                 body: { data: { chat: { id: string; title: string } } };
             }
         ).body.data.chat;
-        const bobChat = (
-            bobWs.frames.find(frame => frame.id === 'req-b1' && frame.type === 'response') as {
-                body: { data: { chat: { id: string; title: string } } };
-            }
-        ).body.data.chat;
-
-        expect(aliceChat.id).not.toBe(bobChat.id);
-        expect(bobChat.title).toBe('Bob Private Chat');
-
-        // Snapshot over HTTP reflects strict Space + creator isolation (no unlinked project, no Alice chat in Bob's snapshot).
-        const bobSnapshot = (await (await f.remote(bob.credential.token, 'snapshot')).json()) as {
-            home?: string;
-            projects: { id: string }[];
-            activity: { chats: { id: string }[] };
-        };
-        expect(bobSnapshot.home).toBeUndefined();
-        expect(bobSnapshot.projects.map(p => p.id)).toEqual([shared.project.id]);
-        expect(bobSnapshot.activity.chats.map(c => c.id)).toEqual([bobChat.id]);
+        expect(aliceChat.title).toBe('Alice Private Chat');
 
         const aliceSnapshot = (await (await f.remote(f.client.token, 'snapshot')).json()) as {
             home?: string;
@@ -180,24 +124,20 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
         };
         expect(aliceSnapshot.home).toBeTruthy();
         expect(aliceSnapshot.projects.map(p => p.id)).toContain(secretLocal.project.id);
+        expect(aliceSnapshot.projects.map(p => p.id)).toContain(shared.project.id);
         expect(aliceSnapshot.activity.chats.map(c => c.id)).toContain(aliceChat.id);
-        expect(aliceSnapshot.activity.chats.map(c => c.id)).not.toContain(bobChat.id);
 
-        // Bob never received Alice's chat event in his interactive subscription!
         await waitFor(
-            () => bobWs.frames.some(frame => frame.type === 'event' && JSON.stringify(frame).includes(bobChat.id)),
-            'bob saw own chat event'
-        );
-        expect(bobWs.frames.some(frame => frame.type === 'event' && JSON.stringify(frame).includes(aliceChat.id))).toBe(
-            false
+            () => aliceWs.frames.some(frame => frame.type === 'event' && JSON.stringify(frame).includes(aliceChat.id)),
+            'alice saw own chat event'
         );
 
         // Admin routes denied on tunnel for ALL callers, including owner.
         expect((await f.remote(f.client.token, 'power')).status).toBe(400);
         expect((await f.remote(f.client.token, 'shutdown', 'POST')).status).toBe(400);
 
-        // Admin route also denied inside interactive WS (owner and member alike).
-        bobWs.socket.send(
+        // Admin route also denied inside interactive WS.
+        aliceWs.socket.send(
             JSON.stringify({
                 v: INTERACTIVE_VERSION,
                 type: 'request',
@@ -208,49 +148,17 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
             })
         );
         await waitFor(
-            () => bobWs.frames.some(frame => frame.id === 'req-admin' && frame.type === 'response'),
+            () => aliceWs.frames.some(frame => frame.id === 'req-admin' && frame.type === 'response'),
             'admin denied in interactive WS'
         );
-        const adminResp = bobWs.frames.find(frame => frame.id === 'req-admin' && frame.type === 'response') as {
+        const adminResp = aliceWs.frames.find(frame => frame.id === 'req-admin' && frame.type === 'response') as {
             status: number;
         };
         expect(adminResp.status).toBe(403);
 
-        // Owner-only routes & commands blocked for Bob (403) while permitted for Alice owner!
-        expect(
-            (
-                await f.remote(bob.credential.token, `projects/${shared.project.id}/git/push`, 'POST', {
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify({ folderId: shared.folderId }),
-                })
-            ).status
-        ).toBe(403);
-        expect(
-            (
-                await f.remote(bob.credential.token, 'commands', 'POST', {
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify({ requestId: 'bob-add-proj', type: 'project.add', name: 'Illegal' }),
-                })
-            ).status
-        ).toBe(403);
-        expect(
-            (
-                await f.remote(bob.credential.token, 'commands', 'POST', {
-                    headers: { 'content-type': 'application/json' },
-                    body: JSON.stringify({
-                        requestId: 'bob-allow-always',
-                        type: 'run.decide',
-                        runId: 'run_fake',
-                        approvalId: 'app_1',
-                        decision: 'allow_always',
-                    }),
-                })
-            ).status
-        ).toBe(403);
-
         // Project attachment upload & read over the tunnel works natively!
         const uploaded = await f.remote(
-            bob.credential.token,
+            f.client.token,
             `projects/${shared.project.id}/attachments?name=hi.txt`,
             'POST',
             {
@@ -260,19 +168,19 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
         expect(uploaded.status).toBe(200);
         const attachment = (await uploaded.json()) as { id: string };
         const readAttachment = await f.remote(
-            bob.credential.token,
+            f.client.token,
             `projects/${shared.project.id}/attachments/${attachment.id}`
         );
         expect(readAttachment.status).toBe(200);
         expect(await readAttachment.text()).toBe('tunnel-attachment-bytes');
 
-        // fs/watch-socket WebSocket streams file changes and closes immediately upon grant revocation!
+        // fs/watch-socket WebSocket streams file changes and closes immediately when remote control is disabled!
         const watchFrames: string[] = [];
         const watchSocket = new WebSocket(
             `${f.url.replace(/^http/, 'ws')}/v1/machines/${f.machine.id}/daemon/v1/projects/${shared.project.id}/fs/watch-socket?folderId=${shared.folderId}`,
             {
                 protocols: ['clowdy.fs-watch.v1'],
-                headers: { authorization: `Bearer ${bob.credential.token}`, 'x-clowdy-backend-protocol': '1' },
+                headers: { authorization: `Bearer ${f.client.token}`, 'x-clowdy-backend-protocol': '1' },
             } as never
         );
         watchSocket.onmessage = event => {
@@ -282,61 +190,50 @@ test('Stage B2: unified tunnel streams interactive WS, actor-isolates shared mac
         writeFileSync(join(shared.dir, 'watched.txt'), 'hello');
         await waitFor(() => watchFrames.some(frame => frame.includes('watched.txt')), 'watch change delivered');
 
-        // Revoking Bob's grant closes BOTH Bob's interactive WS and watch WS immediately, while Alice stays connected!
-        expect((await f.call(f.client.token, grantPath, 'DELETE')).status).toBe(200);
+        // Disabling remote control closes BOTH held sockets immediately.
+        expect(
+            (
+                await f.call(f.client.token, `/v1/machines/${f.machine.id}`, 'PATCH', {
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ controllerRequired: false }),
+                })
+            ).status
+        ).toBe(200);
         await waitFor(
-            () => bobWs.socket.readyState === WebSocket.CLOSED && watchSocket.readyState === WebSocket.CLOSED,
-            'bob sockets closed after revoke'
+            () => aliceWs.socket.readyState === WebSocket.CLOSED && watchSocket.readyState === WebSocket.CLOSED,
+            'owner sockets closed after disabling remote control'
         );
-        expect(aliceWs.socket.readyState).toBe(WebSocket.OPEN);
     } finally {
         aliceWs.socket.close();
-        bobWs.socket.close();
     }
 });
 
 test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders idempotently and enforces Space access', async () => {
     const f = await fixture();
-    const { bob, carol } = await setupSharedMember(f);
+    const { bob } = await setupOtherMember(f);
 
-    // Selected-space restriction excludes Bob from another Space even with a machine workspace grant.
-    const privateSpace = await f.store.db.write(tx =>
-        f.store.createSpace(tx, f.client.principal, f.team.id, 'Leadership')
+    // Another organization's Space that the machine owner cannot reach.
+    const eve = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Eve'));
+    const evesTeam = await f.store.db.write(tx => f.store.createTeam(tx, f.admin.principal, 'Elsewhere', eve.user.id));
+    const foreignSpace = await f.store.db.write(tx =>
+        f.store.createSpace(tx, eve.credential.principal, evesTeam.id, 'Foreign')
     );
-    const ungrantedSpace = await f.store.db.write(tx =>
-        f.store.createSpace(tx, f.client.principal, f.team.id, 'Ungranted')
-    );
-    const localRepo = join(f.h.daemon.services.config.projectsDir, 'repo-plain');
-    mkdirSync(localRepo, { recursive: true });
-    writeFileSync(join(localRepo, 'README.md'), '# Eng');
 
-    // Before granting f.space.id on the machine, ensure refuses with 403 (even for owner).
+    // Non-owner teammate gets 404 on ensure; foreign Space returns 404 for owner; malformed JSON returns 400.
     expect(
-        (await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST')).status
-    ).toBe(403);
-    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
-    // An ungranted Space visible to Bob still fails with 403!
+        (await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST')).status
+    ).toBe(404);
     expect(
-        (await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${ungrantedSpace.id}/ensure`, 'POST'))
-            .status
-    ).toBe(403);
-    // Malformed JSON and non-owner personal gitIdentities fail cleanly (400 / 403).
+        (await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${foreignSpace.id}/ensure`, 'POST')).status
+    ).toBe(404);
     expect(
         (
-            await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
+            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
                 body: '{broken-json',
                 headers: { 'content-type': 'application/json' },
             })
         ).status
     ).toBe(400);
-    expect(
-        (
-            await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST', {
-                body: JSON.stringify({ gitIdentities: { fld_space_1: 'personal' } }),
-                headers: { 'content-type': 'application/json' },
-            })
-        ).status
-    ).toBe(403);
 
     await f.store.db.write(tx =>
         tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', [
@@ -354,27 +251,10 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     const { workerStoreFor } = await import('../src/backend/client');
     workerStoreFor(f.h.daemon.services.config.dataDir).mapFolder(f.backendId, f.space.id, 'fld_space_1', engPath);
 
-    // Selected-space member check: restrict Bob away from privateSpace.
-    await f.store.db.write(tx =>
-        f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, {
-            role: 'member',
-            spaceAccess: 'selected',
-            spaceIds: [f.space.id],
-        })
-    );
-    expect(
-        (await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${privateSpace.id}/ensure`, 'POST'))
-            .status
-    ).toBe(404);
-    expect(
-        (await f.call(carol.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST'))
-            .status
-    ).toBe(403);
-
-    // Concurrent ensure calls serialize and converge on the same linked projectId!
+    // Concurrent ensure calls by the owner serialize and converge on the same linked projectId without any Space grant!
     const [r1, r2] = await Promise.all([
-        f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST'),
-        f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST'),
+        f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST'),
+        f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST'),
     ]);
     expect(r1.status).toBe(200);
     expect(r2.status).toBe(200);
@@ -402,14 +282,14 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
         ])
     );
     workerStoreFor(f.h.daemon.services.config.dataDir).mapFolder(f.backendId, f.space.id, 'fld_space_2', docsPath);
-    const r3 = await f.call(bob.credential.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST');
+    const r3 = await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${f.space.id}/ensure`, 'POST');
     expect(r3.status).toBe(200);
     const e3 = (await r3.json()) as { projectId: string; folders: { id: string; backendFolderId: string }[] };
     expect(e3.projectId).toBe(e1.projectId);
     expect(e3.folders.map(x => x.backendFolderId)).toEqual(['fld_space_1', 'fld_space_2']);
 
-    // Bob immediately reads & writes files and creates a native chat in the ensured project via the tunnel!
-    const created = await f.remote(bob.credential.token, 'commands', 'POST', {
+    // Owner immediately creates a native chat in the ensured project via the tunnel!
+    const created = await f.remote(f.client.token, 'commands', 'POST', {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
             requestId: 'ensure-chat-create-1',
@@ -425,50 +305,28 @@ test('Stage B3: POST /v1/machines/:id/spaces/:spaceId/ensure provisions folders 
     expect(createdBody.data.chat.projectId).toBe(e3.projectId);
 });
 
-test('workspace tunnel intersects actor.spaceIds with machine_grants and drops held access when Space grant is revoked', async () => {
+test('workspace tunnel drops held access when an owner Space is archived', async () => {
     const f = await fixture();
-    const { bob } = await setupSharedMember(f);
-    const grantedProject = openFolder(f.h, { 'a.txt': 'ok' });
-    await f.h.fetch(`/v1/backend-worker/links/${grantedProject.project.id}`, {
+    const linkedProject = openFolder(f.h, { 'a.txt': 'ok' });
+    await f.h.fetch(`/v1/backend-worker/links/${linkedProject.project.id}`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ backendId: f.backendId, spaceId: f.space.id }),
     });
-    expect(
-        (
-            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
-            })
-        ).status
-    ).toBe(200);
-    const beforeSnap = (await (await f.remote(bob.credential.token, 'snapshot')).json()) as {
-        projects: { id: string }[];
-    };
-    expect(beforeSnap.projects.map(p => p.id)).toEqual([grantedProject.project.id]);
 
-    const held = await openInteractive(f, bob.credential.token);
+    const held = await openInteractive(f, f.client.token);
 
-    // Revoking the machine's Space grant excludes the project from Bob's tunnel snapshot and closes held streams.
-    expect(
-        (
-            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ spaceId: f.space.id, granted: false }),
-            })
-        ).status
-    ).toBe(200);
+    // Archiving an owner Space changes tunnel epochs and closes held interactive streams.
+    await f.store.db.write(tx =>
+        f.store.updateSpace(tx, f.client.principal, f.team.id, f.space.id, { archived: true })
+    );
 
-    await waitFor(() => held.socket.readyState === WebSocket.CLOSED, 'held socket closed on Space grant revocation');
-    const afterSnap = (await (await f.remote(bob.credential.token, 'snapshot')).json()) as {
-        projects: { id: string }[];
-    };
-    expect(afterSnap.projects).toEqual([]);
+    await waitFor(() => held.socket.readyState === WebSocket.CLOSED, 'held socket closed on Space archive');
 });
 
-test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member, delivers >1 MiB responses, and accepts >256 KiB JSON routes', async () => {
+test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB responses, and accepts >256 KiB JSON routes', async () => {
     const f = await fixture();
-    const { bob } = await setupSharedMember(f);
+    const { bob } = await setupOtherMember(f);
     const repoDir = makeRepo(tempDir('tunnel-big-git'), 'big');
     const { project: sharedProject } = f.h.ok('project.add', { name: 'Big', folders: [repoDir] });
     const shared = { project: sharedProject, folderId: sharedProject.folders[0]!.id };
@@ -490,15 +348,7 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
             })
         ).status
     ).toBe(200);
-    expect(
-        (
-            await f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces`, 'POST', {
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ spaceId: f.space.id, granted: true }),
-            })
-        ).status
-    ).toBe(200);
-    // Bob cannot open fs/watch-socket on Alice's private workspace!
+    // Non-owner Bob cannot open fs/watch-socket on Alice's machine!
     const aliceStandalone = await f.h.fetch('/v1/commands', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -551,9 +401,8 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
     });
     expect(bigEnsure.status).toBe(200);
 
-    // Interactive WS permits owner administration, denies it to members, and rejects forbidden flags.
+    // Interactive WS permits owner administration, rejects forbidden flags, and delivers >1 MiB responses.
     const aliceWs = await openInteractive(f, f.client.token);
-    const bobWs = await openInteractive(f, bob.credential.token);
     try {
         const sendReq = async (
             ws: Awaited<ReturnType<typeof openInteractive>>,
@@ -595,15 +444,6 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
             args: [],
         });
         expect(ownerAgent.status).toBe(200);
-        const memberAgent = await sendReq(bobWs, 'member-agent', 'POST', '/v1/commands', {
-            requestId: 'r-member-agent-add',
-            type: 'agent.add',
-            id: 'member-agent',
-            name: 'Member agent',
-            command: 'sh',
-            args: [],
-        });
-        expect(memberAgent.status).toBe(403);
 
         const badCmd2 = await sendReq(aliceWs, 'bad-2', 'POST', '/v1/commands', {
             requestId: 'r-del-ws',
@@ -613,7 +453,7 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
         });
         expect(badCmd2.status).toBe(400);
 
-        const badCmd3 = await sendReq(bobWs, 'bad-3', 'POST', '/v1/commands', {
+        const badCmd3 = await sendReq(aliceWs, 'bad-3', 'POST', '/v1/commands', {
             requestId: 'r-rem-ws',
             type: 'workspace.remove',
             projectId: shared.project.id,
@@ -633,20 +473,18 @@ test('interactive tunnel enforces parseBackendWorkspaceBody for owner and member
         const followUp = await sendReq(aliceWs, 'after-big', 'GET', '/v1/health');
         expect(followUp.status).toBe(200);
 
-        // Archiving the Space changes tunnel epochs and closes Bob's held interactive socket.
+        // Archiving the Space changes tunnel epochs and closes held interactive sockets.
         await f.store.db.write(tx =>
             f.store.updateSpace(tx, f.client.principal, f.team.id, f.space.id, { archived: true })
         );
-        await waitFor(() => bobWs.socket.readyState === WebSocket.CLOSED, 'bob socket closed on Space archive');
+        await waitFor(() => aliceWs.socket.readyState === WebSocket.CLOSED, 'alice socket closed on Space archive');
     } finally {
         aliceWs.socket.close();
-        bobWs.socket.close();
     }
 });
 
 test('space-ensure supports >16 KiB control payloads without tripping 4002 and records folder_links', async () => {
     const f = await fixture();
-    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
     const { workerStoreFor } = await import('../src/backend/client');
     const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
 
@@ -678,7 +516,6 @@ test('space-ensure supports >16 KiB control payloads without tripping 4002 and r
 
 test('POST /v1/machines/:id/spaces/:space/ensure filters provisioning to requested folderIds', async () => {
     const f = await fixture();
-    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
     const { workerStoreFor } = await import('../src/backend/client');
     const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
     const dirA = join(f.h.daemon.services.config.projectsDir, 'only-a');

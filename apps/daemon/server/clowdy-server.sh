@@ -1047,7 +1047,7 @@ The backend role (the collaboration backend: accounts, Organizations, Spaces, ta
                                users, user-create <name>, user-disable <user>, user-enable <user>, credential-reset <user>,
                                teams, org-create <name> <admin user>, memberships <org>,
                                member-set <org> <user> <admin|member> [all|<space>,<space>...], member-remove <org> <user>,
-                               audit [<org>], pairing-create <user>, machines, machine-grant <machine> <space>, ...
+                               audit [<org>], pairing-create <user>, machines, machine-remove <machine>
 
 The daemon's machine connection (pairs this host with backends, as an execution machine):
   pair [--code <code>] [--remote-access] [--url <url>] [--name <name>] [--ca <pem>]

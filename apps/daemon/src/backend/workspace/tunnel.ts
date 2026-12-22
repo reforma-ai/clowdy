@@ -451,9 +451,9 @@ export class BackendDaemonTunnel {
                 if (!this.requests.has(requestId)) return;
                 const spaceIds = await this.store.db.write(async tx => {
                     await this.validateContext(tx, token, machineId, access.ownerUserId, epochs, peer, policy);
-                    return access.access === 'owner'
-                        ? (await this.store.access.spacesOf(tx, access.userId)).map(space => space.id)
-                        : this.spaceIdsFor(tx, machineId, access.userId, access.ownerUserId);
+                    return (await this.store.access.spacesOf(tx, access.userId))
+                        .filter(space => !space.archivedAt)
+                        .map(space => space.id);
                 });
                 if (!this.requests.has(requestId) || this.peers.get(machineId) !== peer || this.stopped) return;
                 if (
@@ -648,36 +648,10 @@ export class BackendDaemonTunnel {
         if (!p.hasBody) this.finish(requestId);
     }
 
-    private async spaceEpochsFor(
-        tx: BackendTransaction,
-        machineId: string,
-        userId: string,
-        ownerUserId: string
-    ): Promise<[string, number | null][]> {
-        const granted = await tx.all<{ spaceId: string; archivedAt: number | bigint | null }>(
-            'SELECT g."spaceId", s."archivedAt" FROM machine_grants g JOIN spaces s ON s.id=g."spaceId" WHERE g."machineId"=$1 ORDER BY g."spaceId"',
-            [machineId]
-        );
-        const result: [string, number | null][] = [];
-        for (const row of granted) {
-            if (
-                (await this.store.access.canUseSpace(tx, row.spaceId, userId)) &&
-                (await this.store.access.canUseSpace(tx, row.spaceId, ownerUserId))
-            )
-                result.push([row.spaceId, row.archivedAt === null ? null : databaseNumber(row.archivedAt)]);
-        }
-        return result;
-    }
-
-    private async spaceIdsFor(
-        tx: BackendTransaction,
-        machineId: string,
-        userId: string,
-        ownerUserId: string
-    ): Promise<string[]> {
-        return (await this.spaceEpochsFor(tx, machineId, userId, ownerUserId))
-            .filter(([, archivedAt]) => archivedAt === null)
-            .map(([spaceId]) => spaceId);
+    private async archivedSpacesFor(tx: BackendTransaction, ownerUserId: string): Promise<[string, number][]> {
+        return (await this.store.access.spacesOf(tx, ownerUserId))
+            .filter(space => space.archivedAt != null)
+            .map(space => [space.id, space.archivedAt as number]);
     }
 
     private async epochs(
@@ -687,11 +661,6 @@ export class BackendDaemonTunnel {
         ownerUserId: string,
         credentialId: string | null
     ): Promise<string> {
-        const grant = await tx.one('SELECT epoch FROM workspace_grant_epochs WHERE "machineId"=$1 AND "userId"=$2', [
-            machineId,
-            userId,
-        ]);
-        const member = await tx.one('SELECT epoch FROM workspace_user_epochs WHERE "userId"=$1', [userId]);
         const owner = await tx.one('SELECT epoch FROM workspace_user_epochs WHERE "userId"=$1', [ownerUserId]);
         const controller = credentialId
             ? await tx.one('SELECT epoch FROM controller_epochs WHERE "machineId"=$1 AND "credentialId"=$2', [
@@ -699,11 +668,9 @@ export class BackendDaemonTunnel {
                   credentialId,
               ])
             : null;
-        const spaceEpochs = await this.spaceEpochsFor(tx, machineId, userId, ownerUserId);
-        const machineSpaces =
-            userId === ownerUserId ? spaceEpochs.filter(([, archivedAt]) => archivedAt !== null) : spaceEpochs;
+        const archivedSpaces = await this.archivedSpacesFor(tx, ownerUserId);
         const trust = await clientTrustEpoch(tx, userId, credentialId);
-        return JSON.stringify([grant, member, owner, controller, machineSpaces, trust], (_, value) =>
+        return JSON.stringify([owner, controller, archivedSpaces, trust], (_, value) =>
             typeof value === 'bigint' ? value.toString() : value
         );
     }

@@ -91,14 +91,6 @@ export const nameOf = (name: string) => {
     if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new BackendError('invalid');
     return name.trim();
 };
-/** Why a full-workspace grant ended, as its audit row records it. */
-export type WorkspaceRevocationReason =
-    | 'owner'
-    | 'unshared'
-    | 'access-removed'
-    | 'membership-removed'
-    | 'account-disabled'
-    | 'machine-removed';
 type MembershipChange = {
     role: BackendRole;
     spaceAccess?: BackendSpaceAccess;
@@ -451,24 +443,7 @@ export class BackendStore {
                 key: 'daemon_4015ed59f45b',
             });
         if (change === null) {
-            // Full trust in this Organization ends both ways: grants the user held, and grants on the user's machines.
-            await this.revokeWorkspaceGrants(
-                tx,
-                actor,
-                'membership-removed',
-                'g."teamId"=$1 AND (g."userId"=$2 OR m."ownerUserId"=$3)',
-                [teamId, userId, userId]
-            );
             await tx.execute('DELETE FROM memberships WHERE "teamId"=$1 AND "userId"=$2', [teamId, userId]);
-            // The user's machines stop being shared with the Organization, and the user loses its machines.
-            await tx.execute('UPDATE machines SET "teamId"=NULL, restricted=0 WHERE "ownerUserId"=$1 AND "teamId"=$2', [
-                userId,
-                teamId,
-            ]);
-            await tx.execute(
-                'DELETE FROM machine_users WHERE "userId"=$1 AND "machineId" IN (SELECT id FROM machines WHERE "teamId"=$2)',
-                [userId, teamId]
-            );
             await this.audit(tx, actor, 'membership.removed', teamId, userId, { role: current!.role });
         } else {
             const spaceAccess = change.role === 'admin' ? 'all' : (change.spaceAccess ?? current?.spaceAccess ?? 'all');
@@ -514,47 +489,8 @@ export class BackendStore {
             [teamId]
         );
     }
-    /**
-     * Deletes the full-workspace grants that `where` selects (an internal SQL condition over `machine_workspace_grants g` joined
-     * with `machines m`), with one audit row each. A deleted grant is gone for good: restoring the access that ended it restores no
-     * grant. Returns the affected machine IDs, so live workspace sessions there can be closed once they exist.
-     */
-    async revokeWorkspaceGrants(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        reason: WorkspaceRevocationReason,
-        where: string,
-        params: string[]
-    ): Promise<string[]> {
-        const grants = (await appAll(
-            tx,
-            `SELECT g."machineId", g."userId", g."teamId" FROM machine_workspace_grants g JOIN machines m ON m.id=g."machineId"
-                WHERE ${where} ORDER BY g."machineId", g."userId"`,
-            [...params]
-        )) as {
-            machineId: string;
-            userId: string;
-            teamId: string;
-        }[];
-        for (const grant of grants) {
-            await tx.execute('DELETE FROM machine_workspace_grants WHERE "machineId"=$1 AND "userId"=$2', [
-                grant.machineId,
-                grant.userId,
-            ]);
-            await this.audit(tx, actor, 'machine.workspace-revoked', grant.teamId, grant.userId, {
-                machineId: grant.machineId,
-                reason,
-            });
-        }
-        return [...new Set(grants.map(grant => grant.machineId))];
-    }
-    /** The user's machines stop acting in Spaces the user no longer reaches: live claims are released, grants removed. */
-    private async revokeSpaces(
-        tx: BackendTransaction,
-        userId: string,
-        spaceIds: string[],
-        keepGrants = false
-    ): Promise<void> {
+    /** The user's machines stop acting in Spaces the user no longer reaches: live claims are released. */
+    private async revokeSpaces(tx: BackendTransaction, userId: string, spaceIds: string[]): Promise<void> {
         for (const spaceId of spaceIds) {
             await tx.execute(
                 `UPDATE task_claims SET state='released', reason='Machine access revoked', "updatedAt"=$1 WHERE state IN ('pending','accepted')
@@ -562,18 +498,12 @@ export class BackendStore {
                 AND "taskId" IN (SELECT id FROM tasks WHERE "spaceId"=$3)`,
                 [Date.now(), userId, spaceId]
             );
-            if (!keepGrants)
-                await tx.execute(
-                    'DELETE FROM machine_grants WHERE "spaceId"=$1 AND "machineId" IN (SELECT id FROM machines WHERE "ownerUserId"=$2)',
-                    [spaceId, userId]
-                );
             await tx.execute('UPDATE task_spaces SET revision=revision+1 WHERE "spaceId"=$1', [spaceId]);
         }
     }
     /**
      * Server administrator: disables an account (its member credentials stop at once and it reaches no Organization; history and
-     * memberships stay) or enables it again. Machine Space grants are kept for a re-enabled account; live claims are released.
-     * Full-workspace grants the account held, and those on its machines, are deleted and not restored by enabling it.
+     * memberships stay) or enables it again. Live claims on its machines are released when disabled.
      */
     async setUserDisabled(
         tx: BackendTransaction,
@@ -601,12 +531,7 @@ export class BackendStore {
                 });
             const spaces = (await this.access.spacesOf(tx, userId)).map(space => space.id);
             await tx.execute('UPDATE users SET "disabledAt"=$1 WHERE id=$2', [Date.now(), userId]);
-            await this.revokeSpaces(tx, userId, spaces, true);
-            // Unlike scoped grants, full workspace trust does not wait for the account to come back.
-            await this.revokeWorkspaceGrants(tx, actor, 'account-disabled', 'g."userId"=$1 OR m."ownerUserId"=$2', [
-                userId,
-                userId,
-            ]);
+            await this.revokeSpaces(tx, userId, spaces);
         } else {
             await tx.execute('UPDATE users SET "disabledAt"=NULL WHERE id=$1', [userId]);
             await tx.execute(
@@ -836,10 +761,8 @@ export class BackendStore {
         if (actor.kind !== 'worker') throw new BackendError('forbidden');
         const machine = (await appOne(
             tx,
-            `SELECT machines.id, machines."ownerUserId" FROM machines
-                JOIN machine_grants ON machine_grants."machineId"=machines.id AND machine_grants."spaceId"=$1
-                WHERE machines.id=$2 AND machines."revokedAt" IS NULL`,
-            [spaceId, actor.machineId]
+            'SELECT id, "ownerUserId" FROM machines WHERE id=$1 AND "revokedAt" IS NULL',
+            [actor.machineId]
         )) as {
             id: string;
             ownerUserId: string;
@@ -1039,21 +962,20 @@ export class BackendStore {
                     invite.id,
                 ]);
             }
-            const grants = await appAll<{ machineId: string; ownerUserId: string }>(
+            const claims = await appAll<{ machineId: string; ownerUserId: string }>(
                 tx,
-                'SELECT mg."machineId", m."ownerUserId" FROM machine_grants mg JOIN machines m ON m.id=mg."machineId" WHERE mg."spaceId"=$1',
+                `SELECT DISTINCT tc."machineId", m."ownerUserId" FROM task_claims tc
+                    JOIN machines m ON m.id=tc."machineId"
+                    JOIN tasks t ON t.id=tc."taskId"
+                    WHERE t."spaceId"=$1 AND tc.state IN ('pending','accepted') AND m."revokedAt" IS NULL`,
                 [spaceId]
             );
             const now = Date.now();
-            for (const grant of grants) {
-                if (await this.access.canUseSpace(tx, spaceId, grant.ownerUserId)) continue;
-                await tx.execute('DELETE FROM machine_grants WHERE "machineId"=$1 AND "spaceId"=$2', [
-                    grant.machineId,
-                    spaceId,
-                ]);
+            for (const claim of claims) {
+                if (await this.access.canUseSpace(tx, spaceId, claim.ownerUserId)) continue;
                 await tx.execute(
                     'UPDATE task_claims SET state=\'released\', reason=\'Space moved to another Organization\', "updatedAt"=$1 WHERE "machineId"=$2 AND state IN (\'pending\',\'accepted\') AND "taskId" IN (SELECT id FROM tasks WHERE "spaceId"=$3)',
-                    [now, grant.machineId, spaceId]
+                    [now, claim.machineId, spaceId]
                 );
             }
             await tx.execute('UPDATE task_spaces SET revision=revision+1 WHERE "spaceId"=$1', [spaceId]);

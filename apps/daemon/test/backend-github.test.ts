@@ -37,7 +37,6 @@ async function fixture() {
         );
     };
     const worker = await pair();
-    await store.db.write(tx => machines.setSpaceGrant(tx, actor, worker.machine.id, space.id, true));
     let now = 100;
     const github = new BackendGitHub(store, () => now);
     const config = {
@@ -110,7 +109,7 @@ test('operation is bound to worker, repository and least privilege; authorizatio
         { ...context, installationId: 1, repositoryId: 2, permissions: { pull_requests: 'write' } },
     ]);
 });
-test('expiry, grant replacement, membership and machine grant removal prevent execution', async () => {
+test('expiry, grant replacement, membership and machine revocation prevent execution', async () => {
     for (const revoke of ['expire', 'repository', 'member', 'machine']) {
         const f = await fixture();
         const lease = await f.authorize();
@@ -129,17 +128,10 @@ test('expiry, grant replacement, membership and machine grant removal prevent ex
                 f.store.setMembership(tx, f.b.admin.principal, f.b.team.id, f.b.user.id, null)
             );
         }
-        if (revoke === 'machine')
-            await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.actor, f.worker.machine.id, f.space.id, false));
+        if (revoke === 'machine') await f.store.db.write(tx => f.machines.revoke(tx, f.actor, f.worker.machine.id));
         await expect(
             f.github.execute(f.worker.credential.principal, lease.authorization, f.issuer, async () => null)
-        ).rejects.toMatchObject({ code: 'forbidden' });
-        const context = {
-            backendId: f.store.backendId,
-            teamId: f.b.team.id,
-            spaceId: f.space.id,
-            repository: 'org/repo',
-        };
+        ).rejects.toMatchObject({ code: revoke === 'machine' ? 'not_found' : 'forbidden' });
         expect(f.requests).toEqual([]);
     }
 });

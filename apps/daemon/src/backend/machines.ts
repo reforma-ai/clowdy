@@ -1,10 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import {
-    BACKEND_MACHINE_OPS,
-    BACKEND_MACHINE_PLATFORMS,
-    BACKEND_WORKSPACE_CONFIRMATION,
-    sanitizeLinuxDistro,
-} from '@clowdy/protocol';
+import { BACKEND_MACHINE_OPS, BACKEND_MACHINE_PLATFORMS, sanitizeLinuxDistro } from '@clowdy/protocol';
 
 import { normalizeVerificationCode, verificationCode } from './auth';
 import { BackendClientTrust, clientTrustApproved } from './clientTrust';
@@ -23,14 +18,13 @@ import type {
     BackendMachineRequest,
     BackendMachineView,
     BackendMachineWorkspaceAccess,
-    BackendMachineWorkspaceGrant,
     BackendPairing,
     BackendPrincipal,
     BackendRequestEnvelope,
     BackendWorkerMessage,
 } from '@clowdy/protocol';
 import type { BackendTransaction, DatabaseBinding } from './database';
-import type { BackendStore, WorkspaceRevocationReason } from './store';
+import type { BackendStore } from './store';
 
 const PAIRING_TTL = 10 * 60000;
 const REQUEST_TTL = 5 * 60000;
@@ -43,20 +37,10 @@ interface MachineRow {
     ownerUserId: string;
     platform: BackendMachinePlatform;
     arch: string;
-    teamId: string | null;
-    restricted: number;
     capabilities: string | null;
     lastSeenAt: number | null;
     revokedAt: number | null;
     controllerRequired: number;
-}
-interface WorkspaceGrantRow {
-    machineId: string;
-    userId: string;
-    teamId: string;
-    grantedByUserId: string;
-    grantedAt: number;
-    confirmation: string;
 }
 /**
  * A member credential's full authority over one machine's workspace, as `authorizeWorkspace` decided it just now. A workspace
@@ -127,42 +111,27 @@ export class BackendMachines {
             machineId,
         ])) as MachineRow | null;
     }
-    /** Scoped machine visibility: the owner or eligible Organization members, independently of remote client trust. */
-    private async canUse(
-        tx: BackendTransaction,
-        machine: MachineRow,
-        userId: string,
-        credentialId?: string | null
-    ): Promise<boolean> {
+    /** Owner-only machine visibility, independently of remote client trust. */
+    private async canUse(tx: BackendTransaction, machine: MachineRow, userId: string): Promise<boolean> {
         // A machine acts for its owner: a disabled owner's machine serves nobody until the account is enabled again.
-        if (!(await this.store.isActiveUser(tx, machine.ownerUserId))) return false;
-        if (machine.ownerUserId === userId) return true;
-        if (!machine.teamId || !(await this.store.isMember(tx, machine.teamId, userId))) return false;
-        return (
-            !machine.restricted ||
-            !!(await machineOne(tx, 'SELECT 1 FROM machine_users WHERE "machineId"=$1 AND "userId"=$2', [
-                machine.id,
-                userId,
-            ]))
-        );
+        return machine.ownerUserId === userId && (await this.store.isActiveUser(tx, machine.ownerUserId));
     }
     private client(actor: BackendPrincipal): string {
         if (actor.backendId !== this.store.backendId || actor.kind !== 'client') throw new BackendError('forbidden');
         return actor.userId;
     }
-    /** A machine the client may use; any other answers `not_found`, so its existence is not disclosed. */
+    /** A machine the client owns; any other answers `not_found`, so its existence is not disclosed. */
     private async usable(
         tx: BackendTransaction,
         actor: BackendPrincipal,
-        machineId: string,
-        credentialId?: string | null
+        machineId: string
     ): Promise<{
         machine: MachineRow;
         userId: string;
     }> {
         const userId = this.client(actor);
         const machine = await this.row(tx, machineId);
-        if (!machine || !(await this.canUse(tx, machine, userId, credentialId)))
+        if (!machine || !(await this.canUse(tx, machine, userId)))
             throw new BackendError('not_found', 'Machine not found');
         return { machine, userId };
     }
@@ -173,46 +142,29 @@ export class BackendMachines {
             return machine;
         }
         await this.cleanup(tx);
-        const { machine, userId } = await this.usable(tx, actor, machineId);
-        if (machine.ownerUserId !== userId) throw new BackendError('forbidden', 'Only the owner manages the machine');
+        const { machine } = await this.usable(tx, actor, machineId);
         return machine;
     }
-    /**
-     * Full workspace authority, never derived from the scoped share alone: the owner of their own machine, or a member with the
-     * owner's explicit grant made for the Organization the machine is shared with now, while the owner and the member are both
-     * active members of it and the member is allowed on the machine. Everyone else, administrators included, has none.
-     */
+    /** Full workspace authority: the active owner of their own machine on an approved client (or local backend). */
     private async workspaceAccess(
         tx: BackendTransaction,
         machine: MachineRow,
         userId: string,
         credentialId?: string | null
     ): Promise<BackendMachineWorkspaceAccess> {
-        if (!(await this.canUse(tx, machine, userId, credentialId))) return 'none';
-        if (this.local && machine.ownerUserId === userId) return 'owner';
+        if (!(await this.canUse(tx, machine, userId))) return 'none';
+        if (this.local) return 'owner';
         // Undefined context is reserved for internal worker authorization, never remote callers.
         if (
             credentialId !== undefined &&
             (!machine.controllerRequired || !(await clientTrustApproved(tx, userId, credentialId)))
         )
             return 'none';
-        if (machine.ownerUserId === userId) {
-            return credentialId === undefined || machine.controllerRequired ? 'owner' : 'none';
-        }
-        const grant = (await machineOne(
-            tx,
-            'SELECT "teamId" FROM machine_workspace_grants WHERE "machineId"=$1 AND "userId"=$2',
-            [machine.id, userId]
-        )) as {
-            teamId: string;
-        } | null;
-        if (!grant || !machine.teamId || grant.teamId !== machine.teamId) return 'none';
-        return (await this.store.isMember(tx, machine.teamId, machine.ownerUserId)) ? 'granted' : 'none';
+        return credentialId === undefined || machine.controllerRequired ? 'owner' : 'none';
     }
     /**
      * The backend's one decision on full workspace access to a machine, for the workspace transport to call on every open and
-     * recheck. Only a member credential qualifies; a machine the member may not use is `not_found` as everywhere else, and one
-     * they may use without full trust is `forbidden`. It does not look at whether the machine is online or what it advertises.
+     * recheck. Only an active owner with an approved client qualifies; any other machine is `not_found`.
      */
     async authorizeWorkspace(
         tx: BackendTransaction,
@@ -222,7 +174,7 @@ export class BackendMachines {
     ): Promise<BackendWorkspaceAuthorization> {
         const userId = this.client(actor);
         const machine = await this.row(tx, machineId);
-        if (!machine || !(await this.canUse(tx, machine, userId, credentialId)))
+        if (!machine || !(await this.canUse(tx, machine, userId)))
             throw new BackendError('not_found', 'Machine not found');
         const access = await this.workspaceAccess(tx, machine, userId, credentialId);
         if (access === 'none')
@@ -233,130 +185,6 @@ export class BackendMachines {
                     : 'You have no workspace access to this machine'
             );
         return { machineId: machine.id, ownerUserId: machine.ownerUserId, userId, access };
-    }
-    /** The owner's member credential only: the server administrator manages machines, but never confers workspace trust. */
-    private async ownedByOwner(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        machineId: string
-    ): Promise<MachineRow> {
-        const { machine, userId } = await this.usable(tx, actor, machineId);
-        if (machine.ownerUserId !== userId)
-            throw new BackendError('forbidden', 'Only the owner manages workspace access');
-        return machine;
-    }
-    private async workspaceGrants(
-        tx: BackendTransaction,
-        machine: MachineRow
-    ): Promise<BackendMachineWorkspaceGrant[]> {
-        const rows = (await machineAll(
-            tx,
-            'SELECT * FROM machine_workspace_grants WHERE "machineId"=$1 ORDER BY "userId"',
-            [machine.id]
-        )) as WorkspaceGrantRow[];
-        const grants: BackendMachineWorkspaceGrant[] = [];
-        for (const { machineId: _, ...grant } of rows) {
-            if ((await this.workspaceAccess(tx, machine, grant.userId)) === 'granted') grants.push(grant);
-        }
-        return grants;
-    }
-    /** Deletes the machine's grants that no longer hold (after a share or restriction changed), with an audit row each. */
-    private async pruneWorkspaceGrants(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        machineId: string,
-        reason: WorkspaceRevocationReason
-    ): Promise<void> {
-        const machine = await this.row(tx, machineId);
-        const users = (
-            (await machineAll(tx, 'SELECT "userId" FROM machine_workspace_grants WHERE "machineId"=$1', [
-                machineId,
-            ])) as {
-                userId: string;
-            }[]
-        ).map(row => row.userId);
-        for (const userId of users)
-            if (!machine || (await this.workspaceAccess(tx, machine, userId)) !== 'granted')
-                await this.store.revokeWorkspaceGrants(tx, actor, reason, 'g."machineId"=$1 AND g."userId"=$2', [
-                    machineId,
-                    userId,
-                ]);
-    }
-    /**
-     * Owner only: trust a member with the machine's full workspace after confirming `BACKEND_WORKSPACE_CONFIRMATION`. The machine
-     * must be shared with an Organization and the member allowed on it. Granting again returns the grant that holds.
-     */
-    async grantWorkspace(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        machineId: string,
-        memberId: unknown,
-        body: Record<string, unknown>
-    ): Promise<BackendMachineWorkspaceGrant> {
-        return await (async () => {
-            const machine = await this.ownedByOwner(tx, actor, machineId);
-            if (body.confirmation !== BACKEND_WORKSPACE_CONFIRMATION)
-                throw new BackendError('invalid', 'Confirm that the member may use the machine as its OS account');
-            const userId = printable(memberId, 'userId');
-            if (userId === machine.ownerUserId)
-                throw new BackendError('invalid', 'The owner already has full access to the machine');
-            if (!machine.teamId) throw new BackendError('conflict', 'Share the machine with an Organization first');
-            if (!(await this.canUse(tx, machine, userId)))
-                throw new BackendError('invalid', 'The member must be an active member allowed on the machine');
-            const existing = (await machineOne(
-                tx,
-                'SELECT * FROM machine_workspace_grants WHERE "machineId"=$1 AND "userId"=$2',
-                [machineId, userId]
-            )) as WorkspaceGrantRow | null;
-            if (existing && (await this.workspaceAccess(tx, machine, userId)) === 'granted') {
-                const { machineId: _, ...grant } = existing;
-                return grant;
-            }
-            if (existing)
-                await this.store.revokeWorkspaceGrants(
-                    tx,
-                    actor,
-                    'access-removed',
-                    'g."machineId"=$1 AND g."userId"=$2',
-                    [machineId, userId]
-                );
-            const grant: BackendMachineWorkspaceGrant = {
-                userId,
-                teamId: machine.teamId,
-                grantedByUserId: machine.ownerUserId,
-                grantedAt: Date.now(),
-                confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-            };
-            await tx.execute('INSERT INTO machine_workspace_grants VALUES ($1,$2,$3,$4,$5,$6)', [
-                machineId,
-                grant.userId,
-                grant.teamId,
-                grant.grantedByUserId,
-                grant.grantedAt,
-                grant.confirmation,
-            ]);
-            await this.store.audit(tx, actor, 'machine.workspace-granted', grant.teamId, userId, {
-                machineId,
-                confirmation: grant.confirmation,
-            });
-            return grant;
-        })();
-    }
-    /** Owner only: withdraw a member's full workspace grant; one that does not exist changes nothing. */
-    async revokeWorkspace(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        machineId: string,
-        memberId: unknown
-    ): Promise<void> {
-        const userId = printable(memberId, 'userId');
-        await (async () => {
-            await this.ownedByOwner(tx, actor, machineId);
-            await this.store.revokeWorkspaceGrants(tx, actor, 'owner', 'g."machineId"=$1 AND g."userId"=$2', [
-                machineId,
-                userId,
-            ]);
-        })();
     }
     private async controllers(tx: BackendTransaction, machineId: string): Promise<BackendMachineController[]> {
         return (await machineAll(
@@ -378,51 +206,16 @@ export class BackendMachines {
             ownerUserId: machine.ownerUserId,
             platform: machine.platform,
             arch: machine.arch,
-            teamId: machine.teamId,
-            restricted: !!machine.restricted,
             capabilities: machine.capabilities ? JSON.parse(machine.capabilities) : null,
             online,
             lastSeenAt: machine.lastSeenAt,
             controllerRequired: !!machine.controllerRequired,
         };
         if (userId === null || userId === machine.ownerUserId) {
-            view.allowedUserIds = (
-                (await machineAll(tx, 'SELECT "userId" FROM machine_users WHERE "machineId"=$1 ORDER BY "userId"', [
-                    machine.id,
-                ])) as {
-                    userId: string;
-                }[]
-            ).map(row => row.userId);
-            view.spaceIds = (
-                (await machineAll(tx, 'SELECT "spaceId" FROM machine_grants WHERE "machineId"=$1 ORDER BY "spaceId"', [
-                    machine.id,
-                ])) as {
-                    spaceId: string;
-                }[]
-            ).map(row => row.spaceId);
             view.workspace = {
                 access: userId === null ? 'none' : await this.workspaceAccess(tx, machine, userId, credentialId),
-                grants: await this.workspaceGrants(tx, machine),
             };
             view.controllers = await this.controllers(tx, machine.id);
-        } else {
-            const access = await this.workspaceAccess(tx, machine, userId, credentialId);
-            view.workspace = { access };
-            if (access === 'granted') {
-                view.spaceIds = (
-                    (await machineAll(
-                        tx,
-                        'SELECT "spaceId" FROM machine_grants WHERE "machineId"=$1 ORDER BY "spaceId"',
-                        [machine.id]
-                    )) as {
-                        spaceId: string;
-                    }[]
-                ).map(row => row.spaceId);
-                const allowed: string[] = [];
-                for (const spaceId of view.spaceIds)
-                    if (await this.store.access.canUseSpace(tx, spaceId, userId)) allowed.push(spaceId);
-                view.spaceIds = allowed;
-            }
         }
         return view;
     }
@@ -553,7 +346,7 @@ export class BackendMachines {
         const admin = actor.backendId === this.store.backendId && actor.kind === 'admin';
         const userId = admin ? null : this.client(actor);
         for (const row of rows) {
-            if (admin || (await this.canUse(tx, row, userId!, credentialId)))
+            if (admin || (await this.canUse(tx, row, userId!)))
                 views.push(await this.view(tx, row, userId, online(row.id), credentialId));
         }
         return views;
@@ -569,7 +362,7 @@ export class BackendMachines {
         if (actor.backendId === this.store.backendId && actor.kind === 'admin')
             return await this.view(tx, await this.owned(tx, actor, machineId), null, online);
         await this.cleanup(tx);
-        const { machine, userId } = await this.usable(tx, actor, machineId, credentialId);
+        const { machine, userId } = await this.usable(tx, actor, machineId);
         return await this.view(tx, machine, userId, online, credentialId);
     }
     async update(
@@ -580,38 +373,10 @@ export class BackendMachines {
         online: boolean,
         credentialId?: string | null
     ): Promise<BackendMachineView> {
-        const machine = await this.owned(tx, actor, machineId);
+        await this.owned(tx, actor, machineId);
         await (async () => {
             if (body.name !== undefined)
                 await tx.execute('UPDATE machines SET name=$1 WHERE id=$2', [nameOf(body.name as string), machineId]);
-            let teamId = machine.teamId;
-            if (body.teamId !== undefined) {
-                teamId = body.teamId === null ? null : printable(body.teamId, 'teamId');
-                if (teamId && !(await this.store.isMember(tx, teamId, machine.ownerUserId)))
-                    throw new BackendError('forbidden', "The machine's owner is not a member of the team");
-                if (teamId !== machine.teamId)
-                    await tx.execute('DELETE FROM machine_users WHERE "machineId"=$1', [machineId]);
-                await tx.execute('UPDATE machines SET "teamId"=$1, restricted=0 WHERE id=$2', [teamId, machineId]);
-            }
-            if (body.allowedUserIds !== undefined) {
-                await tx.execute('DELETE FROM machine_users WHERE "machineId"=$1', [machineId]);
-                if (body.allowedUserIds === null)
-                    await tx.execute('UPDATE machines SET restricted=0 WHERE id=$1', [machineId]);
-                else {
-                    if (!teamId) throw new BackendError('invalid', 'Only a team machine is restricted to some members');
-                    if (!Array.isArray(body.allowedUserIds) || body.allowedUserIds.length > 500)
-                        throw new BackendError('invalid', 'allowedUserIds must be a list');
-                    for (const userId of body.allowedUserIds) {
-                        if (typeof userId !== 'string' || !(await this.store.isMember(tx, teamId, userId)))
-                            throw new BackendError('invalid', 'Every allowed user must be a member of the team');
-                        await tx.execute('INSERT INTO machine_users VALUES ($1,$2) ON CONFLICT DO NOTHING', [
-                            machineId,
-                            userId,
-                        ]);
-                    }
-                    await tx.execute('UPDATE machines SET restricted=1 WHERE id=$1', [machineId]);
-                }
-            }
             if (body.controllerRequired !== undefined) {
                 if (typeof body.controllerRequired !== 'boolean') throw new BackendError('invalid');
                 await tx.execute('UPDATE machines SET "controllerRequired"=$1 WHERE id=$2', [
@@ -626,13 +391,6 @@ export class BackendMachines {
                     );
                 }
             }
-            // A grant is bound to its share: moving or ending the share, or excluding the member, deletes it for good.
-            await this.pruneWorkspaceGrants(
-                tx,
-                actor,
-                machineId,
-                teamId !== machine.teamId ? 'unshared' : 'access-removed'
-            );
         })();
         return await this.view(
             tx,
@@ -649,7 +407,7 @@ export class BackendMachines {
         machineId: string
     ): Promise<BackendControllerPairing> {
         await this.cleanup(tx);
-        await this.ownedByOwner(tx, actor, machineId);
+        await this.usable(tx, actor, machineId);
         const code = verificationCode();
         const normalized = normalizeVerificationCode(code)!;
         const expiresAt = Date.now() + PAIRING_TTL;
@@ -725,7 +483,7 @@ export class BackendMachines {
                     now,
                 ]);
             }
-            await this.store.audit(tx, actor, 'machine.controller-paired', machine.teamId, userId, {
+            await this.store.audit(tx, actor, 'machine.controller-paired', null, userId, {
                 machineId: machine.id,
                 controllerId,
                 name,
@@ -743,7 +501,7 @@ export class BackendMachines {
         machineId: string,
         controllerId: unknown
     ): Promise<void> {
-        const machine = await this.ownedByOwner(tx, actor, machineId);
+        await this.usable(tx, actor, machineId);
         const id = printable(controllerId, 'controllerId');
         await (async () => {
             const row = (await machineOne(
@@ -756,7 +514,7 @@ export class BackendMachines {
             } | null;
             if (!row) return;
             await tx.execute('UPDATE machine_controllers SET "revokedAt"=$1 WHERE id=$2', [Date.now(), id]);
-            await this.store.audit(tx, actor, 'machine.controller-revoked', machine.teamId, row.userId, {
+            await this.store.audit(tx, actor, 'machine.controller-revoked', null, row.userId, {
                 machineId,
                 controllerId: id,
             });
@@ -768,7 +526,6 @@ export class BackendMachines {
         const now = Date.now();
         await (async () => {
             await this.dropCredentials(tx, machineId);
-            await this.store.revokeWorkspaceGrants(tx, actor, 'machine-removed', 'g."machineId"=$1', [machineId]);
             await tx.execute('DELETE FROM controller_pairings WHERE "machineId"=$1', [machineId]);
             await tx.execute(
                 'UPDATE machine_controllers SET "revokedAt"=$1 WHERE "machineId"=$2 AND "revokedAt" IS NULL',
@@ -778,14 +535,16 @@ export class BackendMachines {
                 'UPDATE machines SET "revokedAt"=$1, "teamId"=NULL, restricted=0, "controllerRequired"=0 WHERE id=$2',
                 [now, machineId]
             );
-            await tx.execute('DELETE FROM machine_users WHERE "machineId"=$1', [machineId]);
-            const spaces = (await machineAll(tx, 'SELECT "spaceId" FROM machine_grants WHERE "machineId"=$1', [
-                machineId,
-            ])) as {
+            const spaces = (await machineAll(
+                tx,
+                `SELECT DISTINCT t."spaceId" FROM task_claims tc
+                    JOIN tasks t ON t.id=tc."taskId"
+                    WHERE tc."machineId"=$1 AND tc.state IN ('pending','accepted')`,
+                [machineId]
+            )) as {
                 spaceId: string;
             }[];
             for (const { spaceId } of spaces) await this.releaseClaims(tx, machineId, spaceId, now);
-            await tx.execute('DELETE FROM machine_grants WHERE "machineId"=$1', [machineId]);
             await tx.execute(
                 `UPDATE machine_requests SET state='failed', error='${MACHINE_REMOVED}', \"updatedAt\"=$1
                     WHERE \"machineId\"=$2 AND state IN ('pending','delivered','accepted')`,
@@ -805,30 +564,6 @@ export class BackendMachines {
             [now, machineId, spaceId]
         );
         await tx.execute('UPDATE task_spaces SET revision=revision+1 WHERE "spaceId"=$1', [spaceId]);
-    }
-    /** Owner (a member of the Space's team) or admin: the Spaces the worker acts in for its owner. */
-    async setSpaceGrant(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        machineId: string,
-        spaceId: unknown,
-        granted: unknown
-    ): Promise<void> {
-        const machine = await this.owned(tx, actor, machineId);
-        if (typeof spaceId !== 'string' || typeof granted !== 'boolean') throw new BackendError('invalid');
-        // A Space the owner does not reach is not disclosed, and a grant never reaches past the owner's own access.
-        if (!(await this.store.access.canUseSpace(tx, spaceId, machine.ownerUserId)))
-            throw new BackendError('not_found');
-        if (granted)
-            await tx.execute('INSERT INTO machine_grants VALUES ($1,$2) ON CONFLICT DO NOTHING', [machineId, spaceId]);
-        else
-            await (async () => {
-                await tx.execute('DELETE FROM machine_grants WHERE "machineId"=$1 AND "spaceId"=$2', [
-                    machineId,
-                    spaceId,
-                ]);
-                await this.releaseClaims(tx, machineId, spaceId, Date.now());
-            })();
     }
     /** The worker's `hello`: platform and capabilities as it reports them now. */
     async hello(
@@ -898,12 +633,6 @@ export class BackendMachines {
         if (BACKEND_MACHINE_OPS[op].access === 'owner' && machine.ownerUserId !== userId) return 'forbidden';
         if (spaceId) {
             if (!(await this.store.access.canUseSpace(tx, spaceId, userId))) return 'not_found';
-            const granted = await machineOne(tx, 'SELECT 1 FROM machine_grants WHERE "machineId"=$1 AND "spaceId"=$2', [
-                machine.id,
-                spaceId,
-            ]);
-            if (!granted || !(await this.store.access.canUseSpace(tx, spaceId, machine.ownerUserId)))
-                return 'forbidden';
             const space = (await machineOne(tx, 'SELECT "archivedAt" FROM spaces WHERE id=$1', [spaceId])) as {
                 archivedAt: number | null;
             };

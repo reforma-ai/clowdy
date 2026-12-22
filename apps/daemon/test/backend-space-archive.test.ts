@@ -26,8 +26,6 @@ test('archiving blocks new task and folder writes while preserving reads and res
                 arch: 'arm64',
             })
         );
-        const machineId = paired.machine.id;
-        await store.db.write(async tx => machines.setSpaceGrant(tx, actor, machineId, space.id, true));
         const folder = await store.db.write(async tx =>
             tasks.createFolder(tx, actor, space.id, { name: 'Logical folder' })
         );

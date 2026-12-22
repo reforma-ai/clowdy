@@ -637,7 +637,7 @@ test('failed v20 migration rolls back route assignments and leaves a recoverable
     expect(statSync(join(directory, backup)).mode & 0o777).toBe(0o600);
 });
 
-test('v20 gains empty workspace grants with a private recoverable copy; scoped shares keep their meaning and confer none', async () => {
+test('v20 gains empty workspace grants with a private recoverable copy; legacy shares confer no non-owner access', async () => {
     const { directory, backendId } = v9Fixture(db => {
         db.run("UPDATE machines SET teamId='team_acme', restricted=1 WHERE id='mch_bob'");
         db.run("INSERT INTO machine_users VALUES ('mch_bob','usr_ada')");
@@ -662,18 +662,24 @@ test('v20 gains empty workspace grants with a private recoverable copy; scoped s
     const machines = new BackendMachines(store);
     const ada: BackendPrincipal = { backendId, kind: 'client', userId: 'usr_ada' };
     const bob: BackendPrincipal = { backendId, kind: 'client', userId: 'usr_bob' };
-    expect(await store.db.write(tx => machines.get(tx, bob, 'mch_bob', false))).toMatchObject({
-        teamId: 'team_acme',
-        restricted: true,
-        allowedUserIds: ['usr_ada'],
-        spaceIds: ['space_web'],
-        workspace: { access: 'owner', grants: [] },
+    const view = await store.db.write(tx => machines.get(tx, bob, 'mch_bob', false));
+    expect(view).toMatchObject({
+        id: 'mch_bob',
+        ownerUserId: 'usr_bob',
+        workspace: { access: 'owner' },
     });
-    // Ada keeps her scoped use of the restricted share, with no workspace access.
-    expect((await store.db.write(tx => machines.get(tx, ada, 'mch_bob', false))).workspace).toEqual({ access: 'none' });
-    await expect(store.db.write(tx => machines.authorizeWorkspace(tx, ada, 'mch_bob'))).rejects.toThrow(
-        'You have no workspace access to this machine'
-    );
+    expect(view).not.toHaveProperty('teamId');
+    expect(view).not.toHaveProperty('restricted');
+    expect(view).not.toHaveProperty('allowedUserIds');
+    expect(view).not.toHaveProperty('spaceIds');
+    expect(view.workspace).toEqual({ access: 'owner' });
+    // Legacy sharing rows confer no access to non-owners: Ada receives not_found.
+    await expect(store.db.write(tx => machines.get(tx, ada, 'mch_bob', false))).rejects.toMatchObject({
+        code: 'not_found',
+    });
+    await expect(store.db.write(tx => machines.authorizeWorkspace(tx, ada, 'mch_bob'))).rejects.toMatchObject({
+        code: 'not_found',
+    });
     expect(await store.db.write(tx => machines.authorizeWorkspace(tx, bob, 'mch_bob'))).toMatchObject({
         access: 'owner',
     });
