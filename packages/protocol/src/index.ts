@@ -9,6 +9,7 @@ export * from './backendWorkspace';
 export * from './browser';
 export * from './browserAnnotations';
 export * from './browserSettings';
+export * from './clientState';
 export * from './commands';
 export * from './database';
 export * from './distro';

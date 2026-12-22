@@ -20,6 +20,14 @@ import {
 import { listArtifactsOfTask } from '../db/artifacts';
 import { listTaskAttachments } from '../db/attachments';
 import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
+import {
+    getProjectUiOrder,
+    listActorActivityComposerDrafts,
+    listActorActivityNewChatDrafts,
+    listActorChatReadStates,
+    listProjectComposerDrafts,
+    listProjectNewChatDrafts,
+} from '../db/clientState';
 import { clean, parseJson } from '../db/json';
 import { listProjects, listStatuses } from '../db/projects';
 import { listRuns, listRunTaskLinks, runIdsOfTask } from '../db/runs';
@@ -123,6 +131,9 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
             })
         ),
         runs: runs.map(run => clean({ ...run, awaitingUser: run.awaitingUser ? true : undefined })),
+        readStates: listActorChatReadStates(store.db, actor),
+        drafts: listActorActivityComposerDrafts(store.db, actor),
+        newDrafts: listActorActivityNewChatDrafts(store.db, actor),
     };
 }
 
@@ -140,6 +151,7 @@ export function projectSnapshot(
         const chats = listChats(store.db, projectId, actor);
         const chatIds = new Set(chats.map(chat => chat.id));
         const backendLinks = worker?.projectTaskLinks(projectId, actor.backendId) ?? [];
+        const uiOrder = getProjectUiOrder(store.db, projectId, actor);
         return {
             cursor: store.headCursor(),
             project: requireProject(store, projectId),
@@ -153,6 +165,9 @@ export function projectSnapshot(
                 ...backendLinks.filter(link => chatIds.has(link.chatId)),
             ],
             runTaskLinks: listRunTaskLinks(store.db, projectId, actor),
+            composerDrafts: listProjectComposerDrafts(store.db, projectId, actor),
+            newChatDrafts: listProjectNewChatDrafts(store.db, projectId, actor),
+            ...(uiOrder && { uiOrder }),
         };
     });
 }

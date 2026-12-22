@@ -1344,8 +1344,9 @@ export class AttachmentsService {
 
             if (stale.length > 0) {
                 this.store.tx(() => {
-                    stale.forEach(id => deleteAttachment(this.store.db, id));
-                    this.store.afterCommit(() => stale.forEach(id => this.removeFolder(id)));
+                    const confirmed = unsentAttachmentIdsBefore(this.store.db, now - STALE_AFTER_MS);
+                    confirmed.forEach(id => deleteAttachment(this.store.db, id));
+                    this.store.afterCommit(() => confirmed.forEach(id => this.removeFolder(id)));
                 });
             }
 

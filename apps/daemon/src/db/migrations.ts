@@ -1189,4 +1189,77 @@ export const MIGRATIONS: Migration[] = [
             db.run(ACTIVITY_JOURNAL_SCHEMA);
         },
     },
+    {
+        version: 71,
+        up(db) {
+            db.run(`
+                CREATE TABLE chat_read_meta (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    actor_key TEXT NOT NULL,
+                    since INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (project_id, actor_key)
+                );
+
+                CREATE TABLE chat_read_state (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    actor_key TEXT NOT NULL,
+                    target_key TEXT NOT NULL,
+                    generation_id TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (actor_key, target_key)
+                );
+                CREATE INDEX chat_read_state_project_actor ON chat_read_state(project_id, actor_key);
+                CREATE INDEX chat_read_state_chat ON chat_read_state(chat_id);
+
+                CREATE TABLE composer_drafts (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+                    actor_key TEXT NOT NULL,
+                    draft_key TEXT NOT NULL,
+                    doc TEXT NOT NULL,
+                    files TEXT NOT NULL,
+                    reply TEXT,
+                    revision INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (actor_key, draft_key)
+                );
+                CREATE INDEX composer_drafts_project_actor ON composer_drafts(project_id, actor_key);
+                CREATE INDEX composer_drafts_chat ON composer_drafts(chat_id);
+
+                CREATE TABLE new_chat_drafts (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    actor_key TEXT NOT NULL,
+                    draft_id TEXT NOT NULL,
+                    folder_id TEXT,
+                    workspace TEXT,
+                    doc TEXT NOT NULL,
+                    files TEXT NOT NULL,
+                    attachments TEXT NOT NULL,
+                    reply TEXT,
+                    engine TEXT,
+                    model TEXT,
+                    effort TEXT,
+                    fast INTEGER,
+                    task_id TEXT,
+                    revision INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (project_id, actor_key, draft_id)
+                );
+
+                CREATE TABLE project_ui_order (
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    actor_key TEXT NOT NULL,
+                    worktree_order TEXT NOT NULL,
+                    worktree_creations TEXT NOT NULL,
+                    worktree_moves TEXT NOT NULL,
+                    chat_order TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (project_id, actor_key)
+                );
+            `);
+        },
+    },
 ];

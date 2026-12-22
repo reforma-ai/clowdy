@@ -1813,3 +1813,126 @@ export interface DocsFolder {
     folderId: FolderId;
     sources: DocsSource[];
 }
+
+/* ------------------------------ Client state ------------------------------ */
+
+/** Per-actor chat read/unread state for one project. */
+export interface ChatReadState {
+    /** Baseline timestamp (epoch ms) below which older completions are treated as already seen. */
+    since?: number;
+    /** Last seen completion generation ID keyed by `<chatId>` or `reply:<chatId>`. */
+    seen: Record<string, string>;
+}
+
+/** Partial update sent to `PUT /v1/projects/:id/chat-read`. */
+export interface ChatReadUpdate {
+    /** Sets `since` only when no baseline exists yet for this project and actor. */
+    seedSince?: number;
+    /** Explicit baseline update (epoch ms). */
+    since?: number;
+    /** Target keys (`<chatId>` or `reply:<chatId>`) mapped to seen generation IDs to merge. */
+    seen?: Record<string, string>;
+}
+
+/** A ProseMirror / TipTap JSON node used in synced composer documents. */
+export interface SyncedComposerNode {
+    type: string;
+    attrs?: Record<string, unknown>;
+    content?: SyncedComposerNode[];
+    marks?: Array<{ type: string; attrs?: Record<string, unknown> }>;
+    text?: string;
+}
+
+/** Root document of a synced composer draft (`type: 'doc'`). */
+export interface SyncedComposerDoc extends SyncedComposerNode {
+    type: 'doc';
+}
+
+/** A quoted message kept on a synced composer or new-chat draft. */
+export interface SyncedReplyMessage {
+    role: 'user' | 'assistant';
+    text: string;
+    itemId?: string;
+    chatId?: string;
+}
+
+/** An uploaded file attached to a synced draft (excludes local upload handles and blob URLs). */
+export interface SyncedDraftFile {
+    key: string;
+    name: string;
+    mediaType: string;
+    size: number;
+    attachment: Attachment;
+}
+
+/** Per-actor synced draft for an existing chat (`<chatId>`) or an `ask_user` question (`question:<chatId>:<questionId>...`). */
+export interface SyncedComposerDraft {
+    key: string;
+    projectId: ProjectId;
+    chatId: ChatId;
+    doc: SyncedComposerDoc;
+    files: SyncedDraftFile[];
+    reply?: SyncedReplyMessage;
+    revision: number;
+    updatedAt: number;
+}
+
+/** Request body for `PUT /v1/projects/:id/composer-drafts?key=<draftKey>`. */
+export interface SyncedComposerDraftInput {
+    chatId: ChatId;
+    doc: SyncedComposerDoc;
+    files: SyncedDraftFile[];
+    reply?: SyncedReplyMessage;
+}
+
+/** Per-actor synced pre-creation new-chat draft. */
+export interface SyncedNewChatDraft {
+    id: string;
+    projectId: ProjectId;
+    folderId: FolderId | null;
+    workspace: ChatWorkspaceChoice | null;
+    doc: SyncedComposerDoc;
+    files: SyncedDraftFile[];
+    attachments: Attachment[];
+    reply?: SyncedReplyMessage;
+    engine?: EngineId;
+    model?: string;
+    effort?: string;
+    fast?: boolean;
+    taskId?: TaskId;
+    revision: number;
+    updatedAt: number;
+}
+
+/** Request body for `PUT /v1/projects/:id/new-chat-drafts/:draftId`. */
+export interface SyncedNewChatDraftInput {
+    folderId: FolderId | null;
+    workspace: ChatWorkspaceChoice | null;
+    doc: SyncedComposerDoc;
+    files: SyncedDraftFile[];
+    attachments: Attachment[];
+    reply?: SyncedReplyMessage;
+    engine?: EngineId;
+    model?: string;
+    effort?: string;
+    fast?: boolean;
+    taskId?: TaskId;
+}
+
+/** Per-actor sidebar worktree and root chat order for one project. */
+export interface ProjectUiOrder {
+    worktreeOrder: string[];
+    worktreeCreations: Record<string, { time: number; chatId: ChatId }>;
+    worktreeMoves: string[];
+    chatOrder: ChatId[];
+    revision: number;
+    updatedAt: number;
+}
+
+/** Request body for `PUT /v1/projects/:id/ui-order`. */
+export interface ProjectUiOrderInput {
+    worktreeOrder: string[];
+    worktreeCreations: Record<string, { time: number; chatId: ChatId }>;
+    worktreeMoves: string[];
+    chatOrder: ChatId[];
+}
