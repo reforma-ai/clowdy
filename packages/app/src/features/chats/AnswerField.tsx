@@ -9,6 +9,7 @@ import styles from './AnswerField.module.css';
 import { draftOf, messageOf, saveDraft, useDraftDoc } from './composerDrafts';
 import { draftImageGallery } from './composerFiles';
 import { serializeMention } from './composerMentions';
+import { flushComposerDraft, setComposerDraftFocused } from './draftSync';
 import { MentionChip } from './MentionChip';
 import { useMentionTriggers } from './useMentionTriggers';
 
@@ -49,9 +50,31 @@ export function AnswerField({ draftKey, chatId, place, field, attach, paste, con
         if (held > 0) controls.onFocus();
     }, [held]);
 
+    // Flush any debounced question draft sync on unmount or key change.
+    useEffect(
+        () => () => {
+            setComposerDraftFocused(draftKey, false);
+            flushComposerDraft(draftKey);
+        },
+        [draftKey]
+    );
+
     return (
         // The caret in the words picks the answer, as it does in the plain field.
-        <div ref={box} className={styles.field} data-note={isNote || undefined} onFocus={controls.onFocus}>
+        <div
+            ref={box}
+            className={styles.field}
+            data-note={isNote || undefined}
+            onFocus={() => {
+                setComposerDraftFocused(draftKey, true);
+                controls.onFocus();
+            }}
+            onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setComposerDraftFocused(draftKey, false);
+                }
+            }}
+        >
             {held > 0 && (
                 <Attachments size="sm" className={styles.files}>
                     {attach.files.map(file => (

@@ -1094,4 +1094,123 @@ describe('Activity across spaces', () => {
         expect(seenCalls[1]).toEqual([projectId, { seen: { [target.id]: 'gen-retry-1' } }]);
         root.dispose();
     });
+
+    it('reflects remote composer, ask_user, and new-chat drafts in ActivityStore before ProjectSnapshot loads and updates live', async () => {
+        const finished = run('remote-draft-run', 'succeeded', { finishedAt: 10 });
+        const target = chat('chat-remote-draft', finished.id);
+        const questionChat = chat('chat-question-draft', 'q-run');
+        const data = createFixtureData();
+        data.chats = [target, questionChat];
+        data.runs = [finished];
+
+        const sharedTransport = new FixtureTransport({
+            data,
+            draftSync: true,
+            composerDrafts: [
+                {
+                    key: `question:${questionChat.id}:q1`,
+                    projectId,
+                    chatId: questionChat.id,
+                    doc: plainTextToDoc('Pending answer') as import('@clowdy/protocol').SyncedComposerDoc,
+                    files: [],
+                    revision: 1,
+                    updatedAt: 50,
+                },
+            ],
+            newChatDrafts: [
+                {
+                    id: 'remote-new-1',
+                    projectId,
+                    folderId: null,
+                    workspace: null,
+                    doc: plainTextToDoc('Draft from Desktop') as import('@clowdy/protocol').SyncedComposerDoc,
+                    files: [],
+                    attachments: [],
+                    revision: 1,
+                    updatedAt: 60,
+                },
+            ],
+        });
+
+        const web = new RootStore(overrideTransport(sharedTransport, { isLocal: false }), {
+            storage: memoryStorage(),
+        });
+        await web.load();
+
+        // Space is not opened yet, but ActivityStore reflects the unread chat, the remote ask_user draft, and the remote new-chat draft.
+        expect(web.projectState(projectId)).toBeUndefined();
+        expect(activityOf(web).unread).toBe(true);
+        expect(activityOf(web).entries.map(e => [e.chatId, e.newDraftId, e.title, e.draft])).toEqual([
+            [target.id, undefined, target.title, undefined],
+            [questionChat.id, undefined, questionChat.title, true],
+            ['', 'remote-new-1', 'Draft from Desktop', true],
+        ]);
+        expect(web.activity.draftTotal).toBe(2);
+
+        // Live composerDraft.upserted from another client shows up immediately and suppresses unread.
+        await sharedTransport.upsertComposerDraft(projectId, target.id, {
+            chatId: target.id,
+            doc: plainTextToDoc('Typing on desktop') as import('@clowdy/protocol').SyncedComposerDoc,
+            files: [],
+        });
+        await vi.waitFor(() => expect(web.activity.draftTotal).toBe(3));
+        expect(activityOf(web).unread).toBe(false);
+
+        // Live delete clears the draft and restores unread.
+        await sharedTransport.deleteComposerDraft(projectId, target.id);
+        await sharedTransport.deleteNewChatDraft(projectId, 'remote-new-1');
+        await vi.waitFor(() => expect(web.activity.draftTotal).toBe(1));
+        expect(activityOf(web).unread).toBe(true);
+
+        // Opening the space hydrates the remote ask_user draft into ProjectState / local store.
+        web.selectProject(projectId, { instant: true });
+        await vi.waitFor(() => expect(web.projectState(projectId)?.status).toBe('ready'));
+        expect(web.activity.draftTotal).toBe(1);
+
+        // Clean up singleton question draft for subsequent tests.
+        dropDraft(`question:${questionChat.id}:q1`);
+        web.dispose();
+    });
+
+    it('syncs new-chat drafts across Desktop and Web via the daemon and stays local on older daemons', async () => {
+        const data = createFixtureData();
+        const sharedTransport = new FixtureTransport({ data, draftSync: true });
+        const desktop = new RootStore(sharedTransport, { storage: memoryStorage() });
+        const web = new RootStore(overrideTransport(sharedTransport, { isLocal: false }), {
+            storage: memoryStorage(),
+        });
+        await desktop.load();
+        await web.load();
+
+        desktop.selectProject(projectId, { instant: true });
+        web.selectProject(projectId, { instant: true });
+        await vi.waitFor(() => expect(desktop.projectState(projectId)?.status).toBe('ready'));
+        await vi.waitFor(() => expect(web.projectState(projectId)?.status).toBe('ready'));
+
+        const created = desktop.ui
+            .forProject(projectId)
+            .newChatDrafts.createWithDoc(null, null, plainTextToDoc('Synced new chat'));
+        await vi.waitFor(() =>
+            expect(web.ui.forProject(projectId).newChatDrafts.get(created.id)?.doc).toEqual(
+                plainTextToDoc('Synced new chat')
+            )
+        );
+
+        desktop.ui.forProject(projectId).newChatDrafts.remove(created.id);
+        await vi.waitFor(() => expect(web.ui.forProject(projectId).newChatDrafts.get(created.id)).toBeUndefined());
+
+        desktop.dispose();
+        web.dispose();
+
+        // Older daemon without draft sync fields never calls draft endpoints.
+        const legacyTransport = new FixtureTransport({ data });
+        const upsertSpy = vi.spyOn(legacyTransport, 'upsertNewChatDraft');
+        const legacyRoot = new RootStore(legacyTransport, { storage: memoryStorage() });
+        await legacyRoot.load();
+        legacyRoot.selectProject(projectId, { instant: true });
+        await vi.waitFor(() => expect(legacyRoot.projectState(projectId)?.status).toBe('ready'));
+        legacyRoot.ui.forProject(projectId).newChatDrafts.createWithDoc(null, null, plainTextToDoc('Local only'));
+        expect(upsertSpy).not.toHaveBeenCalled();
+        legacyRoot.dispose();
+    });
 });

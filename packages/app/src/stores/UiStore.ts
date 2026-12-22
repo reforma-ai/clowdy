@@ -10,7 +10,7 @@ import {
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { isDraftSending } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
-import { NewChatDrafts } from './NewChatDrafts';
+import { type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
@@ -27,6 +27,7 @@ import type {
     ProjectId,
     Run,
     RunId,
+    SyncedNewChatDraft,
     Task,
     TaskId,
 } from '@clowdy/protocol';
@@ -450,9 +451,10 @@ export class ProjectUi {
         browserEnabled: () => boolean = () => true,
         globalPanel: SidePanelState = observable({ open: false, tab: 'files', expandedTabs: {} }),
         panelScope: PanelScopeResolvers = {},
-        onMarkChatRead?: OnMarkChatRead
+        onMarkChatRead?: OnMarkChatRead,
+        newChatDraftSync?: NewChatDraftSync
     ) {
-        this.newChatDrafts = new NewChatDrafts(projectId, storage);
+        this.newChatDrafts = new NewChatDrafts(projectId, storage, newChatDraftSync);
         this.taskDraft = new TaskComposerDraft(projectId, storage);
         const key = uiKey(projectId);
         const completionKey = completionsKey(projectId);
@@ -652,6 +654,58 @@ export class ProjectUi {
 
     hasRemoteReadSince(daemonProjectId: ProjectId): boolean {
         return this.#remoteSinceByProject.has(daemonProjectId);
+    }
+
+    /** Hydrates a remote `SyncedNewChatDraft` and keeps open draft header fields (`folderId`/`workspace`/`engine`) in sync. */
+    applyRemoteNewChatDraft(draft: SyncedNewChatDraft, stampedDaemonId: string | undefined, daemonId: string): boolean {
+        const applied = this.newChatDrafts.applyRemoteDraft(draft, stampedDaemonId, daemonId);
+        if (applied && this.draft && this.draftId === draft.id) {
+            this.#syncOpenDraftHeader(draft.id);
+        }
+        return applied;
+    }
+
+    /** Reconciles `ProjectSnapshot.newChatDrafts` for one daemon project and refreshes the active draft header if updated. */
+    reconcileRemoteNewChatDrafts(
+        daemonId: string,
+        daemonProjectId: ProjectId,
+        isLocal: boolean,
+        remoteDrafts: readonly SyncedNewChatDraft[]
+    ): void {
+        const openIdBefore = this.draft ? this.draftId : null;
+        this.newChatDrafts.reconcileRemoteSnapshot(daemonId, daemonProjectId, isLocal, remoteDrafts);
+        if (openIdBefore && !this.newChatDrafts.get(openIdBefore)) {
+            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+            return;
+        }
+        if (this.draft && this.draftId) this.#syncOpenDraftHeader(this.draftId);
+    }
+
+    /** Applies a remote `newChatDraft.deleted` event and replaces the open draft ID if the active draft was deleted. */
+    applyRemoteNewChatDraftDelete(draftId: string, daemonId?: string, daemonProjectId?: ProjectId): boolean {
+        const deleted = this.newChatDrafts.applyRemoteDelete(draftId, daemonId, daemonProjectId);
+        if (deleted && this.draft && this.draftId === draftId) {
+            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+        }
+        return deleted;
+    }
+
+    #syncOpenDraftHeader(draftId: string): void {
+        const saved = this.newChatDrafts.get(draftId);
+        if (!saved) return;
+        if (this.draftFolderId !== saved.folderId) {
+            this.draftFolderId = saved.folderId;
+            this.draftWorkspaceRow = null;
+        }
+        if (JSON.stringify(this.draftWorkspace) !== JSON.stringify(saved.workspace)) {
+            this.draftWorkspace = saved.workspace;
+            this.draftWorkspaceRow = null;
+        }
+        this.draftEngine = saved.engine ?? null;
+    }
+
+    dispose(): void {
+        this.newChatDrafts.dispose();
     }
 
     hasMigratedReadState(daemonProjectId: ProjectId): boolean {
@@ -1627,7 +1681,8 @@ export class UiStore {
         /** Whether the built-in browser is on: the root store hands over its setting, a test of the window state alone has the browser on. */
         private readonly browserEnabled: () => boolean = () => true,
         private readonly panelScope: PanelScopeResolvers = {},
-        private readonly onMarkChatRead?: OnMarkChatRead
+        private readonly onMarkChatRead?: OnMarkChatRead,
+        private readonly newChatDraftSync?: NewChatDraftSync
     ) {
         this.#globalPanel = observable(
             normalizeSidePanelState(
@@ -1640,7 +1695,7 @@ export class UiStore {
         if (initial?.sidePanelTab !== undefined) this.#globalPanel.tab = initial.sidePanelTab;
         makeAutoObservable<
             UiStore,
-            'storage' | 'initial' | 'tasksOf' | 'browserEnabled' | 'panelScope' | 'onMarkChatRead'
+            'storage' | 'initial' | 'tasksOf' | 'browserEnabled' | 'panelScope' | 'onMarkChatRead' | 'newChatDraftSync'
         >(this, {
             storage: false,
             initial: false,
@@ -1648,6 +1703,7 @@ export class UiStore {
             browserEnabled: false,
             panelScope: false,
             onMarkChatRead: false,
+            newChatDraftSync: false,
         });
         reaction(
             (): StoredSidePanelState => ({
@@ -1672,7 +1728,8 @@ export class UiStore {
                 this.browserEnabled,
                 this.#globalPanel,
                 this.panelScope,
-                this.onMarkChatRead
+                this.onMarkChatRead,
+                this.newChatDraftSync
             );
             this.#projects.set(projectId, ui);
         }
@@ -1770,6 +1827,7 @@ export class UiStore {
 
     /** The project was removed: its window state goes with it, kept or not. */
     forgetProject(projectId: ProjectId): void {
+        this.#projects.get(projectId)?.dispose();
         this.#projects.delete(projectId);
 
         if (this.settingsProjectId === projectId) {
@@ -1781,5 +1839,10 @@ export class UiStore {
         removeStored(this.storage, uiKey(projectId));
         removeStored(this.storage, completionsKey(projectId));
         TaskComposerDraft.forget(projectId, this.storage);
+    }
+
+    /** Clears active timers across all project UI instances. */
+    dispose(): void {
+        for (const ui of this.#projects.values()) ui.dispose();
     }
 }

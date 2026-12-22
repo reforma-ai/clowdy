@@ -1302,4 +1302,95 @@ describe('HttpTransport over backend tunnel', () => {
             transport.close();
         }
     });
+
+    it('sends composer-draft and new-chat-draft PUT/DELETE requests over the interactive socket', async () => {
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+
+        try {
+            const doc = {
+                type: 'doc' as const,
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hi' }] }],
+            };
+            const composerDraft = {
+                key: 'question:c1:q1:',
+                projectId: 'p1',
+                chatId: 'c1',
+                doc,
+                files: [],
+                revision: 1,
+                updatedAt: 100,
+            };
+            const putComposer = transport.upsertComposerDraft('p1', 'question:c1:q1:', {
+                chatId: 'c1',
+                doc,
+                files: [],
+            });
+            await vi.waitFor(() => expect(sockets).toHaveLength(1));
+            sockets[0]!.ready();
+            expect(sockets[0]!.sent[0]).toMatchObject({
+                method: 'PUT',
+                path: '/v1/projects/p1/composer-drafts?key=question%3Ac1%3Aq1%3A',
+                body: { chatId: 'c1', doc, files: [] },
+            });
+            sockets[0]!.reply({ type: 'response', id: sockets[0]!.sent[0]!.id, status: 200, body: composerDraft });
+            expect(await putComposer).toEqual(composerDraft);
+
+            const delComposer = transport.deleteComposerDraft('p1', 'question:c1:q1:');
+            await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(2));
+            expect(sockets[0]!.sent[1]).toMatchObject({
+                method: 'DELETE',
+                path: '/v1/projects/p1/composer-drafts?key=question%3Ac1%3Aq1%3A',
+            });
+            sockets[0]!.reply({
+                type: 'response',
+                id: sockets[0]!.sent[1]!.id,
+                status: 200,
+                body: { ok: true, deleted: true },
+            });
+            await delComposer;
+
+            const newDraft = {
+                id: 'd-1',
+                projectId: 'p1',
+                folderId: null,
+                workspace: null,
+                doc,
+                files: [],
+                attachments: [],
+                revision: 2,
+                updatedAt: 200,
+            };
+            const putNew = transport.upsertNewChatDraft('p1', 'd-1', {
+                folderId: null,
+                workspace: null,
+                doc,
+                files: [],
+                attachments: [],
+            });
+            await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(3));
+            expect(sockets[0]!.sent[2]).toMatchObject({
+                method: 'PUT',
+                path: '/v1/projects/p1/new-chat-drafts/d-1',
+            });
+            sockets[0]!.reply({ type: 'response', id: sockets[0]!.sent[2]!.id, status: 200, body: newDraft });
+            expect(await putNew).toEqual(newDraft);
+
+            const delNew = transport.deleteNewChatDraft('p1', 'd-1');
+            await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(4));
+            expect(sockets[0]!.sent[3]).toMatchObject({
+                method: 'DELETE',
+                path: '/v1/projects/p1/new-chat-drafts/d-1',
+            });
+            sockets[0]!.reply({
+                type: 'response',
+                id: sockets[0]!.sent[3]!.id,
+                status: 404,
+                body: { error: { code: 'not_found', message: 'Not found' } },
+            });
+            await expect(delNew).rejects.toMatchObject({ status: 404, message: 'Not found' });
+        } finally {
+            transport.close();
+        }
+    });
 });

@@ -1846,4 +1846,41 @@ describe('UiStore', () => {
             expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([false, 'tasks']);
         });
     });
+
+    it('updates the open draft header when a remote new-chat draft update arrives', () => {
+        const ui = new UiStore(memoryStorage()).forProject('p1');
+        const created = ui.newChatDrafts.createOrOpen('fld-1', null);
+        ui.openDraftId(created.id);
+
+        ui.applyRemoteNewChatDraft(
+            {
+                id: created.id,
+                projectId: 'p1',
+                folderId: 'fld-2',
+                workspace: { mode: 'new', base: 'origin/main' },
+                doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Remote' }] }] },
+                files: [],
+                attachments: [],
+                engine: 'codex',
+                revision: 2,
+                updatedAt: 200,
+            },
+            undefined,
+            'local'
+        );
+
+        expect([ui.draftFolderId, ui.draftWorkspace, ui.draftEngine]).toEqual([
+            'fld-2',
+            { mode: 'new', base: 'origin/main' },
+            'codex',
+        ]);
+
+        // Deleting the currently open draft remotely replaces draftId with a live draft so typing still persists.
+        expect(ui.applyRemoteNewChatDraftDelete(created.id, 'local', 'p1')).toBe(true);
+        expect(ui.draft).toBe(true);
+        expect(ui.draftId).toBeTruthy();
+        expect(ui.draftId).not.toBe(created.id);
+        expect(ui.newChatDrafts.get(ui.draftId!)).toBeDefined();
+        ui.dispose();
+    });
 });

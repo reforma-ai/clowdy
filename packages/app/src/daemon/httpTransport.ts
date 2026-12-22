@@ -129,6 +129,10 @@ import type {
     SkillCatalog,
     SleepMode,
     StreamItem,
+    SyncedComposerDraft,
+    SyncedComposerDraftInput,
+    SyncedNewChatDraft,
+    SyncedNewChatDraftInput,
     TaskArchivePage,
     TaskCommentsPage,
     TaskDetail,
@@ -1604,6 +1608,48 @@ export class HttpTransport implements Transport {
         });
         if (!response.ok) throw await refusal(this.#body(response), route);
         return (await this.#body(response).json()) as ChatReadState;
+    }
+
+    async upsertComposerDraft(
+        projectId: ProjectId,
+        draftKey: string,
+        body: SyncedComposerDraftInput
+    ): Promise<SyncedComposerDraft> {
+        const route = ROUTES.projectComposerDraft(projectId, draftKey);
+        const response = await this.#fetch(this.#base + route, {
+            method: 'PUT',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as SyncedComposerDraft;
+    }
+
+    async deleteComposerDraft(projectId: ProjectId, draftKey: string): Promise<void> {
+        const route = ROUTES.projectComposerDraft(projectId, draftKey);
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+    }
+
+    async upsertNewChatDraft(
+        projectId: ProjectId,
+        draftId: string,
+        body: SyncedNewChatDraftInput
+    ): Promise<SyncedNewChatDraft> {
+        const route = ROUTES.projectNewChatDraft(projectId, draftId);
+        const response = await this.#fetch(this.#base + route, {
+            method: 'PUT',
+            headers: { ...this.#headers, 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        if (!response.ok) throw await refusal(this.#body(response), route);
+        return (await this.#body(response).json()) as SyncedNewChatDraft;
+    }
+
+    async deleteNewChatDraft(projectId: ProjectId, draftId: string): Promise<void> {
+        const route = ROUTES.projectNewChatDraft(projectId, draftId);
+        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
+        if (!response.ok) throw await refusal(this.#body(response), route);
     }
 
     getDatabaseInfo(): Promise<DatabaseInfo> {

@@ -440,4 +440,149 @@ describe('NewChatDrafts', () => {
         const replacement = drafts.createOrOpen(null, null);
         expect(replacement.id).not.toBe(draft.id);
     });
+
+    it('syncs new-chat drafts with debounce, stamps daemonId on remote hydration, migrates once, and excludes recovery fields', async () => {
+        vi.useFakeTimers();
+        try {
+            const storage = memory();
+            const upserts: Array<{ daemonId: string; projectId: string; draftId: string; body: unknown }> = [];
+            const deletes: Array<{ daemonId: string; projectId: string; draftId: string }> = [];
+            let revision = 0;
+            const makeTransport = (daemonId: string) =>
+                ({
+                    upsertNewChatDraft: vi.fn(
+                        async (
+                            projectId: string,
+                            draftId: string,
+                            body: import('@clowdy/protocol').SyncedNewChatDraftInput
+                        ) => {
+                            upserts.push({ daemonId, projectId, draftId, body });
+                            return { id: draftId, projectId, ...body, revision: ++revision, updatedAt: 100 };
+                        }
+                    ),
+                    deleteNewChatDraft: vi.fn(async (projectId: string, draftId: string) => {
+                        deletes.push({ daemonId, projectId, draftId });
+                    }),
+                }) as unknown as import('../daemon/transport').Transport;
+            const localTransport = makeTransport('local');
+            const peerTransport = makeTransport('enrolled:c1:m1');
+
+            const drafts = new NewChatDrafts('ui-p', storage, {
+                resolveTarget: (_uiProjectId, daemonId) =>
+                    daemonId === 'enrolled:c1:m1'
+                        ? { daemonId, projectId: 'remote-p', isLocal: false, transport: peerTransport }
+                        : { daemonId: 'local', projectId: 'local-p', isLocal: true, transport: localTransport },
+            });
+
+            // Seed one local non-empty draft and one in-flight operation draft before first snapshot.
+            const localDraft = drafts.createOrOpen('f1', { mode: 'new', base: 'main' });
+            drafts.updateDoc(localDraft.id, text('Migrate me'));
+            const pendingDraft = drafts.createOrOpen('f1', null);
+            drafts.updateDoc(pendingDraft.id, text('In flight'));
+            drafts.updateOperation(pendingDraft.id, { type: 'chat.create', projectId: 'local-p', requestId: 'req-1' });
+            // Clear pending debounce timer from setup to test snapshot migration cleanly.
+            vi.clearAllTimers();
+
+            // Reconcile remote peer snapshot: stamps daemonId on remote draft and ignores local-daemon drafts.
+            const remoteAtt = { id: 'att-1', name: 'doc.txt', mediaType: 'text/plain', size: 12 };
+            drafts.reconcileRemoteSnapshot('enrolled:c1:m1', 'remote-p', false, [
+                {
+                    id: 'remote-d1',
+                    projectId: 'remote-p',
+                    folderId: 'rf1',
+                    workspace: { mode: 'existing', path: '/remote/wt' },
+                    doc: text('From desktop') as import('@clowdy/protocol').SyncedComposerDoc,
+                    files: [{ key: 'k1', name: 'doc.txt', mediaType: 'text/plain', size: 12, attachment: remoteAtt }],
+                    attachments: [remoteAtt],
+                    reply: { role: 'assistant', text: 'Ref' },
+                    engine: 'codex',
+                    model: 'gpt-5',
+                    effort: 'high',
+                    fast: true,
+                    taskId: 't-7',
+                    revision: 2,
+                    updatedAt: 200,
+                },
+            ]);
+            expect(drafts.get('remote-d1')).toMatchObject({
+                id: 'remote-d1',
+                daemonId: 'enrolled:c1:m1',
+                folderId: 'rf1',
+                workspace: { mode: 'existing', path: '/remote/wt' },
+                doc: text('From desktop'),
+                reply: { role: 'assistant', text: 'Ref' },
+                engine: 'codex',
+                model: 'gpt-5',
+                effort: 'high',
+                fast: true,
+                taskId: 't-7',
+            });
+
+            // Reconcile local snapshot: migrates localDraft once, never migrates pendingDraft.
+            drafts.reconcileRemoteSnapshot('local', 'local-p', true, []);
+            await vi.waitFor(() => expect(upserts).toHaveLength(1));
+            expect(upserts[0]).toMatchObject({
+                daemonId: 'local',
+                projectId: 'local-p',
+                draftId: localDraft.id,
+                body: { folderId: 'f1', workspace: { mode: 'new', base: 'main' }, doc: text('Migrate me') },
+            });
+            expect(upserts[0]!.body).not.toHaveProperty('operation');
+
+            // Typing debounces 400ms before pushing.
+            drafts.updateDoc(localDraft.id, text('Edited'));
+            vi.advanceTimersByTime(300);
+            expect(upserts).toHaveLength(1);
+            vi.advanceTimersByTime(100);
+            await vi.waitFor(() => expect(upserts).toHaveLength(2));
+
+            // Promoting (setting createdChat) deletes the synced draft on the daemon.
+            drafts.updateOperation(localDraft.id, undefined, {
+                id: 'chat-new',
+                projectId: 'local-p',
+                title: 'New',
+                mode: 'default',
+                createdAt: 1,
+                updatedAt: 1,
+            });
+            expect(deletes).toContainEqual({ daemonId: 'local', projectId: 'local-p', draftId: localDraft.id });
+
+            // Moving a synced draft to another daemon deletes on old daemon and upserts on new daemon.
+            drafts.updatePlace('remote-d1', null, null, null);
+            await vi.waitFor(() =>
+                expect(deletes).toContainEqual({
+                    daemonId: 'enrolled:c1:m1',
+                    projectId: 'remote-p',
+                    draftId: 'remote-d1',
+                })
+            );
+            await vi.waitFor(() =>
+                expect(upserts.some(item => item.daemonId === 'local' && item.draftId === 'remote-d1')).toBe(true)
+            );
+
+            // Removing a synced draft sends DELETE.
+            drafts.remove('remote-d1');
+            expect(deletes).toContainEqual({ daemonId: 'local', projectId: 'local-p', draftId: 'remote-d1' });
+
+            // Syncing a draft with stale extra keys or empty base on workspace still satisfies strict protocol schema.
+            const { syncedNewChatDraftInputSchema } = await import('@clowdy/protocol');
+            const dirtyDraft = drafts.createWithDoc(
+                'f1',
+                {
+                    mode: 'new',
+                    base: '',
+                    extraLocalField: 'ignored',
+                } as unknown as import('@clowdy/protocol').ChatWorkspaceChoice,
+                text('Sanitized')
+            );
+            await vi.waitFor(() => expect(upserts.some(item => item.draftId === dirtyDraft.id)).toBe(true));
+            const sentDirty = upserts.find(item => item.draftId === dirtyDraft.id)!;
+            expect(syncedNewChatDraftInputSchema.safeParse(sentDirty.body).success).toBe(true);
+            expect(sentDirty.body).toMatchObject({ workspace: { mode: 'new' } });
+
+            drafts.dispose();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

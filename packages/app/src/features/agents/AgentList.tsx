@@ -65,13 +65,15 @@ import { ChatMenu } from '../chats/ChatMenu';
 import { chatProvider, chatWritability } from '../chats/chatProvider';
 import { isRunActive } from '../chats/chatRun';
 import { perform } from '../chats/commands';
-import { draftOf, messageOf, useDraftRevision } from '../chats/composerDrafts';
+import { draftOf, hasDraftWords, messageOf, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
+import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
 import { deleteChat } from '../chats/deleteChat';
 import { DictationRowStatus, isDictatingChat } from '../chats/dictation/DictationRowStatus';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { downloadChat } from '../chats/download';
 import { isDraftSending } from '../chats/draftSending';
+import { hasQuestionDraftForChat } from '../chats/existingChatJournal';
 import { forkChat } from '../chats/forkChat';
 import { startHandoff } from '../chats/handoff';
 import { workspaceHead } from '../openWith/workspaceHead';
@@ -252,6 +254,7 @@ export function AgentList({
     const root = useRootStore();
     useDraftRevision();
     useDraftFilesRevision();
+    useReplyQuotesRevision();
     const project = useProjectState();
     const ui = useProjectUi();
 
@@ -447,7 +450,7 @@ export function AgentList({
                     void reconcileAnnotationCaptures(
                         root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId }),
                         draftState.id,
-                        `@new-chat:${project.id}:${draft.id}`
+                        `@new-chat:${ui.projectId ?? project.id}:${draft.id}`
                     ).catch(() => {});
                 }
             }
@@ -1249,7 +1252,7 @@ export function AgentList({
     };
 
     const renderDraft = (draft: NewChatDraft) => {
-        const draftKey = `@new-chat:${project.id}:${draft.id}`;
+        const draftKey = `@new-chat:${ui.projectId ?? project.id}:${draft.id}`;
         const draftBinding = bindingOfDraft(draft);
         const draftDaemonId = draft.daemonId ?? draftBinding?.daemonId ?? defaultBinding.daemonId;
         const draftState = draftBinding?.state ?? project;
@@ -1258,6 +1261,7 @@ export function AgentList({
         const hasContent =
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
+            Boolean(draft.reply) ||
             Boolean(
                 draft.annotations?.length || draft.annotationEdit || draft.annotationCaptures?.length || draft.deleting
             ) ||
@@ -1291,7 +1295,7 @@ export function AgentList({
                         !draft.annotationEdit &&
                         !draft.annotationCaptures?.length &&
                         !draft.reply &&
-                        filesOf(`@new-chat:${project.id}:${draft.id}`).length === 0 &&
+                        filesOf(draftKey).length === 0 &&
                         ui.pendingFilesFor(draft.id).length === 0 ? (
                             <RowControls className={styles.draftAction}>
                                 <RowActionButton
@@ -1577,7 +1581,11 @@ export function AgentList({
             : agentsInside > 0
               ? ('working' as const)
               : undefined;
-        const draft = messageOf(draftOf(chat.id)) !== '' || filesOf(chat.id).length > 0;
+        const draft =
+            hasDraftWords(draftOf(chat.id)) ||
+            filesOf(chat.id).length > 0 ||
+            !!replyQuoteOf(chat.id) ||
+            hasQuestionDraftForChat(chat.id);
         const chatCompletions =
             typeof root.activity.chatCompletionsForDaemon === 'function'
                 ? root.activity.chatCompletionsForDaemon(ownerBinding.daemonId)
