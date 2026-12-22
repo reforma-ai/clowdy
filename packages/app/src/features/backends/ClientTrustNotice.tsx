@@ -566,8 +566,8 @@ function ApprovalRequest({
                         />
                         <Button
                             type="submit"
-                            color="primary"
-                            size="sm"
+                            color="contrast"
+                            size="md"
                             isPending={pending}
                             isDisabled={number.length !== MATCH_LENGTH}
                         >
