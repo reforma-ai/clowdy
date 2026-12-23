@@ -22,10 +22,11 @@ function roleScope(invite: BackendInvitation): string {
  * Calm card at the foot of the sidebar surfacing pending Organization invitations targeted at this account,
  * matching the StarCard plate pattern so teammates never miss an invitation.
  */
-export const InvitationCard = observer(function InvitationCard() {
+export const InvitationCard = observer(function InvitationCard({ hidden = false }: { hidden?: boolean }) {
     const root = useRootStore();
-    const invite = root.pendingInvitations[0];
     const [busy, setBusy] = useState<'accept' | 'decline' | null>(null);
+    // Keep an invitation action pending if an update temporarily takes its place in the Chats list.
+    const invite = hidden ? undefined : root.pendingInvitations[0];
 
     if (!invite) return null;
 

@@ -107,15 +107,13 @@ import {
 } from './agentTree';
 import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
+import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
-import { InvitationCard } from './InvitationCard';
 import { openNewChat } from './openNewChat';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
-import { StarCard } from './StarCard';
 import { SubagentMenu } from './SubagentMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
-import { UpdateCard } from './UpdateCard';
 import { useChatListOrder } from './useChatListOrder';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
@@ -1854,9 +1852,7 @@ export function AgentList({
                 </div>
             </PanelContent>
 
-            <InvitationCard />
-            <StarCard />
-            <UpdateCard />
+            <ChatListCard />
 
             <Show when={contextMenu.isOpen ? menuChat : null}>
                 {chat => (

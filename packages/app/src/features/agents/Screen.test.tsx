@@ -3027,12 +3027,18 @@ describe('the Star on GitHub card', () => {
     });
 });
 
-it('shows the pending bundle under the Chats list with dismissal, restart, and changelog actions', async () => {
+it('shows one card under the Chats list, prioritizing updates, invitations, then GitHub stars', async () => {
     const status: UpdateStatus = { shell: '0.1.10', bundle: 314, ready: null, daemonWaiting: false };
     const restartToUpdate = vi.fn(async () => undefined);
     let publish: ((status: UpdateStatus) => void) | undefined;
-    const card = () =>
-        container.querySelector<HTMLElement>(`section[aria-label="${m.desktop_settings_copy_update_ready()}"]`);
+    const updateTitle = m.desktop_settings_copy_update_ready();
+    const starTitle = m.desktop_conversation_star_on_github();
+    const inviteTitle = 'Invitation to Demo';
+    const card = () => container.querySelector<HTMLElement>(`section[aria-label="${updateTitle}"]`);
+    const visibleCards = () =>
+        [...container.querySelectorAll('section[aria-label]')]
+            .map(section => section.getAttribute('aria-label'))
+            .filter(label => label === updateTitle || label === starTitle || label === inviteTitle);
     const stop = watchUpdates(
         {
             getUpdateStatus: async () => status,
@@ -3049,18 +3055,43 @@ it('shows the pending bundle under the Chats list with dismissal, restart, and c
     const installed = (ready: number) => act(async () => publish?.({ ...status, ready }));
 
     try {
-        expect(card()).toBeNull();
+        expect(visibleCards()).toEqual([starTitle]);
+        await act(async () =>
+            runInAction(() => {
+                store.pendingInvitations = [
+                    {
+                        id: 'inv_demo',
+                        teamId: 'org_demo',
+                        role: 'member',
+                        spaceAccess: 'all',
+                        expiresAt: Date.now() + 60_000,
+                        state: 'pending',
+                        acceptedUserId: null,
+                        organization: { id: 'org_demo', name: 'Demo' },
+                    },
+                ];
+            })
+        );
+        expect(visibleCards()).toEqual([inviteTitle]);
         await installed(316);
+        expect(visibleCards()).toEqual([updateTitle]);
         expect(
             container.querySelector('[aria-label="Agents"]')!.compareDocumentPosition(card()!) &
                 Node.DOCUMENT_POSITION_FOLLOWING
         ).toBeTruthy();
         expect(card()!.querySelector('a')?.href).toBe(`${GITHUB_URL}/blob/main/CHANGELOG.md`);
         await press(card()!.querySelector(`button[aria-label="${m.desktop_conversation_close()}"]`)!);
-        expect(card()).toBeNull();
+        expect(visibleCards()).toEqual([inviteTitle]);
         await installed(316);
-        expect(card()).toBeNull();
+        expect(visibleCards()).toEqual([inviteTitle]);
+        await act(async () =>
+            runInAction(() => {
+                store.pendingInvitations = [];
+            })
+        );
+        expect(visibleCards()).toEqual([starTitle]);
         await installed(317);
+        expect(visibleCards()).toEqual([updateTitle]);
         const restart = [...card()!.querySelectorAll('button')].find(
             button => button.textContent?.trim() === m.desktop_settings_about_restart()
         )!;

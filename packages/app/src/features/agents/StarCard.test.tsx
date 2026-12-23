@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { GITHUB_URL } from '@clowdy/constants';
 import { runInAction } from 'mobx';
-import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,13 +12,6 @@ import { STAR_CARD_MIN_AGE_MS, starCardPreferences } from './starCardState';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/*
- * The card on the fixture daemon, whose personal space is twelve days old and whose project has six chats. The test build has no MobX observer plugin, so the card is wrapped by
- * hand here, as the plugin does in the app.
- */
-
-const Observed = observer(StarCard);
-
 let container: HTMLDivElement;
 let reactRoot: Root;
 let store: RootStore;
@@ -28,7 +20,7 @@ const draw = () =>
     act(async () => {
         reactRoot.render(
             <RootStoreProvider value={store}>
-                <Observed />
+                <StarCard />
             </RootStoreProvider>
         );
     });
