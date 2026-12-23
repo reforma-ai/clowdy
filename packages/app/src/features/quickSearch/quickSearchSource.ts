@@ -3,13 +3,15 @@ import { docPaths } from '../chats/mentionItems';
 import { isHiddenPath, treeLayout } from '../files';
 import { compareDocs } from '../files/docsScope';
 import { filesManagerOf as managerOf, showFilesTab, tabOf } from '../files/openInFiles';
+import { type ServerPlaceKey, serversOf } from '../servers/serversStore';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { foundChats } from './quickSearchChats';
+import { foundCommands } from './quickSearchServers';
 
 import type { FileManager } from '@clowdy/file-manager';
 import type { DocsTree, ProjectId } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
-import type { Found, FoundChat, FoundDoc, QuickSearchSource } from './QuickSearchModel';
+import type { Found, FoundChat, FoundCommand, FoundDoc, QuickSearchSource } from './QuickSearchModel';
 
 /** The most files the daemon is asked for by the project's list: its own cap. */
 const FILE_LIMIT = 100;
@@ -63,7 +65,7 @@ export async function openFound(
     root: RootStore,
     projectId: ProjectId,
     place: Place,
-    found: Exclude<Found, FoundChat | FoundDoc>
+    found: Exclude<Found, FoundCommand | FoundChat | FoundDoc>
 ): Promise<void> {
     // A worktree that is not made yet has no file to open (the palette lists none of it either).
     if (!isPlaceReady(place)) return;
@@ -126,8 +128,52 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
     let manager: FileManager | undefined;
     // The documents are read from the disk once for the palette that is open: it is a few seconds of someone typing, not a watch.
     let documents: Promise<DocsTree> | undefined;
+    const hasServers =
+        ready &&
+        typeof transport?.listServers === 'function' &&
+        typeof transport?.startServer === 'function' &&
+        typeof transport?.stopServer === 'function';
+    const serverStore = hasServers ? serversOf(transport) : undefined;
+    const serverKey: ServerPlaceKey | undefined = hasServers
+        ? { projectId, folderId: folder.id, ...(workspaceId && { workspaceId }) }
+        : undefined;
+    let releaseServers: (() => void) | undefined;
+    let disposed = false;
+
+    const placeServers = () => {
+        if (!serverStore || !serverKey) return undefined;
+        // Callers such as `ReferencePicker` use `quickSearchSource(...).files(...)` without calling `dispose()`.
+        // Observe `ServersStore` lazily only when commands are actually queried so file-only callers never leak polling.
+        if (!disposed && !releaseServers) releaseServers = serverStore.observe(serverKey);
+
+        return serverStore.of(serverKey);
+    };
 
     return {
+        commands: query => {
+            const servers = placeServers();
+
+            if (!servers) return [];
+
+            return foundCommands({
+                rows: servers.rows,
+                query,
+                root,
+                projectId,
+                place,
+                transport,
+            });
+        },
+        commandsPending: () => {
+            const servers = placeServers();
+
+            return servers ? !servers.settled : false;
+        },
+        commandsError: () => {
+            const servers = placeServers();
+
+            return servers && servers.settled && servers.rows.length === 0 ? servers.error : undefined;
+        },
         chats: query => {
             const ui = root.projectUi(projectId);
 
@@ -212,11 +258,32 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
             return search.result ?? { files: [], truncated: false };
         },
         open: found => {
+            if (found.kind === 'command') {
+                switch (found.primaryAction) {
+                    case 'open':
+                        found.open();
+                        return true;
+                    case 'start':
+                        found.start();
+                        return true;
+                    case 'output':
+                        found.showOutput();
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
             if (found.kind === 'chat') void openChat(root, project, root.projectUi(projectId), found.chatId);
             else if (found.kind === 'doc')
                 void openFound(root, projectId, place, { kind: 'file', id: found.id, path: found.path });
             else void openFound(root, projectId, place, found);
         },
-        dispose: () => manager?.search.dispose(),
+        dispose: () => {
+            disposed = true;
+            releaseServers?.();
+            releaseServers = undefined;
+            manager?.search.dispose();
+        },
     };
 }

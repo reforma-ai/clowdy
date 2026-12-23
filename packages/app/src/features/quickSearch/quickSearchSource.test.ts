@@ -402,4 +402,20 @@ describe("the palette over the fixture's worktree of Car Rental", () => {
         worktree.dispose?.();
         own.dispose?.();
     });
+
+    it('does not poll ServersStore until commands are read, and stops observing on dispose', async () => {
+        const project = store.selectedProject!;
+        const listServers = vi.spyOn(store.transport, 'listServers');
+        const filesOnly = quickSearchSource(store, project, { folder: project.project.folders[0]! });
+
+        await filesOnly.files('price');
+        expect(listServers).not.toHaveBeenCalled();
+
+        const withCommands = quickSearchSource(store, project, { folder: project.project.folders[0]! });
+
+        withCommands.commands?.('');
+        await vi.waitFor(() => expect(listServers).toHaveBeenCalledOnce());
+
+        withCommands.dispose?.();
+    });
 });

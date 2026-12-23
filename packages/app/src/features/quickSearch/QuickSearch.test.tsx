@@ -222,7 +222,7 @@ describe('the quick search palette', () => {
         expect(time('Booking old').title).toBe(`Last active Mar 15, ${years} 9:30 AM`);
     });
 
-    it('shows the latest chats on the All tab while nothing is typed, and nothing of the files', async () => {
+    it('shows commands and links before recent chats on the All tab while nothing is typed, and nothing of the files', async () => {
         await open('all');
 
         expect(names().length).toBeGreaterThan(0);
@@ -230,7 +230,7 @@ describe('the quick search palette', () => {
             [...document.body.querySelectorAll('[role="listbox"] [role="group"]')].map(group =>
                 group.getAttribute('aria-label')
             )
-        ).toEqual(['Recent chats']);
+        ).toEqual(['Commands and links', 'Recent chats']);
     });
 
     it('opens the chat of the row on Enter, and leaves the side panel as it was', async () => {
@@ -372,6 +372,11 @@ describe('the quick search palette', () => {
         press('Tab');
         await settle();
 
+        expect(field().placeholder).toBe('Search commands and links');
+
+        press('Tab');
+        await settle();
+
         expect(field().placeholder).toBe('Search chats by title');
 
         press('Tab');
@@ -386,6 +391,7 @@ describe('the quick search palette', () => {
         expect(document.activeElement).toBe(field());
         expect(document.body.querySelectorAll('[role="listbox"] [role="group"]')).toHaveLength(1);
 
+        press('Tab', { shiftKey: true });
         press('Tab', { shiftKey: true });
         press('Tab', { shiftKey: true });
         press('Tab', { shiftKey: true });
@@ -516,5 +522,92 @@ describe('the quick search palette', () => {
         await open('all');
 
         expect(document.body.querySelector('[role="combobox"]')).toBeNull();
+    });
+
+    it('lists and filters commands and links on the Commands tab, and runs or opens them on Enter', async () => {
+        const transport = new FixtureTransport({
+            servers: { states: ['running', 'stopped'], commands: true, links: true, startDelayMs: 10 },
+        });
+        store.dispose();
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await store.browserSettings.setEnabled(false);
+        const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+        await open('commands');
+
+        expect(rows().map(row => row.textContent)).toEqual([
+            expect.stringContaining('buzz-api'),
+            expect.stringContaining('buzz-web'),
+            expect.stringContaining('bun-install'),
+            expect.stringContaining('Jira board'),
+            expect.stringContaining('Storybook'),
+        ]);
+
+        // Running server opens on Enter.
+        press('Enter');
+        await settle(100);
+
+        expect(openSpy).toHaveBeenCalledWith('http://localhost:3000', '_blank', 'noopener');
+        expect(document.body.querySelector('[role="combobox"]')).toBeNull();
+
+        // Stopped command starts on Enter and closes the palette.
+        await open('commands');
+        type('bun-install');
+        await settle();
+        expect(rows()).toHaveLength(1);
+        press('Enter');
+        await settle(100);
+
+        expect(document.body.querySelector('[role="combobox"]')).toBeNull();
+        const listed = await transport.listServers(FIXTURE_PROJECT_ID, {
+            folderId: store.selectedProject!.project.folders[0]!.id,
+        });
+        expect(listed.servers.find(server => server.name === 'bun-install')?.status).toBe('running');
+    });
+
+    it('supports stopping a running command and jumping to output from row buttons', async () => {
+        const transport = new FixtureTransport({
+            servers: { states: ['running', 'stopped'], commands: true },
+        });
+        store.dispose();
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        const ui = store.ui.forProject(FIXTURE_PROJECT_ID);
+
+        await open('commands');
+        const apiRow = rows()[0]!;
+        const stopButton = apiRow.querySelector<HTMLButtonElement>('button[data-action="stop"]');
+        const outputButton = apiRow.querySelector<HTMLButtonElement>('button[data-action="output"]');
+
+        expect(stopButton).not.toBeNull();
+        expect(outputButton).not.toBeNull();
+
+        // Stop keeps the palette open and updates the row status.
+        await act(async () => stopButton!.click());
+        await settle(100);
+
+        expect(document.body.querySelector('[role="combobox"]')).not.toBeNull();
+        expect(rows()[0]!.querySelector('button[data-action="stop"]')).toBeNull();
+
+        // Show output closes the palette and opens the Terminal tab.
+        const listed = await transport.listServers(FIXTURE_PROJECT_ID, {
+            folderId: store.selectedProject!.project.folders[0]!.id,
+        });
+        expect(listed.servers[0]!.status).toBe('stopped');
+
+        await act(async () => {
+            // Re-start buzz-api via Enter to verify Show output when running.
+            press('Enter');
+        });
+        await settle(100);
+        await open('commands');
+        const runningOutput = rows()[0]!.querySelector<HTMLButtonElement>('button[data-action="output"]')!;
+        await act(async () => runningOutput.click());
+        await settle(100);
+
+        expect(document.body.querySelector('[role="combobox"]')).toBeNull();
+        expect(ui.sidePanelOpen).toBe(true);
+        expect(ui.sidePanelTab).toBe('terminal');
     });
 });

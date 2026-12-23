@@ -109,7 +109,7 @@ describe('the search button of the title band', () => {
         await act(async () => searchButton()!.click());
         await vi.waitFor(() => expect(field()).not.toBeNull());
 
-        expect(field()!.placeholder).toBe('Search chats, files, documents and the text in them');
+        expect(field()!.placeholder).toBe('Search commands, chats, files, documents and the text in them');
     });
 
     it("stays in place but is disabled while Settings is over the project's screen", async () => {

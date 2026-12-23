@@ -4,14 +4,21 @@ import { makeAutoObservable, runInAction } from 'mobx';
 
 import type { SearchResult } from '@clowdy/file-manager/provider';
 import type { Chat, ChatId, Run } from '@clowdy/protocol';
+import type { ServerRow } from '../servers/serversStore';
 
-export type QuickSearchTab = 'all' | 'chats' | 'files' | 'docs' | 'text';
+export type QuickSearchTab = 'all' | 'commands' | 'chats' | 'files' | 'docs' | 'text';
 
 export const QUICK_SEARCH_TABS: ReadonlyArray<{ value: QuickSearchTab; label: string }> = [
     {
         value: 'all',
         get label() {
             return m.desktop_workspace_all();
+        },
+    },
+    {
+        value: 'commands',
+        get label() {
+            return m.desktop_workspace_commands();
         },
     },
     {
@@ -39,6 +46,21 @@ export const QUICK_SEARCH_TABS: ReadonlyArray<{ value: QuickSearchTab; label: st
         },
     },
 ];
+
+/** A command, server, or link of the active place (`launch.json`). */
+export interface FoundCommand {
+    kind: 'command';
+    id: string;
+    row: ServerRow;
+    /** Primary action triggered on Enter/click, or `undefined` when nothing can be started, opened, or inspected right now. */
+    primaryAction: 'open' | 'start' | 'output' | undefined;
+    /** Secondary text shown at the row's end (address or status note). */
+    note?: string;
+    open: () => void;
+    start: () => void;
+    stop: () => void;
+    showOutput: () => void;
+}
 
 /** A chat of the project whose title has the words typed, or, with nothing typed, one of the latest. */
 export interface FoundChat {
@@ -78,16 +100,25 @@ export interface FoundLine {
     ranges: ReadonlyArray<{ start: number; end: number }>;
 }
 
-export type Found = FoundChat | FoundFile | FoundDoc | FoundLine;
+export type Found = FoundCommand | FoundChat | FoundFile | FoundDoc | FoundLine;
 
 export interface FoundSection {
-    id: 'chats' | 'archived' | 'files' | 'docs' | 'text';
+    id: 'commands' | 'chats' | 'archived' | 'files' | 'docs' | 'text';
     title: string;
     items: Found[];
 }
 
 /** Where the search looks and what choosing a result does. A source fails with an `Error` whose message the palette shows. */
 export interface QuickSearchSource {
+    /**
+     * The commands, servers, and links of the place that answer `query`, best first. Read synchronously from the shared `ServersStore`
+     * so changes (starting, running, stopped) reflect immediately while the palette is open.
+     */
+    commands?: (query: string) => FoundCommand[];
+    /** Whether the initial read of commands for this place is still in flight. */
+    commandsPending?: () => boolean;
+    /** Error message when reading commands failed and no cached list is available. */
+    commandsError?: () => string | undefined;
     /**
      * The chats that answer `query`, best first, all of them: the model takes as many as its tab shows. Read at once and not waited for, from what the app holds, so the
      * list follows the chats as they change; a blank query is the chats of the person's latest work.
@@ -99,7 +130,8 @@ export interface QuickSearchSource {
     docs: (query: string) => Promise<string[]>;
     /** The lines of the files' content that have `query`. */
     text: (query: string) => Promise<SearchResult>;
-    open: (found: Found) => void;
+    /** Runs the primary action on `found`. Returning `false` keeps the palette open. */
+    open: (found: Found) => boolean | void;
     /** Whatever the source holds while the palette is open. */
     dispose?: () => void;
 }
@@ -108,10 +140,13 @@ export interface QuickSearchSource {
 export const TYPING_DELAY = 150;
 const QUERY_HISTORY_LIMIT = 50;
 /** The rows of each list: the tab of one kind lists up to its own, the All tab a few of each. Documents come before files: they are what the project's work is written down in. */
+export const COMMAND_ROWS = 100;
 export const CHAT_ROWS = 50;
 export const FILE_ROWS = 50;
 export const DOC_ROWS = 50;
 export const LINE_ROWS = 200;
+export const ALL_RECENT_COMMAND_ROWS = 8;
+export const ALL_COMMAND_ROWS = 6;
 export const ALL_CHAT_ROWS = 4;
 export const ALL_ARCHIVED_ROWS = 3;
 /** With nothing typed the All tab lists the latest chats and nothing else, so it has room for more of them. */
@@ -174,6 +209,7 @@ export class QuickSearchModel {
     /** Some search for the tab is still running. */
     get pending(): boolean {
         return (
+            (this.#wantsCommands && (this.source.commandsPending?.() ?? false)) ||
             (this.#wantsFiles && this.filesPending) ||
             (this.#wantsDocs && this.docsPending) ||
             (this.#wantsLines && this.linesPending)
@@ -183,6 +219,7 @@ export class QuickSearchModel {
     /** Every search the tab needs has answered for the query as it is now: an empty list is then an empty answer, and not one still to come. */
     get answered(): boolean {
         return (
+            (!this.#wantsCommands || (!(this.source.commandsPending?.() ?? false) && !this.source.commandsError?.())) &&
             (!this.#wantsFiles || this.files?.query === this.query) &&
             (!this.#wantsDocs || this.docs?.query === this.query) &&
             (!this.#wantsLines || this.lines?.query === this.query)
@@ -194,6 +231,7 @@ export class QuickSearchModel {
         if (this.rows.length > 0) return null;
 
         return (
+            (this.#wantsCommands && (this.source.commandsError?.() ?? null)) ||
             (this.#wantsFiles && this.filesError) ||
             (this.#wantsDocs && this.docsError) ||
             (this.#wantsLines && this.linesError) ||
@@ -205,6 +243,21 @@ export class QuickSearchModel {
     get sections(): FoundSection[] {
         const all = this.tab === 'all';
         const sections: FoundSection[] = [];
+
+        if (this.#wantsCommands && this.source.commands) {
+            const commands = this.source
+                .commands(this.query)
+                .slice(0, all ? (this.blank ? ALL_RECENT_COMMAND_ROWS : ALL_COMMAND_ROWS) : COMMAND_ROWS);
+
+            if (commands.length > 0)
+                sections.push({
+                    id: 'commands',
+                    get title() {
+                        return m.desktop_conversation_commands_and_links();
+                    },
+                    items: commands,
+                });
+        }
 
         if (this.#wantsChats) {
             // The archive is a list of its own, after the chats in use.
@@ -397,13 +450,11 @@ export class QuickSearchModel {
         this.activeId = found.id;
     }
 
-    /** Opens a row (the one the keys are on, without one). Whether there was any. */
+    /** Opens a row (the one the keys are on, without one). Returns whether the palette should close. */
     open(found: Found | undefined = this.active): boolean {
         if (!found) return false;
 
-        this.source.open(found);
-
-        return true;
+        return this.source.open(found) !== false;
     }
 
     dispose(): void {
@@ -412,6 +463,10 @@ export class QuickSearchModel {
         this.#docsRun++;
         this.#linesRun++;
         this.source.dispose?.();
+    }
+
+    get #wantsCommands(): boolean {
+        return this.tab === 'all' || this.tab === 'commands';
     }
 
     get #wantsChats(): boolean {

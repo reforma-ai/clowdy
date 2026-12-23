@@ -5,6 +5,7 @@ import type { QuickSearchTab } from './QuickSearchModel';
 
 /** The ids of the commands that open the palette on a tab, which the palette's own tabs ask for the hint of each. */
 export const QUICK_SEARCH_COMMAND = 'search.open';
+export const QUICK_SEARCH_COMMANDS_COMMAND = 'search.commands';
 export const QUICK_SEARCH_CHATS_COMMAND = 'search.chats';
 export const QUICK_SEARCH_FILES_COMMAND = 'search.files';
 export const QUICK_SEARCH_DOCS_COMMAND = 'search.docs';
@@ -13,6 +14,7 @@ export const QUICK_SEARCH_TEXT_COMMAND = 'search.text';
 /** The command that opens each tab. */
 export const TAB_COMMANDS: Record<QuickSearchTab, string> = {
     all: QUICK_SEARCH_COMMAND,
+    commands: QUICK_SEARCH_COMMANDS_COMMAND,
     chats: QUICK_SEARCH_CHATS_COMMAND,
     files: QUICK_SEARCH_FILES_COMMAND,
     docs: QUICK_SEARCH_DOCS_COMMAND,
@@ -43,6 +45,18 @@ export function quickSearchCommands({ open, available }: QuickSearchCommandsDeps
             inOverlays: true,
             when: available,
             handler: () => open('all'),
+        },
+        {
+            id: QUICK_SEARCH_COMMANDS_COMMAND,
+            get title() {
+                return m.desktop_search_commands();
+            },
+            group: 'General',
+            keys: '$mod+Shift+p',
+            inInputs: true,
+            inOverlays: true,
+            when: available,
+            handler: () => open('commands'),
         },
         {
             id: QUICK_SEARCH_CHATS_COMMAND,
