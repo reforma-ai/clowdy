@@ -3017,6 +3017,30 @@ describe('a chat that works in a worktree', () => {
         expect(badge(second.id)).toBeNull();
         expect(reads.mock.calls.filter(([, , name]) => name === 'feature/current')).toHaveLength(1);
     });
+
+    it('hides finished cross-worktree thread placeholders when completed threads are hidden unless open', async () => {
+        await restart();
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        await draw(() =>
+            runInAction(() => {
+                ui().setChatListLayout('worktree');
+                project().chats.set('c-6a', { ...project().chats.get('c-6a')!, workspace });
+                project().chats.set('c-6b', { ...project().chats.get('c-6b')!, workspace });
+            })
+        );
+
+        expect(rowKeys()).toEqual(expect.arrayContaining(['@linked-thread:c-6a', '@linked-thread:c-6b']));
+
+        await draw(() => chatListPreferences.setShowFinishedThreads(false));
+
+        expect(rowKeys()).toContain('@linked-thread:c-6a');
+        expect(rowKeys()).not.toContain('@linked-thread:c-6b');
+
+        await draw(() => ui().openChat('c-6b'));
+        await draw();
+
+        expect(rowKeys()).toContain('@linked-thread:c-6b');
+    });
 });
 
 describe('the Star on GitHub card', () => {

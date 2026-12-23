@@ -55,9 +55,7 @@ export interface WorkingSummaryRow extends RowBase {
 
 export type AgentRow = ChatRow | SubagentRow | WorkingSummaryRow;
 
-export interface AgentRowsInput {
-    /** The chats at depth 0, in the list's order (`visibleChats`). */
-    roots: readonly Chat[];
+export interface ThreadVisibilityInput {
     /** The threads a chat started directly, oldest first; archived ones are left out here. */
     threadsOf: (chatId: ChatId) => readonly Chat[];
     runs: ReadonlyMap<RunId, Run>;
@@ -66,16 +64,21 @@ export interface AgentRowsInput {
      * it started, which it can only do when it knows them. Without it no sub-agent is a row.
      */
     agentsOf?: (chat: Chat) => readonly Run[];
-    /** The chats whose threads and sub-agents are open. Every other one is folded. */
-    expanded: ReadonlySet<ChatId>;
     /** List a thread whose run is over, and a sub-agent whose run is over. */
     showFinished: boolean;
-    /** Show a compact working summary row under a collapsed chat that has hidden active agents inside it. */
-    showWorkingSummary?: boolean;
     /** The chat the screen shows: it stays listed whatever the filter says. */
     openChatId?: ChatId;
     /** The sub-agent whose page is open: it stays listed whatever the filter says. */
     openRunId?: RunId;
+}
+
+export interface AgentRowsInput extends ThreadVisibilityInput {
+    /** The chats at depth 0, in the list's order (`visibleChats`). */
+    roots: readonly Chat[];
+    /** The chats whose threads and sub-agents are open. Every other one is folded. */
+    expanded: ReadonlySet<ChatId>;
+    /** Show a compact working summary row under a collapsed chat that has hidden active agents inside it. */
+    showWorkingSummary?: boolean;
 }
 
 /** The native sub-agents of each orchestrator, by its run id, oldest first: one pass over the runs, for the list to ask by chat. A chat with none has no entry. */
@@ -188,50 +191,18 @@ const countNodes = (nodes: readonly AgentNode[]): number =>
  * something listed is below it (it still works, or it is the open page) or it is the open page itself (the open chat, the open sub-agent, which stays below
  * a folded chat too), and a row's fold counts only what is listed.
  */
-export function agentRows({
-    roots,
+/** Shared visibility filter for nested threads and cross-worktree thread links. */
+export function createThreadVisibility({
     threadsOf,
     runs,
     agentsOf,
-    expanded,
     showFinished,
-    showWorkingSummary = false,
     openChatId,
     openRunId,
-}: AgentRowsInput): AgentRow[] {
+}: ThreadVisibilityInput) {
     const listed = new Map<ChatId, Chat[]>();
     const visiting = new Set<ChatId>();
     const listedAgents = new Map<ChatId, { all: AgentNode[]; folded: AgentNode[] }>();
-    const surfacing = new Map<ChatId, boolean>();
-
-    // The threads of a chat that the filter keeps, worked out bottom up so that a thread kept for its own sake keeps its parents too.
-    const listedThreads = (chatId: ChatId): Chat[] => {
-        const known = listed.get(chatId);
-
-        if (known) return known;
-
-        visiting.add(chatId);
-
-        const kept = threadsOf(chatId).filter(thread => {
-            // Chats form a tree by contract; the guard keeps a corrupt parent cycle from looping.
-            if (thread.archivedAt !== undefined || visiting.has(thread.id)) return false;
-
-            const below = listedThreads(thread.id);
-
-            return (
-                showFinished ||
-                thread.id === openChatId ||
-                below.length > 0 ||
-                agentsOfChat(thread).all.length > 0 ||
-                !isFinishedThread(thread, runs)
-            );
-        });
-
-        visiting.delete(chatId);
-        listed.set(chatId, kept);
-
-        return kept;
-    };
 
     // A sub-agent below a folded chat: it is the open page or it asks, or one of those is below it.
     const surfaceAgents = (nodes: readonly AgentNode[]): AgentNode[] =>
@@ -286,6 +257,61 @@ export function agentRows({
 
         return known;
     };
+
+    const isThreadShown = (thread: Chat): boolean => {
+        // Chats form a tree by contract; the guard keeps a corrupt parent cycle from looping.
+        if (thread.archivedAt !== undefined || visiting.has(thread.id)) return false;
+
+        const below = listedThreads(thread.id);
+
+        return (
+            showFinished ||
+            thread.id === openChatId ||
+            below.length > 0 ||
+            agentsOfChat(thread).all.length > 0 ||
+            !isFinishedThread(thread, runs)
+        );
+    };
+
+    // The threads of a chat that the filter keeps, worked out bottom up so that a thread kept for its own sake keeps its parents too.
+    const listedThreads = (chatId: ChatId): Chat[] => {
+        const known = listed.get(chatId);
+
+        if (known) return known;
+
+        visiting.add(chatId);
+
+        const kept = threadsOf(chatId).filter(isThreadShown);
+
+        visiting.delete(chatId);
+        listed.set(chatId, kept);
+
+        return kept;
+    };
+
+    return { listedThreads, agentsOfChat, isThreadShown };
+}
+
+export function agentRows({
+    roots,
+    threadsOf,
+    runs,
+    agentsOf,
+    expanded,
+    showFinished,
+    showWorkingSummary = false,
+    openChatId,
+    openRunId,
+}: AgentRowsInput): AgentRow[] {
+    const { listedThreads, agentsOfChat } = createThreadVisibility({
+        threadsOf,
+        runs,
+        agentsOf,
+        showFinished,
+        openChatId,
+        openRunId,
+    });
+    const surfacing = new Map<ChatId, boolean>();
 
     // The chat shows below a folded one: it asks, or has a sub-agent that is shown so, or a thread below it is shown so.
     const surfaces = (chat: Chat): boolean => {
