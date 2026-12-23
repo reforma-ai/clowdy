@@ -133,8 +133,6 @@
         content: '';
         position: absolute;
         inset: 0;
-        /* Optional row border drawn without changing the layout or the sliding highlight. */
-        border: var(--clowdy-listbox-item-border, 0);
         border-radius: inherit;
         corner-shape: inherit;
         z-index: -1;

@@ -3160,7 +3160,8 @@ describe('worktree cards', () => {
         [...container.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(row => row.dataset.worktreeCard);
     const overview = () =>
         container.querySelector<HTMLElement>(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
-    const overviewAction = (key: string) => overview().querySelector<HTMLElement>(`[data-key="${key}"]`)!;
+    const overviewActions = () => [...overview().querySelectorAll<HTMLButtonElement>('[role="group"] > button')];
+    const overviewAction = (label: string) => overviewActions().find(button => button.textContent === label)!;
     const overviewPathButton = () => overview().querySelector<HTMLButtonElement>('button[aria-haspopup]')!;
     const openGroupArchive = async (key: string) => {
         await openWorktreeMenu(key);
@@ -3470,7 +3471,9 @@ describe('worktree cards', () => {
         await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
         await vi.waitFor(() => expect(currentPlace(project(), ui()).workspace?.path).toContain('/search-filters'));
         await draw();
-        await press(overviewAction(tab));
+        const label =
+            tab === 'files' ? m.desktop_connections_open_in_files() : m.desktop_connections_open_in_terminal();
+        await press(overviewAction(label));
         await vi.waitFor(() =>
             expect({
                 tab: ui().sidePanelTab,
@@ -3498,7 +3501,7 @@ describe('worktree cards', () => {
         await draw(() => ui().setGroupByWorktree(true));
         await press(rowOf(workspaceKey()));
         await draw();
-        await press(overviewAction('terminal'));
+        await press(overviewAction(m.desktop_connections_open_in_terminal()));
         expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
         await draw(() => store.selectProject(FIXTURE_EMPTY_PROJECT_ID, { instant: true }));
         await draw(() => store.selectProject(FIXTURE_PROJECT_ID, { instant: true }));
@@ -4009,12 +4012,12 @@ describe('worktree cards', () => {
         else {
             await press(rowOf(workspaceKey()));
             await draw();
-            const actions = overview().querySelectorAll('[role="grid"] [role="row"]');
+            const actions = overviewActions();
             expect([actions[0]?.textContent, actions[1]?.textContent]).toEqual([
                 m.desktop_conversation_new_chat(),
                 m.desktop_settings_copy_archived_chats(),
             ]);
-            await press(overviewAction('archive'));
+            await press(overviewAction(m.desktop_settings_copy_archived_chats()));
         }
         const list = document.body.querySelector<HTMLElement>('[role="grid"][aria-label="Archived chats"]')!;
         await press(list.querySelector<HTMLElement>('[data-key="c-10"] button[aria-label^="Actions of"]')!);

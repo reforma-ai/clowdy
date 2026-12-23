@@ -42,7 +42,7 @@
     display: flex;
     flex: none;
     flex-direction: column;
-    gap: var(--spacing-md);
+    gap: var(--spacing-xl);
     width: min(100%, 27rem);
     margin: auto;
     container-type: inline-size;
@@ -51,7 +51,7 @@
 .checkoutHeader {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: var(--spacing-md);
     margin-block-end: var(--spacing-md);
 }
 
@@ -68,16 +68,10 @@
     height: var(--spacing-20);
 }
 
-.checkoutActions,
-.checkoutFooter {
+.checkoutActions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--spacing-md);
-}
-
-.checkoutActions {
-    --clowdy-listbox-item-border: 1px solid var(--color-secondary-border);
-    --clowdy-listbox-item-start-gap: var(--spacing-sm);
 }
 
 .checkoutButton {
@@ -91,17 +85,23 @@
     flex: none;
 }
 
-@container (max-width: 21rem) {
-    .checkoutActions > :global([role='row']):not(.checkoutTopAction) {
-        grid-column: 1 / -1;
-    }
+.checkoutArchiveContent {
+    width: 100%;
+}
 
-    .checkoutFooter {
-        grid-template-columns: minmax(0, 1fr);
+.checkoutArchiveContent > svg:last-child {
+    margin-inline-start: auto;
+}
+
+@container (max-width: 21rem) {
+    .checkoutActions > .checkoutButton:nth-of-type(n + 3) {
+        grid-column: 1 / -1;
     }
 }
 
 .checkoutFooter {
+    display: flex;
+    justify-content: center;
     border-top: 1px solid var(--color-surface-border);
-    padding-block-start: var(--spacing-md);
+    padding-block-start: var(--spacing-xl);
 }
