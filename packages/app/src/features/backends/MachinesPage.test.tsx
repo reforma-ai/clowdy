@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
+import { ROUTES } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,6 +24,7 @@ import {
     mockBackends,
     mockDaemon,
     ok,
+    TEAM_BACKEND,
 } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
@@ -1539,6 +1541,92 @@ describe('Machines page', () => {
         await settle();
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+    });
+
+    it('loads and saves automatic updates through the selected Cloud device', async () => {
+        const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverAutoUpdate}`;
+        await draw([CLOUD_IN], [{ ...OTHER, workspace: { access: 'owner' } }], [], {
+            [`GET ${path}`]: ok({ enabled: true }),
+            [`POST ${path}`]: request => ok(request.body),
+        });
+
+        await press(buttonNamed(container, `${OTHER.name} actions`));
+        await press(
+            [...document.body.querySelectorAll('[role="menuitem"]')].find(
+                item => item.textContent?.trim() === m.desktop_connections_automatic_updates()
+            )
+        );
+        await settle();
+
+        const control = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[role="switch"]')!;
+        expect(control.checked).toBe(true);
+        await press(control);
+        await settle();
+        expect(control.checked).toBe(false);
+        expect(bridge.request).toHaveBeenCalledWith({
+            connectionId: CLOUD_IN.id,
+            method: 'POST',
+            path,
+            body: { enabled: false },
+        });
+    });
+
+    it('loads and saves automatic updates over SSH without a Cloud enrollment', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
+        });
+        ssh.serverAutoUpdate
+            .mockResolvedValueOnce({ enabled: false })
+            .mockRejectedValueOnce(new Error('Connection closed after saving'))
+            .mockResolvedValueOnce({ enabled: true });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        await press(buttonNamed(container, `${BUILD.name} actions`));
+        await press(
+            [...document.body.querySelectorAll('[role="menuitem"]')].find(
+                item => item.textContent?.trim() === m.desktop_connections_automatic_updates()
+            )
+        );
+        await settle();
+
+        const control = () => document.body.querySelector<HTMLInputElement>('[role="dialog"] input[role="switch"]')!;
+        expect(control().checked).toBe(false);
+        await press(control());
+        await settle();
+        expect(control().checked).toBe(true);
+        expect(ssh.serverAutoUpdate.mock.calls).toEqual([
+            [BUILD.id, undefined],
+            [BUILD.id, true],
+            [BUILD.id, undefined],
+        ]);
+    });
+
+    it('uses an authorized Cloud registration for auto-updates when a merged device has no SSH tunnel', async () => {
+        const paired = { ...OTHER, id: 'machine_alternate', workspace: { access: 'owner' as const } };
+        const primary = { ...OTHER, online: false, workspace: { access: 'none' as const } };
+        const environment = {
+            ...BUILD,
+            remoteMachineIds: { [CLOUD_IN.backendId!]: primary.id, [TEAM_BACKEND.backendId!]: paired.id },
+        };
+        const ssh = mockBridge({ environments: [environment], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        const path = `/v1/machines/${paired.id}/daemon${ROUTES.serverAutoUpdate}`;
+        await draw([CLOUD_IN, TEAM_BACKEND], [primary, paired], [], {
+            'GET /v1/machines': request => ok([request.connectionId === CLOUD_IN.id ? primary : paired]),
+            [`GET ${path}`]: ok({ enabled: true }),
+        });
+
+        await press(buttonNamed(container, `${primary.name} actions`));
+        await press(document.body.querySelector('[role="menuitem"][data-key="auto-update"]'));
+        await settle();
+        expect(bridge.request).toHaveBeenCalledWith({ connectionId: TEAM_BACKEND.id, method: 'GET', path });
+        expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
     });
 
     it('merges SSH and Paired rows via remoteMachineIds, hides Scoped sharing, renames both, and removes all paired registrations', async () => {

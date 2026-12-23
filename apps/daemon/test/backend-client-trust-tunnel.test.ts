@@ -19,6 +19,7 @@ test('account trust gates enabled hosts and revocation permanently ends the old 
             body: JSON.stringify(body),
         });
     expect((await f.remote(second.token, 'health')).status).toBe(403);
+    expect((await f.remote(second.token, 'server-auto-update')).status).toBe(403);
     const request = await (await post(second.token, '/v1/client-trust/request', { name: 'Second client' })).json();
     const pending = await (await f.call(f.client.token, '/v1/client-trust')).json();
     expect(pending.requests).toContainEqual(request);

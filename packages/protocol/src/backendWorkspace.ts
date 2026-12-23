@@ -124,6 +124,8 @@ export type BackendWorkspaceOperation =
     | 'agent-sign-in-terminal'
     | 'git-auto-sync-get'
     | 'git-auto-sync-set'
+    | 'server-auto-update-get'
+    | 'server-auto-update-set'
     | 'pull-request-attribution-get'
     | 'pull-request-attribution-set'
     | 'github-get'
@@ -273,6 +275,8 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'agent-sign-in-terminal',
     'git-auto-sync-get',
     'git-auto-sync-set',
+    'server-auto-update-get',
+    'server-auto-update-set',
     'pull-request-attribution-get',
     'pull-request-attribution-set',
     'github-get',
@@ -367,6 +371,7 @@ const JSON_BODIES = [
     'git-clone',
     'agent-sign-in-terminal',
     'git-auto-sync-set',
+    'server-auto-update-set',
     'pull-request-attribution-set',
     'github-install',
     'github-sign-in',
@@ -737,6 +742,8 @@ const SHAPES: Shape[] = [
     shape('agent-sign-in-terminal', 'POST', `/v1/agents/${ID_TEXT}/sign-in-terminal`, {}, [], 'http', true),
     shape('git-auto-sync-get', 'GET', '/v1/git-auto-sync', {}, [], 'http', true),
     shape('git-auto-sync-set', 'POST', '/v1/git-auto-sync', {}, [], 'http', true),
+    shape('server-auto-update-get', 'GET', '/v1/server-auto-update', {}, [], 'http', true),
+    shape('server-auto-update-set', 'POST', '/v1/server-auto-update', {}, [], 'http', true),
     shape('pull-request-attribution-get', 'GET', '/v1/pull-request-attribution', {}, [], 'http', true),
     shape('pull-request-attribution-set', 'POST', '/v1/pull-request-attribution', {}, [], 'http', true),
     shape('github-get', 'GET', '/v1/github', {}, [], 'http', true),
@@ -1008,6 +1015,7 @@ const BODIES = {
         .strictObject({ cols: z.number(), rows: z.number() })
         .refine(value => isTerminalSize(value.cols, value.rows)),
     'git-auto-sync-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    'server-auto-update-set': z.strictObject({ enabled: z.boolean() }),
     'pull-request-attribution-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
     'github-install': z.strictObject({ tool: z.enum(GITHUB_TOOL_IDS) }),
     'github-sign-in': z.strictObject({}),

@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PROTOCOL_VERSION } from '@clowdy/protocol';
+import { PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { sha256 } from '../bundleManifest';
@@ -919,6 +919,36 @@ test('calls pairDaemon without a relayPort when no local backend is running, the
         expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
         expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 })
     );
+});
+
+test('sets automatic updates through the specified authenticated SSH tunnel only', async () => {
+    const { service } = await setup({
+        build: { outcome: 'connected', port: 51000, token: 'token-build' },
+        lab: { outcome: 'connected', port: 51001, token: 'token-lab' },
+    });
+    const build = await service.save({ host: 'build' });
+    const lab = await service.save({ host: 'lab' });
+    await service.connect(build.id);
+    await service.connect(lab.id);
+
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ enabled: false }));
+    try {
+        await expect(service.serverAutoUpdate(lab.id, 'false')).rejects.toThrow(RemoteInputError);
+        await expect(service.serverAutoUpdate(lab.id, false)).resolves.toEqual({ enabled: false });
+        expect(request).toHaveBeenCalledExactlyOnceWith(
+            `http://127.0.0.1:51001${ROUTES.serverAutoUpdate}`,
+            expect.objectContaining({
+                method: 'POST',
+                headers: expect.objectContaining({ authorization: 'Bearer token-lab' }),
+                body: JSON.stringify({ enabled: false }),
+            })
+        );
+        await service.disconnect(lab.id);
+        await expect(service.serverAutoUpdate(lab.id, true)).rejects.toThrow(RemoteInputError);
+        expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+        request.mockRestore();
+    }
 });
 
 test('supports local dev package builds without a publicKey for install and update', async () => {

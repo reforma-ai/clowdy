@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-23
 
+- New managed Linux execution devices install verified Clowdy updates and restart automatically when no runs are active. Turn updates off or back on for each device in Settings → Cloud & Devices over SSH or Cloud (awaiting integration).
 - Pause outgoing Cloud and SSH device connections in Settings → Cloud & Devices while working locally. Resume them anytime with the same saved devices (awaiting integration).
 - Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve.
 

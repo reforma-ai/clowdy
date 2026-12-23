@@ -50,6 +50,7 @@ import {
     RemoteMachineSshRow,
 } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
+import { cloudServerAutoUpdate, openServerAutoUpdateDialog } from './ServerAutoUpdateDialog';
 
 import type {
     BackendClientTrustRequest,
@@ -680,9 +681,24 @@ export const MachinesPage = observer(function MachinesPage() {
                         const visibleMachines = locked
                             ? remoteMachines.filter(({ connection }) => connection.id !== confirmationConnection?.id)
                             : remoteMachines;
+                        const canManageCloudUpdates = ({ connection, machine }: PairedMachineRef) =>
+                            !remoteDevicesPaused &&
+                            machine.platform === 'linux' &&
+                            machine.online &&
+                            machine.workspace?.access === 'owner' &&
+                            connection.user?.id === machine.ownerUserId;
+                        const cloudAutoUpdate =
+                            ({ connection, machine }: PairedMachineRef) =>
+                            async (enabled?: boolean) => {
+                                if (root?.remoteDevicesPaused) {
+                                    throw new Error(m.desktop_connections_remote_devices_paused());
+                                }
+                                return cloudServerAutoUpdate(connection.id, machine.id, enabled);
+                            };
                         const mergedMachineIds = new Set<string>();
                         const pairedByEnvironmentId = new Map<string, PairedSshMachine>();
                         const unpairTargetsByEnvironmentId = new Map<string, PairedMachineRef[]>();
+                        const updateTargetByEnvironmentId = new Map<string, PairedMachineRef>();
                         for (const environment of sshEnvironments) {
                             const ownedTargets = remoteMachines
                                 .filter(
@@ -701,6 +717,8 @@ export const MachinesPage = observer(function MachinesPage() {
                             );
                             if (visibleMatches.length === 0) continue;
                             for (const match of visibleMatches) mergedMachineIds.add(match.machine.id);
+                            const updateTarget = visibleMatches.find(canManageCloudUpdates);
+                            if (updateTarget) updateTargetByEnvironmentId.set(environment.id, updateTarget);
                             const primary = visibleMatches[0]!;
                             const isOwner = Boolean(
                                 primary.connection.user && primary.machine.ownerUserId === primary.connection.user.id
@@ -760,12 +778,14 @@ export const MachinesPage = observer(function MachinesPage() {
                         const hasMachines = remoteEntries.length > 0;
                         const renderRemoteEntry = (entry: RemoteDeviceItem) => {
                             if (entry.kind === 'ssh') {
+                                const updateTarget = updateTargetByEnvironmentId.get(entry.environment.id);
                                 return (
                                     <RemoteMachineSshRow
                                         bridge={sshBridge!}
                                         environment={entry.environment}
                                         status={remoteEnvironments.statusOf(entry.environment.id)}
                                         paired={entry.paired}
+                                        cloudAutoUpdate={updateTarget && cloudAutoUpdate(updateTarget)}
                                         unpairTargets={entry.unpairTargets}
                                         onConfirmClient={conn => void confirmClient(conn)}
                                         isInstalling={sshState?.installingId === entry.environment.id}
@@ -786,6 +806,8 @@ export const MachinesPage = observer(function MachinesPage() {
                                     : PLATFORM_ICONS[item.platform];
                             const canControl = item.workspace?.access === 'owner';
                             const isOwner = Boolean(connection.user && item.ownerUserId === connection.user.id);
+                            const target = { connection, machine: item };
+                            const autoUpdate = canManageCloudUpdates(target) ? cloudAutoUpdate(target) : undefined;
                             const needsCode = Boolean(isOwner && item.controllerRequired && !canControl);
                             const details = [
                                 machineDescription(item, now),
@@ -850,6 +872,8 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         onAction={key => {
                                                             if (key === 'rename') {
                                                                 openRenameMachineDialog(backends, connection, item);
+                                                            } else if (key === 'auto-update' && autoUpdate) {
+                                                                openServerAutoUpdateDialog(item.name, autoUpdate);
                                                             } else if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
                                                             }
@@ -860,6 +884,13 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             text={m.common_rename()}
                                                             icon={<EditPen />}
                                                         />
+                                                        {autoUpdate && (
+                                                            <MenuItem
+                                                                id="auto-update"
+                                                                text={m.desktop_connections_automatic_updates()}
+                                                                icon={<Refresh />}
+                                                            />
+                                                        )}
                                                         <MenuSeparator />
                                                         <MenuItem
                                                             id="remove"

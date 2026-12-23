@@ -68,6 +68,18 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
     // A non-owner teammate (even with an approved client) gets 404 on every tunnel route.
     expect((await f.remote(bob.credential.token, 'health')).status).toBe(404);
     expect((await f.remote(bob.credential.token, 'snapshot')).status).toBe(404);
+    expect((await f.remote(bob.credential.token, 'server-auto-update')).status).toBe(404);
+    expect(
+        (
+            await f.remote(bob.credential.token, 'server-auto-update', 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ enabled: false }),
+            })
+        ).status
+    ).toBe(404);
+    const unsupportedUpdates = await f.remote(f.client.token, 'server-auto-update');
+    expect(unsupportedUpdates.status).toBe(200);
+    expect(await unsupportedUpdates.json()).toBeNull();
 
     // Owner has local unlinked project + Space-linked project.
     const secretLocal = openFolder(f.h, { 'secret.txt': 'owner only' });

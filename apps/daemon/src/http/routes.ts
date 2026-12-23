@@ -23,6 +23,7 @@ import {
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { readAutoUpdateSetting, writeAutoUpdateSetting } from '../../server/auto-update-setting';
 import {
     type ActorContext,
     actorKey,
@@ -153,6 +154,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/browser-settings$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
+    /^\/v1\/server-auto-update$/,
     /^\/v1\/pull-request-attribution$/,
     /^\/v1\/shutdown$/,
     /^\/v1\/backend-worker(?:\/|$)/,
@@ -515,6 +517,26 @@ export function createRoutes(context: RouteContext): Route[] {
                     value,
                     chats: services.archiveRetention.preview(value),
                 } satisfies ArchiveRetentionPreview);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/server-auto-update$/,
+            handle: async () => {
+                const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
+                return json(serverDir ? ((await readAutoUpdateSetting(serverDir)) ?? null) : null);
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/server-auto-update$/,
+            handle: async request => {
+                const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
+                if (!serverDir || !(await readAutoUpdateSetting(serverDir))) {
+                    throw unavailable('Automatic updates are unavailable for this device');
+                }
+                const { enabled } = await readJson(request, z.strictObject({ enabled: z.boolean() }));
+                return json(await writeAutoUpdateSetting(serverDir, enabled));
             },
         },
         {
