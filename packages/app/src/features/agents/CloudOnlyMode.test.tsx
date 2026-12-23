@@ -2082,6 +2082,14 @@ describe('cloudOnly workspace UI', () => {
             ['enrolled:cloud:mach_fast', 'loading'],
             ['enrolled:cloud:mach_slow', 'loading'],
         ]);
+        const syncCard = container.querySelector('[data-syncing-devices]');
+        const chatGrid = container.querySelector(`[aria-label="${m.desktop_conversation_agents()}"]`);
+        expect(syncCard).not.toBeNull();
+        expect(chatGrid).not.toBeNull();
+        expect(chatGrid!.compareDocumentPosition(syncCard!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(syncCard!.querySelectorAll('[role="status"]')).toHaveLength(2);
+        expect(syncCard!.querySelectorAll('[data-sync-device] [role="status"]')).toHaveLength(2);
+        expect(syncCard!.querySelector('[data-sync-device] [role="status"]')?.getAttribute('data-size')).toBe('unset');
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')).toBeNull();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
         expect(

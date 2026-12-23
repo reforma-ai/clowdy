@@ -507,19 +507,24 @@
 
 .syncCard {
     display: flex;
+    flex: none;
     flex-direction: column;
     gap: var(--spacing-xs);
-    margin-bottom: var(--spacing-md);
+    margin: var(--spacing-md);
     padding: var(--spacing-8) var(--spacing-10);
+    border: 1px solid var(--color-secondary-muted-border);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    background: var(--color-secondary-muted);
+    background-color: var(--color-secondary-muted-light);
+}
+
+section + .syncCard {
+    margin-block-start: 0;
 }
 
 .syncHeader {
     display: flex;
     align-items: center;
-    gap: var(--spacing-6);
     color: var(--color-text);
 }
 
@@ -528,7 +533,7 @@
     flex-direction: column;
     gap: var(--spacing-2);
     margin: 0;
-    padding: 0 0 0 var(--spacing-4);
+    padding: 0;
     list-style: none;
 }
 
@@ -544,9 +549,13 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: var(--spacing-14);
-    height: var(--spacing-14);
+    width: var(--spacing-12);
+    height: var(--spacing-12);
     color: var(--color-secondary-muted-text);
+}
+
+.syncSpinner {
+    --spinner-size: var(--spacing-10);
 }
 
 .syncItem[data-sync-state='done'] .syncIcon {

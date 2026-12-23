@@ -1781,45 +1781,6 @@ export function AgentList({
                 >
                     <Plus aria-hidden="true" /> {m.desktop_conversation_new_chat()}
                 </Button>
-                {isSyncing && (
-                    <div className={styles.syncCard} role="status" data-syncing-devices>
-                        <div className={styles.syncHeader}>
-                            <Spinner size="xs" aria-hidden="true" />
-                            <Text variant="xs" weight="medium">
-                                {m.desktop_syncing_with_devices()}
-                            </Text>
-                        </div>
-                        {syncItems.length > 0 && (
-                            <ul className={styles.syncList}>
-                                {syncItems.map(item => (
-                                    <li
-                                        key={item.daemonId}
-                                        className={styles.syncItem}
-                                        data-sync-device={item.daemonId}
-                                        data-sync-state={item.state}
-                                    >
-                                        <span className={styles.syncIcon} aria-hidden="true">
-                                            {item.state === 'done' ? (
-                                                <Check size={12} />
-                                            ) : item.state === 'failed' ? (
-                                                <AttentionCircle size={12} />
-                                            ) : (
-                                                <Spinner size="xxs" />
-                                            )}
-                                        </span>
-                                        <Text
-                                            variant="xs"
-                                            color={item.state === 'done' ? 'secondary' : 'default'}
-                                            truncate
-                                        >
-                                            {item.name}
-                                        </Text>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </div>
-                )}
                 <div
                     ref={list}
                     onClickCapture={onClick}
@@ -1916,6 +1877,41 @@ export function AgentList({
             </PanelContent>
 
             <ChatListCard />
+
+            {isSyncing && (
+                <div className={styles.syncCard} role="status" data-syncing-devices>
+                    <div className={styles.syncHeader}>
+                        <Text variant="xs" weight="medium">
+                            {m.desktop_syncing_with_devices()}
+                        </Text>
+                    </div>
+                    {syncItems.length > 0 && (
+                        <ul className={styles.syncList}>
+                            {syncItems.map(item => (
+                                <li
+                                    key={item.daemonId}
+                                    className={styles.syncItem}
+                                    data-sync-device={item.daemonId}
+                                    data-sync-state={item.state}
+                                >
+                                    <span className={styles.syncIcon} aria-hidden="true">
+                                        {item.state === 'done' ? (
+                                            <Check size={12} />
+                                        ) : item.state === 'failed' ? (
+                                            <AttentionCircle size={12} />
+                                        ) : (
+                                            <Spinner size="unset" className={styles.syncSpinner} />
+                                        )}
+                                    </span>
+                                    <Text variant="xs" color={item.state === 'done' ? 'secondary' : 'default'} truncate>
+                                        {item.name}
+                                    </Text>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
 
             <Show when={contextMenu.isOpen ? menuChat : null}>
                 {chat => (
