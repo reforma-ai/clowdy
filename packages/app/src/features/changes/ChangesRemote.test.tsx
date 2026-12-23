@@ -2350,7 +2350,7 @@ describe('Create PR in the sidebar', () => {
         expect(row(125)).toBeNull();
         expect(row(124)).toBeNull();
         const archiveToggle = buttonOf('Archived PR')!;
-        expect(archiveToggle.getAttribute('data-variant')).toBe('filling');
+        expect(archiveToggle.getAttribute('data-variant')).toBe('inline');
         expect(archiveToggle.getAttribute('aria-expanded')).toBe('false');
         await press(archiveToggle);
         await settle();

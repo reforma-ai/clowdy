@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { GridList } from '@clowdy/components/List';
-import { ChevronDown, ChevronRight } from '@clowdy/icons/14';
+import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
 import { useState } from 'react';
 
 import styles from './BranchPullRequestList.module.css';
@@ -90,14 +90,14 @@ export function BranchPullRequestList({
                 <>
                     <Button
                         size="xs"
-                        variant="filling"
+                        variant="inline"
                         color="secondary"
                         className={styles.archive}
                         aria-expanded={expanded}
                         onPress={() => setExpanded(value => !value)}
                     >
+                        {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                         {m.desktop_git_archived_requests({ type: words.short })}
-                        {expanded ? <ChevronDown /> : <ChevronRight />}
                     </Button>
                     {expanded && (
                         <GridList
