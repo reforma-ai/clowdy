@@ -751,8 +751,6 @@ describe('comparison base', () => {
         );
         const relation = baseButton().previousElementSibling!;
         expect(relation.textContent).toBe('is 2 ahead, 1 behind');
-        expect(relation.querySelector('.color-success-text')?.textContent).toBe('2 ahead');
-        expect(relation.querySelector('.color-warning-text')?.textContent).toBe('1 behind');
         await press(relation);
         expect(document.querySelector('[role="option"][data-key="dev"]')).toBeNull();
         await press(baseButton());

@@ -85,19 +85,18 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
     const label = `${m.desktop_workspace_comparison_base()}: ${baseLabel}`;
     const ahead = base?.state === 'ready' ? base.ahead : 0;
     const behind = base?.state === 'ready' ? base.behind : 0;
-    const relation = comparisonRelation(ahead, behind);
-    const upToDate =
-        base?.state === 'ready' && !facts.status.stale
+    const relation =
+        comparisonRelation(ahead, behind) ??
+        (base?.state === 'ready' && !facts.status.stale
             ? m.desktop_workspace_comparison_relation_up_to_date()
-            : undefined;
-    const relationText = relation?.text ?? upToDate;
-    const comparison = !compact && relationText !== undefined ? `${current} ${relationText} ${baseLabel}` : undefined;
+            : undefined);
+    const comparison = !compact && relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
 
     return (
         <div className={styles.baseControl}>
-            {!compact && relationText && (
+            {!compact && relation && (
                 <Text color="secondary" truncate className={styles.baseRelation}>
-                    {relation?.content ?? upToDate}
+                    {relation}
                 </Text>
             )}
             <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
