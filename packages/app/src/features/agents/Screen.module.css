@@ -81,7 +81,6 @@
     padding-block: var(--spacing-4);
 }
 
-.checkoutPrimary,
 .checkoutActions,
 .checkoutFooter {
     display: grid;
@@ -90,6 +89,7 @@
 }
 
 .checkoutActions {
+    --clowdy-listbox-item-border: 1px solid var(--color-secondary-border);
     --clowdy-listbox-item-start-gap: var(--spacing-sm);
 }
 
@@ -104,8 +104,10 @@
 }
 
 @container (max-width: 21rem) {
-    .checkoutPrimary,
-    .checkoutActions,
+    .checkoutActions > :global([role='row']):not(.checkoutTopAction) {
+        grid-column: 1 / -1;
+    }
+
     .checkoutFooter {
         grid-template-columns: minmax(0, 1fr);
     }

@@ -158,27 +158,29 @@ export function CheckoutOverview({
                         <Text as="h2" variant="heading-3" wrap="anywhere">
                             {name}
                         </Text>
-                        {branchLabel && (
-                            <Chip
-                                tone="neutral"
-                                aria-label={
-                                    copyBranch ? `${branchLabel}, ${m.desktop_workspace_copy_branch_name()}` : undefined
-                                }
-                                title={copyBranch ? undefined : branchLabel}
-                                tooltip={
-                                    copyBranch ? (
+                        {branchLabel &&
+                            (copyBranch ? (
+                                <Button
+                                    variant="bordered"
+                                    size="xs"
+                                    truncate
+                                    aria-label={`${branchLabel}, ${m.desktop_workspace_copy_branch_name()}`}
+                                    tooltip={
                                         <>
                                             {m.desktop_workspace_copy_branch_name()}
                                             <br />
                                             {branchLabel}
                                         </>
-                                    ) : undefined
-                                }
-                                onPress={copyBranch}
-                            >
-                                {branchLabel}
-                            </Chip>
-                        )}
+                                    }
+                                    onPress={copyBranch}
+                                >
+                                    <Text truncate>{branchLabel}</Text>
+                                </Button>
+                            ) : (
+                                <Chip tone="neutral" title={branchLabel}>
+                                    {branchLabel}
+                                </Chip>
+                            ))}
                     </div>
                     <div className={styles.checkoutPath}>
                         <Text as="code" variant="code" color="secondary" select="text" wrap="anywhere" title={path}>
@@ -187,39 +189,13 @@ export function CheckoutOverview({
                         <CopyButton
                             value={path}
                             size="xs"
-                            variant="filling"
+                            variant="bordered"
                             aria-label={m.desktop_workspace_copy_path()}
                             tooltip={m.desktop_workspace_copy_path()}
                         />
                     </div>
                     {description && <Text color="secondary">{description}</Text>}
                 </header>
-                <div className={styles.checkoutPrimary}>
-                    <Button
-                        className={styles.checkoutButton}
-                        variant="bordered"
-                        size="md"
-                        fullWidth
-                        truncate
-                        isDisabled={unavailable || pending}
-                        onPress={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
-                    >
-                        <NewChat aria-hidden="true" />
-                        <Text truncate>{m.desktop_conversation_new_chat()}</Text>
-                    </Button>
-                    <Button
-                        className={styles.checkoutButton}
-                        variant="bordered"
-                        size="md"
-                        fullWidth
-                        truncate
-                        isDisabled={unavailable || pending}
-                        onPress={() => openQuickSearch(root)}
-                    >
-                        <Search aria-hidden="true" />
-                        <Text truncate>{m.desktop_workspace_search()}</Text>
-                    </Button>
-                </div>
                 <GridList
                     className={styles.checkoutActions}
                     layout="grid"
@@ -229,6 +205,24 @@ export function CheckoutOverview({
                         workspace ? m.desktop_conversation_worktree_actions() : m.desktop_conversation_folder_actions()
                     }
                 >
+                    <GridListItem
+                        id="new-chat"
+                        className={styles.checkoutTopAction}
+                        text={m.desktop_conversation_new_chat()}
+                        icon={<NewChat aria-hidden="true" />}
+                        isDisabled={unavailable || pending}
+                        onAction={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
+                    />
+                    <GridListItem
+                        id="archive"
+                        className={styles.checkoutTopAction}
+                        ref={archiveRef}
+                        text={m.desktop_settings_copy_archived_chats()}
+                        icon={<Archive aria-hidden="true" />}
+                        endAffix={<ChevronRight aria-hidden="true" />}
+                        render={props => <div {...props} aria-expanded={popover === 'archive'} />}
+                        onAction={() => setPopover('archive')}
+                    />
                     {inside.map(action => (
                         <GridListItem
                             key={action.id}
@@ -239,6 +233,13 @@ export function CheckoutOverview({
                             onAction={action.run}
                         />
                     ))}
+                    <GridListItem
+                        id="search"
+                        text={m.desktop_workspace_search()}
+                        icon={<Search aria-hidden="true" />}
+                        isDisabled={unavailable || pending}
+                        onAction={() => openQuickSearch(root)}
+                    />
                     {outside.length > 0 && (
                         <GridListItem
                             id="outside"
@@ -253,15 +254,6 @@ export function CheckoutOverview({
                             onAction={() => setPopover('outside')}
                         />
                     )}
-                    <GridListItem
-                        id="archive"
-                        ref={archiveRef}
-                        text={m.desktop_settings_copy_archived_chats()}
-                        icon={<Archive aria-hidden="true" />}
-                        endAffix={<ChevronRight aria-hidden="true" />}
-                        render={props => <div {...props} aria-expanded={popover === 'archive'} />}
-                        onAction={() => setPopover('archive')}
-                    />
                     {repair?.locate && (
                         <GridListItem
                             id="locate"
@@ -275,7 +267,7 @@ export function CheckoutOverview({
                     <footer className={styles.checkoutFooter}>
                         <Button
                             className={styles.checkoutButton}
-                            variant="filling"
+                            variant="bordered"
                             color="danger"
                             size="md"
                             fullWidth
