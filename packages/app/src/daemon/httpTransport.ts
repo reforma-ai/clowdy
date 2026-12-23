@@ -352,7 +352,6 @@ export class HttpTransport implements Transport {
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
     readonly #git: InteractiveSocket;
-    #detachWake?: () => void;
 
     constructor({
         url,
@@ -480,19 +479,6 @@ export class HttpTransport implements Transport {
             return interactiveLane(method, routePath, accept) ? overSocket(input, init) : overHttp(input, init);
         };
         this.#sleep = sleep;
-        if (typeof window !== 'undefined') {
-            const doc = typeof document === 'undefined' ? undefined : document;
-            const onOnline = () => this.wake();
-            const onVisibility = () => {
-                if (!doc || doc.visibilityState === 'visible') this.wake();
-            };
-            window.addEventListener('online', onOnline);
-            doc?.addEventListener('visibilitychange', onVisibility);
-            this.#detachWake = () => {
-                window.removeEventListener('online', onOnline);
-                doc?.removeEventListener('visibilitychange', onVisibility);
-            };
-        }
     }
 
     #routePath(pathname: string): string {
@@ -680,7 +666,7 @@ export class HttpTransport implements Transport {
         this.#git.reset();
     }
 
-    /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
+    /** Reconnects dropped sockets and probes active ones after sleep or a network change. The window's `RootStore.wake` calls it. */
     wake(): void {
         this.#foreground.wake();
         this.#background.wake();
@@ -689,8 +675,6 @@ export class HttpTransport implements Transport {
 
     /** Closes all sockets for good: the window or the target goes away. */
     close(): void {
-        this.#detachWake?.();
-        this.#detachWake = undefined;
         this.#foreground.close();
         this.#background.close();
         this.#git.close();
