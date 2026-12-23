@@ -100,6 +100,7 @@ import {
     busySubagents,
     type ChatRow,
     chatDotTone,
+    createThreadVisibility,
     folderById,
     groupFolderOf,
     isActiveThread,
@@ -872,6 +873,25 @@ export function AgentList({
 
         let bEntries: ListEntry[];
         if (groupedByWorktree) {
+            const visibilityByState = new Map<ProjectState, ReturnType<typeof createThreadVisibility>>();
+            const visibilityOf = (cardState: ProjectState) => {
+                let visibility = visibilityByState.get(cardState);
+                if (!visibility) {
+                    const agentsByRoot = nativeAgentsByRoot(cardState.runs.values());
+                    visibility = createThreadVisibility({
+                        threadsOf: chatId => cardState.threadsOf(chatId),
+                        runs: cardState.runs,
+                        agentsOf: chat =>
+                            (chat.orchestratorRunId !== undefined && agentsByRoot.get(chat.orchestratorRunId)) ||
+                            NO_RUNS,
+                        showFinished: showFinishedThreads,
+                        openChatId,
+                        openRunId: openRun?.id,
+                    });
+                    visibilityByState.set(cardState, visibility);
+                }
+                return visibility;
+            };
             bEntries = bShownCards.map(card => {
                 const isCollapsed = ui.collapsedWorktrees.includes(card.key);
                 const cardState = card.projectState ?? bState;
@@ -897,7 +917,8 @@ export function AgentList({
                                   !card.roots.some(root => root.id === chat.id) &&
                                   !ancestorChats(cardState.chats, chat.id).some(ancestor =>
                                       card.roots.some(root => root.id === ancestor.id)
-                                  )
+                                  ) &&
+                                  visibilityOf(cardState).isThreadShown(chat)
                           ),
                 };
             });

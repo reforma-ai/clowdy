@@ -566,7 +566,7 @@ describe('the quick search palette', () => {
         expect(listed.servers.find(server => server.name === 'bun-install')?.status).toBe('running');
     });
 
-    it('supports stopping a running command and jumping to output from row buttons', async () => {
+    it('shows Stop for a running command without a Show output button, and opens command output when clicking the row', async () => {
         const transport = new FixtureTransport({
             servers: { states: ['running', 'stopped'], commands: true },
         });
@@ -578,10 +578,9 @@ describe('the quick search palette', () => {
         await open('commands');
         const apiRow = rows()[0]!;
         const stopButton = apiRow.querySelector<HTMLButtonElement>('button[data-action="stop"]');
-        const outputButton = apiRow.querySelector<HTMLButtonElement>('button[data-action="output"]');
 
         expect(stopButton).not.toBeNull();
-        expect(outputButton).not.toBeNull();
+        expect(apiRow.querySelector('button[data-action="output"]')).toBeNull();
 
         // Stop keeps the palette open and updates the row status.
         await act(async () => stopButton!.click());
@@ -590,20 +589,25 @@ describe('the quick search palette', () => {
         expect(document.body.querySelector('[role="combobox"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('button[data-action="stop"]')).toBeNull();
 
-        // Show output closes the palette and opens the Terminal tab.
         const listed = await transport.listServers(FIXTURE_PROJECT_ID, {
             folderId: store.selectedProject!.project.folders[0]!.id,
         });
         expect(listed.servers[0]!.status).toBe('stopped');
 
-        await act(async () => {
-            // Re-start buzz-api via Enter to verify Show output when running.
-            press('Enter');
-        });
+        // Start a command without a URL and open its output by clicking its row.
+        type('bun-install');
+        await settle();
+        press('Enter');
         await settle(100);
+
         await open('commands');
-        const runningOutput = rows()[0]!.querySelector<HTMLButtonElement>('button[data-action="output"]')!;
-        await act(async () => runningOutput.click());
+        type('bun-install');
+        await settle();
+        const commandRow = rows()[0]!;
+        expect(commandRow.querySelector('button[data-action="stop"]')).not.toBeNull();
+        expect(commandRow.querySelector('button[data-action="output"]')).toBeNull();
+
+        await act(async () => commandRow.click());
         await settle(100);
 
         expect(document.body.querySelector('[role="combobox"]')).toBeNull();

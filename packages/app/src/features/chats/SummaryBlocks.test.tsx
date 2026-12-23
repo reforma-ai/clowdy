@@ -1764,11 +1764,17 @@ describe('the last run in the changes group', () => {
 });
 
 describe('the context row', () => {
-    const compacts = (available: boolean) => (data: FixtureData) => {
-        withContext(92_300, 200_000)(data);
+    const compacts =
+        (available: boolean, native = available) =>
+        (data: FixtureData) => {
+            withContext(92_300, 200_000)(data);
 
-        for (const agent of data.agents) agent.canCompact = available;
-    };
+            for (const agent of data.agents) {
+                agent.enabled = available;
+                agent.status = available ? 'ready' : 'disabled';
+                agent.canCompact = native;
+            }
+        };
 
     it('uses the Russian context usage and compaction wording in the summary', async () => {
         await start({ tweak: compacts(true) });
@@ -1845,6 +1851,16 @@ describe('the context row', () => {
         await press(row);
 
         expect(command).not.toHaveBeenCalled();
+    });
+
+    it('offers Compact context even when an enabled agent has no native compact command', async () => {
+        await start({ tweak: compacts(true, false) });
+        await store.refreshAgents();
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        await open();
+
+        expect(rowIn('Context usage', 'Compact context')).not.toBeNull();
     });
 
     it('hides the compact button and reason when the agent cannot compact', async () => {

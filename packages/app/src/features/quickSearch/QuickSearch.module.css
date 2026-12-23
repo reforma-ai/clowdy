@@ -154,14 +154,9 @@
 }
 
 .commandControls {
-    display: none;
+    display: inline-flex;
     flex: none;
     gap: var(--spacing-4);
-}
-
-.row:hover .commandControls,
-.row:focus-within .commandControls {
-    display: inline-flex;
 }
 
 .main mark {

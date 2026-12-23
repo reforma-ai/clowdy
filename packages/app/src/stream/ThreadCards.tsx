@@ -15,7 +15,6 @@ import { i18nDaemon } from '../shared/i18nDaemon';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { OutcomeMark } from './OutcomeMark';
-import { StreamCard } from './StreamCard';
 import { StreamLinksContext } from './StreamLinks';
 import styles from './ThreadCards.module.css';
 
@@ -56,11 +55,19 @@ function ChatName({ chatId, title }: { chatId: ChatId; title: string }) {
     const open = useOpenChat(chatId);
     const shown = useChatTitle(chatId, title);
 
-    if (!open) return <span>{shown}</span>;
+    if (!open) {
+        return (
+            <span className={styles.messageTitleText} title={shown}>
+                {shown}
+            </span>
+        );
+    }
 
     return (
-        <Button variant="inline" className={styles.link} onPress={open}>
-            {shown}
+        <Button variant="inline" size="unset" className={styles.link} onPress={open} truncate>
+            <span className={styles.messageTitleText} title={shown}>
+                {shown}
+            </span>
         </Button>
     );
 }
@@ -257,27 +264,31 @@ export interface ThreadMessageCardProps {
 }
 
 /**
- * A message another chat of the thread tree wrote (`clowdy thread tell`, or the first message of a thread or of a sub-agent from its parent): an agent wrote it, not the
- * person, so it is a card in the family of the agent cards and not a bubble, marked with the agent icon, as a sub-agent is in the list. The sender's name opens it; the words are Markdown as an agent's are, clamped when long.
+ * A message another chat of the thread tree wrote (`clowdy thread tell`, or the first message of a thread or of a sub-agent from its parent): styled
+ * like a `UserBubble` speech bubble on the right with the sender chat's provider mark (`AgentMark`, falling back to `Robot2`) and clickable name below it.
  */
 export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCardProps) {
+    const engine = useChatEngine(chatId);
+
     return (
-        <StreamCard
-            slot="thread-message"
-            icon={<Robot2 />}
-            title={
-                <>
-                    {m.desktop_message_from()} <ChatName chatId={chatId} title={title} />
-                </>
-            }
-            turn={turn}
-        >
+        <div className={styles.messageRow} data-slot="thread-message" data-turn={turn}>
             {text.trim() !== '' && (
-                <Clamp lines={MESSAGE_LINES} moreLabel={m.desktop_conversation_show_full_message()} align="full">
-                    <Markdown text={text} allowRecap />
-                </Clamp>
+                <div className={styles.messageBubble}>
+                    <Clamp lines={MESSAGE_LINES} moreLabel={m.desktop_conversation_show_full_message()}>
+                        <Markdown text={text} allowRecap />
+                    </Clamp>
+                </div>
             )}
-        </StreamCard>
+            <div className={styles.messageHead}>
+                <span className={styles.messageIcon} aria-hidden>
+                    {engine !== undefined ? <AgentMark engine={engine} size={12} /> : <Robot2 width={12} height={12} />}
+                </span>
+                <span className={styles.messageTitle}>
+                    <span className={styles.messagePrefix}>{`${m.desktop_message_from()} `}</span>
+                    <ChatName chatId={chatId} title={title} />
+                </span>
+            </div>
+        </div>
     );
 }
 

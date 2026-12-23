@@ -33,6 +33,10 @@ export interface TerminalServiceOptions {
     sweepMs?: number;
     /** `<dataDir>/terminals`. Absent when no log is written. */
     logsDir?: string;
+    /** Seam for tests: reports whether a shell `pid` is currently running a foreground command. */
+    probeBusy?: (pid: number) => boolean | Promise<boolean>;
+    /** Seam for tests: how often attached clients poll `probeBusy`. */
+    busyPollMs?: number;
 }
 
 /** What a terminal that runs a preview server (`ServerService`) is given beyond the shell. */
@@ -117,6 +121,8 @@ export class TerminalService {
             cols: request.cols,
             rows: request.rows,
             ...(this.#options.logsDir && { logPath: join(this.#options.logsDir, project.id, `${id}.log`) }),
+            ...(this.#options.probeBusy && { probeBusy: this.#options.probeBusy }),
+            ...(this.#options.busyPollMs !== undefined && { busyPollMs: this.#options.busyPollMs }),
         });
 
         try {
@@ -184,6 +190,20 @@ export class TerminalService {
         }
         this.#sessions.set(id, session);
         return this.#info(session);
+    }
+
+    /** Refreshes foreground command state asynchronously for running terminals matching the filter. */
+    async refreshBusy(projectId?: string, actor: ActorContext = LOCAL_OWNER_ACTOR): Promise<void> {
+        const callerKey = actorKey(actor);
+        const sessions = [...this.#sessions.values()].filter(
+            session =>
+                session.isRunning &&
+                (session.spec.ownerKey ?? 'owner') === callerKey &&
+                canAccessProject(actor, session.spec.projectId) &&
+                (projectId === undefined || session.spec.projectId === projectId)
+        );
+
+        await Promise.all(sessions.map(session => session.refreshBusy()));
     }
 
     /** Running terminals and recently exited ones, oldest first; those of one project when it is named. */

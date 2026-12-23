@@ -113,6 +113,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     thread_wait: ['clowdy thread wait <thread> --timeout-seconds 60  # a short wait only'],
     thread_output: ['clowdy thread output <thread>'],
     thread_stop: ['clowdy thread stop <thread>'],
+    thread_archive: ['clowdy thread archive <thread>'],
     workflow_validate: [
         "clowdy workflow validate --script-file - <<'EOF'      # checks a script without running it; errors come with their line",
         '<the script: export const meta = { name, description }; then the body>',

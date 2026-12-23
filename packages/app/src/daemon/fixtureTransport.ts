@@ -4275,12 +4275,10 @@ export class FixtureTransport implements Transport {
 
                 if (!run) return fail('invalid', 'This chat has no conversation to compact yet');
 
-                // Only these agents have a command of their own to compact the conversation.
-                if (run.engine !== 'claude' && run.engine !== 'codex') {
-                    return fail(
-                        'invalid',
-                        `${data.agents.find(agent => agent.id === run.engine)?.name ?? run.engine} has no command to compact its conversation`
-                    );
+                const agent = data.agents.find(candidate => candidate.id === run.engine);
+
+                if (agent && (!agent.enabled || agent.status === 'disabled')) {
+                    return fail('unavailable', `${agent.name} is switched off in Clowdy`);
                 }
 
                 // While the orchestrator works, Compact waits in the queue until it has finished; asking again changes nothing.
@@ -4291,7 +4289,7 @@ export class FixtureTransport implements Transport {
                             mode: 'queue',
                             command: 'compact',
                             text: COMPACT_TEXT,
-                            content: '/compact',
+                            content: agent?.canCompact ? '/compact' : COMPACT_TEXT,
                             createdAt: Date.now(),
                         });
                         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
@@ -4309,7 +4307,7 @@ export class FixtureTransport implements Transport {
                     this.#emit(chat.projectId, { type: 'chat.upserted', chat });
                 }
 
-                this.#startCompact(chat, run);
+                this.#resetCompact(chat, run);
 
                 return ok({ chatId: chat.id, runId: run.id });
             }
@@ -5389,6 +5387,29 @@ export class FixtureTransport implements Transport {
         this.#settleQueue(chat);
     }
 
+    #resetCompact(chat: Chat, run: Run): void {
+        const agent = this.#data.agents.find(candidate => candidate.id === run.engine);
+
+        if (agent?.canCompact) {
+            this.#startCompact(chat, run);
+            return;
+        }
+
+        delete run.context;
+        delete run.failureCode;
+        delete run.error;
+        delete run.statusReason;
+        delete run.statusReasonMessage;
+        run.status = 'succeeded';
+        this.#saveRun(run);
+        this.#appendItem(run, {
+            kind: 'session-handoff',
+            reason: 'compact',
+            engine: run.engine,
+            providerName: agent?.name ?? run.engine,
+        });
+    }
+
     /**
      * A compact turn: the agent's compaction call, running, then done with what it saved and a lower reading (Claude's report), and the end of the turn,
      * after which the queue gives the next one. No bubble: the person wrote nothing.
@@ -5466,8 +5487,14 @@ export class FixtureTransport implements Transport {
         delete chat.queuePaused;
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
 
-        if (isCompact(item)) this.#startCompact(chat, run);
-        else this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : REPLY);
+        if (isCompact(item)) {
+            const agent = this.#data.agents.find(candidate => candidate.id === run.engine);
+
+            this.#resetCompact(chat, run);
+            if (!agent?.canCompact && chat.queue?.length) {
+                this.#settleQueue(chat);
+            }
+        } else this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : REPLY);
     }
 
     /** The agent took a steer: it leaves the queue, and its bubble goes where the agent got it. */

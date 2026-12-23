@@ -2,11 +2,9 @@ import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
 import { getChatOwner } from '../actor';
-import { setChatPlace } from '../db/chats';
-import { getRunWork, setRunWork } from '../db/runs';
+import { getRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
 import { chatFolder, requireChat, stoppedSubtree } from '../domain/chats';
-import { forgetRewindPoints } from '../domain/items';
 import { workingFolder } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import {
@@ -21,7 +19,7 @@ import {
     workspacePreparationInProgress,
 } from '../domain/workspaces';
 import { CommandError, conflict, invalid } from '../errors';
-import { MOVED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
+import { applyMovedPlace, samePlaceDescendants } from '../runs/chatMove';
 
 import type { CreatedWorktree } from '@clowdy/protocol';
 import type { AsyncHandlers, CommandOf, Services } from './context';
@@ -51,17 +49,24 @@ function checkMovableChat(services: Services, command: Pick<CommandOf<'chat.move
     }
     for (const member of stoppedSubtree(store, chat)) {
         assertChatAvailable(store, member.id);
+        assertNoPendingChatChange(store, member.id);
         if (listWorkflowRuns(store.db, { originChatId: member.id, states: ['queued', 'running'] }).length) {
             throw conflict('Stop the chat’s running workflows before moving it', undefined, {
                 key: 'daemon_chat_move_workflow_running',
             });
         }
     }
-    assertNoPendingChatChange(store, chat.id);
-    if (chat.queue?.length) {
-        throw conflict('Clear the chat’s queued messages before moving it', undefined, {
-            key: 'daemon_chat_move_queue',
-        });
+    const project = requireProject(store, chat.projectId);
+    for (const member of [chat, ...samePlaceDescendants(store, project, chat)]) {
+        if (member.queue?.length) {
+            throw conflict(
+                member.id === chat.id
+                    ? 'Clear the chat’s queued messages before moving it'
+                    : `Clear queued messages in "${member.title}" before moving this chat`,
+                undefined,
+                { key: 'daemon_chat_move_queue' }
+            );
+        }
     }
     return chat;
 }
@@ -92,7 +97,12 @@ export const prepareChatMove = (async (services, command) => {
 
     const before = check();
     const target = placeOf(before.path);
-    if (before.chat.orchestratorRunId) await driver.closeIdleSessionForMove(before.chat.orchestratorRunId);
+    const beforeMoving = [before.chat, ...samePlaceDescendants(store, before.project, before.chat)];
+    await Promise.all(
+        beforeMoving.flatMap(member =>
+            member.orchestratorRunId ? [driver.closeIdleSessionForMove(member.orchestratorRunId)] : []
+        )
+    );
 
     return () => {
         const { chat, project, folder, path, cwd } = check();
@@ -110,24 +120,15 @@ export const prepareChatMove = (async (services, command) => {
             return { chat };
         }
 
+        const moving = [chat, ...samePlaceDescendants(store, project, chat)];
         // A new turn might have ended and leased another process while the old one shut down.
-        store.assertIdleSessionsStopped({ chatIds: new Set([chat.id]) });
+        store.assertIdleSessionsStopped({ chatIds: new Set(moving.map(member => member.id)) });
         const workspace =
             command.worktreePath === undefined
                 ? undefined
                 : openWorkspace(store, project, folder.id, path, undefined, getChatOwner(store.db, chat.id));
 
-        setChatPlace(store.db, chat.id, folder.id, workspace?.id);
-        if (chat.orchestratorRunId) {
-            const run = runs.require(chat.orchestratorRunId);
-            setRunWork(store.db, run.id, { cwd: null });
-            forgetRewindPoints(store, run);
-            if (run.sessionId) {
-                runs.setSessionId(run.id, sessionReconstructionPrefix(run.sessionId) ?? MOVED_SESSION_PREFIX);
-            }
-        }
-        const moved = requireChat(store, chat.id);
-        store.emit(chat.projectId, { type: 'chat.upserted', chat: moved });
+        const [moved] = moving.map(member => applyMovedPlace(store, runs, member, folder.id, workspace?.id));
         return { chat: moved };
     };
 }) satisfies AsyncHandlers['chat.move'];

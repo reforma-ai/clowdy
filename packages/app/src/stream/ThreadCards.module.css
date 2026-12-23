@@ -13,6 +13,88 @@
 }
 
 /*
+ * A message sent by another chat or thread (`ThreadMessageCard`): right-aligned like `UserBubble`, with a speech bubble
+ * matching `UserBubble`'s squircle silhouette and the sender's provider icon and chat title below it.
+ */
+.messageRow {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--spacing-xs);
+    padding-left: var(--spacing-10);
+    margin-block: var(--spacing-20) var(--spacing-md);
+}
+
+.messageRow:first-child,
+.messageRow + .messageRow {
+    margin-block-start: 0;
+}
+
+.messageHead {
+    @ruleset typography-text-xs;
+
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    max-width: 90%;
+    min-width: 0;
+    color: var(--color-secondary-muted-text);
+    line-height: var(--leading-xs);
+}
+
+.messageIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: var(--leading-xs);
+}
+
+.messageTitle {
+    display: inline-flex;
+    align-items: baseline;
+    min-width: 0;
+}
+
+.messagePrefix {
+    flex-shrink: 0;
+    white-space: pre;
+}
+
+.messageTitle .link {
+    min-width: 0;
+    color: var(--color-text);
+    font-size: inherit;
+    line-height: inherit;
+}
+
+.messageTitleText {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.messageBubble {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    max-width: 90%;
+    min-width: 0;
+    padding: var(--spacing-md);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    border-bottom-right-radius: 0;
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-chat-message);
+    color: var(--color-chat-message-content);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+/*
  * The compact row for stopped threads and sub-agents (`AgentCard`): one tinted row with the icon, title, live activity
  * or outcome label, and an optional disclosure toggle on the right for the full response under a hairline rule.
  */

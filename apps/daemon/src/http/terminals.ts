@@ -55,10 +55,11 @@ export function terminalRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/terminals$/,
-            handle: (request, url) => {
+            handle: async (request, url) => {
                 const actor = requestActor(context, request);
                 const projectId = url.searchParams.get('projectId') ?? undefined;
                 if (projectId !== undefined) assertProjectAccess(actor, projectId);
+                await terminals.refreshBusy(projectId, actor);
                 return json(terminals.list(projectId, actor));
             },
         },
@@ -191,6 +192,10 @@ export class SocketClient implements TerminalListener {
         }
 
         this.socket.send(data);
+    }
+
+    busy(busy: boolean): void {
+        this.socket.send(JSON.stringify({ type: 'busy', busy }));
     }
 
     exit(exitCode: number): void {

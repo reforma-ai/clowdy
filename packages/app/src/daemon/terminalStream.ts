@@ -14,6 +14,8 @@ export interface TerminalStreamHandlers {
     onScreen: (screen: TerminalScreen) => void;
     /** What the shell prints after the last screen, in order. */
     onOutput: (data: Uint8Array) => void;
+    /** Whether a foreground command is running inside the shell changed. */
+    onBusy?: (busy: boolean) => void;
     onExit: (exitCode: number) => void;
     onStatus: (status: TerminalStreamStatus) => void;
     /** The daemon no longer has the terminal (it was closed from elsewhere, or the daemon started again): the stream has ended. */
@@ -173,6 +175,8 @@ export class TerminalSocket implements TerminalStream {
                         this.#open = true;
                         handlers.onStatus('open');
                         handlers.onScreen(message);
+                    } else if (message?.type === 'busy') {
+                        handlers.onBusy?.(message.busy);
                     } else if (message?.type === 'exit') {
                         handlers.onExit(message.exitCode);
                     }

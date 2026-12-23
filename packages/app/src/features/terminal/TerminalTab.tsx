@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { For } from '@clowdy/components/For';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { Show } from '@clowdy/components/Show';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
@@ -11,6 +10,7 @@ import { Plus } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect } from 'react';
 
+import { StatusDot } from '../../shared';
 import { useProjectState, useProjectUi } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
 import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
@@ -102,7 +102,7 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
 }
 
 /** The tabs of the place's shells; `onEmptied` is told when closing a shell left the place with none. */
-function TerminalBar({
+const TerminalBar = observer(function TerminalBar({
     projectId,
     folderId,
     workspaceId,
@@ -145,27 +145,31 @@ function TerminalBar({
                 </Button>
             }
         >
-            <For each={sessions}>
-                {(session, index) => (
-                    <Tab
-                        key={session.id}
-                        label={labels[index]}
-                        icon={<Terminal aria-hidden="true" />}
-                        active={session === active}
-                        closeLabel={m.desktop_close_named({ name: labels[index] })}
-                        onSelect={() => store.select(session)}
-                        onClose={() => {
-                            // The shell is gone from the list at once; the daemon is told meanwhile.
-                            void store.close(session);
+            {sessions.map((session, index) => (
+                <Tab
+                    key={session.id}
+                    label={labels[index]}
+                    aria-description={session.isBusy ? m.desktop_conversation_running_command() : undefined}
+                    icon={
+                        <span className={styles.tabIcon}>
+                            <Terminal aria-hidden="true" />
+                            {session.isBusy && <StatusDot className={styles.busyDot} size="sm" tone="success" />}
+                        </span>
+                    }
+                    active={session === active}
+                    closeLabel={m.desktop_close_named({ name: labels[index] })}
+                    onSelect={() => store.select(session)}
+                    onClose={() => {
+                        // The shell is gone from the list at once; the daemon is told meanwhile.
+                        void store.close(session);
 
-                            if (store.sessionsOf(projectId, folderId, workspaceId).length === 0) onEmptied();
-                        }}
-                    />
-                )}
-            </For>
+                        if (store.sessionsOf(projectId, folderId, workspaceId).length === 0) onEmptied();
+                    }}
+                />
+            ))}
         </TabStrip>
     );
-}
+});
 
 /**
  * The side panel's Terminal tab: the shells the daemon runs in the place the window is working in (the folder, or the worktree of the open chat: the same place the Info and
@@ -219,6 +223,24 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
             current = false;
         };
     }, [store, ui, projectId, folderId, workspaceId, ready]);
+
+    const hasUnstreamedRunning =
+        ready &&
+        store
+            .sessionsOf(projectId, folderId, workspaceId)
+            .some(session => session.isRunning && session.status !== 'open');
+
+    useEffect(() => {
+        if (!hasUnstreamedRunning) return undefined;
+
+        const timer = setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                void store.reload(projectId);
+            }
+        }, 2000);
+
+        return () => clearInterval(timer);
+    }, [store, projectId, hasUnstreamedRunning]);
 
     if (!ready) return <PlaceWaiting />;
 

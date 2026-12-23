@@ -4,7 +4,7 @@ import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { toAttachment } from '../attachments/service';
 import { taskIdsOfChat } from '../db/chats';
-import { firstUserItem, hasCompletedToolAfter } from '../db/items';
+import { firstUserItem, hasCompletedToolAfter, lastSessionHandoffSeq } from '../db/items';
 import { getRunWork, linksOfRun } from '../db/runs';
 import { choiceOf, DEFAULT_CHAT_TITLE, firstWords, requireChat, saveChat } from '../domain/chats';
 import { appendItem, forgetRewindPoints, publishItemFlags } from '../domain/items';
@@ -19,7 +19,7 @@ import { isAtRest } from './queue';
 import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
-import type { Command, MessageSource, QueuedMessageMode, Run, StreamItemBody, Task } from '@clowdy/protocol';
+import type { Chat, Command, MessageSource, QueuedMessageMode, Run, StreamItemBody, Task } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
@@ -90,8 +90,69 @@ export function requireEnabled(agents: AgentRegistry, engine: string): void {
     }
 }
 
-const canHandOff = (run: Run): boolean =>
+/** Whether a terminal run can safely hand off its session without racing a pending stop-to-send transition. */
+export const canHandOff = (run: Run): boolean =>
     isTerminalRunStatus(run.status) && run.statusReason !== STOPPED_TO_SEND_REASON;
+
+/**
+ * Resets a provider session that has no native `/compact` command into a fresh session with a `session-handoff`
+ * boundary so the next user message receives a compact reference to the earlier conversation.
+ */
+export function resetSessionForCompact(deps: Pick<MessageDeps, 'store' | 'runs' | 'agents'>, run: Run): Run {
+    const { store, runs, agents } = deps;
+    const first = firstUserItem(store.db, run.id);
+    forgetRewindPoints(store, run);
+    const reset = runs.handOffSession(run.id, undefined, true);
+    appendItem(store, reset.id, {
+        kind: 'session-handoff',
+        reason: 'compact',
+        engine: reset.engine,
+        providerName: agents.nameOf(reset.engine),
+    });
+    if (first) publishItemFlags(store, reset, first.id);
+    return reset;
+}
+
+/**
+ * Builds the prompt and carried-over attachments for resuming a run at rest: continues an unsent first turn if one is
+ * still pending, introduces a fresh session with `sessionHandoffRecord` after a handoff/reset, or sends `content` as-is.
+ */
+export function prepareResumeTurn(
+    store: Store,
+    chat: Chat,
+    run: Run,
+    content: string,
+    options: { fresh?: boolean; history?: string; attachments?: readonly string[] } = {}
+): { prompt: string; attachments: string[] } {
+    // A thread stopped before its first brief was sent still needs it on retry. A fork already has a session, but its first brief is new to it.
+    const forkedThread = chat.parentChatId !== undefined && chat.forkedFrom !== undefined;
+    const unsentWork = run.sessionId === undefined || forkedThread ? getRunWork(store.db, run.id) : undefined;
+    const pending = unsentWork?.nextPrompt;
+    const unsent = run.sessionId === undefined || pending?.startsWith(FORKED_THREAD_ASSIGNMENT) ? pending : undefined;
+
+    const handoffSeq =
+        !options.fresh && !unsent && run.sessionId === undefined ? lastSessionHandoffSeq(store.db, run.id) : 0;
+    const history =
+        options.history ?? (handoffSeq > 0 ? sessionHandoffRecord(store, chat.id, run.id, handoffSeq) : undefined);
+
+    // A new provider session or a rewritten first message needs the chat's task links again.
+    const fresh = Boolean(options.fresh || handoffSeq > 0);
+    const notes =
+        !unsent && fresh
+            ? linksOfRun(store.db, run.id)
+                  .filter(link => link.relation === 'assigned')
+                  .map(link => boundNote(requireTask(store, link.taskId)))
+            : [];
+
+    return {
+        prompt: unsent
+            ? `${unsent}\n\n${content}`
+            : fresh
+              ? firstMessage([...(history ? [history] : []), content, ...notes].join('\n\n'))
+              : content,
+        attachments: [...(unsent ? (unsentWork?.nextAttachments ?? []) : []), ...(options.attachments ?? [])],
+    };
+}
 
 const DEFAULT_CONTEXT_IDLE_MS = 30 * 60_000;
 
@@ -359,30 +420,13 @@ export function sendMessage(
         ...(handoff && { engine: run.engine, model: run.model, effort: run.effort, fast: run.fast }),
         updatedAt: now,
     });
-    // A thread stopped before its first brief was sent still needs it on retry. A fork already has a session, but its first brief is new to it.
-    const forkedThread = chat.parentChatId !== undefined && chat.forkedFrom !== undefined;
-    const unsentWork = run.sessionId === undefined || forkedThread ? getRunWork(store.db, run.id) : undefined;
-    const pending = unsentWork?.nextPrompt;
-    const unsent = run.sessionId === undefined || pending?.startsWith(FORKED_THREAD_ASSIGNMENT) ? pending : undefined;
+    const turn = prepareResumeTurn(store, chat, run, content, {
+        fresh: input.fresh || handoff !== undefined || refresh,
+        history,
+        attachments: [...images, ...files].map(file => file.id),
+    });
 
-    // A new provider session or a rewritten first message needs the chat's task links again.
-    const fresh = input.fresh || handoff !== undefined || refresh;
-    const notes = fresh
-        ? linksOfRun(store.db, run.id)
-              .filter(link => link.relation === 'assigned')
-              .map(link => boundNote(requireTask(store, link.taskId)))
-        : [];
-
-    runs.resume(
-        run.id,
-        unsent
-            ? `${unsent}\n\n${content}`
-            : fresh
-              ? firstMessage([...(history ? [history] : []), content, ...notes].join('\n\n'))
-              : content,
-        [...(unsent ? (unsentWork?.nextAttachments ?? []) : []), ...[...images, ...files].map(file => file.id)],
-        message
-    );
+    runs.resume(run.id, turn.prompt, turn.attachments, message);
     // This is the selected provider, including after a handoff.
     const runId = run.id;
     if (!input.from) store.afterCommit(() => runs.limits.retry(engine, runId));

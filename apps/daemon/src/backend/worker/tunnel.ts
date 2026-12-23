@@ -253,6 +253,11 @@ function openTerminalTunnel(
             }
             controller.enqueue(frame);
         },
+        busy: (busy: boolean) => {
+            if (closed) return;
+            const frame = tunnelFrame(JSON.stringify({ type: 'busy', busy }));
+            if ((controller.desiredSize ?? 0) >= frame.length) controller.enqueue(frame);
+        },
         exit: (exitCode: number) => {
             if (closed) return;
             const frame = tunnelFrame(JSON.stringify({ type: 'exit', exitCode }));
