@@ -1936,6 +1936,7 @@
     "desktop_settings_activity_mark_completion": "Отметить завершение «{title}» как просмотренное",
     "desktop_settings_command_show_shortcuts": "Показать сочетания клавиш",
     "desktop_settings_command_open_settings": "Открыть настройки",
+    "desktop_settings_command_close": "Закрыть вкладку, панель или чат",
     "desktop_settings_command_reopen_browser_tab": "Восстановить закрытую вкладку браузера",
     "desktop_settings_command_toggle_ask": "Показать или скрыть «Спросить»",
     "desktop_settings_command_toggle_panel": "Показать или скрыть боковую панель",

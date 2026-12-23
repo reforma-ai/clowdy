@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { resolveCloseTarget } from '../sidePanel/closeTarget';
 import BrowserTab from './BrowserTab';
 import { siteIcons } from './siteIcons';
 
@@ -1054,6 +1055,75 @@ it('hides the page for a menu when the shell cannot take a picture of it', async
         await act(async () => watcher.report(null, true));
         expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: null });
         expect(container.querySelector('[data-frozen-page]')).toBeNull();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('closes the active browser tab, draft, or empty panel via closeTarget', async () => {
+    const state: BrowserState = {
+        selectedId: 'one',
+        tabs: [
+            {
+                id: 'one',
+                title: 'Example',
+                url: 'https://example.test',
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+                error: null,
+            },
+        ],
+    };
+    let update: (next: BrowserState) => void = () => {};
+    const command = vi.fn().mockResolvedValue(state);
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command,
+                onState: (callback: typeof update) => {
+                    update = callback;
+                    return () => {};
+                },
+                onFocusAddress: () => () => {},
+            },
+        },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<BrowserTab />));
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Address or search"]')!;
+        const target = resolveCloseTarget(input);
+
+        expect(target).not.toBeUndefined();
+        expect(target).not.toBe('passthrough');
+
+        // Closing while on a new-tab draft returns to the open tab instead of closing it.
+        const newTab = container.querySelector<HTMLButtonElement>('button[aria-label="New tab"]')!;
+        await act(async () => newTab.click());
+        await act(async () => {
+            if (target && target !== 'passthrough') target.close();
+        });
+        expect(command).not.toHaveBeenCalledWith({ type: 'close', id: 'one' });
+
+        // Closing while on the open tab closes the tab.
+        await act(async () => {
+            if (target && target !== 'passthrough') target.close();
+        });
+        expect(command).toHaveBeenCalledWith({ type: 'close', id: 'one' });
+
+        // Closing when no tabs remain closes the side panel.
+        await act(async () => update({ selectedId: null, tabs: [] }));
+        expect(closeSidePanel).toHaveBeenCalledOnce();
+        closeSidePanel.mockClear();
+        await act(async () => {
+            if (target && target !== 'passthrough') target.close();
+        });
+        expect(closeSidePanel).toHaveBeenCalledOnce();
     } finally {
         await act(async () => root.unmount());
         container.remove();

@@ -8,13 +8,14 @@ import * as m from '@clowdy/i18n/messages';
 import { Terminal } from '@clowdy/icons/14';
 import { Plus } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { StatusDot } from '../../shared';
 import { useProjectState, useProjectUi } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
 import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { isPlaceReady, type Place, panelPlace } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
@@ -179,19 +180,22 @@ const TerminalBar = observer(function TerminalBar({
  * A chat whose worktree is not made yet gets a note, and no shell: there is no place to start one in.
  */
 export default function TerminalTab() {
-    return <ReadyTerminalTab />;
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const place = panelPlace(project, ui);
+
+    return isPlaceReady(place) ? <ReadyTerminalTab place={place} /> : <PlaceWaiting />;
 }
 
-const ReadyTerminalTab = observer(function ReadyTerminalTab() {
+const ReadyTerminalTab = observer(function ReadyTerminalTab({ place }: { place: Place }) {
     const project = useProjectState();
     const ui = useProjectUi();
     const store = useTerminalsStore();
     const projectId = project.project.id;
-    const place = panelPlace(project, ui);
     const folderId = place.folder.id;
     const workspaceId = place.workspace?.id;
-    const ready = isPlaceReady(place);
-    const active = ready ? store.activeOf(projectId, folderId, workspaceId) : undefined;
+    const rootRef = useRef<HTMLDivElement>(null);
+    const active = store.activeOf(projectId, folderId, workspaceId);
     const shutIfEmpty = useCallback(() => {
         if (store.sessionsOf(projectId, folderId, workspaceId).length > 0) return;
         // With the panel kept open the tab is still never open on nothing: a new shell takes the place of the last one.
@@ -199,10 +203,20 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
         else void store.ensureOne(projectId, folderId, workspaceId);
     }, [store, ui, projectId, folderId, workspaceId]);
 
-    useEffect(() => {
-        // A worktree that is not made yet has no place to start a shell in; the tab starts one when it is.
-        if (!ready) return undefined;
+    useCloseTarget(rootRef, {
+        close: () => {
+            const current = store.activeOf(projectId, folderId, workspaceId);
 
+            if (current) {
+                void store.close(current);
+                shutIfEmpty();
+            } else {
+                ui.closeSidePanel();
+            }
+        },
+    });
+
+    useEffect(() => {
         // A tab that went before the shells were read has nothing to start for.
         let current = true;
 
@@ -222,13 +236,11 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
         return () => {
             current = false;
         };
-    }, [store, ui, projectId, folderId, workspaceId, ready]);
+    }, [store, ui, projectId, folderId, workspaceId]);
 
-    const hasUnstreamedRunning =
-        ready &&
-        store
-            .sessionsOf(projectId, folderId, workspaceId)
-            .some(session => session.isRunning && session.status !== 'open');
+    const hasUnstreamedRunning = store
+        .sessionsOf(projectId, folderId, workspaceId)
+        .some(session => session.isRunning && session.status !== 'open');
 
     useEffect(() => {
         if (!hasUnstreamedRunning) return undefined;
@@ -242,10 +254,8 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
         return () => clearInterval(timer);
     }, [store, projectId, hasUnstreamedRunning]);
 
-    if (!ready) return <PlaceWaiting />;
-
     return (
-        <div className={styles.root}>
+        <div ref={rootRef} className={styles.root}>
             <TerminalBar
                 projectId={projectId}
                 folderId={folderId}

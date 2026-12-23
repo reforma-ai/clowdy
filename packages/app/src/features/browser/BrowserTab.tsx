@@ -14,6 +14,7 @@ import { useProjectUi, useRootStore } from '../../stores';
 import { useOptionalProjectState } from '../../stores/hooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { annotationOwner, useBrowserAnnotations } from './BrowserAnnotations';
 import { BrowserFavicon } from './BrowserFavicon';
@@ -60,6 +61,7 @@ export default function BrowserTab() {
     const [value, setValue] = useState('');
     const [editing, setEditing] = useState(false);
     const host = useRef<HTMLDivElement>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
     const addressInput = useRef<HTMLInputElement>(null);
     const selectAddressOnFocus = useRef(false);
     const warnedAboutRestore = useRef(false);
@@ -257,10 +259,24 @@ export default function BrowserTab() {
     };
     startDraftRef.current = startDraft;
 
+    useCloseTarget(rootRef, {
+        close: () => {
+            if (drafting && tabCount > 0) {
+                setDraft(null);
+                return;
+            }
+            if (selected) {
+                if (selected.control?.phase !== 'active') send({ type: 'close', id: selected.id });
+                return;
+            }
+            projectUi.closeSidePanel();
+        },
+    });
+
     if (!bridge)
         return <div className={styles.message}>{m.desktop_connections_browser_is_available_in_the_desktop_app()}</div>;
     return (
-        <div className={styles.root} data-browser-toast-anchor="">
+        <div ref={rootRef} className={styles.root} data-browser-toast-anchor="">
             <TabStrip
                 aria-label={m.desktop_connections_browser_tabs()}
                 end={

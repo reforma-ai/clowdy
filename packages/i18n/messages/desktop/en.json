@@ -1895,6 +1895,7 @@
     "desktop_settings_activity_mark_completion": "Mark {title} completion seen",
     "desktop_settings_command_show_shortcuts": "Show keyboard shortcuts",
     "desktop_settings_command_open_settings": "Open settings",
+    "desktop_settings_command_close": "Close tab, panel, or chat",
     "desktop_settings_command_reopen_browser_tab": "Reopen closed browser tab",
     "desktop_settings_command_toggle_ask": "Toggle Ask",
     "desktop_settings_command_toggle_panel": "Toggle side panel",

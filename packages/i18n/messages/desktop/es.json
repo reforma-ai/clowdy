@@ -1888,6 +1888,7 @@
     "desktop_settings_activity_mark_completion": "Marcar como vista la finalización de {title}",
     "desktop_settings_command_show_shortcuts": "Mostrar atajos de teclado",
     "desktop_settings_command_open_settings": "Abrir ajustes",
+    "desktop_settings_command_close": "Cerrar pestaña, panel o chat",
     "desktop_settings_command_reopen_browser_tab": "Reabrir pestaña cerrada del navegador",
     "desktop_settings_command_toggle_ask": "Mostrar u ocultar Preguntar",
     "desktop_settings_command_toggle_panel": "Mostrar u ocultar el panel lateral",

@@ -14,6 +14,8 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
+import { quoteIntoComposer } from '../chats/composerBridge';
+import { resolveCloseTarget } from '../sidePanel/closeTarget';
 import TerminalTab, { TerminalShell } from './TerminalTab';
 import { quoteButtonPlace, selectedBufferRows } from './terminalSelection';
 import { terminalsStoreOf } from './useTerminalsStore';
@@ -269,6 +271,38 @@ describe('the Terminal tab', () => {
 
         expect(tabs()[0].querySelector('[data-tone="success"]')).toBeNull();
     });
+
+    it('closes the active terminal via closeTarget and closes the panel when the last goes', async () => {
+        const ui = store.ui.forProject(store.selectedProjectId!);
+
+        ui.openSidePanelTab('terminal');
+        await draw(<Tab />);
+        await press(button('New terminal'));
+        await settle();
+
+        expect(labels()).toEqual(['zsh', 'zsh 2']);
+
+        const target = resolveCloseTarget(bar()!);
+        expect(target).not.toBeUndefined();
+        expect(target).not.toBe('passthrough');
+
+        await act(async () => {
+            if (target && target !== 'passthrough') target.close();
+        });
+        await settle();
+
+        expect(labels()).toEqual(['zsh']);
+        expect(ui.sidePanelOpen).toBe(true);
+
+        const lastTarget = resolveCloseTarget(bar()!);
+        await act(async () => {
+            if (lastTarget && lastTarget !== 'passthrough') lastTarget.close();
+        });
+        await settle();
+
+        expect(terminalsStoreOf(store.transport).sessions).toHaveLength(0);
+        expect(ui.sidePanelOpen).toBe(false);
+    });
 });
 
 describe('a shell in the tab', () => {
@@ -413,6 +447,7 @@ describe("the Terminal tab in a chat's worktree", () => {
         expect(container.textContent).not.toContain('The worktree is not made yet');
         expect(labels()).toEqual(['zsh']);
         expect(terminals.sessions[0]?.info.workspaceId).toBe(chat.workspace!.id);
+        expect(resolveCloseTarget(bar()!)).not.toBeUndefined();
     });
 });
 

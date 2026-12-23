@@ -1,3 +1,4 @@
+export { resolveCloseTarget, useCloseTarget } from './closeTarget';
 export {
     SIDE_PANEL_COMMAND,
     SIDE_PANEL_EXPAND_COMMAND,

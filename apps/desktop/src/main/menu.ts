@@ -156,13 +156,7 @@ export function createAppMenu({ updateCheck, viewOwner }: AppMenuOptions = {}): 
             ? { label: m.main_window(), submenu: askWindowItems(viewOwner) }
             : {
                   role: 'windowMenu',
-                  submenu: [
-                      { role: 'minimize' },
-                      { role: 'zoom' },
-                      { type: 'separator' },
-                      { role: 'front' },
-                      { role: 'close' },
-                  ],
+                  submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }],
               },
     ];
 
@@ -285,7 +279,6 @@ const roleLabels: Record<string, (() => string) | undefined> = {
     togglefullscreen: () => m.main_role_togglefullscreen(),
     minimize: () => m.main_role_minimize(),
     zoom: () => m.main_role_zoom(),
-    close: () => m.main_role_close(),
     startSpeaking: () => m.main_role_startspeaking(),
     stopSpeaking: () => m.main_role_stopspeaking(),
 };
