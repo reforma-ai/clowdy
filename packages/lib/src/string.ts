@@ -143,3 +143,15 @@ export function dedentText(text: string): string {
         .join('\n')
         .trimEnd();
 }
+
+const RAW_APPLE_MODEL_ID = /^[A-Za-z]+\d+,\d+$/;
+
+/** Extracts a friendly device name from a hardware model string (e.g. `MacBook Pro (16-inch, 2023)` -> `MacBook Pro`), ignoring raw Apple identifiers like `Mac14,6`. */
+export function friendlyDeviceName(model: string | undefined): string | undefined {
+    const trimmed = model?.trim();
+    if (!trimmed) return undefined;
+    const match = /^(.+?)\s*\(([^)]+)\)$/.exec(trimmed);
+    const title = (match ? match[1] : trimmed)?.trim();
+    if (!title || RAW_APPLE_MODEL_ID.test(title)) return undefined;
+    return title;
+}

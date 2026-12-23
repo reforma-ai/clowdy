@@ -211,6 +211,24 @@
     min-width: 0;
 }
 
+.computerNameRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.renameDeviceButton {
+    --clowdy-button-color: var(--color-secondary-muted-text);
+    --clowdy-button-opacity: 0.65;
+    --clowdy-button-opacity--hover: 1;
+}
+
+.computerHeader:hover .renameDeviceButton,
+.computerHeader:focus-within .renameDeviceButton {
+    --clowdy-button-opacity: 1;
+}
+
 .pairEmptyCard {
     display: flex;
     flex-direction: column;
