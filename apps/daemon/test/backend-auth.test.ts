@@ -641,6 +641,7 @@ test('browser session apiToken authenticates /v1/*, stays hidden from credential
 
     // Calling GET /auth/session across tabs within the same ms mints fresh apiTokens without evicting the newest, up to the cap of 10.
     const issuedTokens: string[] = [first.apiToken];
+    const issuedCsrfs: string[] = [first.csrf];
     let latestCsrf = first.csrf;
     const fixedNow = Date.now();
     const sameMsClock = spyOn(Date, 'now').mockReturnValue(fixedNow);
@@ -652,6 +653,7 @@ test('browser session apiToken authenticates /v1/*, stays hidden from credential
             expect(body.apiToken).toBeTruthy();
             latestCsrf = body.csrf;
             issuedTokens.push(body.apiToken);
+            issuedCsrfs.push(body.csrf);
         }
     } finally {
         sameMsClock.mockRestore();
@@ -660,6 +662,18 @@ test('browser session apiToken authenticates /v1/*, stays hidden from credential
     expect(await identityStatus(issuedTokens[0]!)).toBe(401);
     expect(await identityStatus(issuedTokens[1]!)).toBe(200);
     expect(await identityStatus(issuedTokens[10]!)).toBe(200);
+
+    // Concurrent tabs keep their CSRF tokens up to the cap of 10, while the evicted 1st and forged tokens return 403.
+    const checkCsrf = (token: string) =>
+        fetch(`${origin}/auth/desktop/grant`, {
+            method: 'POST',
+            headers: { ...firstHeaders, 'x-clowdy-csrf': token, 'content-type': 'application/json' },
+            body: JSON.stringify({ id: 'missing', state: 'x'.repeat(43) }),
+        }).then(r => r.status);
+    expect(await checkCsrf(issuedCsrfs[0]!)).toBe(403);
+    expect(await checkCsrf('wrong-csrf')).toBe(403);
+    expect(await checkCsrf(issuedCsrfs[1]!)).toBe(409);
+    expect(await checkCsrf(issuedCsrfs[10]!)).toBe(409);
 
     // Wildcard session ID passed to revoke does not touch other sessions' tokens.
     await store.db.write(tx => auth.revoke(tx, local.user.id, '%'));

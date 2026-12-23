@@ -28,6 +28,7 @@ export function normalizeVerificationCode(value: unknown): string | undefined {
 const DAY = 86400000;
 const SESSION_TOKEN_PREFIX = 'bs:';
 const MAX_SESSION_API_TOKENS = 10;
+const MAX_SESSION_CSRF_TOKENS = 10;
 const escapeLike = (value: string) => value.replace(/[!%_]/g, '!$&');
 let sessionTokenSeq = 0;
 interface Session {
@@ -48,6 +49,16 @@ interface Desktop {
     grantUserId: string | null;
 }
 const sameDigest = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** Verifies a supplied CSRF token against the session's stored digest ring without short-circuiting. */
+export function verifySessionCsrf(supplied: string, stored: string): boolean {
+    if (!supplied) return false;
+    const target = digest(supplied);
+    let matched = false;
+    for (const candidate of stored.split(',')) {
+        if (candidate && sameDigest(target, candidate)) matched = true;
+    }
+    return matched;
+}
 const deny = (): never => {
     throw new BackendError('unauthorized');
 };
@@ -266,6 +277,18 @@ export class BackendAuth {
         for (const row of rows.slice(MAX_SESSION_API_TOKENS - 1))
             await tx.execute(`DELETE FROM credentials WHERE hash=$1`, [row.hash]);
         return token;
+    }
+    /** Rotates a browser session's CSRF token while keeping up to ten recent digests active for concurrent tabs. */
+    async rotateSessionCsrf(tx: BackendTransaction, sessionId: string): Promise<string> {
+        const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+        const row = (await one(tx, `SELECT csrf FROM browser_sessions WHERE id=$1${lock}`, [sessionId])) as {
+            csrf: string;
+        } | null;
+        if (!row) return deny();
+        const csrf = secret();
+        const next = [digest(csrf), ...row.csrf.split(',').filter(Boolean)].slice(0, MAX_SESSION_CSRF_TOKENS).join(',');
+        await tx.execute(`UPDATE browser_sessions SET csrf=$1 WHERE id=$2`, [next, sessionId]);
+        return csrf;
     }
     /** Deletes all browser session Bearer tokens bound to `sessionId`. */
     async revokeSessionTokens(tx: BackendTransaction, userId: string, sessionId: string): Promise<void> {

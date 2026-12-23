@@ -253,7 +253,7 @@ export function AppContent() {
         [accountChanged]
     );
     const handleFocus = useCallback(() => {
-        if (busy.current) return;
+        if (busy.current || desktopKeyRef.current) return;
         // Revalidate quietly on focus so switching back from Clowdy never flashes the sign-in form.
         void checkSession().catch(() => undefined);
     }, []);
@@ -456,7 +456,6 @@ export function AppContent() {
                 signedIn={async current => {
                     setFreshSignIn(true);
                     applySession(current);
-                    await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
             />
@@ -488,7 +487,6 @@ export function AppContent() {
                 signedIn={async current => {
                     setFreshSignIn(true);
                     applySession(current);
-                    await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
             />
@@ -618,9 +616,9 @@ export function AppContent() {
                                             applySession(null);
                                             setNotice(m.web_password_saved_sign_in_to_continue());
                                         } else {
+                                            const current = await auth<Session>('login', { login, password });
                                             setFreshSignIn(true);
-                                            applySession(await auth<Session>('login', { login, password }));
-                                            await refresh();
+                                            applySession(current);
                                         }
                                     } finally {
                                         setPassword('');
