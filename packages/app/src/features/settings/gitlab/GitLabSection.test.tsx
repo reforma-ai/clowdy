@@ -136,13 +136,14 @@ describe('a machine that is set up', () => {
 });
 
 describe('a machine without glab', () => {
-    it('offers its install, and no sign-in on any host', async () => {
+    it('offers installation and hides host management', async () => {
         await start('no_glab');
 
         expect(glabCard().textContent).toContain('Not installed');
         expect(button(glabCard(), 'Install')).toBeDefined();
-        expect(row('GitLab.com')!.textContent).toContain('Needs GitLab CLI first');
-        expect(button(row('GitLab.com')!, 'Sign in')).toBeUndefined();
+        expect(row('GitLab.com')).toBeNull();
+        expect(row(FIXTURE_GITLAB_SELF_HOST)).toBeNull();
+        expect(button(container, 'Add host')).toBeUndefined();
     });
 });
 

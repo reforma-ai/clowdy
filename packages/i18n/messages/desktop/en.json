@@ -3120,7 +3120,6 @@
     "desktop_git_not_installed": "Git is not installed",
     "desktop_install_git_and_github_cli": "Install Git and GitHub CLI",
     "desktop_install_git_only": "Install Git only",
-    "desktop_needs_gitlab_cli_first": "Needs GitLab CLI first",
     "desktop_signed_in": "Signed in",
     "desktop_sign_in_status_unavailable": "Sign-in status unavailable",
     "desktop_not_signed_in": "Not signed in",

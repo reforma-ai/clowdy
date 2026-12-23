@@ -3121,7 +3121,6 @@
     "desktop_git_not_installed": "Git no está instalado",
     "desktop_install_git_and_github_cli": "Instalar Git y GitHub CLI",
     "desktop_install_git_only": "Instalar solo Git",
-    "desktop_needs_gitlab_cli_first": "Requiere GitLab CLI primero",
     "desktop_signed_in": "Sesión iniciada",
     "desktop_sign_in_status_unavailable": "Estado de sesión no disponible",
     "desktop_not_signed_in": "Sesión no iniciada",

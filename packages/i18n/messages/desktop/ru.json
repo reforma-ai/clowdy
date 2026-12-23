@@ -3213,7 +3213,6 @@
     "desktop_git_not_installed": "Git не установлен",
     "desktop_install_git_and_github_cli": "Установить Git и GitHub CLI",
     "desktop_install_git_only": "Установить только Git",
-    "desktop_needs_gitlab_cli_first": "Сначала установите GitLab CLI",
     "desktop_signed_in": "Вход выполнен",
     "desktop_sign_in_status_unavailable": "Статус входа недоступен",
     "desktop_not_signed_in": "Вход не выполнен",

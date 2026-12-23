@@ -10,10 +10,9 @@ export function gitLabHostName(host: string): string {
 }
 
 /** What a host's row says of the login there, in the words of the GitHub card. `detail` is the daemon's reason, for a note below the sign-in status. */
-export function gitLabHostLine(setup: GitLabSetup, host: GitLabHost): ToolLine {
+export function gitLabHostLine(host: GitLabHost): ToolLine {
     const { signIn } = host;
 
-    if (!setup.glab.installed) return { text: m.desktop_needs_gitlab_cli_first(), tone: 'muted' };
     if (signIn?.status === 'signed-in') {
         return {
             text: signIn.login ? m.desktop_signed_in_as_login({ login: signIn.login }) : m.desktop_signed_in(),
