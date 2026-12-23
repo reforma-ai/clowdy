@@ -1847,24 +1847,15 @@ describe('the context row', () => {
         expect(command).not.toHaveBeenCalled();
     });
 
-    it('is off, with the reason in a line under it and not hidden, for an agent that cannot compact', async () => {
+    it('hides the compact button and reason when the agent cannot compact', async () => {
         await start({ tweak: compacts(false) });
         await store.refreshAgents();
         await draw(FIXTURE_WORKSPACE_CHAT_ID);
 
-        const command = vi.spyOn(store, 'command');
-
         await open();
 
-        const row = rowIn('Context usage', 'Compact context')!;
-
-        expect(row).not.toBeNull();
-        expect(row.hasAttribute('disabled') || row.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(text('Context usage')).toContain("This agent can't summarize the context");
-
-        await press(row);
-
-        expect(command).not.toHaveBeenCalled();
+        expect(rowIn('Context usage', 'Compact context')).toBeNull();
+        expect(text('Context usage')).not.toContain("This agent can't summarize the context");
     });
 });
 
