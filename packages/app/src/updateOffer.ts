@@ -1,5 +1,4 @@
 import { toast } from '@clowdy/components/Toast';
-import { GITHUB_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
 import { action, observable } from 'mobx';
 
@@ -8,12 +7,6 @@ import type { Transport } from './daemon/transport';
 
 /** How often an installed update asks whether the daemon is idle yet. */
 const IDLE_CHECK_MS = 10_000;
-export const CHANGELOG_LINK = {
-    get label() {
-        return m.desktop_update_view_changelog();
-    },
-    href: `${GITHUB_URL}/blob/main/CHANGELOG.md`,
-};
 
 type RestartOffer = (() => void) | null;
 export const updateOffer = observable.box<RestartOffer>(null);
@@ -26,7 +19,7 @@ export interface UpdateOfferOptions {
 }
 
 export function showUpdateApplied(): void {
-    toast.info({ title: m.desktop_update_applied(), timeout: 0, actionLink: CHANGELOG_LINK });
+    toast.info({ title: m.desktop_update_applied(), timeout: 0 });
 }
 
 /**
