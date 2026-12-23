@@ -3123,7 +3123,6 @@
     "desktop_git_not_installed": "Git no está instalado",
     "desktop_install_git_and_github_cli": "Instalar Git y GitHub CLI",
     "desktop_install_git_only": "Instalar solo Git",
-    "desktop_needs_gitlab_cli_first": "Requiere GitLab CLI primero",
     "desktop_signed_in": "Sesión iniciada",
     "desktop_sign_in_status_unavailable": "Estado de sesión no disponible",
     "desktop_not_signed_in": "Sesión no iniciada",
@@ -4254,5 +4253,62 @@
     "desktop_conversation_notice_finished": "Finalizado",
     "desktop_conversation_notice_moved": "Movido a los chats principales",
     "desktop_conversation_show_message": "Mostrar mensaje",
-    "desktop_conversation_hide_message": "Ocultar mensaje"
+    "desktop_conversation_hide_message": "Ocultar mensaje",
+    "desktop_git_discard_files_menu": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Descartar {count} archivo…",
+                "category=*": "Descartar {count} archivos…"
+            }
+        }
+    ],
+    "desktop_git_discard_files_button": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Descartar {count} archivo",
+                "category=*": "Descartar {count} archivos"
+            }
+        }
+    ],
+    "desktop_git_discard_files_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Descartar {count} archivo?",
+                "category=*": "¿Descartar {count} archivos?"
+            }
+        }
+    ],
+    "desktop_git_discard_all_changes_menu": "Descartar todos los cambios…",
+    "desktop_git_discard_all_changes_button": "Descartar todos los cambios",
+    "desktop_git_discard_all_changes_question": "¿Descartar todos los cambios?",
+    "desktop_git_discard_files_restore": "Los archivos vuelven al último commit",
+    "desktop_git_discard_files_new": "Los archivos nunca se confirmaron y se eliminarán",
+    "desktop_git_discard_files_mixed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se eliminará {count} archivo nuevo, el resto vuelve al último commit",
+                "category=*": "Se eliminarán {count} archivos nuevos, el resto vuelve al último commit"
+            }
+        }
+    ],
+    "desktop_git_discard_files_more": "y {count} más",
+    "desktop_git_files_discarded": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se descartó {count} archivo",
+                "category=*": "Se descartaron {count} archivos"
+            }
+        }
+    ],
+    "desktop_git_files_partly_discarded": "Se descartaron {done} de {total} archivos"
 }

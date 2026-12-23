@@ -3122,7 +3122,6 @@
     "desktop_git_not_installed": "Git is not installed",
     "desktop_install_git_and_github_cli": "Install Git and GitHub CLI",
     "desktop_install_git_only": "Install Git only",
-    "desktop_needs_gitlab_cli_first": "Needs GitLab CLI first",
     "desktop_signed_in": "Signed in",
     "desktop_sign_in_status_unavailable": "Sign-in status unavailable",
     "desktop_not_signed_in": "Not signed in",
@@ -4253,5 +4252,62 @@
     "desktop_conversation_notice_finished": "Finished",
     "desktop_conversation_notice_moved": "Moved to root chats",
     "desktop_conversation_show_message": "Show message",
-    "desktop_conversation_hide_message": "Hide message"
+    "desktop_conversation_hide_message": "Hide message",
+    "desktop_git_discard_files_menu": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Discard {count} file…",
+                "category=*": "Discard {count} files…"
+            }
+        }
+    ],
+    "desktop_git_discard_files_button": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Discard {count} file",
+                "category=*": "Discard {count} files"
+            }
+        }
+    ],
+    "desktop_git_discard_files_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Discard {count} file?",
+                "category=*": "Discard {count} files?"
+            }
+        }
+    ],
+    "desktop_git_discard_all_changes_menu": "Discard all changes…",
+    "desktop_git_discard_all_changes_button": "Discard all changes",
+    "desktop_git_discard_all_changes_question": "Discard all changes?",
+    "desktop_git_discard_files_restore": "The files go back to the last commit",
+    "desktop_git_discard_files_new": "The files were never committed and will be deleted",
+    "desktop_git_discard_files_mixed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} new file will be deleted, the rest go back to the last commit",
+                "category=*": "{count} new files will be deleted, the rest go back to the last commit"
+            }
+        }
+    ],
+    "desktop_git_discard_files_more": "and {count} more",
+    "desktop_git_files_discarded": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} file discarded",
+                "category=*": "{count} files discarded"
+            }
+        }
+    ],
+    "desktop_git_files_partly_discarded": "{done} of {total} files discarded"
 }

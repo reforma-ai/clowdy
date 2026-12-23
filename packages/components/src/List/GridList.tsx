@@ -104,7 +104,11 @@ export function GridList<T extends object>({
 }: GridListComponentProps<T>) {
     const listRef = useRef<HTMLDivElement>(null);
     const mergedRef = useMergedRef(listRef, ref);
-    const selectedKeysSet = useMemo(() => toSet(selectedKeys), [selectedKeys]);
+    // A set is passed on as it is: the selection React Aria hands to `onSelectionChange` carries the anchor of a Shift range, which a copy would lose.
+    const selectedKeysSet = useMemo(
+        () => (selectedKeys instanceof Set ? selectedKeys : toSet(selectedKeys)),
+        [selectedKeys]
+    );
     const virtual = virtualized ? { ...VIRTUAL_ROWS[size], ...(virtualized === true ? {} : virtualized) } : undefined;
     const rowSize = virtual?.rowSize;
     const gap = virtual?.gap;
