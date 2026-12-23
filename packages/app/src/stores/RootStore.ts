@@ -2289,9 +2289,14 @@ export class RootStore {
         const bindings = this.projectBindings(uiProjectId);
         if (bindings.length === 0) return undefined;
         const ui = this.ui.forProject(uiProjectId);
+        const preferredReady = () =>
+            bindings.find(binding => binding.isLocal && binding.state?.status === 'ready') ??
+            bindings.find(binding => binding.state?.status === 'ready') ??
+            bindings.find(binding => binding.isLocal && binding.state) ??
+            bindings[0];
         if (ui.draft) {
             if (ui.draftDaemonId) return bindings.find(binding => binding.daemonId === ui.draftDaemonId);
-            return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
+            return preferredReady();
         }
         if (ui.runId !== null) {
             const knownRunDaemon = this.#runDaemons.get(ui.runId);
@@ -2310,7 +2315,7 @@ export class RootStore {
                 return binding;
             }
         }
-        return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
+        return preferredReady();
     }
 
     /** Resolves the daemon binding shown in the SidePanel (`ui.sidePanelPlace` if explicitly opened, else the active chat/draft). */

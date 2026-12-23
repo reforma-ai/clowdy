@@ -1,5 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
+import { friendlyDeviceName } from '@clowdy/lib/string';
 import { folderNames, NO_PROJECT_ICON } from '@clowdy/protocol';
+
+export { friendlyDeviceName };
 
 import { copyNotes } from '../memory/memoryApi';
 import { reasonOf } from '../remote/remoteActions';
@@ -45,6 +48,46 @@ export async function createPairing(store: Backends, connection: BackendConnecti
     return pairing;
 }
 
+function findKnownThisComputerName(store: Backends, connection: BackendConnection): string | undefined {
+    const known = membershipOn(store.worker.memberships, connection.backendId);
+    const currentName =
+        known &&
+        store.directories
+            .get(connection.id)
+            ?.machines.find(machine => machine.id === known.machineId)
+            ?.name.trim();
+    if (currentName) return currentName;
+
+    const others = [
+        ...store.connected.filter(candidate => candidate.id !== connection.id && candidate.kind !== 'local'),
+        ...store.connected.filter(candidate => candidate.id !== connection.id && candidate.kind === 'local'),
+    ];
+    for (const candidate of others) {
+        const membership = membershipOn(store.worker.memberships, candidate.backendId);
+        if (!membership) continue;
+        const otherName = store.directories
+            .get(candidate.id)
+            ?.machines.find(machine => machine.id === membership.machineId)
+            ?.name.trim();
+        if (otherName) return otherName;
+    }
+
+    return undefined;
+}
+
+async function resolveThisComputerName(store: Backends, connection: BackendConnection): Promise<string | undefined> {
+    const known = findKnownThisComputerName(store, connection);
+    if (known) return known;
+    if (!globalThis.window?.desktop?.computerInfo) return undefined;
+    try {
+        const info = await globalThis.window.desktop.computerInfo();
+        return friendlyDeviceName(info?.model);
+    } catch {
+        // Fall back to the daemon's default hostname when hardware info is unavailable.
+        return undefined;
+    }
+}
+
 /**
  * Reuses this computer's membership at the current address, or enrolls the daemon there with a fresh pairing code.
  */
@@ -52,8 +95,7 @@ export async function pairThisComputer(store: Backends, connection: BackendConne
     const known = membershipOn(store.worker.memberships, connection.backendId);
     if (!connection.ssh && store.transport && known?.url === connection.url) return known.machineId;
 
-    const name =
-        known && store.directories.get(connection.id)?.machines.find(machine => machine.id === known.machineId)?.name;
+    const name = await resolveThisComputerName(store, connection);
     return enrollThisComputer(store, connection, name);
 }
 
@@ -63,11 +105,12 @@ async function enrollThisComputer(store: Backends, connection: BackendConnection
 
     if (!transport) throw new Error('This app is not connected to a daemon');
 
+    const trimmedName = name?.trim();
     const { code } = await createPairing(store, connection);
     const { machine } = await transport.pairBackendWorker({
         url: connection.url,
         code,
-        ...(name && { name }),
+        ...(trimmedName && { name: trimmedName }),
         ...(connection.ca && { ca: connection.ca }),
     });
 
@@ -346,7 +389,8 @@ export async function enableRemoteControl(store: Backends, connection: BackendCo
         const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
         if (machines.some(machine => machine.id === machineId)) throw error;
 
-        const enrolledId = await enrollThisComputer(store, connection);
+        const name = await resolveThisComputerName(store, connection);
+        const enrolledId = await enrollThisComputer(store, connection, name);
         await setRemoteControl(store, connection, enrolledId, true);
     }
 }

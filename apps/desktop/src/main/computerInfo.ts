@@ -2,9 +2,12 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { cpus, release, totalmem } from 'node:os';
 import { promisify } from 'node:util';
+import { friendlyDeviceName } from '@clowdy/lib/string';
 import { parseOsReleaseDistro } from '@clowdy/protocol';
 
 import type { ComputerInfo } from '../shared/bridge';
+
+export { friendlyDeviceName };
 
 const execFileAsync = promisify(execFile);
 const COMMAND_TIMEOUT_MS = 2_000;
