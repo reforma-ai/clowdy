@@ -500,6 +500,8 @@ describe('isAppShortcut', () => {
         expect(isAppShortcut(key({ code: 'KeyE', ctrlKey: true, shiftKey: true }), 'win32')).toBe(true);
         expect(isAppShortcut(key({ code: 'KeyB', ctrlKey: true, shiftKey: true }), 'darwin')).toBe(false);
         expect(isAppShortcut(key({ code: 'Escape', metaKey: true }), 'darwin')).toBe(true);
+        expect(isAppShortcut(key({ code: 'KeyW', ctrlKey: true }), 'win32')).toBe(true);
+        expect(isAppShortcut(key({ code: 'KeyW', ctrlKey: true }), 'darwin')).toBe(false);
     });
 
     it("lets the expanded panel's key through off a Mac, where Ctrl is the app's modifier", () => {

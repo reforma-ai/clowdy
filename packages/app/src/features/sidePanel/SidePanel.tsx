@@ -3,7 +3,7 @@ import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
-import { lazy, type ReactNode, Suspense } from 'react';
+import { lazy, type ReactNode, Suspense, useRef } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { Unreachable } from '../../shell/Unreachable';
@@ -17,6 +17,7 @@ import {
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { useCloseTarget } from './closeTarget';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
 import { panelPlaceTarget } from './infoSelection';
 import styles from './SidePanel.module.css';
@@ -86,8 +87,15 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
         );
     };
     const { tab: chosen, noHalf, setSize } = useSidePanel();
+    const panelRef = useRef<HTMLElement>(null);
+
+    useCloseTarget(panelRef, {
+        close: () => ui.closeSidePanel(),
+    });
+
     return (
         <aside
+            ref={panelRef}
             className={styles.panel}
             aria-label={m.desktop_workspace_panel()}
             data-side-panel=""

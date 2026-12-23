@@ -11,6 +11,7 @@ import { useEffect, useRef } from 'react';
 
 import { useProjectState, useRootStore } from '../../stores';
 import { ChatView } from '../chats/ChatView';
+import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { EmptyAsk } from './EmptyAsk';
 import styles from './SideChatsView.module.css';
@@ -82,6 +83,18 @@ export function SideChatsView({
             doc.removeEventListener('visibilitychange', markSeen);
         };
     }, [visible, chat, run, ui, store, chatCompletions]);
+
+    useCloseTarget(view, {
+        close: () => {
+            if (store.selected) {
+                store.close(store.selected);
+                if (store.tabs.length === 0 && closeWithLastTab.enabled) onClose();
+            } else {
+                onClose();
+            }
+        },
+    });
+
     return (
         <div ref={view} className={styles.view}>
             <TabStrip

@@ -1,13 +1,13 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { CopyButton, copyWithFeedback } from '@clowdy/components/CopyButton';
-import { GridList, GridListItem, Menu } from '@clowdy/components/List';
+import { copyWithFeedback } from '@clowdy/components/CopyButton';
+import { GridList, GridListItem, Menu, MenuTrigger } from '@clowdy/components/List';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronRight } from '@clowdy/icons/8';
-import { Archive, Close, Folder, Follow, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
+import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
+import { Archive, Close, Folder, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { useRef, useState } from 'react';
 
@@ -20,6 +20,7 @@ import {
     actionIcon,
     actionItem,
     chosenPrograms,
+    OpenInSubmenu,
     openActions,
     openEffects,
     useFolderGit,
@@ -73,9 +74,8 @@ export function CheckoutOverview({
     const project = useProjectState();
     const ui = useProjectUi();
     const transport = usePlaceTransport();
-    const [popover, setPopover] = useState<'archive' | 'outside' | null>(null);
+    const [archiveOpen, setArchiveOpen] = useState(false);
     const archiveRef = useRef<HTMLDivElement>(null);
-    const outsideRef = useRef<HTMLDivElement>(null);
 
     const { workspace } = checkout;
     const { folders } = project.project;
@@ -126,14 +126,20 @@ export function CheckoutOverview({
     const actions = openActions({
         target: { path, relative: '', kind: 'directory' },
         programs: chosenPrograms(apps),
-        effects: openEffects,
+        effects: {
+            ...openEffects,
+            copy: value =>
+                copyWithFeedback(value, () => toast.success({ message: m.desktop_connections_path_copied() })),
+        },
         missing: unavailable || pending,
         git,
         inFiles: () => void openPlace('files'),
         inTerminal: () => void openPlace('terminal'),
     });
     const inside = actions.filter(action => action.group === 'inside');
+    const copies = actions.filter(action => action.group === 'copy');
     const outside = actions.filter(action => action.group === 'outside');
+    const runPathAction = (key: string) => actions.find(action => action.id === key)?.run();
     const removal =
         currentFolder &&
         workspace &&
@@ -147,7 +153,6 @@ export function CheckoutOverview({
             previewLabel: branch,
         })[0];
     const removeLabel = removal?.label ?? m.desktop_connections_remove_from_space();
-    const close = () => setPopover(null);
 
     return (
         <div className={styles.checkoutScroll}>
@@ -158,68 +163,46 @@ export function CheckoutOverview({
                         <Text as="h2" variant="heading-3" wrap="anywhere">
                             {name}
                         </Text>
-                        {branchLabel && (
-                            <Chip
-                                tone="neutral"
-                                aria-label={
-                                    copyBranch ? `${branchLabel}, ${m.desktop_workspace_copy_branch_name()}` : undefined
-                                }
-                                title={copyBranch ? undefined : branchLabel}
-                                tooltip={
-                                    copyBranch ? (
-                                        <>
-                                            {m.desktop_workspace_copy_branch_name()}
-                                            <br />
-                                            {branchLabel}
-                                        </>
-                                    ) : undefined
-                                }
-                                onPress={copyBranch}
-                            >
-                                {branchLabel}
-                            </Chip>
-                        )}
+                        {branchLabel &&
+                            (copyBranch ? (
+                                <Button
+                                    variant="bordered"
+                                    size="xs"
+                                    truncate
+                                    aria-label={`${branchLabel}, ${m.desktop_workspace_copy_branch_name()}`}
+                                    tooltip={m.desktop_workspace_copy_branch_name()}
+                                    onPress={copyBranch}
+                                >
+                                    <Text truncate>{branchLabel}</Text>
+                                </Button>
+                            ) : (
+                                <Chip tone="neutral" title={branchLabel}>
+                                    {branchLabel}
+                                </Chip>
+                            ))}
                     </div>
-                    <div className={styles.checkoutPath}>
-                        <Text as="code" variant="code" color="secondary" select="text" wrap="anywhere" title={path}>
-                            {tildePath(path, homeFolder.forTransport(transport))}
-                        </Text>
-                        <CopyButton
-                            value={path}
-                            size="xs"
-                            variant="filling"
-                            aria-label={m.desktop_workspace_copy_path()}
-                            tooltip={m.desktop_workspace_copy_path()}
-                        />
-                    </div>
+                    <MenuTrigger>
+                        <Button className={styles.checkoutPath} variant="bordered" size="sm" truncate>
+                            <Text as="code" variant="code" color="secondary" truncate title={path}>
+                                {tildePath(path, homeFolder.forTransport(transport))}
+                            </Text>
+                            <ChevronDown aria-hidden="true" />
+                        </Button>
+                        <Popover placement="bottom start" spacing="xs">
+                            <PopoverScroll>
+                                <Menu
+                                    aria-label={m.desktop_workspace_path()}
+                                    size="sm"
+                                    onAction={key => runPathAction(String(key))}
+                                >
+                                    {copies.map(actionItem)}
+                                    <OpenInSubmenu actions={outside} onAction={runPathAction} separate={false} />
+                                </Menu>
+                            </PopoverScroll>
+                        </Popover>
+                    </MenuTrigger>
                     {description && <Text color="secondary">{description}</Text>}
                 </header>
-                <div className={styles.checkoutPrimary}>
-                    <Button
-                        className={styles.checkoutButton}
-                        variant="bordered"
-                        size="md"
-                        fullWidth
-                        truncate
-                        isDisabled={unavailable || pending}
-                        onPress={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
-                    >
-                        <NewChat aria-hidden="true" />
-                        <Text truncate>{m.desktop_conversation_new_chat()}</Text>
-                    </Button>
-                    <Button
-                        className={styles.checkoutButton}
-                        variant="bordered"
-                        size="md"
-                        fullWidth
-                        truncate
-                        isDisabled={unavailable || pending}
-                        onPress={() => openQuickSearch(root)}
-                    >
-                        <Search aria-hidden="true" />
-                        <Text truncate>{m.desktop_workspace_search()}</Text>
-                    </Button>
-                </div>
                 <GridList
                     className={styles.checkoutActions}
                     layout="grid"
@@ -229,6 +212,24 @@ export function CheckoutOverview({
                         workspace ? m.desktop_conversation_worktree_actions() : m.desktop_conversation_folder_actions()
                     }
                 >
+                    <GridListItem
+                        id="new-chat"
+                        className={styles.checkoutTopAction}
+                        text={m.desktop_conversation_new_chat()}
+                        icon={<NewChat aria-hidden="true" />}
+                        isDisabled={unavailable || pending}
+                        onAction={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
+                    />
+                    <GridListItem
+                        id="archive"
+                        className={styles.checkoutTopAction}
+                        ref={archiveRef}
+                        text={m.desktop_settings_copy_archived_chats()}
+                        icon={<Archive aria-hidden="true" />}
+                        endAffix={<ChevronRight aria-hidden="true" />}
+                        render={props => <div {...props} aria-expanded={archiveOpen} />}
+                        onAction={() => setArchiveOpen(true)}
+                    />
                     {inside.map(action => (
                         <GridListItem
                             key={action.id}
@@ -239,28 +240,12 @@ export function CheckoutOverview({
                             onAction={action.run}
                         />
                     ))}
-                    {outside.length > 0 && (
-                        <GridListItem
-                            id="outside"
-                            ref={outsideRef}
-                            text={m.desktop_connections_open_in_menu()}
-                            icon={<Follow aria-hidden="true" />}
-                            endAffix={<ChevronRight aria-hidden="true" />}
-                            isDisabled={outside.every(action => action.isDisabled)}
-                            render={props => (
-                                <div {...props} aria-haspopup="menu" aria-expanded={popover === 'outside'} />
-                            )}
-                            onAction={() => setPopover('outside')}
-                        />
-                    )}
                     <GridListItem
-                        id="archive"
-                        ref={archiveRef}
-                        text={m.desktop_settings_copy_archived_chats()}
-                        icon={<Archive aria-hidden="true" />}
-                        endAffix={<ChevronRight aria-hidden="true" />}
-                        render={props => <div {...props} aria-expanded={popover === 'archive'} />}
-                        onAction={() => setPopover('archive')}
+                        id="search"
+                        text={m.desktop_workspace_search()}
+                        icon={<Search aria-hidden="true" />}
+                        isDisabled={unavailable || pending}
+                        onAction={() => openQuickSearch(root)}
                     />
                     {repair?.locate && (
                         <GridListItem
@@ -275,7 +260,7 @@ export function CheckoutOverview({
                     <footer className={styles.checkoutFooter}>
                         <Button
                             className={styles.checkoutButton}
-                            variant="filling"
+                            variant="bordered"
                             color="danger"
                             size="md"
                             fullWidth
@@ -288,44 +273,21 @@ export function CheckoutOverview({
                         </Button>
                     </footer>
                 )}
-                {popover === 'archive' && (
+                {archiveOpen && (
                     <Popover
                         triggerRef={archiveRef}
                         isOpen
-                        onOpenChange={open => !open && close()}
+                        onOpenChange={setArchiveOpen}
                         placement="bottom start"
                         spacing="xs"
                         width={280}
                     >
                         <ArchiveList
                             chats={checkoutArchive(project, place, ui.groupByWorktree)}
-                            onClose={close}
+                            onClose={() => setArchiveOpen(false)}
                             showContext
                             autoFocus
                         />
-                    </Popover>
-                )}
-                {popover === 'outside' && (
-                    <Popover
-                        triggerRef={outsideRef}
-                        isOpen
-                        onOpenChange={open => !open && close()}
-                        placement="bottom start"
-                        spacing="xs"
-                    >
-                        <PopoverScroll>
-                            <Menu
-                                aria-label={m.desktop_workspace_open_in()}
-                                size="sm"
-                                autoFocus="first"
-                                onAction={key => {
-                                    close();
-                                    outside.find(action => action.id === key)?.run();
-                                }}
-                            >
-                                {outside.map(actionItem)}
-                            </Menu>
-                        </PopoverScroll>
                     </Popover>
                 )}
             </div>

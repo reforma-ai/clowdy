@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
 import { sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { SIDE_PANEL_EXPAND_KEYS, SIDE_PANEL_KEYS, sidePanelTabKeys } from '../features/sidePanel';
+import { registerCloseTarget } from '../features/sidePanel/closeTarget';
 import { installDispatcher } from '../hotkeys/dispatcher';
 import { commandHint } from '../hotkeys/react';
 import { commandPresses, createRegistry, type HotkeyRegistry } from '../hotkeys/registry';
@@ -480,6 +481,7 @@ describe('the keymap', () => {
             'help.open',
             'settings.open',
             'chats.new',
+            'shell.close',
             'browser.reopen',
             'sideChats.toggle',
             'sidePanel.toggle',
@@ -905,4 +907,175 @@ it('reopens browser tabs from the panel, and from outside it only when a tab was
     expect(command.mock.calls).toHaveLength(0);
     chrome.remove();
     delete (window as { desktop?: unknown }).desktop;
+});
+
+describe('Mod+W close shortcut', () => {
+    it('closes an active closeTarget when focused inside it, and passes through when canClose is false', () => {
+        const panel = document.createElement('div');
+        const inner = document.createElement('textarea');
+        panel.append(inner);
+        document.body.append(panel);
+
+        let canClose = true;
+        const close = vi.fn();
+        const dispose = registerCloseTarget(panel, { canClose: () => canClose, close });
+
+        try {
+            inner.focus();
+            const handled = press({ key: 'w', code: 'KeyW', metaKey: true }, inner);
+            expect(handled.defaultPrevented).toBe(true);
+            expect(close).toHaveBeenCalledOnce();
+
+            canClose = false;
+            const passed = press({ key: 'w', code: 'KeyW', metaKey: true }, inner);
+            expect(passed.defaultPrevented).toBe(false);
+            expect(close).toHaveBeenCalledOnce();
+        } finally {
+            dispose();
+            panel.remove();
+        }
+    });
+
+    it('closes an open chat or draft into checkout overview and does nothing once already in checkout overview', () => {
+        const folder = { id: 'fld_1', path: '/repo/clowdy' };
+        const workspace = {
+            id: 'wks_1',
+            folderId: 'fld_1',
+            path: '/repo/worktrees/w1',
+            branch: 'clowdy/dev',
+            ready: true,
+        };
+        const projectState = {
+            id: 'p',
+            project: { id: 'p', name: 'Clowdy', folders: [folder] },
+            chats: new Map([
+                [
+                    'cht_1',
+                    {
+                        id: 'cht_1',
+                        projectId: 'p',
+                        folderId: 'fld_1',
+                        workspace,
+                        title: 'Chat',
+                        createdAt: 1,
+                        updatedAt: 1,
+                    },
+                ],
+            ]),
+            runs: new Map(),
+        } as unknown as ShellCommandsRoot['selectedProject'];
+
+        runInAction(() => {
+            Object.defineProperty(root, 'selectedProject', { value: projectState, configurable: true });
+        });
+
+        const projectUi = ui.forProject('p');
+        projectUi.openChat('cht_1');
+
+        const first = press({ key: 'w', code: 'KeyW', metaKey: true });
+        expect(first.defaultPrevented).toBe(true);
+        expect(projectUi.chatId).toBeNull();
+        expect(projectUi.checkout).toMatchObject({
+            folder,
+            workspace,
+            title: 'clowdy/dev',
+            daemonId: null,
+        });
+
+        // Already on checkout overview: Cmd+W does nothing.
+        const second = press({ key: 'w', code: 'KeyW', metaKey: true });
+        expect(second.defaultPrevented).toBe(false);
+
+        // Also closes a draft back to checkout overview.
+        projectUi.openDraft([], 'fld_1');
+        expect(projectUi.draft).toBe(true);
+        const third = press({ key: 'w', code: 'KeyW', metaKey: true });
+        expect(third.defaultPrevented).toBe(true);
+        expect(projectUi.draft).toBe(false);
+        expect(projectUi.checkout).toMatchObject({ folder, daemonId: null });
+    });
+
+    it('closes a subagent run or fallback chat into its own folder/worktree checkout and skips disconnected bindings', () => {
+        const mainFolder = { id: 'fld_main', path: '/repo/main' };
+        const extraFolder = { id: 'fld_extra', path: '/repo/extra' };
+        const worktree = {
+            id: 'wks_extra',
+            folderId: 'fld_extra',
+            path: '/repo/worktrees/extra',
+            branch: 'feat/run',
+            ready: true,
+        };
+        const projectState = {
+            id: 'p',
+            project: { id: 'p', name: 'Clowdy', folders: [mainFolder, extraFolder] },
+            chats: new Map([
+                [
+                    'cht_main',
+                    {
+                        id: 'cht_main',
+                        projectId: 'p',
+                        folderId: 'fld_main',
+                        title: 'Main',
+                        createdAt: 1,
+                        updatedAt: 1,
+                    },
+                ],
+                [
+                    'cht_extra',
+                    {
+                        id: 'cht_extra',
+                        projectId: 'p',
+                        folderId: 'fld_extra',
+                        workspace: worktree,
+                        orchestratorRunId: 'run_root',
+                        title: 'Extra',
+                        createdAt: 2,
+                        updatedAt: 2,
+                    },
+                ],
+            ]),
+            runs: new Map([
+                [
+                    'run_sub',
+                    {
+                        id: 'run_sub',
+                        chatId: 'cht_extra',
+                        rootRunId: 'run_root',
+                        parentRunId: 'run_root',
+                        projectId: 'p',
+                        status: 'done',
+                        createdAt: 3,
+                    },
+                ],
+            ]),
+        } as unknown as ShellCommandsRoot['selectedProject'];
+
+        runInAction(() => {
+            Object.defineProperty(root, 'selectedProject', { value: projectState, configurable: true });
+        });
+
+        const projectUi = ui.forProject('p');
+
+        // Subagent run whose owning chat is in extraFolder/worktree while ui.chatId still points to cht_main.
+        projectUi.openChat('cht_main');
+        projectUi.openRun('run_sub');
+        expect(press({ key: 'w', code: 'KeyW', metaKey: true }).defaultPrevented).toBe(true);
+        expect(projectUi.checkout).toMatchObject({ folder: extraFolder, workspace: worktree, title: 'feat/run' });
+
+        // Fallback chat when ui.chatId is null picks the newest visible chat (cht_extra) and opens its folder/worktree.
+        projectUi.openChat(null);
+        expect(press({ key: 'w', code: 'KeyW', metaKey: true }).defaultPrevented).toBe(true);
+        expect(projectUi.checkout).toMatchObject({ folder: extraFolder, workspace: worktree, title: 'feat/run' });
+
+        // Disconnected remote binding shows Unreachable, so Cmd+W does nothing.
+        projectUi.openDraft([], 'fld_main');
+        runInAction(() => {
+            Object.defineProperty(root, 'activePlaceBinding', {
+                value: () => ({ daemonId: 'remote-1', isLocal: false, status: 'offline' }),
+                configurable: true,
+            });
+        });
+        expect(press({ key: 'w', code: 'KeyW', metaKey: true }).defaultPrevented).toBe(false);
+        expect(projectUi.checkout).toBeNull();
+    });
 });

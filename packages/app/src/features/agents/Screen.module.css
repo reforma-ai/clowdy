@@ -55,14 +55,10 @@
     margin-block-end: var(--spacing-md);
 }
 
-.checkoutTitle,
-.checkoutPath {
+.checkoutTitle {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-}
-
-.checkoutTitle {
     flex-wrap: wrap;
 }
 
@@ -72,16 +68,6 @@
     height: var(--spacing-20);
 }
 
-.checkoutPath {
-    align-items: flex-start;
-}
-
-.checkoutPath > code {
-    min-width: 0;
-    padding-block: var(--spacing-4);
-}
-
-.checkoutPrimary,
 .checkoutActions,
 .checkoutFooter {
     display: grid;
@@ -90,6 +76,7 @@
 }
 
 .checkoutActions {
+    --clowdy-listbox-item-border: 1px solid var(--color-secondary-border);
     --clowdy-listbox-item-start-gap: var(--spacing-sm);
 }
 
@@ -99,13 +86,16 @@
     --clowdy-button-radius: var(--radius-md);
 }
 
-.checkoutButton svg {
+.checkoutButton svg,
+.checkoutPath svg {
     flex: none;
 }
 
 @container (max-width: 21rem) {
-    .checkoutPrimary,
-    .checkoutActions,
+    .checkoutActions > :global([role='row']):not(.checkoutTopAction) {
+        grid-column: 1 / -1;
+    }
+
     .checkoutFooter {
         grid-template-columns: minmax(0, 1fr);
     }
