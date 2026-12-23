@@ -105,6 +105,7 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
 @property(nonatomic) BOOL disposed;
 @property(nonatomic) BOOL hovered;
 @property(nonatomic) BOOL collapsing;
+@property(nonatomic) BOOL notificationClicked;
 @property(nonatomic) CGFloat notchMinX;
 @property(nonatomic) CGFloat notchMaxX;
 @property(nonatomic) CGFloat expandProgress;
@@ -878,7 +879,7 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 
 - (void)collapseNotification {
     [self stopDismissTimer];
-    if (!self.activeNotification) return;
+    if (!self.activeNotification || self.collapsing) return;
     [self animateToProgress:0.0 duration:kCollapseDuration collapsing:YES];
 }
 
@@ -901,6 +902,7 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     self.activeNotification = notification;
     self.wingView.notification = notification;
     self.collapsing = NO;
+    self.notificationClicked = NO;
     [self animateToProgress:1.0 duration:kExpandDuration collapsing:NO];
     [self scheduleDismissAfter:kAutoDismissSeconds];
     return YES;
@@ -947,7 +949,15 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 - (void)handleMouseClick:(BOOL)rightClick {
     if (self.disposed || !self.env) return;
     if (self.activeNotification) {
-        ClowdyNotchNotification *note = self.activeNotification;
+        if (!rightClick && self.onNotificationClickRef) {
+            if (self.notificationClicked) return;
+            self.notificationClicked = YES;
+            ClowdyNotchNotification *note = self.activeNotification;
+            [self collapseNotification];
+            [self emitNotificationClick:note];
+            return;
+        }
+
         [self stopAnimation];
         [self stopDismissTimer];
         self.hovered = NO;
@@ -956,10 +966,6 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         self.collapsing = NO;
         self.expandProgress = 0.0;
         [self refreshScreenAndVisibility:NO];
-        if (!rightClick && self.onNotificationClickRef) {
-            [self emitNotificationClick:note];
-            return;
-        }
     }
 
     napi_ref ref = rightClick ? self.onRightClickRef : self.onClickRef;
