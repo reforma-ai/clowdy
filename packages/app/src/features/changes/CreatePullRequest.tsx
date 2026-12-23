@@ -1,7 +1,6 @@
 import { Button } from '@clowdy/components/Button';
-import { Menu, MenuItem } from '@clowdy/components/List';
+import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
-import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -16,6 +15,7 @@ import { openEffects } from '../openWith';
 import styles from './CreatePullRequest.module.css';
 import {
     canCreatePullRequest,
+    commitsWords,
     gitHubPullRequestLink,
     gitLabMergeRequestLink,
     pullRequestPushState,
@@ -23,6 +23,7 @@ import {
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
+import cardStyles from './PullRequestChip.module.css';
 import { currentPullRequestAttribution } from './sourceControlPreferences';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -303,7 +304,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     }
 
     const browserKind = gitlab ? 'gitlab' : 'github';
-    const browserLabel = m.desktop_git_request_create_at({ request: words.short, site: words.site });
+    const browserLabel = m.desktop_git_request_create_at({ request: words.request, site: words.site });
     const browserLink = gitlab ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
     const browserAvailable = !!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled;
     const browserDisabled = remote.busy || verifyingFacts;
@@ -314,7 +315,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             color="secondary"
             size="sm"
             className={styles.button}
-            aria-label={m.desktop_git_request_create_at({ request: words.request, site: words.site })}
+            aria-label={browserLabel}
             tooltip={m.desktop_git_request_open_to_create({ request: words.request, site: words.site })}
             tooltipPlacement="bottom"
             isDisabled={browserDisabled}
@@ -325,7 +326,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     ? phase === 'push'
                         ? m.desktop_workspace_pushing_origin()
                         : `Opening ${words.site}`
-                    : browserLabel}
+                    : m.desktop_git_request_create_at({ request: words.short, site: words.site })}
             </Text>
             {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
         </Button>
@@ -338,6 +339,14 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const pushUnverified =
         !verifyingFacts && pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
     const generating = !!creation.request;
+    const generateLabel = m.desktop_git_request_generate({ request: words.short });
+    const stopLabel = m.desktop_git_request_stop_generation({ request: words.request });
+    const disabled = generating ? creation.stopping : remote.busy || pushUnverified;
+    const disabledReason = pushUnverified && !remote.busy && !facts.creatingPullRequest ? pushFirst() : undefined;
+    const commitCount =
+        status?.isRepository && status.base.state === 'ready' ? commitsWords(status.base.ahead) : undefined;
+    const detail = disabledReason ?? commitCount;
+    const actionLabel = [generating ? stopLabel : generateLabel, detail].filter(Boolean).join(', ');
     const label = facts.creatingPullRequest
         ? creation.stopping
             ? m.desktop_workspace_stopping()
@@ -348,64 +357,78 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 : generating
                   ? m.desktop_git_request_creating({ request: words.short })
                   : `Opening ${words.site}`
-        : m.desktop_git_request_generate({ request: words.short });
-    const content = (
-        <>
-            {generating ? (
-                <Spinner size="xxs" className={styles.generateProgress} aria-hidden="true" />
-            ) : !facts.creatingPullRequest ? (
-                gitlab ? (
-                    <Gitlab size={14} aria-hidden="true" />
-                ) : (
-                    <Github size={14} aria-hidden="true" />
-                )
-            ) : null}
-            <Text truncate>{label}</Text>
-        </>
-    );
-    const main = {
-        variant: 'bordered' as const,
-        color: 'secondary' as const,
-        size: 'sm' as const,
-        isPending: facts.creatingPullRequest && !generating,
-        isDisabled: generating ? creation.stopping : remote.busy || pushUnverified,
-        disabledReason: pushUnverified && !remote.busy && !facts.creatingPullRequest ? pushFirst() : undefined,
-        'aria-label': generating
-            ? m.desktop_git_request_stop_generation({ request: words.request })
-            : m.desktop_git_request_generate({ request: words.short }),
-        tooltip: generating
-            ? m.desktop_git_request_stop_generation({ request: words.request })
-            : m.desktop_git_request_ai_help({ request: words.request }),
-        tooltipPlacement: 'bottom' as const,
-        onPress: () => {
-            if (creation.request) {
-                runInAction(() => {
-                    creation.stopping = true;
-                });
-                creation.request.abort();
-            } else void execute('generated');
-        },
+        : generateLabel;
+    const ProviderIcon = gitlab ? Gitlab : Github;
+    const generateOrStop = () => {
+        if (creation.request) {
+            runInAction(() => {
+                creation.stopping = true;
+            });
+            creation.request.abort();
+        } else void execute('generated');
     };
 
     return (
-        <SplitButton
-            {...main}
-            fullWidth
-            showMenu={browserAvailable}
-            isMenuDisabled={browserDisabled}
-            menuLabel={m.desktop_git_request_more({ request: words.request })}
-            menuWidth={220}
-            menu={
-                <Menu
-                    aria-label={m.desktop_git_request_actions({ request: words.Request })}
-                    size="sm"
-                    onAction={openBrowser}
-                >
-                    <MenuItem id="browser" text={browserLabel} />
-                </Menu>
-            }
+        <GridList
+            size="sm"
+            keyboardNavigationBehavior="tab"
+            aria-label={m.desktop_git_request_actions({ request: words.Request })}
         >
-            {content}
-        </SplitButton>
+            <GridListItem
+                id="generate"
+                className={cardStyles.row}
+                textValue={label}
+                aria-label={actionLabel}
+                isDisabled={disabled}
+                onAction={generateOrStop}
+                icon={
+                    facts.creatingPullRequest ? (
+                        <Spinner size="xxs" className={styles.generateProgress} aria-hidden="true" />
+                    ) : (
+                        <ProviderIcon size={14} aria-hidden="true" />
+                    )
+                }
+                endAffix={
+                    browserAvailable && (
+                        <RowControls>
+                            <RowActionButton
+                                icon={<ArrowUpRight aria-hidden="true" />}
+                                label={browserLabel}
+                                tooltip={m.desktop_git_request_open_to_create({
+                                    request: words.request,
+                                    site: words.site,
+                                })}
+                                variant="ghost"
+                                isDisabled={browserDisabled}
+                                onPress={openBrowser}
+                            />
+                        </RowControls>
+                    )
+                }
+            >
+                <Text
+                    slot="label"
+                    className={cardStyles.copy}
+                    title={
+                        disabledReason ??
+                        (generating ? stopLabel : m.desktop_git_request_ai_help({ request: words.request }))
+                    }
+                >
+                    <Text variant="sm" weight="medium" truncate>
+                        {label}
+                    </Text>
+                    {detail && (
+                        <Text
+                            variant="xs"
+                            color="secondary"
+                            truncate={!disabledReason}
+                            whitespace={disabledReason ? 'normal' : undefined}
+                        >
+                            {detail}
+                        </Text>
+                    )}
+                </Text>
+            </GridListItem>
+        </GridList>
     );
 }

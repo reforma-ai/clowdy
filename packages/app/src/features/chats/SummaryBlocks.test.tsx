@@ -705,8 +705,8 @@ describe('the changes block', () => {
 
 describe('the pull requests block', () => {
     const generate = (request: 'PR' | 'MR') =>
-        infoPanel()?.querySelector<HTMLButtonElement>(
-            `button[aria-label="${m.desktop_git_request_generate({ request })}"]`
+        infoPanel()?.querySelector<HTMLElement>(
+            `[role="row"][aria-label^="${m.desktop_git_request_generate({ request })}"]`
         );
     const rows = () => [
         ...(block('PRs')?.querySelectorAll<HTMLButtonElement>('[role="row"][aria-label^="Open PR"]') ?? []),
@@ -803,7 +803,11 @@ describe('the pull requests block', () => {
         )!;
         await press(archive);
         await settle();
-        expect(requests.querySelector('[role="row"]')?.textContent).toContain('Earlier attempt');
+        const archiveRows = () =>
+            requests.querySelectorAll(
+                `[aria-label="${m.desktop_git_branch_archived_requests({ request: 'merge request' })}"] [role="row"]`
+            );
+        expect(archiveRows()[0]?.textContent).toContain('Earlier attempt');
 
         create.mockImplementationOnce(
             (_project, _place, _target, signal) =>
@@ -814,13 +818,13 @@ describe('the pull requests block', () => {
         await press(generate('MR')!);
         await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
         const signal = create.mock.calls[0]![3]!;
-        const stop = infoPanel()!.querySelector<HTMLButtonElement>(
-            `button[aria-label="${m.desktop_git_request_stop_generation({ request: 'merge request' })}"]`
+        const stop = infoPanel()!.querySelector<HTMLElement>(
+            `[role="row"][aria-label^="${m.desktop_git_request_stop_generation({ request: 'merge request' })}"]`
         )!;
         await press(stop);
         await settle();
         expect(signal.aborted).toBe(true);
-        expect(requests.querySelectorAll('[role="row"]')).toHaveLength(1);
+        expect(archiveRows()).toHaveLength(1);
         create.mockClear();
 
         await press(generate('MR')!);
