@@ -361,7 +361,8 @@ export const SettingsWindow = observer(function SettingsWindow() {
             <SettingsLayout.Sidebar
                 aria-label={m.desktop_settings_pages()}
                 footer={
-                    root.webAuth && (
+                    root.cloudOnly &&
+                    hasWebAuth && (
                         <Button
                             variant="ghost"
                             color="danger"

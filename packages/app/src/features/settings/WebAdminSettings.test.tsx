@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Dialog } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,7 +63,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
     let authUserMismatch: boolean;
     let identitiesFixture: { password: boolean; identities: Array<{ provider: string; email: string | null }> };
 
-    function createFixture(withWebAuth = true) {
+    function createFixture(withWebAuth = true, cloudOnly = true) {
         requests = [];
         onSignedOut = vi.fn<() => void>();
         onAccountChange = vi.fn<() => void>();
@@ -101,6 +102,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                       emailVerification: true,
                       passwordRecovery: true,
                       canCreateOrganization: true,
+                      browserAccount: cloudOnly,
                   },
                   onSignedOut,
                   onAccountChange,
@@ -255,7 +257,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             storage: memoryStorage(),
             backends,
             ensureWorkspace: bridge.ensureWorkspace,
-            cloudOnly: true,
+            cloudOnly,
             webAuth,
         });
         root.watchLinks();
@@ -306,9 +308,35 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(container.textContent).toContain('Account');
         expect(container.textContent).toContain('Organization');
         expect(container.querySelector('nav[aria-label]')?.textContent).not.toContain('People');
+        expect(buttonNamed(container, m.web_sign_out())).toBeDefined();
     });
 
-    it('updates profile name, opens Active sessions, and signs out in AccountPage', async () => {
+    it('offers desktop sign-out from Account', async () => {
+        await createFixture(true, false);
+        await act(async () => {
+            root.ui.openSettings('appearance');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            );
+            await flush();
+        });
+        expect(buttonNamed(container, m.web_sign_out())).toBeUndefined();
+
+        await act(async () => {
+            root.ui.showSettingsPage('account');
+            await flush();
+        });
+        const signOut = buttonNamed(container, m.web_sign_out());
+        expect(signOut).toBeDefined();
+        await press(signOut);
+        await act(flush);
+        expect(requests.filter(request => request.path === 'logout')).toEqual([{ path: 'logout', body: {} }]);
+        expect(onSignedOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('updates the profile, manages active sessions, and signs out from the web settings sidebar', async () => {
         await createFixture(true);
         await act(async () => {
             root.ui.openSettings('account');
@@ -356,11 +384,8 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(container.textContent).toContain('Current session');
         expect(onSignedOut).not.toHaveBeenCalled();
 
-        const signOutBtn = buttonNamed(container, 'Sign out');
-        await act(async () => {
-            signOutBtn!.click();
-            await flush();
-        });
+        await press(buttonNamed(container, m.web_sign_out()));
+        await act(flush);
         expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
 
