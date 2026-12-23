@@ -77,7 +77,7 @@ export interface InteractiveSocketOptions {
 export const SOCKET_RECONNECT_MIN_MS = 500;
 export const SOCKET_RECONNECT_MAX_MS = 10_000;
 /** Silence on a socket with open work for this long sends a probe; the daemon sends no heartbeat of its own. */
-export const SOCKET_IDLE_MS = 30_000;
+export const SOCKET_IDLE_MS = 10_000;
 /** A probe without any frame back for this long means the link or the daemon hangs: the socket is dropped and opened again. */
 export const SOCKET_PROBE_TIMEOUT_MS = 10_000;
 /** A socket that has not sent `ready` this long after it began opening is given up on, as an open that failed. */
@@ -326,7 +326,7 @@ export class InteractiveSocket {
         if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
     }
 
-    /** Reconnects at once when disconnected, or probes an active socket right after wake or a network change. */
+    /** Reconnects at once when disconnected, or probes an open socket right after wake or a network change. */
     wake(): void {
         if (this.#closed || this.#fatal) return;
         if (!this.#socket) {
@@ -341,7 +341,6 @@ export class InteractiveSocket {
             this.#wakePending = true;
             return;
         }
-        if (this.#inFlight.size === 0 && this.#subscriptions.size === 0) return;
         const now = this.#now();
         const gap = now - this.#lastTickAt;
         this.#lastTickAt = now;

@@ -80,11 +80,21 @@ describe('HttpTransport requests', () => {
             const socket = sockets[0];
             socket.ready();
             const request = socket.sent.find(frame => frame.type === 'request')!;
+            const ackedProbes = new Set<string>();
+            const ackProbes = () => {
+                for (const probe of socket.sent.filter(frame => frame.type === 'subscribe')) {
+                    if (ackedProbes.has(probe.id)) continue;
+                    ackedProbes.add(probe.id);
+                    socket.reply({ type: 'subscribed', id: probe.id, cursor: 0 });
+                }
+            };
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)?.requests[0]?.phase).toBe('admission');
+            ackProbes();
             socket.reply({ type: 'request-state', id: request.id, state: 'queued' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)?.requests[0]?.phase).toBe('server-queue');
+            ackProbes();
             socket.reply({ type: 'request-state', id: request.id, state: 'started' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 1);
             expect(statuses.at(-1)?.requests).toEqual([]);
