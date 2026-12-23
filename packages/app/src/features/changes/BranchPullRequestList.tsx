@@ -96,8 +96,8 @@ export function BranchPullRequestList({
                         aria-expanded={expanded}
                         onPress={() => setExpanded(value => !value)}
                     >
-                        {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                         {m.desktop_git_archived_requests({ type: words.short })}
+                        {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                     </Button>
                     {expanded && (
                         <GridList
