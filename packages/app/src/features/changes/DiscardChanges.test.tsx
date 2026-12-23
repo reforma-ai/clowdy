@@ -889,8 +889,9 @@ describe('the confirmation', () => {
 
         expect(dialogText()).toContain('Delete notes.md?');
         expect(dialogText()).toContain('The file is not in git and will be deleted');
-        // The path is shown only when the file has a folder to tell.
-        expect(dialog()?.querySelector('[title="notes.md"]')).toBeNull();
+        // The file is in the card of the confirmation, as several files are.
+        expect(dialog()?.querySelectorAll('[data-discard-files] li')).toHaveLength(1);
+        expect(dialog()?.querySelector('[data-discard-files] [title="notes.md"]')).not.toBeNull();
         expect(dialogButton('Discard changes')).toBeDefined();
     });
 

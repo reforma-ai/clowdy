@@ -1,10 +1,14 @@
 import { Box } from '@clowdy/components/Box';
+import { Card } from '@clowdy/components/Card';
+import { FileIcon } from '@clowdy/components/FileIcon';
 import { openConfirmModal } from '@clowdy/components/modals';
+import { PathText } from '@clowdy/components/PathText';
 import { Show } from '@clowdy/components/Show';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
+import styles from './DiscardDialog.module.css';
 import { discardWords } from './discardRules';
 import { splitPath } from './gitSummary';
 
@@ -18,17 +22,28 @@ export interface DiscardDialogOptions {
     context?: string;
 }
 
+/** The files a confirmation speaks of, in a filled card: each with its icon, its name and the dimmed folder before it, cut at the start; after `more` of them, how many more. */
+function DiscardFileCard({ files, more = 0 }: { files: readonly Pick<GitChangedFile, 'path'>[]; more?: number }) {
+    return (
+        <Card as="ul" size="sm" gap="xs" className={styles.files} data-discard-files="">
+            {files.map(file => (
+                <li key={file.path} className={styles.file}>
+                    <FileIcon path={file.path} kind="file" />
+                    <PathText path={file.path} />
+                </li>
+            ))}
+            <Show when={more > 0}>
+                <li className={styles.more}>{m.desktop_git_discard_files_more({ count: more })}</li>
+            </Show>
+        </Card>
+    );
+}
+
 /** The body of the confirmation: which file, and what happens to it. */
 export function DiscardMessage({ file, body }: { file: Pick<GitChangedFile, 'path'>; body: string }) {
-    const { folder } = splitPath(file.path);
-
     return (
-        <Box gap="sm">
-            <Show when={folder}>
-                <Text variant="sm" color="secondary" truncate title={file.path}>
-                    {file.path}
-                </Text>
-            </Show>
+        <Box gap="md">
+            <DiscardFileCard files={[file]} />
             <Text variant="md" color="secondary">
                 {body}
             </Text>
@@ -94,19 +109,8 @@ export function DiscardFilesMessage({ files, body }: { files: DiscardFilesDialog
     const more = files.length - listed.length;
 
     return (
-        <Box gap="sm">
-            <Box as="ul" gap="xs" data-discard-files="">
-                {listed.map(file => (
-                    <Text as="li" key={file.path} variant="sm" color="secondary" truncate title={file.path}>
-                        {file.path}
-                    </Text>
-                ))}
-                <Show when={more > 0}>
-                    <Text as="li" variant="sm" color="secondary">
-                        {m.desktop_git_discard_files_more({ count: more })}
-                    </Text>
-                </Show>
-            </Box>
+        <Box gap="md">
+            <DiscardFileCard files={listed} more={more} />
             <Text variant="md" color="secondary">
                 {body}
             </Text>
