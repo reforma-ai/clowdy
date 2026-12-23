@@ -334,7 +334,10 @@ export function AgentList({
     const rawBindings = (bindings ?? [fallbackBinding]).filter(
         (binding): binding is DaemonProjectBinding & { state: ProjectState } =>
             Boolean(
-                binding.state && !binding.state.backendOnly && (binding.isLocal || binding.state.status === 'ready')
+                binding.state &&
+                    !binding.state.backendOnly &&
+                    (binding.isLocal || binding.state.status === 'ready') &&
+                    !root.isRemovedDevice?.(binding.daemonId)
             )
     );
     const loadedBindings = [...rawBindings].sort((a, b) =>
@@ -1008,6 +1011,7 @@ export function AgentList({
         const bindingById = new Map((bindings ?? []).map(binding => [binding.daemonId, binding]));
         for (const binding of bindings ?? []) {
             seenSyncIds.add(binding.daemonId);
+            if (root.isRemovedDevice?.(binding.daemonId)) continue;
             const ensuring = ensuringMachine === binding.daemonId;
             const loadingState =
                 !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');

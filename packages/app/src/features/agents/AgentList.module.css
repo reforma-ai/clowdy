@@ -516,8 +516,13 @@
 }
 
 .deviceStatus {
-    flex-shrink: 0;
+    /* A long status gives way first, so the device name stays readable in a narrow sidebar. */
+    flex-shrink: 4;
+    min-width: 0;
+    overflow: hidden;
     color: var(--color-secondary-muted-text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .deviceStatus[data-status='offline'] {

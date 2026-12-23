@@ -549,6 +549,29 @@ describe('Enrolled machines in one Space', () => {
                 ?.textContent
         ).toBe('Workspace access was revoked');
 
+        // A revoked device that the cloud no longer lists was removed: it leaves the sidebar and the device choices.
+        const offersBuildBox = () =>
+            root.spaceMachineChoices(FIXTURE_PROJECT_ID).some(c => c.daemonId === 'enrolled:team:machine_build');
+        expect(offersBuildBox()).toBe(true);
+        const directory = backends.directories.get('team')!;
+        // A failed read of the machine list proves nothing: the device stays with its revoked header.
+        runInAction(() =>
+            backends.directories.set('team', { ...directory, machines: [], machinesError: 'Not reachable' })
+        );
+        await renderList();
+        expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')).not.toBeNull();
+        expect(offersBuildBox()).toBe(true);
+
+        runInAction(() => backends.directories.set('team', { ...directory, machines: [] }));
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => ui.setChatListLayout(layout));
+            await renderList();
+            expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+            expect(container.querySelector('[data-sync-device="enrolled:team:machine_build"]')).toBeNull();
+        }
+        expect(offersBuildBox()).toBe(false);
+        runInAction(() => backends.directories.set('team', directory));
+
         // 3. Desktop with only local machine: no device headers in any layout.
         const localOnlyBindings = root.projectBindings(FIXTURE_PROJECT_ID).filter(binding => binding.isLocal);
         for (const layout of ['worktree', 'folder', 'simple'] as const) {
