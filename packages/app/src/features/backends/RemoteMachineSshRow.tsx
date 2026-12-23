@@ -553,7 +553,7 @@ export function RemoteMachineSshRow({
     const RowIcon = distro ? linuxDistroIcon(distro) : Server;
 
     return (
-        <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={displayName}>
+        <SettingsLayout.Card divided className={styles.sshItem} aria-label={displayName}>
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>

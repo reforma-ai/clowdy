@@ -23,6 +23,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { Shell } from '../../shell/Shell';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
+import { deviceOrder } from '../backends/deviceOrder';
 import { keyOf } from '../backends/sharedSpaceDirectory';
 import { createWebBackendsBridge } from '../backends/webBackends';
 import { draftOf, hasDraftWords, newChatDraftKey } from '../chats/composerDrafts';
@@ -221,6 +222,7 @@ describe('cloudOnly workspace UI', () => {
     });
 
     afterEach(() => {
+        deviceOrder.reset();
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -2468,5 +2470,145 @@ describe('cloudOnly workspace UI', () => {
         expect(
             [...container.querySelectorAll<HTMLElement>('[data-device-section]')].map(el => el.dataset.deviceSection)
         ).toEqual(['enrolled:cloud:mach_alpha', 'enrolled:cloud:mach_beta']);
+    });
+
+    it('orders cloud choices, syncing checklist, and sidebar sections by saved deviceOrder', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        let releaseFirst!: () => void;
+        let releaseSecond!: () => void;
+        const firstGate = new Promise<void>(resolve => {
+            releaseFirst = resolve;
+        });
+        const secondGate = new Promise<void>(resolve => {
+            releaseSecond = resolve;
+        });
+
+        const makeChatTransport = async (id: string, title: string, gate: Promise<void>) => {
+            const transport = new FixtureTransport();
+            const rootSnap = await transport.getRootSnapshot();
+            const projectId = rootSnap.projects.find(p => !p.personal)!.id;
+            const baseSnap = await transport.getProjectSnapshot(projectId);
+            const projectSnap = {
+                ...baseSnap,
+                chats: [{ ...baseSnap.chats[0]!, id, title }],
+                runs: [],
+            };
+            vi.spyOn(transport, 'getRootSnapshot').mockResolvedValue({
+                ...rootSnap,
+                spaceLinks: [{ projectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+            });
+            vi.spyOn(transport, 'getProjectSnapshot').mockImplementation(async () => {
+                await gate;
+                return projectSnap;
+            });
+            return transport;
+        };
+
+        const dockerTransport = await makeChatTransport('c_docker', 'Docker chat', firstGate);
+        const macTransport = await makeChatTransport('c_mac', 'Mac chat', secondGate);
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }],
+            '/v1/machines': [
+                {
+                    id: 'mach_docker',
+                    name: 'Docker 1',
+                    platform: 'linux',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+                {
+                    id: 'mach_mac',
+                    name: 'Macbook Pro',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 2,
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_docker/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_mac/daemon/v1/health': { ok: true },
+        };
+
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        deviceOrder.setOrder([{ primaryKey: 'mach_mac' }, { primaryKey: 'mach_docker' }]);
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: binding =>
+                binding.daemonId.endsWith(':mach_mac') ? macTransport : dockerTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.refreshSharedSpaces(true);
+
+        expect(root.spaceMachineChoices(root.selectedProjectId!).map(choice => choice.machineId)).toEqual([
+            'mach_mac',
+            'mach_docker',
+        ]);
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-sync-device]')].map(el => el.dataset.syncDevice)
+        ).toEqual(['enrolled:cloud:mach_mac', 'enrolled:cloud:mach_docker']);
+
+        await act(async () => {
+            releaseFirst();
+            releaseSecond();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-device-section]')].map(el => el.dataset.deviceSection)
+        ).toEqual(['enrolled:cloud:mach_mac', 'enrolled:cloud:mach_docker']);
     });
 });

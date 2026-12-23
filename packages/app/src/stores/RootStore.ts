@@ -22,6 +22,7 @@ import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '.
 import { BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected, localPlatform } from '../features/backends/backendsView';
 import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
+import { deviceOrder } from '../features/backends/deviceOrder';
 import {
     flattenSharedReads,
     keyOf,
@@ -2260,7 +2261,12 @@ export class RootStore {
                 });
             }
         }
-        return choices;
+        const localChoices = choices.filter(choice => choice.isLocal);
+        const remoteChoices = deviceOrder.sort(
+            choices.filter(choice => !choice.isLocal),
+            choice => choice.machineId ?? choice.daemonId
+        );
+        return [...localChoices, ...remoteChoices];
     }
 
     /** All online/known machines available for starting chats in a sidebar project/Space. */
@@ -2357,7 +2363,12 @@ export class RootStore {
                 binding,
             });
         }
-        return choices;
+        const localChoices = choices.filter(choice => choice.isLocal);
+        const remoteChoices = deviceOrder.sort(
+            choices.filter(choice => !choice.isLocal),
+            choice => choice.machineId ?? choice.daemonId
+        );
+        return [...localChoices, ...remoteChoices];
     }
 
     /** Resolves which daemon project binding is active for the currently displayed chat, run, or draft in `uiProjectId`. */

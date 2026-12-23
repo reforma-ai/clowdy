@@ -26,6 +26,18 @@ export function showNotice({ level, text }: Notice): void {
     toast[TOAST_KIND[level]]({ message: text });
 }
 
+/** Keeps newly connected backends' machine directories populated even when they finish connecting after startup. */
+function watchBackendDirectories(): () => void {
+    return reaction(
+        () => backends.connected.map(c => `${c.id}:${c.backendId ?? ''}:${c.user?.id ?? ''}`).join('\n'),
+        () => {
+            for (const connection of backends.connected) {
+                if (!backends.directories.has(connection.id)) void backends.refreshDirectory(connection);
+            }
+        }
+    );
+}
+
 /**
  * Follows the browser's wake signals: the network coming back, and in a browser tab (`visible`) the tab showing again, which may be the
  * only sign of a wake from sleep there. Electron has its own resume signal, so its window passes `visible: false`.
@@ -110,6 +122,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     void backendsStarted.loaded.then(() => {
         if (!disposed) void backends.refresh();
     });
+    const stopBackendDirectories = watchBackendDirectories();
 
     let remoteRefreshTimer: ReturnType<typeof setTimeout> | undefined;
     const stopRemoteRefresh = reaction(
@@ -169,6 +182,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         stopDictation();
         remote.stop();
         backendsStarted.stop();
+        stopBackendDirectories();
         clearTimeout(remoteRefreshTimer);
         stopRemoteRefresh();
         stopWatchingLinks();
@@ -227,6 +241,7 @@ export function createWebRoot({
     void backendsStarted.loaded.then(() => {
         if (!disposed) void backends.refresh();
     });
+    const stopBackendDirectories = watchBackendDirectories();
 
     void root.load();
 
@@ -240,6 +255,7 @@ export function createWebRoot({
         stopWorkspaceStatus?.();
         stopTokenWatch?.();
         backendsStarted.stop();
+        stopBackendDirectories();
         stopWatchingLinks();
         root.dispose();
     };

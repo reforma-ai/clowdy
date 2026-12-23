@@ -5,6 +5,7 @@ import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/L
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
@@ -40,6 +41,7 @@ import {
     platformLabel,
 } from './backendsView';
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
+import { deviceOrder } from './deviceOrder';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import {
     linuxDistroIcon,
@@ -59,7 +61,27 @@ import type {
 import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { ComputerInfo } from '../../bridge/bridge';
+import type { RemoteEnvironment } from '../../bridge/remote';
 import type { Transport } from '../../daemon/transport';
+
+type RemoteDeviceItem =
+    | {
+          kind: 'cloud';
+          key: string;
+          orderKeys: readonly string[];
+          name: string;
+          connection: BackendConnection;
+          machine: BackendMachineView;
+      }
+    | {
+          kind: 'ssh';
+          key: string;
+          orderKeys: readonly string[];
+          name: string;
+          environment: RemoteEnvironment;
+          paired?: PairedSshMachine;
+          unpairTargets?: PairedMachineRef[];
+      };
 
 const PLATFORM_ICONS = { darwin: Apple, linux: OsLinux, windows: OsWindows };
 const POLL_MS = 10_000;
@@ -380,6 +402,7 @@ export const MachinesPage = observer(function MachinesPage() {
     const sshEnvironments = sshBridge ? remoteEnvironments.environments : [];
     const sshReadFailed = Boolean(sshBridge && remoteEnvironments.readFailed);
     const now = backends.now;
+    void deviceOrder.order;
     const hasPairing = Boolean(backends.bridge && cloud);
     const hasSsh = Boolean(sshBridge);
     const confirmationConnection =
@@ -657,7 +680,161 @@ export const MachinesPage = observer(function MachinesPage() {
                         const unmergedMachines = visibleMachines.filter(
                             ({ machine }) => !mergedMachineIds.has(machine.id)
                         );
-                        const hasMachines = visibleMachines.length > 0 || sshEnvironments.length > 0;
+                        const remoteEntries = deviceOrder.sort<RemoteDeviceItem>(
+                            [
+                                ...unmergedMachines.map(
+                                    ({ connection, machine: item }): RemoteDeviceItem => ({
+                                        kind: 'cloud',
+                                        key: `machine:${item.id}`,
+                                        orderKeys: [item.id],
+                                        name: item.name,
+                                        connection,
+                                        machine: item,
+                                    })
+                                ),
+                                ...(sshBridge
+                                    ? sshEnvironments.map((environment): RemoteDeviceItem => {
+                                          const paired = pairedByEnvironmentId.get(environment.id);
+                                          const sshKey = `ssh:${environment.id}`;
+                                          const orderKeys = [
+                                              ...new Set([
+                                                  ...(paired ? [paired.machine.id] : []),
+                                                  ...Object.values(environment.remoteMachineIds ?? {}),
+                                                  sshKey,
+                                              ]),
+                                          ];
+                                          return {
+                                              kind: 'ssh',
+                                              key: sshKey,
+                                              orderKeys,
+                                              name: environment.name ?? environment.host,
+                                              environment,
+                                              paired,
+                                              unpairTargets: unpairTargetsByEnvironmentId.get(environment.id),
+                                          };
+                                      })
+                                    : []),
+                            ],
+                            entry => entry.orderKeys
+                        );
+                        const hasMachines = remoteEntries.length > 0;
+                        const renderRemoteEntry = (entry: RemoteDeviceItem) => {
+                            if (entry.kind === 'ssh') {
+                                return (
+                                    <RemoteMachineSshRow
+                                        bridge={sshBridge!}
+                                        environment={entry.environment}
+                                        status={remoteEnvironments.statusOf(entry.environment.id)}
+                                        paired={entry.paired}
+                                        unpairTargets={entry.unpairTargets}
+                                        onConfirmClient={conn => void confirmClient(conn)}
+                                        isInstalling={sshState?.installingId === entry.environment.id}
+                                        isUpdating={sshState?.updatingId === entry.environment.id}
+                                        isUninstalling={sshState?.uninstallingId === entry.environment.id}
+                                        isInstallationRunning={
+                                            sshState?.installingId !== undefined ||
+                                            sshState?.updatingId !== undefined ||
+                                            sshState?.uninstallingId !== undefined
+                                        }
+                                    />
+                                );
+                            }
+                            const { connection, machine: item } = entry;
+                            const ItemIcon =
+                                item.platform === 'linux'
+                                    ? linuxDistroIcon(item.capabilities?.distro)
+                                    : PLATFORM_ICONS[item.platform];
+                            const canControl = item.workspace?.access === 'owner';
+                            const isOwner = Boolean(connection.user && item.ownerUserId === connection.user.id);
+                            const needsCode = Boolean(isOwner && item.controllerRequired && !canControl);
+                            const details = [
+                                machineDescription(item, now),
+                                needsCode ? m.web_confirm_this_client() : undefined,
+                            ]
+                                .filter(Boolean)
+                                .join(', ');
+
+                            return (
+                                <SettingsLayout.Card
+                                    divided={false}
+                                    className={styles.pairedRow}
+                                    aria-label={item.name}
+                                >
+                                    <div className={styles.pairedDevice}>
+                                        <div className={styles.pairedBadge} aria-hidden>
+                                            <ItemIcon size={16} />
+                                        </div>
+                                        <div className={styles.pairedIdentity}>
+                                            <div className={styles.pairedNameRow}>
+                                                <Text variant="sm" weight="medium" truncate>
+                                                    {item.name}
+                                                </Text>
+                                                {!needsCode && <Chip size="xs">Cloud</Chip>}
+                                            </div>
+                                            <Text variant="xs" color="secondary" truncate>
+                                                {details}
+                                            </Text>
+                                        </div>
+                                    </div>
+                                    <div className={styles.pairedMeta}>
+                                        <Chip tone={item.online ? 'success' : 'neutral'} size="sm" shape="pill">
+                                            {item.online
+                                                ? m.desktop_connections_online()
+                                                : m.desktop_conversation_offline()}
+                                        </Chip>
+                                        {needsCode && (
+                                            <Button
+                                                variant="bordered"
+                                                color="secondary"
+                                                size="sm"
+                                                onPress={() => void confirmClient(connection)}
+                                            >
+                                                {m.web_enter_confirmation_code()}
+                                            </Button>
+                                        )}
+                                        {isOwner && (
+                                            <MenuTrigger>
+                                                <Button
+                                                    variant="filling"
+                                                    color="secondary"
+                                                    size="sm"
+                                                    iconOnly
+                                                    aria-label={`${item.name} actions`}
+                                                >
+                                                    <More size={14} aria-hidden />
+                                                </Button>
+                                                <Popover placement="bottom end" width={180}>
+                                                    <Menu
+                                                        aria-label={`${item.name} actions`}
+                                                        size="md"
+                                                        onAction={key => {
+                                                            if (key === 'rename') {
+                                                                openRenameMachineDialog(backends, connection, item);
+                                                            } else if (key === 'remove') {
+                                                                confirmRemoveMachine(connection, item);
+                                                            }
+                                                        }}
+                                                    >
+                                                        <MenuItem
+                                                            id="rename"
+                                                            text={m.common_rename()}
+                                                            icon={<EditPen />}
+                                                        />
+                                                        <MenuSeparator />
+                                                        <MenuItem
+                                                            id="remove"
+                                                            text={m.common_remove()}
+                                                            icon={<Trash />}
+                                                            isDanger
+                                                        />
+                                                    </Menu>
+                                                </Popover>
+                                            </MenuTrigger>
+                                        )}
+                                    </div>
+                                </SettingsLayout.Card>
+                            );
+                        };
                         return (
                             <>
                                 {sshReadFailed && sshEnvironments.length === 0 && (
@@ -689,140 +866,36 @@ export const MachinesPage = observer(function MachinesPage() {
                                         </Button>
                                     </SettingsLayout.Card>
                                 )}
-                                {hasMachines && (
-                                    <ul className={styles.machinesList}>
-                                        {unmergedMachines.map(({ connection, machine: item }) => {
-                                            const ItemIcon =
-                                                item.platform === 'linux'
-                                                    ? linuxDistroIcon(item.capabilities?.distro)
-                                                    : PLATFORM_ICONS[item.platform];
-                                            const canControl = item.workspace?.access === 'owner';
-                                            const isOwner = Boolean(
-                                                connection.user && item.ownerUserId === connection.user.id
-                                            );
-                                            const needsCode = Boolean(
-                                                isOwner && item.controllerRequired && !canControl
-                                            );
-                                            const details = [
-                                                machineDescription(item, now),
-                                                needsCode ? m.web_confirm_this_client() : undefined,
-                                            ]
-                                                .filter(Boolean)
-                                                .join(', ');
-
-                                            return (
-                                                <SettingsLayout.Card
-                                                    key={`${connection.id}:${item.id}`}
-                                                    as="li"
-                                                    divided={false}
-                                                    className={styles.pairedRow}
-                                                    aria-label={item.name}
-                                                >
-                                                    <div className={styles.pairedDevice}>
-                                                        <div className={styles.pairedBadge} aria-hidden>
-                                                            <ItemIcon size={16} />
-                                                        </div>
-                                                        <div className={styles.pairedIdentity}>
-                                                            <div className={styles.pairedNameRow}>
-                                                                <Text variant="sm" weight="medium" truncate>
-                                                                    {item.name}
-                                                                </Text>
-                                                                {!needsCode && <Chip size="xs">Cloud</Chip>}
-                                                            </div>
-                                                            <Text variant="xs" color="secondary" truncate>
-                                                                {details}
-                                                            </Text>
-                                                        </div>
-                                                    </div>
-                                                    <div className={styles.pairedMeta}>
-                                                        <Chip
-                                                            tone={item.online ? 'success' : 'neutral'}
-                                                            size="sm"
-                                                            shape="pill"
-                                                        >
-                                                            {item.online
-                                                                ? m.desktop_connections_online()
-                                                                : m.desktop_conversation_offline()}
-                                                        </Chip>
-                                                        {needsCode && (
-                                                            <Button
-                                                                variant="bordered"
-                                                                color="secondary"
-                                                                size="sm"
-                                                                onPress={() => void confirmClient(connection)}
-                                                            >
-                                                                {m.web_enter_confirmation_code()}
-                                                            </Button>
-                                                        )}
-                                                        {isOwner && (
-                                                            <MenuTrigger>
-                                                                <Button
-                                                                    variant="filling"
-                                                                    color="secondary"
-                                                                    size="sm"
-                                                                    iconOnly
-                                                                    aria-label={`${item.name} actions`}
-                                                                >
-                                                                    <More size={14} aria-hidden />
-                                                                </Button>
-                                                                <Popover placement="bottom end" width={180}>
-                                                                    <Menu
-                                                                        aria-label={`${item.name} actions`}
-                                                                        size="md"
-                                                                        onAction={key => {
-                                                                            if (key === 'rename') {
-                                                                                openRenameMachineDialog(
-                                                                                    backends,
-                                                                                    connection,
-                                                                                    item
-                                                                                );
-                                                                            } else if (key === 'remove') {
-                                                                                confirmRemoveMachine(connection, item);
-                                                                            }
-                                                                        }}
-                                                                    >
-                                                                        <MenuItem
-                                                                            id="rename"
-                                                                            text={m.common_rename()}
-                                                                            icon={<EditPen />}
-                                                                        />
-                                                                        <MenuSeparator />
-                                                                        <MenuItem
-                                                                            id="remove"
-                                                                            text={m.common_remove()}
-                                                                            icon={<Trash />}
-                                                                            isDanger
-                                                                        />
-                                                                    </Menu>
-                                                                </Popover>
-                                                            </MenuTrigger>
-                                                        )}
-                                                    </div>
-                                                </SettingsLayout.Card>
-                                            );
-                                        })}
-                                        {sshBridge &&
-                                            sshEnvironments.map(environment => (
-                                                <RemoteMachineSshRow
-                                                    key={environment.id}
-                                                    bridge={sshBridge}
-                                                    environment={environment}
-                                                    status={remoteEnvironments.statusOf(environment.id)}
-                                                    paired={pairedByEnvironmentId.get(environment.id)}
-                                                    unpairTargets={unpairTargetsByEnvironmentId.get(environment.id)}
-                                                    onConfirmClient={conn => void confirmClient(conn)}
-                                                    isInstalling={sshState?.installingId === environment.id}
-                                                    isUpdating={sshState?.updatingId === environment.id}
-                                                    isUninstalling={sshState?.uninstallingId === environment.id}
-                                                    isInstallationRunning={
-                                                        sshState?.installingId !== undefined ||
-                                                        sshState?.updatingId !== undefined ||
-                                                        sshState?.uninstallingId !== undefined
-                                                    }
-                                                />
-                                            ))}
-                                    </ul>
-                                )}
+                                {hasMachines &&
+                                    (remoteEntries.length > 1 ? (
+                                        <SortableList
+                                            aria-label={m.desktop_connections_remote_machines()}
+                                            items={remoteEntries}
+                                            getKey={entry => entry.key}
+                                            getTextValue={entry => entry.name}
+                                            getDragHandleOptions={() => ({ variant: 'surface', edgeOffset: '10' })}
+                                            onChange={items =>
+                                                deviceOrder.setOrder(
+                                                    items.map(entry => ({
+                                                        primaryKey: entry.orderKeys[0]!,
+                                                        aliases: entry.orderKeys.slice(1),
+                                                    }))
+                                                )
+                                            }
+                                        >
+                                            {entry => renderRemoteEntry(entry)}
+                                        </SortableList>
+                                    ) : (
+                                        <div
+                                            role="list"
+                                            className={styles.machinesList}
+                                            aria-label={m.desktop_connections_remote_machines()}
+                                        >
+                                            <div key={remoteEntries[0]!.key} role="listitem">
+                                                {renderRemoteEntry(remoteEntries[0]!)}
+                                            </div>
+                                        </div>
+                                    ))}
                                 {(locked ? hasSsh : hasMachines) && (
                                     <SettingsLayout.ListActions>
                                         <Button
