@@ -35,10 +35,12 @@ afterEach(() => {
 
 describe('Shell mascot placement', () => {
     it.each([
-        { platform: 'win32', position: Node.DOCUMENT_POSITION_FOLLOWING },
-        { platform: 'darwin', position: Node.DOCUMENT_POSITION_PRECEDING },
-    ])('places one mascot beside the workspace on $platform', async ({ platform, position }) => {
+        { platform: 'win32', mode: 'tabs' },
+        { platform: 'win32', mode: 'rail' },
+        { platform: 'darwin', mode: 'tabs' },
+    ] as const)('places one mascot on $platform with space navigation in $mode mode', async ({ platform, mode }) => {
         vi.stubGlobal('desktop', { platform, onFindCommand: () => () => undefined });
+        spaceSwitcher.setMode(mode);
         store = new RootStore(new FixtureTransport(), { storage: undefined });
         await store.load();
         await act(async () => {
@@ -51,8 +53,17 @@ describe('Shell mascot placement', () => {
 
         const pokes = container.querySelectorAll(`button[aria-label="${m.desktop_workspace_poke_mascot()}"]`);
         expect(pokes).toHaveLength(1);
-        const workspace = container.querySelector('main')!;
-        expect(pokes[0]!.compareDocumentPosition(workspace)).toBe(position);
+        const poke = pokes[0]!;
+        const header = poke.closest('header');
+        if (platform === 'win32') {
+            const back = header?.querySelector(`button[aria-label="${m.desktop_settings_copy_back()}"]`);
+            expect(back).toBeTruthy();
+            expect(poke.parentElement?.nextElementSibling).toBe(back);
+        } else {
+            expect(header).toBeNull();
+            expect(poke.closest('[data-rail-mascot]')).not.toBeNull();
+        }
+        expect(container.querySelector('[data-leading-rail]') !== null).toBe(mode === 'rail');
     });
 });
 

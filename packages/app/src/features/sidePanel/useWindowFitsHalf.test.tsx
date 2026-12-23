@@ -17,8 +17,8 @@ import { useWindowFitsHalf } from './useWindowFitsHalf';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function Probe({ mascotOnLeft }: { mascotOnLeft: boolean }) {
-    useWindowFitsHalf(mascotOnLeft);
+function Probe() {
+    useWindowFitsHalf();
 
     return null;
 }
@@ -74,11 +74,11 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-const mount = (mascotOnLeft = false) =>
+const mount = () =>
     act(() =>
         root.render(
             <RootStoreProvider value={store}>
-                <Probe mascotOnLeft={mascotOnLeft} />
+                <Probe />
             </RootStoreProvider>
         )
     );
@@ -131,22 +131,14 @@ describe('useWindowFitsHalf', () => {
         expect(store.ui.windowFitsHalf).toBe(false);
     });
 
-    it('accounts for the left rail when deciding whether the panel fits', () => {
-        fakeWindow(HALF_MIN_WINDOW_WIDTH);
+    it('accounts for the vertical space switcher when deciding whether the panel fits', () => {
+        const window = fakeWindow(HALF_MIN_WINDOW_WIDTH);
         mount();
         expect(store.ui.windowFitsHalf).toBe(true);
         act(() => spaceSwitcher.setMode('rail'));
         expect(store.ui.windowFitsHalf).toBe(false);
-    });
-
-    it('reserves one left rail for the Windows mascot with or without vertical space navigation', () => {
-        const window = fakeWindow(HALF_MIN_WINDOW_WIDTH);
-        mount(true);
-        expect(store.ui.windowFitsHalf).toBe(false);
 
         window.resize(HALF_MIN_WINDOW_WIDTH + SIDE_RAIL_WIDTH);
-        expect(store.ui.windowFitsHalf).toBe(true);
-        act(() => spaceSwitcher.setMode('rail'));
         expect(store.ui.windowFitsHalf).toBe(true);
     });
 });
