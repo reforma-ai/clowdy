@@ -3161,6 +3161,7 @@ describe('worktree cards', () => {
     const overview = () =>
         container.querySelector<HTMLElement>(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
     const overviewAction = (key: string) => overview().querySelector<HTMLElement>(`[data-key="${key}"]`)!;
+    const overviewPathButton = () => overview().querySelector<HTMLButtonElement>('button[aria-haspopup]')!;
     const openGroupArchive = async (key: string) => {
         await openWorktreeMenu(key);
         await press(menuItem('Archived chats'));
@@ -3521,7 +3522,22 @@ describe('worktree cards', () => {
         expect(writeText).toHaveBeenCalledExactlyOnceWith('clowdy/ab12cd34');
     });
 
-    it('opens the selected worktree in an external editor from its overview', async () => {
+    it('copies the full worktree path from the overview path menu', async () => {
+        await restart();
+        const writeText = vi.fn(async () => undefined);
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+        await draw(() => ui().setGroupByWorktree(true));
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        await press(rowOf(workspaceKey()));
+        await draw();
+
+        await press(overviewPathButton());
+        await press(menuItem(m.desktop_workspace_copy_path()));
+
+        expect(writeText).toHaveBeenCalledExactlyOnceWith(workspace.path);
+    });
+
+    it('opens the selected worktree in an external editor from the overview path menu', async () => {
         await restart();
         const openPath = vi.fn(async () => undefined);
         window.desktop = {
@@ -3533,9 +3549,11 @@ describe('worktree cards', () => {
             const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
             await press(rowOf(workspaceKey()));
             await draw();
-            await press(overviewAction('outside'));
+            await press(overviewPathButton());
+            await press(menuItem(m.desktop_connections_open_in_menu()));
             await press(menuItem(m.desktop_connections_open_in_v0({ v0: 'Editor' })));
             expect(openPath).toHaveBeenCalledWith(workspace.path, { kind: 'editor', id: 'editor' });
+            expect(overviewPathButton().getAttribute('aria-expanded')).toBe('false');
         } finally {
             window.desktop = undefined;
         }

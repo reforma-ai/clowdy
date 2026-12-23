@@ -55,14 +55,10 @@
     margin-block-end: var(--spacing-md);
 }
 
-.checkoutTitle,
-.checkoutPath {
+.checkoutTitle {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
-}
-
-.checkoutTitle {
     flex-wrap: wrap;
 }
 
@@ -70,15 +66,6 @@
     flex: none;
     width: var(--spacing-20);
     height: var(--spacing-20);
-}
-
-.checkoutPath {
-    align-items: flex-start;
-}
-
-.checkoutPath > code {
-    min-width: 0;
-    padding-block: var(--spacing-4);
 }
 
 .checkoutActions,
@@ -99,7 +86,8 @@
     --clowdy-button-radius: var(--radius-md);
 }
 
-.checkoutButton svg {
+.checkoutButton svg,
+.checkoutPath svg {
     flex: none;
 }
 
