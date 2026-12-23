@@ -1764,10 +1764,37 @@ export class RunService {
     }
 
     /** Changes the provider session behind the same stream and task links, keeping accrued usage. */
-    handOffSession(runId: string, choice?: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>): Run {
+    handOffSession(
+        runId: string,
+        choice?: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>,
+        resetStatus = false
+    ): Run {
         this.update(runId, run => {
-            const { sessionId: _session, context: _context, ...rest } = run;
-            return { ...rest, ...choice };
+            const {
+                sessionId: _session,
+                context: _context,
+                error: _error,
+                failureCode: _failureCode,
+                statusReason: _statusReason,
+                statusReasonMessage: _statusReasonMessage,
+                result: _result,
+                ...rest
+            } = run;
+            return {
+                ...rest,
+                ...(resetStatus
+                    ? { status: 'succeeded' as const }
+                    : {
+                          ...(run.error !== undefined && { error: run.error }),
+                          ...(run.failureCode !== undefined && { failureCode: run.failureCode }),
+                          ...(run.statusReason !== undefined && { statusReason: run.statusReason }),
+                          ...(run.statusReasonMessage !== undefined && {
+                              statusReasonMessage: run.statusReasonMessage,
+                          }),
+                          ...(run.result !== undefined && { result: run.result }),
+                      }),
+                ...choice,
+            };
         });
         setRunWork(this.store.db, runId, {
             nextPrompt: null,

@@ -155,7 +155,9 @@ export function describeItem({ body }: StreamItem): string {
         case 'session-handoff':
             return body.reason === 'provider'
                 ? `Chat handed off to ${body.providerName}`
-                : 'Context refreshed after inactivity';
+                : body.reason === 'compact'
+                  ? 'Context compacted into a fresh session'
+                  : 'Context refreshed after inactivity';
         default:
             return `${body.kind}: ${clip(oneLine(body.text), 300)}`;
     }

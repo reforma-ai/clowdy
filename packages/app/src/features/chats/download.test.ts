@@ -32,10 +32,12 @@ describe('chat download', () => {
             { kind: 'tool', toolCallId: 'u', name: 'Pending', input: {}, state: 'running' },
             { kind: 'question', questionId: 'q', title: 'Choose', options: [], answer: 'Yes' },
             { kind: 'reasoning', text: 'private', done: true },
-            { kind: 'assistant', text: 'Finish', done: false }
+            { kind: 'assistant', text: 'Finish', done: false },
+            { kind: 'session-handoff', reason: 'compact', engine: 'cursor', providerName: 'Cursor' }
         );
         const before = JSON.stringify(source);
         const output = downloadTranscript(chat, source);
+        expect(output).toContain('## Context compacted into a fresh session');
         expect(output.indexOf('Start')).toBeLessThan(output.indexOf('&lt;/summary&gt;'));
         expect(output.indexOf('Pending')).toBeLessThan(output.indexOf('Choose'));
         expect(output).toContain(long + '\n[truncated]');

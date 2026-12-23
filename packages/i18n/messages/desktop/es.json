@@ -474,6 +474,7 @@
     "desktop_conversation_waiting_for_background_work": "Esperando a que termine el trabajo en segundo plano",
     "desktop_conversation_waiting_for_a_free_slot": "Esperando un turno disponible",
     "desktop_conversation_context_compacted": "Contexto compactado",
+    "desktop_conversation_context_compacted_in_fresh_session": "Contexto compactado en una sesión nueva",
     "desktop_conversation_context_refreshed_after_inactivity": "El chat continúa en una sesión nueva",
     "desktop_conversation_handed_off_to_provider": "Chat transferido a {provider}",
     "desktop_conversation_wait_to_switch_providers": "Espera a que termine la respuesta actual para cambiar de proveedor",

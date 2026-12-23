@@ -490,6 +490,7 @@
     "desktop_conversation_waiting_for_background_work": "Ждём завершения фоновых задач",
     "desktop_conversation_waiting_for_a_free_slot": "Ждём свободного слота",
     "desktop_conversation_context_compacted": "Контекст сжат",
+    "desktop_conversation_context_compacted_in_fresh_session": "Контекст сжат в новом сеансе",
     "desktop_conversation_context_refreshed_after_inactivity": "Чат продолжен в новом сеансе",
     "desktop_conversation_the_agent_could_not_compact_its_context": "Агенту не удалось сжать контекст",
     "desktop_conversation_done": "Готово",

@@ -26,11 +26,17 @@ import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { linkChatTask, requireStartableTask } from '../domain/tasks';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
-import { assertChatAvailable, assertManagedWorkspacePath, placeOf, readRepository } from '../domain/workspaces';
+import {
+    assertChatAvailable,
+    assertManagedWorkspacePath,
+    assertNoPendingChatChange,
+    placeOf,
+    readRepository,
+} from '../domain/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
-import { requireEnabled, sendMessage } from '../runs/messages';
+import { canHandOff, requireEnabled, sendMessage } from '../runs/messages';
 import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
@@ -319,11 +325,11 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
     },
 
     /**
-     * The agent's own compact command, as a turn of the orchestrator: the person's message is not in the stream (they did not write it), and the agent's
-     * report of the compaction is what the stream shows. An orchestrator that works or waits for background work gets it once it has finished, through the
-     * chat's queue (`ChatQueue.compact`). Like `chat.setModel` it is not activity, so the chat's `updatedAt` stays.
+     * Compacts the chat's conversation: runs the agent's own compact command as a turn of the orchestrator when it has one, or resets the session into a
+     * fresh `session-handoff` when it does not. An orchestrator that works or waits for background work gets it once finished through the chat's queue
+     * (`ChatQueue.compact`). Like `chat.setModel` it is not activity, so the chat's `updatedAt` stays.
      */
-    'chat.compact': ({ store, runs, agents, queue }, command) => {
+    'chat.compact': ({ store, runs, agents, driver, queue }, command) => {
         const chat = requireChat(store, command.chatId);
         const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
 
@@ -337,11 +343,15 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 
         const message = agents.compactCommand(run.engine);
 
-        if (!message) {
-            throw invalid(`${agents.nameOf(run.engine)} has no command to compact its conversation`);
+        requireEnabled(agents, run.engine);
+
+        if (message === undefined && isTerminalRunStatus(run.status)) {
+            assertNoPendingChatChange(store, chat.id);
+            if (!canHandOff(run) || !driver.canHandOffSession(run.id)) {
+                throw conflict('Wait for the current turn to finish or stop it before compacting');
+            }
         }
 
-        requireEnabled(agents, run.engine);
         queue.compact(chat, run, message);
 
         return { chatId: chat.id, runId: run.id };

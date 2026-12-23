@@ -64,17 +64,18 @@ const finishing = reporting();
 /** Claude's script stands in for its program, which is not on this machine; `other` is an agent with no compact command. */
 async function setup(script: Script, other: Script = finishing, config: Partial<Config> = {}) {
     const claude = new ScriptEngine(script);
+    const otherEngine = new ScriptEngine(other);
     const h = await startHarness(config, {
         engines: new Map([
             ['fake', new ScriptEngine(finishing)],
             ['claude', claude],
-            ['other', new ScriptEngine(other)],
+            ['other', otherEngine],
         ]),
     });
 
     harnesses.push(h);
 
-    return { h, claude, project: h.openRepo() };
+    return { h, claude, other: otherEngine, project: h.openRepo() };
 }
 
 const start = async (h: Harness, projectId: string, engine = 'claude') => {
@@ -1109,18 +1110,168 @@ describe('chat.compact', () => {
         expect(failure(h.send('chat.compact', { chatId: chat.id })).code).toBe('invalid');
     });
 
-    test('is refused for an agent that has no such command, and for one that is switched off', async () => {
+    test('is refused for an agent that is switched off', async () => {
         const { h, project } = await setup(finishing);
-        const { chat, runId } = await start(h, project.id, 'other');
-
-        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
-        expect(failure(h.send('chat.compact', { chatId: chat.id })).code).toBe('invalid');
-
         const claude = await start(h, project.id);
 
         await waitFor(() => h.run(claude.runId).status === 'succeeded', 'the turn to end');
         h.ok('agent.update', { id: 'claude', enabled: false });
         expect(failure(h.send('chat.compact', { chatId: claude.chat.id })).code).toBe('unavailable');
+    });
+
+    describe('when the agent has no native compact command', () => {
+        test('resets into a fresh session with a handoff boundary, keeps updatedAt, and hands the next message a reference to the earlier conversation', async () => {
+            const { h, other, project } = await setup(finishing, async function* (turn) {
+                yield session(turn);
+                yield context(turn.number === 1 ? 45_000 : 4_000, 200_000);
+                yield { type: 'text', delta: turn.number === 1 ? 'first answer' : 'continued', done: true };
+                yield { type: 'done', result: turn.number === 1 ? 'first answer' : 'continued' };
+            });
+            const { chat, runId } = await start(h, project.id, 'other');
+
+            await turnEnded(h, other, runId, 1);
+
+            const updatedAt = () =>
+                (h.store.db.query('SELECT updated_at FROM chats WHERE id = ?').get(chat.id) as { updated_at: number })
+                    .updated_at;
+            const before = updatedAt();
+
+            await Bun.sleep(5);
+
+            expect(h.ok('chat.compact', { chatId: chat.id })).toEqual({ chatId: chat.id, runId });
+            expect(updatedAt()).toBe(before);
+            expect(h.run(runId).status).toBe('succeeded');
+            expect(h.run(runId).sessionId).toBeUndefined();
+            expect(h.run(runId).context).toBeUndefined();
+            expect(storedStream(h, runId).map(body => body.kind)).toEqual(['user', 'assistant', 'session-handoff']);
+            expect(storedStream(h, runId)[2]).toMatchObject({
+                kind: 'session-handoff',
+                reason: 'compact',
+                engine: 'other',
+            });
+
+            // Compacting a second time before another message has started a session is refused.
+            expect(failure(h.send('chat.compact', { chatId: chat.id })).code).toBe('invalid');
+
+            const turn1Items = h.store.db
+                .query('SELECT id FROM stream_items WHERE run_id = ? ORDER BY seq')
+                .all(runId) as { id: string }[];
+
+            h.ok('chat.send', { chatId: chat.id, text: 'keep going' });
+            await turnEnded(h, other, runId, 2);
+
+            const turn2 = other.turns[1]!;
+            const excerptsLine = turn2.prompt.split('\n').find(line => line.startsWith('Recent excerpts as JSON: '))!;
+            expect(turn2.resumeSessionId).toBeUndefined();
+            expect(turn2.prompt).toContain('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>');
+            expect(turn2.prompt).toContain('first answer');
+            expect(turn2.prompt).toContain(`--through ${turn1Items[1]!.id}`);
+            expect(excerptsLine).not.toContain('keep going');
+            expect(turn2.prompt).toContain('keep going');
+        });
+
+        test('clears a context_too_long failure so the next message continues cleanly', async () => {
+            const { h, other, project } = await setup(finishing, async function* (turn) {
+                yield session(turn);
+                if (turn.number === 1) {
+                    yield context(200_000, 200_000);
+                    yield { type: 'error', message: 'Prompt is too long', code: 'context_too_long' };
+                    return;
+                }
+                yield context(5_000, 200_000);
+                yield { type: 'done', result: 'recovered' };
+            });
+            const { chat, runId } = await start(h, project.id, 'other');
+
+            await waitFor(() => h.run(runId).status === 'failed', 'overflow failure');
+            expect(h.run(runId).failureCode).toBe('context_too_long');
+
+            expect(h.ok('chat.compact', { chatId: chat.id })).toEqual({ chatId: chat.id, runId });
+            expect(h.run(runId)).toMatchObject({ status: 'succeeded' });
+            expect(h.run(runId).failureCode).toBeUndefined();
+            expect(h.run(runId).context).toBeUndefined();
+
+            h.ok('chat.send', { chatId: chat.id, text: 'continue after overflow' });
+            await turnEnded(h, other, runId, 2);
+            expect(other.turns[1]?.resumeSessionId).toBeUndefined();
+            expect(other.turns[1]?.prompt).toContain('continue after overflow');
+        });
+
+        test('queues behind a busy run and starts the following queued message in the fresh session', async () => {
+            const gate = latch();
+            const { h, other, project } = await setup(finishing, async function* (turn) {
+                yield session(turn);
+                if (turn.number === 1) {
+                    await gate.wait(turn.signal).catch(() => untilAborted(turn.signal));
+                }
+                yield { type: 'done', result: `turn ${turn.number}` };
+            });
+            const { chat, runId } = await start(h, project.id, 'other');
+
+            await waitFor(() => h.run(runId).status === 'running' && h.run(runId).sessionId !== undefined, 'running');
+
+            h.ok('chat.compact', { chatId: chat.id });
+            h.ok('chat.send', { chatId: chat.id, text: 'after compact', mode: 'queue' });
+            expect(chatOf(h, chat.id).queue?.map(item => item.command ?? item.text)).toEqual([
+                'compact',
+                'after compact',
+            ]);
+
+            const turn1Items = h.store.db
+                .query('SELECT id FROM stream_items WHERE run_id = ? ORDER BY seq')
+                .all(runId) as { id: string }[];
+
+            gate.release();
+            await turnEnded(h, other, runId, 2);
+
+            const queuedTurn = other.turns[1]!;
+            const excerptsLine = queuedTurn.prompt
+                .split('\n')
+                .find(line => line.startsWith('Recent excerpts as JSON: '))!;
+            expect(chatOf(h, chat.id).queue).toBeUndefined();
+            expect(queuedTurn.resumeSessionId).toBeUndefined();
+            expect(queuedTurn.prompt).toContain(`--through ${turn1Items[0]!.id}`);
+            expect(excerptsLine).not.toContain('after compact');
+            expect(queuedTurn.prompt).toContain('after compact');
+            expect(storedStream(h, runId).map(body => body.kind)).toContain('session-handoff');
+        });
+
+        test('Send now on a queued compact item after Stop resets the session and drains the rest of the queue', async () => {
+            const gate = latch();
+            const { h, other, project } = await setup(finishing, async function* (turn) {
+                yield session(turn);
+                if (turn.number === 1) {
+                    await gate.wait(turn.signal).catch(() => untilAborted(turn.signal));
+                }
+                yield { type: 'done', result: `turn ${turn.number}` };
+            });
+            const { chat, runId } = await start(h, project.id, 'other');
+
+            await waitFor(() => h.run(runId).status === 'running' && h.run(runId).sessionId !== undefined, 'running');
+
+            h.ok('chat.compact', { chatId: chat.id });
+            h.ok('chat.send', { chatId: chat.id, text: 'after stop', mode: 'queue' });
+            h.ok('run.cancel', { runId });
+            await waitFor(() => h.run(runId).status === 'cancelled', 'stopped');
+
+            const [compactItem] = chatOf(h, chat.id).queue ?? [];
+            await waitFor(() => {
+                const result = h.send('chat.sendQueued', { chatId: chat.id, itemId: compactItem!.id });
+                if (!result.ok && result.error.code === 'conflict') return false;
+                expect(result).toEqual({
+                    ok: true,
+                    requestId: expect.any(String),
+                    data: { chatId: chat.id, runId },
+                });
+                return true;
+            }, 'sendQueued after stopped turn closes');
+            await turnEnded(h, other, runId, 2);
+
+            expect(chatOf(h, chat.id).queue).toBeUndefined();
+            expect(other.turns[1]?.resumeSessionId).toBeUndefined();
+            expect(other.turns[1]?.prompt).toContain('after stop');
+            expect(storedStream(h, runId).map(body => body.kind)).toContain('session-handoff');
+        });
     });
 
     test('works on a chat whose run was interrupted by a restart', async () => {

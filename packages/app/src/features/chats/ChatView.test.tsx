@@ -598,7 +598,7 @@ describe('a chat whose conversation outgrew the context window', () => {
         expect(alertOf()?.querySelector('button')).toBeFalsy();
     });
 
-    it('offers nothing for another failure, or for an agent that cannot compact', async () => {
+    it('offers Compact on context_too_long even without native compact support, and offers nothing for another failure or a disabled agent', async () => {
         await start(undefined, failed());
         await draw('c-2');
 
@@ -607,6 +607,15 @@ describe('a chat whose conversation outgrew the context window', () => {
 
         await start(agents => {
             delete agents.find(agent => agent.id === 'claude')!.canCompact;
+        }, failed('context_too_long'));
+        await draw('c-2');
+
+        expect(alertOf()!.querySelector('button')?.textContent).toBe('Compact');
+
+        await start(agents => {
+            const claude = agents.find(agent => agent.id === 'claude')!;
+            claude.enabled = false;
+            claude.status = 'disabled';
         }, failed('context_too_long'));
         await draw('c-2');
 

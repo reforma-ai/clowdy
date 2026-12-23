@@ -137,7 +137,9 @@ export function StreamRow({
                     <MarkerContent>
                         {body.reason === 'provider'
                             ? m.desktop_conversation_handed_off_to_provider({ provider: body.providerName })
-                            : m.desktop_conversation_context_refreshed_after_inactivity()}
+                            : body.reason === 'compact'
+                              ? m.desktop_conversation_context_compacted_in_fresh_session()
+                              : m.desktop_conversation_context_refreshed_after_inactivity()}
                     </MarkerContent>
                 </Marker>
             );

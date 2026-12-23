@@ -483,6 +483,7 @@
     "desktop_conversation_waiting_for_background_work": "Waiting for background work",
     "desktop_conversation_waiting_for_a_free_slot": "Waiting for a free slot",
     "desktop_conversation_context_compacted": "Context compacted",
+    "desktop_conversation_context_compacted_in_fresh_session": "Context compacted into a fresh session",
     "desktop_conversation_context_refreshed_after_inactivity": "Continued in a fresh session",
     "desktop_conversation_the_agent_could_not_compact_its_context": "The agent could not compact its context",
     "desktop_conversation_done": "Done",

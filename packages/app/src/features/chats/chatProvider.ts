@@ -57,11 +57,14 @@ export function handoffAgents(agents: readonly AgentInfo[], chat: Chat, run: Run
     );
 }
 
-/** Whether the chat's agent has a command that compacts its conversation (`AgentInfo.canCompact`), which is what Compact is offered for. */
+/** Whether the chat's agent can compact its conversation (natively or via session handoff). */
 export function canCompactChat(chat: Chat, run: Run | undefined, agents: readonly AgentInfo[]): boolean {
     const engine = chatProvider(chat, run);
 
-    return engine !== undefined && agents.some(agent => agent.id === engine && agent.canCompact === true);
+    return (
+        engine !== undefined &&
+        agents.some(agent => agent.id === engine && agent.enabled && agent.status !== 'disabled')
+    );
 }
 
 /**
