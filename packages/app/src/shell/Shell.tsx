@@ -168,7 +168,8 @@ const Outlet = observer(function Outlet() {
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 
     const hasAgentBindings =
-        root.projectBindings(project.id).length > 0 || root.spaceMachineChoices(project.id).length > 0;
+        root.projectBindings(project.id).some(binding => !root.isRemovedDevice(binding.daemonId)) ||
+        root.spaceMachineChoices(project.id).length > 0;
     if (!root.cloudOnly && project.backendOnly && !hasAgentBindings) {
         return (
             <Suspense fallback={<ScreenLoader />}>

@@ -2132,6 +2132,17 @@ export class RootStore {
         return 'Remote machine';
     }
 
+    /** A device removed from the cloud: its access was revoked and its backend's machine list no longer has it, so lists leave it out. */
+    isRemovedDevice(daemonId: string): boolean {
+        if (this.daemons.entryOf(daemonId)?.status !== 'revoked') return false;
+        const parsed = parseEnrolledDaemonId(daemonId);
+        const directory = parsed && this.#backends?.directories.get(parsed.connectionId);
+        // A failed read leaves an empty or old list: only a list the cloud did give can say the device is gone.
+        return Boolean(
+            parsed && directory && !directory.machinesError && !directory.machines.some(m => m.id === parsed.machineId)
+        );
+    }
+
     /** Operating system platform of a daemon when known (`darwin`, `linux`, `windows`). */
     daemonPlatform(daemonId: string): BackendMachinePlatform | undefined {
         if (daemonId === this.daemons.primaryId) {
@@ -2369,7 +2380,7 @@ export class RootStore {
             }
         }
         for (const binding of bindings) {
-            if (seen.has(binding.daemonId)) continue;
+            if (seen.has(binding.daemonId) || this.isRemovedDevice(binding.daemonId)) continue;
             seen.add(binding.daemonId);
             choices.push({
                 daemonId: binding.daemonId,
