@@ -132,13 +132,13 @@ describe('a message from another thread', () => {
         expect(providerMark).not.toBeNull();
     });
 
-    it('holds the icon in the title line, so the words under it start at the edge of the card and not after the icon', async () => {
+    it('holds the icon in the attribution line under the bubble', async () => {
         await draw([message, notice]);
 
         expect(cards('thread-message')).toHaveLength(1);
         expect(cards('thread-notice')).toHaveLength(notices.length);
 
-        const head = cards('thread-message')[0].firstElementChild as HTMLElement;
+        const head = cards('thread-message')[0].lastElementChild as HTMLElement;
 
         expect(head.querySelector('svg')).not.toBeNull();
         expect(head.textContent).toContain('Message from');
@@ -173,13 +173,15 @@ describe('a message from another thread', () => {
         expect(linkNamed(cards('thread-message')[0], 'Show less')?.getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('draws the words of a thread message in a bubble under the sender header, and keeps thread notices collapsed until opened', async () => {
+    it('draws the words of a thread message in a bubble above the sender attribution, and keeps thread notices collapsed until opened', async () => {
         layout = { scrollHeight: 900, clientHeight: 300 };
         await draw([message, notice]);
 
         const [refunds, , login] = cards('thread-notice');
 
         expect(cards('thread-message')[0].children).toHaveLength(2);
+        expect(cards('thread-message')[0].firstElementChild?.className).toContain('messageBubble');
+        expect(cards('thread-message')[0].lastElementChild?.className).toContain('messageHead');
         expect(linkNamed(cards('thread-message')[0], 'Show full message')?.getAttribute('data-align')).toBe('end');
         // Collapsed notices render only their single header line until expanded.
         expect(refunds.children).toHaveLength(1);

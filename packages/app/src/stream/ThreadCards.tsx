@@ -64,7 +64,7 @@ function ChatName({ chatId, title }: { chatId: ChatId; title: string }) {
     }
 
     return (
-        <Button variant="inline" className={styles.link} onPress={open} truncate>
+        <Button variant="inline" size="unset" className={styles.link} onPress={open} truncate>
             <span className={styles.messageTitleText} title={shown}>
                 {shown}
             </span>
@@ -265,22 +265,13 @@ export interface ThreadMessageCardProps {
 
 /**
  * A message another chat of the thread tree wrote (`clowdy thread tell`, or the first message of a thread or of a sub-agent from its parent): styled
- * like a `UserBubble` speech bubble on the right with the sender chat's provider mark (`AgentMark`, falling back to `Robot2`) and clickable name above it.
+ * like a `UserBubble` speech bubble on the right with the sender chat's provider mark (`AgentMark`, falling back to `Robot2`) and clickable name below it.
  */
 export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCardProps) {
     const engine = useChatEngine(chatId);
 
     return (
         <div className={styles.messageRow} data-slot="thread-message" data-turn={turn}>
-            <div className={styles.messageHead}>
-                <span className={styles.messageIcon} aria-hidden>
-                    {engine !== undefined ? <AgentMark engine={engine} /> : <Robot2 />}
-                </span>
-                <span className={styles.messageTitle}>
-                    <span className={styles.messagePrefix}>{`${m.desktop_message_from()} `}</span>
-                    <ChatName chatId={chatId} title={title} />
-                </span>
-            </div>
             {text.trim() !== '' && (
                 <div className={styles.messageBubble}>
                     <Clamp lines={MESSAGE_LINES} moreLabel={m.desktop_conversation_show_full_message()}>
@@ -288,6 +279,15 @@ export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCa
                     </Clamp>
                 </div>
             )}
+            <div className={styles.messageHead}>
+                <span className={styles.messageIcon} aria-hidden>
+                    {engine !== undefined ? <AgentMark engine={engine} size={12} /> : <Robot2 width={12} height={12} />}
+                </span>
+                <span className={styles.messageTitle}>
+                    <span className={styles.messagePrefix}>{`${m.desktop_message_from()} `}</span>
+                    <ChatName chatId={chatId} title={title} />
+                </span>
+            </div>
         </div>
     );
 }

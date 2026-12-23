@@ -13,8 +13,8 @@
 }
 
 /*
- * A message sent by another chat or thread (`ThreadMessageCard`): right-aligned like `UserBubble`, with the sender's
- * provider icon and chat title sitting above a speech bubble matching `UserBubble`'s squircle silhouette.
+ * A message sent by another chat or thread (`ThreadMessageCard`): right-aligned like `UserBubble`, with a speech bubble
+ * matching `UserBubble`'s squircle silhouette and the sender's provider icon and chat title below it.
  */
 .messageRow {
     position: relative;
@@ -32,7 +32,7 @@
 }
 
 .messageHead {
-    @ruleset typography-text-sm;
+    @ruleset typography-text-xs;
 
     display: inline-flex;
     align-items: center;
@@ -40,14 +40,14 @@
     max-width: 90%;
     min-width: 0;
     color: var(--color-secondary-muted-text);
-    line-height: var(--spacing-20);
+    line-height: var(--leading-xs);
 }
 
 .messageIcon {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
-    height: var(--spacing-20);
+    height: var(--leading-xs);
 }
 
 .messageTitle {
@@ -64,6 +64,8 @@
 .messageTitle .link {
     min-width: 0;
     color: var(--color-text);
+    font-size: inherit;
+    line-height: inherit;
 }
 
 .messageTitleText {
