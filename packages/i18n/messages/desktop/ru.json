@@ -4368,5 +4368,66 @@
     "desktop_conversation_notice_finished": "Завершено",
     "desktop_conversation_notice_moved": "Перенесено в корневые чаты",
     "desktop_conversation_show_message": "Показать сообщение",
-    "desktop_conversation_hide_message": "Скрыть сообщение"
+    "desktop_conversation_hide_message": "Скрыть сообщение",
+    "desktop_git_discard_files_menu": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Отменить изменения в {count} файле…",
+                "category=few": "Отменить изменения в {count} файлах…",
+                "category=*": "Отменить изменения в {count} файлах…"
+            }
+        }
+    ],
+    "desktop_git_discard_files_button": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Отменить в {count} файле",
+                "category=few": "Отменить в {count} файлах",
+                "category=*": "Отменить в {count} файлах"
+            }
+        }
+    ],
+    "desktop_git_discard_files_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Отменить изменения в {count} файле?",
+                "category=few": "Отменить изменения в {count} файлах?",
+                "category=*": "Отменить изменения в {count} файлах?"
+            }
+        }
+    ],
+    "desktop_git_discard_all_changes_menu": "Отменить все изменения…",
+    "desktop_git_discard_all_changes_button": "Отменить все изменения",
+    "desktop_git_discard_all_changes_question": "Отменить все изменения?",
+    "desktop_git_discard_files_restore": "Файлы вернутся к последнему коммиту",
+    "desktop_git_discard_files_new": "Файлы ни разу не были закоммичены и будут удалены",
+    "desktop_git_discard_files_mixed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} новый файл будет удалён, остальные вернутся к последнему коммиту",
+                "category=few": "{count} новых файла будут удалены, остальные вернутся к последнему коммиту",
+                "category=*": "{count} новых файлов будут удалены, остальные вернутся к последнему коммиту"
+            }
+        }
+    ],
+    "desktop_git_discard_files_more": "и ещё {count}",
+    "desktop_git_files_discarded": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Изменения в {count} файле отменены",
+                "category=few": "Изменения в {count} файлах отменены",
+                "category=*": "Изменения в {count} файлах отменены"
+            }
+        }
+    ]
 }
