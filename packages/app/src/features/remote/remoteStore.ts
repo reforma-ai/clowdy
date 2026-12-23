@@ -91,7 +91,7 @@ export class RemoteEnvironments {
         }
         for (const id of this.updateChecks.keys()) {
             const next = state.statuses[id];
-            if (next?.state !== 'connected') this.updateChecks.delete(id);
+            if (next?.state !== 'connected' && state.updatingId !== id) this.updateChecks.delete(id);
         }
         this.state = state;
         this.readFailed = false;

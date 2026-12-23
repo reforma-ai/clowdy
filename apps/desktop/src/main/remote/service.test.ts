@@ -1056,3 +1056,68 @@ test('persists detected distro from connected health, preserves it on rename, an
     await service.save({ id: env.id, host: 'other-host', name: 'Other build' });
     expect(store.get(env.id)?.distro).toBeUndefined();
 });
+
+test('setRemoteMachineIds emits updated state on change and skips redundant emits', async () => {
+    const { service } = await setup({});
+    const env = await service.save({ host: 'build', name: 'Build' });
+    const listener = vi.fn();
+    service.onChange(listener);
+
+    await service.setRemoteMachineIds(env.id, { backend_cloud: 'machine_1' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(service.state().environments[0]?.remoteMachineIds).toEqual({ backend_cloud: 'machine_1' });
+
+    await service.setRemoteMachineIds(env.id, { backend_cloud: 'machine_1' });
+    expect(listener).toHaveBeenCalledTimes(1);
+});
+
+test('remove aborts an in-progress server update instead of waiting for it to finish', async () => {
+    const scripts: Record<string, Script> = {
+        build: { outcome: 'connected', port: 51000 },
+    };
+    let installStarted = false;
+    let aborted = false;
+    const { service, known } = await setup(
+        scripts,
+        {
+            ...runner,
+            run: (_program, args, options) => {
+                if (args.includes('-G'))
+                    return Promise.resolve({ code: 0, signal: null, stdout: 'hostname build\nport 22\n', stderr: '' });
+                const cmd = args.at(-1)!;
+                if (cmd.includes('readlink')) {
+                    return Promise.resolve({ code: 0, signal: null, stdout: 'x64 41', stderr: '' });
+                }
+                installStarted = true;
+                return new Promise(resolve => {
+                    options?.signal?.addEventListener('abort', () => {
+                        aborted = true;
+                        resolve({ code: null, signal: 'SIGTERM', stdout: '', stderr: '' });
+                    });
+                });
+            },
+        },
+        0
+    );
+    service.setPackageSource({
+        repo: 'example/repo',
+        shellVersion: '1.0.0',
+        bundleVersion: 42,
+        protocol: 1,
+        publicKey: '',
+        fetch: async () => new Response('unexpected'),
+        buildLocalPackage: async () => Buffer.from('dev-tarball'),
+    });
+    const env = await service.save({ host: 'build' });
+    await known.add('build', shownKey, env.id);
+    await service.connect(env.id);
+
+    const updateOutcome = expect(service.update(env.id)).rejects.toThrow();
+    await vi.waitFor(() => expect(installStarted).toBe(true));
+
+    await service.remove(env.id);
+    await updateOutcome;
+    expect(aborted).toBe(true);
+    expect(service.state().environments).toHaveLength(0);
+    expect(service.state().updatingId).toBeUndefined();
+});

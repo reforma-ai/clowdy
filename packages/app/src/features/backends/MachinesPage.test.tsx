@@ -1321,7 +1321,7 @@ describe('Machines page', () => {
         expect(ssh.checkInstall).toHaveBeenCalledTimes(3);
     });
 
-    it('auto-checks for server updates when connected, surfaces Update server, and offers Uninstall switch inside Remove', async () => {
+    it('auto-checks for server updates when connected, surfaces Update server, and offers Uninstall checkbox inside Remove', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
@@ -1346,13 +1346,30 @@ describe('Machines page', () => {
         await press(buttonNamed(sshRow, 'Update server'));
         ssh.send({
             environments: [BUILD],
-            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            statuses: { [BUILD.id]: { state: 'reconnecting', since: 1000, reason: 'Daemon restarted' } },
             updatingId: BUILD.id,
         });
         await settle();
-        expect(text(sshRow)).toContain('Online');
+        expect(text(sshRow)).toContain(m.desktop_updating());
+        expect(text(sshRow)).not.toContain('Online');
         expect(text(sshRow)).toContain('A new server version is available');
         expect(buttonNamed(sshRow, 'Updating')?.hasAttribute('data-pending')).toBe(true);
+
+        // Connected/reconnecting row explains why Edit is disabled and allows Remove while updating without Uninstall.
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const updatingMenu = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+        const editItem = updatingMenu.find(node => node.textContent?.includes(m.desktop_settings_copy_edit()));
+        const removeDuringUpdate = updatingMenu.find(node => node.textContent?.includes(m.common_remove()));
+        expect(editItem?.getAttribute('aria-disabled')).toBe('true');
+        expect(editItem?.textContent).toContain(m.desktop_connections_disconnect_to_edit());
+        expect(removeDuringUpdate?.getAttribute('aria-disabled')).not.toBe('true');
+        await press(removeDuringUpdate);
+        await settle();
+        const updatingRemoveDialog = document.body.querySelector('[role="alertdialog"]')!;
+        expect(updatingRemoveDialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+        await press(buttonNamed(updatingRemoveDialog, 'Cancel'));
+        await settle();
 
         finishUpdate();
         ssh.send({
@@ -1393,15 +1410,17 @@ describe('Machines page', () => {
 
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
         expect(text(dialog)).toContain('Remove Build server?');
-        const uninstallSwitch = dialog.querySelector('input[role="switch"]') as HTMLInputElement;
-        expect(uninstallSwitch.checked).toBe(false);
-        expect(dialog.querySelector('input[type="checkbox"]:not([role="switch"])')).toBeNull();
+        const uninstallCheckbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
+        expect(uninstallCheckbox.checked).toBe(false);
+        expect(dialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
 
         await act(async () => {
-            uninstallSwitch.click();
+            uninstallCheckbox.click();
         });
-        expect(uninstallSwitch.checked).toBe(true);
-        const purgeCheckbox = dialog.querySelector('input[type="checkbox"]:not([role="switch"])') as HTMLInputElement;
+        expect(uninstallCheckbox.checked).toBe(true);
+        const checkboxes = dialog.querySelectorAll('input[type="checkbox"]');
+        expect(checkboxes).toHaveLength(2);
+        const purgeCheckbox = checkboxes[1] as HTMLInputElement;
         expect(purgeCheckbox.checked).toBe(false);
         await act(async () => {
             purgeCheckbox.click();
@@ -1556,9 +1575,9 @@ describe('Machines page', () => {
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        const uninstallSwitch = dialog.querySelector('input[role="switch"]') as HTMLInputElement;
+        const uninstallCheckbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
         await act(async () => {
-            uninstallSwitch.click();
+            uninstallCheckbox.click();
         });
         await press(buttonNamed(dialog, 'Remove machine'));
         await settle();
