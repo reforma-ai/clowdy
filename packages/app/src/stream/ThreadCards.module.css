@@ -82,8 +82,14 @@
     white-space: nowrap;
 }
 
+.noticeMain:has(.noticeActivity) > .noticeTitle,
+.noticeMain:has(.noticeActivity) > .noticeTitleButton {
+    flex: 0 0 auto;
+    max-width: 65%;
+}
+
 .noticeActivity {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -104,13 +110,10 @@
 }
 
 .noticeToggle {
-    flex-shrink: 0;
-    font-weight: 500;
-    white-space: nowrap;
-}
+    --clowdy-button-color: var(--color-secondary-muted-text);
 
-.noticeToggleContent {
-    gap: var(--spacing-xs);
+    flex-shrink: 0;
+    margin-inline-end: calc(-1 * var(--spacing-xs));
 }
 
 .noticeCollapse {

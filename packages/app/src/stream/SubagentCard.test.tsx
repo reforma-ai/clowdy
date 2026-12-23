@@ -86,9 +86,11 @@ const opener = (scope: HTMLElement = card()) =>
 const described = (scope: HTMLElement = card()) =>
     document.getElementById(opener(scope)?.getAttribute('aria-describedby') ?? '')?.textContent;
 const toggle = (scope: HTMLElement = card()) =>
-    [...scope.querySelectorAll('button')].find(
-        button => button.textContent?.startsWith('Show') || button.textContent?.startsWith('Hide')
-    );
+    [...scope.querySelectorAll('button')].find(button => {
+        const label = button.getAttribute('aria-label') ?? button.textContent ?? '';
+
+        return label.startsWith('Show') || label.startsWith('Hide');
+    });
 const expand = async (scope: HTMLElement = card()) => {
     const button = toggle(scope);
 
@@ -191,7 +193,8 @@ describe("the card of an agent's own sub-agent", () => {
     it('reads what the sub-agent was asked to do and that it finished, reveals its report on Show message, and opens the native child the call started', async () => {
         await draw([fixtureCall('tc-agent-1')]);
 
-        expect(text()).toBe('Map the booking flowFinishedShow message');
+        expect(text()).toBe('Map the booking flowFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('finished');
         expect(card().getAttribute('aria-busy')).toBeNull();
 
@@ -257,7 +260,8 @@ describe("the card of an agent's own sub-agent", () => {
         runInAction(() => runs.set('r-na-02', { ...runs.get('r-na-02')!, status: 'succeeded', result: 'Found it.' }));
         await draw([{ ...fixtureCall('tc-agent-2'), state: 'done', output: 'Found it.' }]);
 
-        expect(text()).toBe('Explore agentFinishedShow message');
+        expect(text()).toBe('Explore agentFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         await expand();
         expect(text()).toContain('Found it.');
     });
@@ -265,7 +269,8 @@ describe("the card of an agent's own sub-agent", () => {
     it("says a failed sub-agent failed, reveals its run's error on Show message, and opens it", async () => {
         await draw([fixtureCall('tc-agent-4')]);
 
-        expect(text()).toBe('Weekend pricing rulesFailedShow message');
+        expect(text()).toBe('Weekend pricing rulesFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('failed');
 
         await expand();
@@ -308,7 +313,8 @@ describe("the card of an agent's own sub-agent", () => {
         runInAction(() => runs.set('r-na-02', { ...runs.get('r-na-02')!, status: 'succeeded', result: 'Found it.' }));
         await draw([fixtureCall('tc-agent-2')]);
 
-        expect(text()).toBe('Find where the price is computedFinishedShow message');
+        expect(text()).toBe('Find where the price is computedFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('finished');
         expect(card().getAttribute('aria-busy')).toBeNull();
         await expand();
@@ -350,7 +356,8 @@ describe("the card of an agent's own sub-agent", () => {
         );
         await draw([done]);
 
-        expect(text()).toBe('Find where the price is computedFailedShow message');
+        expect(text()).toBe('Find where the price is computedFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         await expand();
         expect(text()).toContain('The session ended unexpectedly');
     });
@@ -384,7 +391,8 @@ describe("the card of an agent's own sub-agent", () => {
             },
         ]);
 
-        expect(text()).toBe('Plan agentFailedShow message');
+        expect(text()).toBe('Plan agentFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         await expand();
         expect(text()).toContain('The sub-agent stopped');
         expect(opener()).toBeNull();
@@ -458,7 +466,8 @@ describe("the card of an agent's own sub-agent", () => {
             },
         ]);
 
-        expect(text()).toBe('Test SubagentFinishedShow message');
+        expect(text()).toBe('Test SubagentFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('finished');
         expect(opener()).toBeNull();
         await expand();
@@ -476,7 +485,8 @@ describe("the card of an agent's own sub-agent", () => {
             },
         ]);
 
-        expect(text()).toBe('Research agentFailedShow message');
+        expect(text()).toBe('Research agentFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('failed');
         expect(opener()).toBeNull();
         await expand();
@@ -507,13 +517,13 @@ describe('the card family', () => {
         await draw(mixed());
 
         expect(threadNotices().map(found => text(found))).toEqual([
-            'Write the refund testsFinishedShow message',
-            'Migrate the payments tableFailedShow message',
+            'Write the refund testsFinished',
+            'Migrate the payments tableFailed',
             'Fix loginInterrupted',
         ]);
         expect(cards().map(found => text(found))).toEqual([
-            'Map the booking flowFinishedShow message',
-            'Weekend pricing rulesFailedShow message',
+            'Map the booking flowFinished',
+            'Weekend pricing rulesFailed',
             'Update the booking formInterrupted',
             'Find where the price is computedSearching useBookingPrice',
         ]);
@@ -563,14 +573,14 @@ describe('the card family', () => {
         const subagent = cards()[0];
         const refunds = threadNotices()[0];
 
-        expect(toggle(subagent)?.textContent).toBe('Show message');
+        expect(toggle(subagent)?.getAttribute('aria-label')).toBe('Show message');
         expect(toggle(subagent)?.getAttribute('aria-expanded')).toBe('false');
         expect(subagent.textContent).not.toContain('Line 1 of the report');
         expect(refunds.textContent).not.toContain('14 cases, all passing.');
 
         await expand(subagent);
 
-        expect(toggle(subagent)?.textContent).toBe('Hide message');
+        expect(toggle(subagent)?.getAttribute('aria-label')).toBe('Hide message');
         expect(toggle(subagent)?.getAttribute('aria-expanded')).toBe('true');
         expect(subagent.textContent).toContain('Line 30 of the report');
         // The toggle belongs to the report: it does not open the sub-agent.
