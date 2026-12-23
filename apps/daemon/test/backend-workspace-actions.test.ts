@@ -2,7 +2,6 @@ import { afterAll, afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
@@ -61,18 +60,11 @@ test('local project, chat and task actions retain native results and request ide
     await act('task.delete', { taskId: task.id });
 });
 
-test('machine tunnel supports linked project updates for owner and refuses privileged commands for granted members', async () => {
+test('machine tunnel supports linked project updates for owner and refuses non-owners with 404', async () => {
     const f = await fixture();
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
     await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
-    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
-    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
-    await f.store.db.write(tx =>
-        f.machines.grantWorkspace(tx, f.client.principal, f.machine.id, bob.user.id, {
-            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-        })
-    );
     const { project } = f.h.ok('project.add', { name: 'Linked fixture' });
     const worker = workerStoreFor(f.h.config.dataDir);
     worker.link(project.id, f.backendId, f.space.id);
@@ -95,8 +87,8 @@ test('machine tunnel supports linked project updates for owner and refuses privi
         'POST',
         post({ type: 'project.add', requestId: 'workspace-denied-1', name: 'Forbidden' })
     );
-    expect(bobAdd.status).toBe(403);
-    expect(await bobAdd.json()).toMatchObject({ error: 'forbidden' });
+    expect(bobAdd.status).toBe(404);
+    expect(await bobAdd.json()).toMatchObject({ error: 'not_found' });
     const consent = await f.remote(
         bob.credential.token,
         'commands',
@@ -109,7 +101,7 @@ test('machine tunnel supports linked project updates for owner and refuses privi
             decision: 'allow_always',
         })
     );
-    expect(consent.status).toBe(403);
+    expect(consent.status).toBe(404);
 });
 
 test('ordinary run and chat failures retain native error semantics', async () => {
@@ -174,18 +166,11 @@ test('an ordinary scripted turn, queue, edit, fork and run action work through a
     await waitFor(() => engine.turns.length >= 3, 'the edited turn to start');
 });
 
-test('actions on another member’s chat or thread are refused across the actor boundary', async () => {
+test('actions on another member’s chat or thread are refused at the owner-only machine boundary', async () => {
     const f = await fixture();
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
     await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
-    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
-    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
-    await f.store.db.write(tx =>
-        f.machines.grantWorkspace(tx, f.client.principal, f.machine.id, bob.user.id, {
-            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-        })
-    );
     const project = f.h.openRepo();
     workerStoreFor(f.h.config.dataDir).link(project.id, f.backendId, f.space.id);
     const parent = f.h.ok('chat.create', { projectId: project.id }) as { chat: { id: string } };
@@ -199,7 +184,7 @@ test('actions on another member’s chat or thread are refused across the actor 
         post({ type: 'chat.setArchived', requestId: 'actor-parent-1', chatId: parent.chat.id, archived: true })
     );
     expect(responseParent.status).toBe(404);
-    expect(await responseParent.json()).toMatchObject({ ok: false, requestId: 'actor-parent-1' });
+    expect(await responseParent.json()).toMatchObject({ error: 'not_found' });
     const responseChild = await f.remote(
         bob.credential.token,
         'commands',
@@ -207,7 +192,7 @@ test('actions on another member’s chat or thread are refused across the actor 
         post({ type: 'chat.setArchived', requestId: 'actor-child-1', chatId: child.chat.id, archived: true })
     );
     expect(responseChild.status).toBe(404);
-    expect(await responseChild.json()).toMatchObject({ ok: false, requestId: 'actor-child-1' });
+    expect(await responseChild.json()).toMatchObject({ error: 'not_found' });
 });
 
 test('a workspace of another project keeps its native not found result', async () => {
@@ -229,18 +214,11 @@ test('a workspace of another project keeps its native not found result', async (
     expect(await response.json()).toMatchObject({ ok: false, error: { code: 'not_found' } });
 });
 
-test('owner can browse host directories over the tunnel while granted members are refused', async () => {
+test('owner can browse host directories over the tunnel while non-owners are refused with 404', async () => {
     const f = await fixture();
     const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
     await confirmFixtureClient(f, bob.credential.token);
     await f.store.db.write(tx => f.store.setMembership(tx, f.admin.principal, f.team.id, bob.user.id, 'member'));
-    await f.store.db.write(tx => f.machines.update(tx, f.client.principal, f.machine.id, { teamId: f.team.id }, false));
-    await f.store.db.write(tx => f.machines.setSpaceGrant(tx, f.client.principal, f.machine.id, f.space.id, true));
-    await f.store.db.write(tx =>
-        f.machines.grantWorkspace(tx, f.client.principal, f.machine.id, bob.user.id, {
-            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-        })
-    );
     const rootDir = mkdtempSync(join(tmpdir(), 'clowdy-browse-'));
     try {
         mkdirSync(join(rootDir, 'packages'));
@@ -259,7 +237,7 @@ test('owner can browse host directories over the tunnel while granted members ar
             `fs/directories?path=${encodeURIComponent(rootDir)}`,
             'GET'
         );
-        expect(memberAnswer.status).toBe(403);
+        expect(memberAnswer.status).toBe(404);
     } finally {
         rmSync(rootDir, { recursive: true, force: true });
     }

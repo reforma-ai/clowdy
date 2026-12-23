@@ -85,10 +85,13 @@ async function generateWithAntigravity(
                     protocolVersion: 1,
                     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
                     clientInfo: { name: 'clowdy', title: 'Clowdy', version: '0' },
-                    _meta: { antigravity: { systemPrompt: { append: instructions } } },
                 });
 
-                const created = await rpc.call('session/new', { cwd, mcpServers: [] });
+                const created = await rpc.call('session/new', {
+                    cwd,
+                    mcpServers: [],
+                    _meta: { antigravity: { systemPrompt: { append: instructions } } },
+                });
                 sessionId = isRecord(created) ? (text(created.sessionId) ?? '') : '';
                 if (!sessionId) throw new RpcError('Antigravity opened no session');
 

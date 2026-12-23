@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { isPicture } from '../../shared/pictures';
 import { browserStorage, readStored } from '../../stores/storage';
 import { saveDraftStorage } from './draftStorage';
+import { notifyComposerDraftChanged, registerComposerDraftBridge, sameSyncedDraftFiles } from './draftSync';
 import { existingChatKey, existingState, updateExisting } from './existingChatJournal';
 import { readNewChatFiles, writeNewChatFiles } from './newChatFileStore';
 
@@ -92,11 +93,15 @@ export function filesOf(key: string): readonly DraftFile[] {
 }
 
 export function setFiles(key: string, files: readonly DraftFile[]): boolean {
+    const previous = drafts.get(key) ?? (existingChatKey(key) ? existingState(key).files : NONE);
     drafts.set(key, files.length ? files : NONE);
 
     let saved = true;
     if (existingChatKey(key)) {
         saved = updateExisting(key, { files });
+        if (!sameSyncedDraftFiles(previous, files)) {
+            notifyComposerDraftChanged(key, { immediate: true });
+        }
     } else if (!key.startsWith('edit:') && !key.startsWith('question:')) {
         const storage = browserStorage();
         const storageKey = `clowdy:composer-files:${key}`;
@@ -117,6 +122,8 @@ export function syncFiles(key: string, files: readonly DraftFile[]): void {
     drafts.set(key, files.length ? files : NONE);
     changed();
 }
+
+registerComposerDraftBridge({ syncFiles });
 
 /** Changes one file, if it is still there. */
 export function patchFile(key: string, fileKey: string, patch: Partial<DraftFile>): boolean {

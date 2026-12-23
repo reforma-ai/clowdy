@@ -540,7 +540,7 @@ describe('a stopped Autopilot orchestrator', () => {
         const { join } = await import('node:path');
         const backendDir = mkdtempSync(join(tmpdir(), 'clowdy-autopilot-backend-'));
         const store = await BackendStore.openSqlite(backendDir);
-        const { admin, client, team } = (await store.db.write(async tx => store.bootstrap(tx)))!;
+        const { client, team } = (await store.db.write(async tx => store.bootstrap(tx)))!;
         const space = await store.db.write(async tx => store.createSpace(tx, client.principal, team.id, 'Autopilot'));
         const server = startBackend(store);
         const url = `http://127.0.0.1:${server.port}`;
@@ -561,10 +561,6 @@ describe('a stopped Autopilot orchestrator', () => {
             });
             expect(status).toBe(200);
             const ws = workerStoreFor(h.config.dataDir);
-            const membership = ws.membership(store.backendId)!;
-            await store.db.write(async tx =>
-                machines.setSpaceGrant(tx, admin.principal, membership.machineId, space.id, true)
-            );
             ws.link(project.id, store.backendId, space.id);
             const made = chat();
             send(made.id, 'Go');

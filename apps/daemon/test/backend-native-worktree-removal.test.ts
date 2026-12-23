@@ -2,8 +2,9 @@ import { afterAll, afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BACKEND_PROTOCOL_VERSION, BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 
+import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendGitHub } from '../src/backend/github';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
@@ -18,7 +19,7 @@ afterEach(async () => {
     for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 afterAll(cleanTempDirs);
-test('Stage C2: native worktree removal works on Space-linked projects, isolates members, and deletes origin via Team GitHub or owner personal Git', async () => {
+test('Stage C2: native worktree removal works on Space-linked projects, blocks non-owners, and deletes origin via Team GitHub', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'c2-native-removal-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const backendStore = await BackendStore.openSqlite(join(dir, 'backend'));
@@ -104,18 +105,16 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     const paired = await pairWithBackend(workerStore, {
         url: `http://127.0.0.1:${server.port}`,
         code: (await backendStore.db.write(async tx => machines.createPairing(tx, b.client.principal))).code,
+        remoteAccess: true,
     });
-    await backendStore.db.write(async tx =>
-        machines.update(tx, b.client.principal, paired.machine.id, { teamId: b.team.id }, false)
-    );
-    await backendStore.db.write(async tx =>
-        machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true)
-    );
-    await backendStore.db.write(async tx =>
-        machines.grantWorkspace(tx, b.client.principal, paired.machine.id, bob.user.id, {
-            confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-        })
-    );
+    await backendStore.db.write(async tx => {
+        const trust = new BackendClientTrust(backendStore);
+        const credentialId = await backendStore.credentialId(tx, b.client.token);
+        const request = await trust.request(tx, b.user.id, credentialId, { name: 'Alice client' });
+        const worker = workerStore.membership(backendStore.backendId)!;
+        const code = await trust.physicalCode(tx, worker.token, request.id);
+        expect(await trust.confirm(tx, b.user.id, credentialId, request.id, code.code)).toBe(true);
+    });
     workerStore.link(projectId, backendStore.backendId, space.id);
     workerStore.mapFolder(backendStore.backendId, space.id, folder.id, folderPath);
     const deadline = Date.now() + 4000;
@@ -266,16 +265,7 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
     });
     expect(deletedOrigins).toEqual([aliceBranch]);
     expect(existsSync(wsDir)).toBe(false);
-    // Granted non-owner member cannot delete remote origin when Team GitHub push grant is absent (no fallback to owner personal Git!)
-    await backendStore.db.write(async tx =>
-        github.put(tx, b.client.principal, space.id, {
-            repository: 'org/repo',
-            installationId: 1,
-            repositoryId: 2,
-            operations: [],
-            revision: 1,
-        })
-    );
+    // Non-owner member cannot access Alice's machine tunnel at all (404).
     const bobWsRes = await fetch(
         `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/commands`,
         {
@@ -294,9 +284,34 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
             }),
         }
     );
-    expect(bobWsRes.status).toBe(200);
-    const bobCreated = (
-        (await bobWsRes.json()) as {
+    expect(bobWsRes.status).toBe(404);
+    // When Team GitHub push grant is absent, removing a worktree with expectedOrigin fails originOutcome cleanly.
+    await backendStore.db.write(async tx =>
+        github.put(tx, b.client.principal, space.id, {
+            repository: 'org/repo',
+            installationId: 1,
+            repositoryId: 2,
+            operations: [],
+            revision: 1,
+        })
+    );
+    const secondWsRes = await fetch(`http://127.0.0.1:${h.daemon.info.port}/v1/commands`, {
+        method: 'POST',
+        headers: {
+            authorization: `Bearer ${h.daemon.info.token}`,
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+            requestId: 'alice-create-ws-2',
+            type: 'workspace.create',
+            projectId,
+            folderId,
+            branchName: 'team-denied',
+        }),
+    });
+    expect(secondWsRes.status).toBe(200);
+    const secondCreated = (
+        (await secondWsRes.json()) as {
             ok: true;
             data: {
                 path: string;
@@ -304,48 +319,32 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
             };
         }
     ).data;
-    const bobOpenRes = await fetch(
-        `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/commands`,
-        {
-            method: 'POST',
-            headers: {
-                authorization: `Bearer ${bob.credential.token}`,
-                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-                'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-                requestId: 'bob-open-ws-1',
-                type: 'workspace.open',
-                projectId,
-                folderId,
-                path: bobCreated.path,
-            }),
-        }
+    const secondOpen = h.ok('workspace.open', {
+        projectId,
+        folderId,
+        path: secondCreated.path,
+    }) as {
+        workspace: {
+            id: string;
+            path: string;
+        };
+    };
+    git(secondOpen.workspace.path, 'push', remoteRepo, `HEAD:refs/heads/${secondCreated.branch}`);
+    git(
+        folderPath,
+        'fetch',
+        remoteRepo,
+        `refs/heads/${secondCreated.branch}:refs/remotes/origin/${secondCreated.branch}`
     );
-    expect(bobOpenRes.status).toBe(200);
-    const bobWs = (
-        (await bobOpenRes.json()) as {
-            ok: true;
-            data: {
-                workspace: {
-                    id: string;
-                    path: string;
-                };
-            };
-        }
-    ).data.workspace;
-    git(bobWs.path, 'push', remoteRepo, `HEAD:refs/heads/${bobCreated.branch}`);
-    git(folderPath, 'fetch', remoteRepo, `refs/heads/${bobCreated.branch}:refs/remotes/origin/${bobCreated.branch}`);
-    const bobOpt = await fetch(
-        `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/projects/${projectId}/worktree-removal-options?folderId=${folderId}&workspaceId=${bobWs.id}`,
+    const secondOpt = await fetch(
+        `http://127.0.0.1:${h.daemon.info.port}/v1/projects/${projectId}/worktree-removal-options?folderId=${folderId}&workspaceId=${secondOpen.workspace.id}`,
         {
             headers: {
-                authorization: `Bearer ${bob.credential.token}`,
-                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+                authorization: `Bearer ${h.daemon.info.token}`,
             },
         }
     );
-    const bobPreview = (await bobOpt.json()) as {
+    const secondPreview = (await secondOpt.json()) as {
         removable?: boolean;
         reason?: string;
         confirmation?: {
@@ -356,36 +355,32 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
             };
         };
     };
-    expect(bobOpt.status).toBe(200);
-    expect(bobPreview.confirmation).toBeDefined();
-    const bobRemove = await fetch(
-        `http://127.0.0.1:${server.port}/v1/machines/${paired.machine.id}/daemon/v1/commands`,
-        {
-            method: 'POST',
-            headers: {
-                authorization: `Bearer ${bob.credential.token}`,
-                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-                'content-type': 'application/json',
+    expect(secondOpt.status).toBe(200);
+    expect(secondPreview.confirmation).toBeDefined();
+    const secondRemove = await fetch(`http://127.0.0.1:${h.daemon.info.port}/v1/commands`, {
+        method: 'POST',
+        headers: {
+            authorization: `Bearer ${h.daemon.info.token}`,
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+            requestId: 'alice-remove-origin-2',
+            type: 'workspace.remove',
+            projectId,
+            folderId,
+            path: secondOpen.workspace.path,
+            deleteBranch: true,
+            expectedBranch: secondPreview.confirmation!.branch,
+            expectedOrigin: {
+                branch: secondCreated.branch,
+                commit: secondPreview.confirmation!.branch.commit,
+                url: originUrl,
             },
-            body: JSON.stringify({
-                requestId: 'bob-remove-origin-1',
-                type: 'workspace.remove',
-                projectId,
-                folderId,
-                path: bobWs.path,
-                deleteBranch: true,
-                expectedBranch: bobPreview.confirmation!.branch,
-                expectedOrigin: {
-                    branch: bobCreated.branch,
-                    commit: bobPreview.confirmation!.branch.commit,
-                    url: originUrl,
-                },
-                expectedContentPin: bobPreview.confirmation!.contentPin,
-                expectedChatIds: [],
-            }),
-        }
-    );
-    const bobRemoveJson = (await bobRemove.json()) as {
+            expectedContentPin: secondPreview.confirmation!.contentPin,
+            expectedChatIds: [],
+        }),
+    });
+    const secondRemoveJson = (await secondRemove.json()) as {
         ok?: boolean;
         error?: {
             code?: string;
@@ -397,8 +392,7 @@ test('Stage C2: native worktree removal works on Space-linked projects, isolates
             error?: string;
         };
     };
-    // Team GitHub refusal leaves originOutcome failed (never falls back to machine owner's personal Git)
-    expect(bobRemoveJson).toMatchObject({
+    expect(secondRemoveJson).toMatchObject({
         ok: true,
         data: { originOutcome: 'failed' },
     });

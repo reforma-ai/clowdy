@@ -1,8 +1,10 @@
 import { inflateSync } from 'node:zlib';
 
+import { digest } from './crypto';
 import { databaseNumber } from './database';
+import { BackendError } from './errors';
 import { explicitLocale } from './locale';
-import { BackendError, digest, nameOf } from './store';
+import { nameOf } from './names';
 
 import type {
     BackendBrowserProfile,

@@ -1,5 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
-import { BACKEND_WORKSPACE_CONFIRMATION, folderNames, NO_PROJECT_ICON } from '@clowdy/protocol';
+import { friendlyDeviceName } from '@clowdy/lib/string';
+import { folderNames, NO_PROJECT_ICON } from '@clowdy/protocol';
+
+export { friendlyDeviceName };
 
 import { copyNotes } from '../memory/memoryApi';
 import { reasonOf } from '../remote/remoteActions';
@@ -45,6 +48,46 @@ export async function createPairing(store: Backends, connection: BackendConnecti
     return pairing;
 }
 
+function findKnownThisComputerName(store: Backends, connection: BackendConnection): string | undefined {
+    const known = membershipOn(store.worker.memberships, connection.backendId);
+    const currentName =
+        known &&
+        store.directories
+            .get(connection.id)
+            ?.machines.find(machine => machine.id === known.machineId)
+            ?.name.trim();
+    if (currentName) return currentName;
+
+    const others = [
+        ...store.connected.filter(candidate => candidate.id !== connection.id && candidate.kind !== 'local'),
+        ...store.connected.filter(candidate => candidate.id !== connection.id && candidate.kind === 'local'),
+    ];
+    for (const candidate of others) {
+        const membership = membershipOn(store.worker.memberships, candidate.backendId);
+        if (!membership) continue;
+        const otherName = store.directories
+            .get(candidate.id)
+            ?.machines.find(machine => machine.id === membership.machineId)
+            ?.name.trim();
+        if (otherName) return otherName;
+    }
+
+    return undefined;
+}
+
+async function resolveThisComputerName(store: Backends, connection: BackendConnection): Promise<string | undefined> {
+    const known = findKnownThisComputerName(store, connection);
+    if (known) return known;
+    if (!globalThis.window?.desktop?.computerInfo) return undefined;
+    try {
+        const info = await globalThis.window.desktop.computerInfo();
+        return friendlyDeviceName(info?.model);
+    } catch {
+        // Fall back to the daemon's default hostname when hardware info is unavailable.
+        return undefined;
+    }
+}
+
 /**
  * Reuses this computer's membership at the current address, or enrolls the daemon there with a fresh pairing code.
  */
@@ -52,8 +95,7 @@ export async function pairThisComputer(store: Backends, connection: BackendConne
     const known = membershipOn(store.worker.memberships, connection.backendId);
     if (!connection.ssh && store.transport && known?.url === connection.url) return known.machineId;
 
-    const name =
-        known && store.directories.get(connection.id)?.machines.find(machine => machine.id === known.machineId)?.name;
+    const name = await resolveThisComputerName(store, connection);
     return enrollThisComputer(store, connection, name);
 }
 
@@ -63,33 +105,18 @@ async function enrollThisComputer(store: Backends, connection: BackendConnection
 
     if (!transport) throw new Error('This app is not connected to a daemon');
 
+    const trimmedName = name?.trim();
     const { code } = await createPairing(store, connection);
     const { machine } = await transport.pairBackendWorker({
         url: connection.url,
         code,
-        ...(name && { name }),
+        ...(trimmedName && { name: trimmedName }),
         ...(connection.ca && { ca: connection.ca }),
     });
 
     await store.refresh();
 
     return machine.id;
-}
-
-/** Shares a machine with one of the owner's teams, or makes it personal again (`null`). */
-export async function shareMachine(
-    store: Backends,
-    connection: BackendConnection,
-    machine: Pick<BackendMachineView, 'id'>,
-    teamId: string | null
-): Promise<void> {
-    assertCurrentConnection(store, connection);
-    await store.request(connection.id, 'PATCH', `/v1/machines/${encodeURIComponent(machine.id)}`, { teamId });
-    await store.refreshDirectory(connection);
-    assertCurrentConnection(store, connection);
-    const directory = store.directories.get(connection.id);
-    if (directory?.error || directory?.machines.find(item => item.id === machine.id)?.teamId !== teamId)
-        throw new Error("Couldn't confirm machine sharing; refresh machine settings");
 }
 
 export const MAX_MACHINE_NAME_LENGTH = 200;
@@ -154,12 +181,11 @@ export async function unpairMachine(
 }
 
 /** The steps of linking a Space to a backend, in the order they run. */
-export type LinkStep = 'space' | 'pair' | 'grant' | 'copy' | 'link';
+export type LinkStep = 'space' | 'pair' | 'copy' | 'link';
 
 const STEP_FAILURES: Record<LinkStep, string> = {
     space: "Couldn't create the Space on the backend",
     pair: "Couldn't make this computer a machine of the backend",
-    grant: "Couldn't give this computer access to the Space",
     copy: "Couldn't copy the Space's tasks and files",
     link: "Couldn't link the Space",
 };
@@ -194,13 +220,7 @@ export async function linkProjectToBackend(
                 : (await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', space.create)).id;
 
         step = 'pair';
-        const machineId = await pairThisComputer(store, connection);
-
-        step = 'grant';
-        await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machineId)}/spaces`, {
-            spaceId,
-            granted: true,
-        });
+        await pairThisComputer(store, connection);
 
         step = 'link';
         await transport.linkProjectToBackend(projectId, { backendId: connection.backendId, spaceId });
@@ -245,11 +265,7 @@ export async function selectAuthorizedSpace(
         if (!('id' in space)) throw new Error('Choose an existing authorized Space');
         assertCurrentConnection(store, connection);
         const spaces = await store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces');
-        const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
-        if (
-            !spaces.some(item => item.id === space.id) ||
-            !machines.some(machine => machine.id === membership.machineId && machine.spaceIds?.includes(space.id))
-        )
+        if (!spaces.some(item => item.id === space.id))
             throw new Error('This computer does not have access to that Space');
         assertCurrentConnection(store, connection);
         if (
@@ -272,11 +288,10 @@ export async function selectAuthorizedSpace(
     }
 }
 
-/** Provisions a Space on a connected backend and grants the given machine access to it. */
+/** Provisions a Space on a connected backend. */
 export async function prepareSpaceForMachine(
     store: Backends,
     connectionId: string,
-    machineId: string,
     name: string
 ): Promise<{ backendId: string; spaceId: string }> {
     const connection = store.connectionOf(connectionId);
@@ -295,36 +310,10 @@ export async function prepareSpaceForMachine(
         name,
     });
     assertCurrentConnection(store, connection);
-    await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machineId)}/spaces`, {
-        spaceId: space.id,
-        granted: true,
-    });
-    assertCurrentConnection(store, connection);
     return { backendId, spaceId: space.id };
 }
 
-/** Grants `spaceId` on `connection` to all other machines owned by the signed-in user (best-effort). */
-async function grantSpaceToOwnedMachines(
-    store: Backends,
-    connection: BackendConnection,
-    spaceId: string,
-    skipMachineId?: string
-): Promise<void> {
-    const targetMachines = await store
-        .request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines')
-        .catch(() => [] as BackendMachineView[]);
-    for (const machine of targetMachines) {
-        if (machine.id === skipMachineId || machine.ownerUserId !== connection.user?.id) continue;
-        await store
-            .request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machine.id)}/spaces`, {
-                spaceId,
-                granted: true,
-            })
-            .catch(() => undefined);
-    }
-}
-
-/** Provision a new Space on a connected remote backend (Cloud or self-hosted) and grant owned machines access. */
+/** Provision a new Space on a connected remote backend (Cloud or self-hosted). */
 export async function prepareRemoteSpace(
     store: Backends,
     connection: BackendConnection,
@@ -342,17 +331,12 @@ export async function prepareRemoteSpace(
         teamId: chosenTeam.id,
         name,
     });
-    const machineId = await pairThisComputer(store, connection);
-    await store.request(connection.id, 'POST', `/v1/machines/${encodeURIComponent(machineId)}/spaces`, {
-        spaceId: space.id,
-        granted: true,
-    });
-    await grantSpaceToOwnedMachines(store, connection, space.id, machineId);
+    await pairThisComputer(store, connection);
     assertCurrentConnection(store, connection);
     return { backendId, spaceId: space.id };
 }
 
-/** Provision a new Space on the automatically paired local backend, using the existing owner's grant route. */
+/** Provision a new Space on the automatically paired local backend. */
 export async function prepareLocalSpace(
     store: Backends,
     name: string
@@ -362,7 +346,7 @@ export async function prepareLocalSpace(
     const backendId = connection?.backendId;
     const membership = membershipOn(store.worker.memberships, backendId ?? null);
     if (!connection || !backendId || !membership || store.workerFailed) throw new Error('Local backend unavailable');
-    return prepareSpaceForMachine(store, connection.id, membership.machineId, name);
+    return prepareSpaceForMachine(store, connection.id, name);
 }
 
 /** The Spaces the member may use on a backend, and the teams a new one could belong to. */
@@ -380,52 +364,6 @@ export async function readSpaceChoices(
 
 export const teamName = (teams: readonly BackendTeam[], id: string): string =>
     teams.find(team => team.id === id)?.name ?? m.desktop_connections_unknown_team();
-
-/** Changes explicit trust only after re-reading the account's canonical machine state. */
-export async function setMachineWorkspaceGrant(
-    store: Backends,
-    connection: BackendConnection,
-    machine: BackendMachineView,
-    userId: string,
-    granted: boolean
-): Promise<void> {
-    const assertAccount = () => {
-        assertCurrentConnection(store, connection);
-        if (store.connectionOf(connection.id)?.url !== connection.url) throw new Error('Backend connection changed');
-    };
-    assertAccount();
-    const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
-    assertAccount();
-    const current = machines.find(item => item.id === machine.id);
-    if (!current || current.ownerUserId !== connection.user?.id || current.workspace?.access !== 'owner')
-        throw new Error('Machine access changed; reopen its settings');
-    if (
-        current.teamId !== machine.teamId ||
-        (granted && (!current.teamId || (current.restricted && !current.allowedUserIds?.includes(userId))))
-    )
-        throw new Error('Machine sharing changed; reopen its settings');
-    try {
-        await store.request(
-            connection.id,
-            granted ? 'PUT' : 'DELETE',
-            `/v1/machines/${encodeURIComponent(machine.id)}/workspace-grants/${encodeURIComponent(userId)}`,
-            granted ? { confirmation: BACKEND_WORKSPACE_CONFIRMATION } : undefined
-        );
-    } finally {
-        await store.refreshDirectory(connection);
-    }
-    assertAccount();
-    const directory = store.directories.get(connection.id);
-    const canonical = directory?.machines.find(item => item.id === machine.id);
-    if (
-        directory?.error ||
-        canonical?.ownerUserId !== connection.user?.id ||
-        canonical?.teamId !== current.teamId ||
-        canonical?.workspace?.access !== 'owner' ||
-        canonical.workspace.grants?.some(grant => grant.userId === userId) !== granted
-    )
-        throw new Error("Couldn't confirm workspace access; refresh machine settings");
-}
 
 async function setRemoteControl(store: Backends, connection: BackendConnection, machineId: string, enabled: boolean) {
     assertCurrentConnection(store, connection);
@@ -451,7 +389,8 @@ export async function enableRemoteControl(store: Backends, connection: BackendCo
         const machines = await store.request<BackendMachineView[]>(connection.id, 'GET', '/v1/machines');
         if (machines.some(machine => machine.id === machineId)) throw error;
 
-        const enrolledId = await enrollThisComputer(store, connection);
+        const name = await resolveThisComputerName(store, connection);
+        const enrolledId = await enrollThisComputer(store, connection, name);
         await setRemoteControl(store, connection, enrolledId, true);
     }
 }
@@ -600,15 +539,6 @@ export async function migrateSpaceToBackend(
 
         step = 'pair';
         const machineId = await pairThisComputer(store, targetConnection);
-
-        step = 'grant';
-        await store.request(targetConnection.id, 'POST', `/v1/machines/${encodeURIComponent(machineId)}/spaces`, {
-            spaceId: createdSpace.id,
-            granted: true,
-        });
-
-        // Best-effort grant other owner machines so connected SSH/paired hosts see the Space immediately.
-        await grantSpaceToOwnedMachines(store, targetConnection, createdSpace.id, machineId);
 
         step = 'copy';
         const localNameById = new Map<string, string>();

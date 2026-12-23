@@ -15,6 +15,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 it.skipIf(process.platform === 'win32').each([
     ['41', { version: 41, available: true }],
     ['42', { version: 42, available: false }],
+    ['41-dev.20261222035628', { version: 41, available: true }],
+    ['42-dev.20261222035628', { version: 42, available: false }],
 ])('checks the installed release %s', async (version, expected) => {
     mkdirSync(path.join(dir, '.local/share/clowdy/server'), { recursive: true });
     symlinkSync(`releases/${version}`, path.join(dir, '.local/share/clowdy/server/current'));

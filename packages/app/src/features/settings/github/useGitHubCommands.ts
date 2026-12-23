@@ -3,6 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
 import { daemonGitHub, useTargetTransport } from '../../../stores/daemonScope';
+import {
+    acceptOperation,
+    currentOperation,
+    dropOperation,
+    operationWatch,
+    showOperation,
+} from '../providers/operationWatch';
 
 import type { GitHubToolId } from '@clowdy/protocol';
 
@@ -12,7 +19,8 @@ import type { GitHubToolId } from '@clowdy/protocol';
  */
 export function useGitHubCommands() {
     const root = useRootStore();
-    const github = daemonGitHub(root, useTargetTransport());
+    const transport = useTargetTransport();
+    const github = daemonGitHub(root, transport);
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const isMounted = useRef(true);
 
@@ -58,6 +66,28 @@ export function useGitHubCommands() {
     return {
         pending,
         install: (tool: GitHubToolId) => send(`install:${tool}`, () => github.install(tool)),
+        async installGitOnly() {
+            const git = github.setup?.git;
+            const id = 'github:git';
+            if (!git || currentOperation(root, id, transport)) return;
+            const subject = { id, name: git.name };
+            const watch = operationWatch(root, subject, 'install', transport);
+            showOperation(watch, subject, false);
+            if (await send('install:git', () => github.install('git'))) {
+                acceptOperation(
+                    root,
+                    id,
+                    watch,
+                    () => ({
+                        subject: github.setup?.git,
+                        ready: github.status === 'ready',
+                    }),
+                    transport
+                );
+            } else {
+                dropOperation(root, id, watch, transport);
+            }
+        },
         signIn: () => send('signIn', () => github.signIn()),
         /** Reads the programs and the login again. */
         check: () => send('check'),

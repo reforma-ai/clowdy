@@ -4,14 +4,14 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
-import { LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
+import { LOCAL_OWNER_ACTOR } from '../src/actor';
 import { closeWorkerStore, workerStoreFor } from '../src/backend/client';
 import { GitHubInstallationIssuer } from '../src/backend/githubIssuer';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
-import { BackendStore, SCHEMA_VERSION } from '../src/backend/store';
+import { SCHEMA_VERSION } from '../src/backend/sqlite';
+import { BackendStore } from '../src/backend/store';
 import { WorkerChatActivity } from '../src/backend/worker/chatActivity';
 import { SpaceSettingsPolicies, spaceBranchPrefix } from '../src/backend/worker/settings';
 import { BackendWorker } from '../src/backend/worker/worker';
@@ -61,9 +61,6 @@ describe('Stage C1: backend chat registry survivors', () => {
                 platform: 'darwin',
                 arch: 'arm64',
             })
-        );
-        await first.db.write(async tx =>
-            machines.setSpaceGrant(tx, b.client.principal, pair.machine.id, space.id, true)
         );
         fixtureRaw.exec(`
             CREATE TABLE IF NOT EXISTS chats (
@@ -276,9 +273,16 @@ describe('Stage C1: backend chat registry survivors', () => {
         await first.close();
         // Roll database back to pre-v24 state and verify upgrade path runs cleanly.
         const raw = new Database(join(dir, 'backend.sqlite'));
-        raw.exec(
-            'PRAGMA foreign_keys=OFF; DROP TABLE machine_chat_tasks; DROP TABLE machine_chats; PRAGMA user_version=23;'
-        );
+        raw.exec(`
+            PRAGMA foreign_keys=OFF;
+            DROP TABLE client_trust_requests;
+            DROP TABLE client_trust;
+            DROP TABLE client_trust_anchors;
+            DROP TABLE session_metadata;
+            DROP TABLE machine_chat_tasks;
+            DROP TABLE machine_chats;
+            PRAGMA user_version=23;
+        `);
         raw.close();
         const upgraded = await BackendStore.openSqlite(dir);
         cleanup.push(() => upgraded.close());
@@ -331,22 +335,11 @@ describe('Stage C1: backend chat registry survivors', () => {
         const machines = new BackendMachines(store);
         const paired = await store.db.write(async tx =>
             machines.pair(tx, {
-                code: (await machines.createPairing(tx, b.client.principal)).code,
+                code: (await machines.createPairing(tx, bob.credential.principal)).code,
                 machineKey: crypto.randomUUID(),
-                name: 'Alice Laptop',
+                name: 'Bob Laptop',
                 platform: 'darwin',
                 arch: 'arm64',
-            })
-        );
-        await store.db.write(async tx =>
-            machines.update(tx, b.client.principal, paired.machine.id, { teamId: b.team.id }, false)
-        );
-        await store.db.write(async tx =>
-            machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true)
-        );
-        await store.db.write(async tx =>
-            machines.grantWorkspace(tx, b.client.principal, paired.machine.id, bob.user.id, {
-                confirmation: BACKEND_WORKSPACE_CONFIRMATION,
             })
         );
         const { privateKey } = generateKeyPairSync('rsa', {
@@ -422,12 +415,11 @@ describe('Stage C1: backend chat registry survivors', () => {
         cleanup.push(() => retentionPolicies.stop());
         await retentionPolicies.refresh();
         expect(retentionPolicies.policies.of(project.id)).toBe(7);
-        // Bob creates a native chat on Alice's machine -> synced via chat-activity & claims task!
-        const bobActor = memberActor(store.backendId, bob.user.id, new Set([project.id]));
+        // Bob creates a native chat on his own paired machine -> synced via chat-activity & claims task!
         const bobCreate = (await executeCommandAsync(
             h.daemon.services,
             { requestId: 'c1-bob-1', type: 'chat.create', projectId: project.id, title: 'Bob Secret Title' },
-            bobActor
+            LOCAL_OWNER_ACTOR
         )) as {
             ok: true;
             data: {
@@ -521,7 +513,7 @@ describe('Stage C1: backend chat registry survivors', () => {
                 localChat: { machineId: paired.machine.id, localChatId: bobChatId },
             },
         ]);
-        // GitHub execute validates native machine_chats ownership (rejects Carol, rejects Bob after workspace grant revocation).
+        // GitHub execute validates owner-only machine access (rejects Carol and even org admin Alice on Bob's machine).
         const carolExec = await api(carol.credential.token, 'POST', `spaces/${space.id}/github/execute`, {
             machineId: paired.machine.id,
             chatId: bobChatId,
@@ -531,11 +523,7 @@ describe('Stage C1: backend chat registry survivors', () => {
             operation: 'fetch',
         });
         expect(carolExec.status).toBe(404);
-        expect(
-            (await api(b.client.token, 'DELETE', `machines/${paired.machine.id}/workspace-grants/${bob.user.id}`))
-                .status
-        ).toBe(200);
-        const revokedBobExec = await api(bob.credential.token, 'POST', `spaces/${space.id}/github/execute`, {
+        const aliceExec = await api(b.client.token, 'POST', `spaces/${space.id}/github/execute`, {
             machineId: paired.machine.id,
             chatId: bobChatId,
             folderId: folder.id,
@@ -543,7 +531,7 @@ describe('Stage C1: backend chat registry survivors', () => {
             repository: 'org/repo',
             operation: 'fetch',
         });
-        expect(revokedBobExec.status).toBe(403);
+        expect(aliceExec.status).toBe(404);
         // Deleting Bob's native chat syncs deletion to machine_chats and releases its claim.
         h.store.tx(() =>
             h.store.db.run("UPDATE runs SET status = 'succeeded', finished_at = ? WHERE id = ?", [
@@ -563,5 +551,16 @@ describe('Stage C1: backend chat registry survivors', () => {
             reason: string | null;
         };
         expect(liveClaim).toEqual({ state: 'released', reason: 'Chat deleted' });
+        // Removing Bob's machine revokes GitHub execute access for Bob too.
+        expect((await api(bob.credential.token, 'DELETE', `machines/${paired.machine.id}`)).status).toBe(200);
+        const revokedBobExec = await api(bob.credential.token, 'POST', `spaces/${space.id}/github/execute`, {
+            machineId: paired.machine.id,
+            chatId: bobChatId,
+            folderId: folder.id,
+            identity: 'team',
+            repository: 'org/repo',
+            operation: 'fetch',
+        });
+        expect(revokedBobExec.status).toBe(404);
     });
 });

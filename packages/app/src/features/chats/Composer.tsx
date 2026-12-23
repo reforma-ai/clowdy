@@ -84,6 +84,7 @@ import {
     replyPrefix,
     restoreQuestionDraft,
     saveDraft,
+    subscribeExternalDraft,
     syncDraft,
     withQuoteLast,
     withTextFirst,
@@ -120,6 +121,7 @@ import { dictation } from './dictation/dictationStore';
 import { withDictatedText } from './dictation/insertion';
 import { useDictationTarget } from './dictation/useDictationTarget';
 import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
+import { flushComposerDraft, notifyComposerDraftChanged, setComposerDraftFocused } from './draftSync';
 import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
 import { idleContextPreference } from './idleContextPreference';
@@ -409,8 +411,12 @@ export function Composer({
         keyEpoch.current++;
         return () => {
             if (activeKey.current === key) activeKey.current = undefined;
+            if (!editMode) {
+                setComposerDraftFocused(key, false);
+                flushComposerDraft(key);
+            }
         };
-    }, [key]);
+    }, [key, editMode]);
     // The new-chat page of another project is this same composer drawn again, with words of its own: the box holds the draft last
     // edited, with its key, and any other key is read from the store (which every edit writes first). The words are not state of this component:
     // a letter draws the field and the send button, which read them, and not the rest of the card.
@@ -420,6 +426,13 @@ export function Composer({
         () =>
             subscribeAnnotationReferences((owner, doc) => {
                 if (owner === key) setShown({ key, doc });
+            }),
+        [key, setShown]
+    );
+    useLayoutEffect(
+        () =>
+            subscribeExternalDraft(key, doc => {
+                setShown({ key, doc });
             }),
         [key, setShown]
     );
@@ -874,6 +887,7 @@ export function Composer({
             syncDraft(chatKey, restoredDoc);
             syncFiles(chatKey, files);
             syncReplyQuote();
+            notifyComposerDraftChanged(chatKey, { immediate: true });
             if (result.ok) {
                 if (pending.command.sessionHandoff && activeKey.current === chatKey) {
                     model.acceptHandoff(pending.command.sessionHandoff);
@@ -1069,6 +1083,7 @@ export function Composer({
             syncFiles(key, []);
             syncAnnotations();
             syncReplyQuote();
+            notifyComposerDraftChanged(key, { immediate: true });
             setShown(previous => (previous.key === key ? { key, doc: emptyComposerDoc() } : previous));
             onSendMessage?.();
             await recoverExisting(key, !chat.orchestratorRunId);
@@ -1554,6 +1569,7 @@ export function Composer({
             syncFiles(chatKey, files);
             syncAnnotations();
             syncReplyQuote();
+            notifyComposerDraftChanged(chatKey, { immediate: true });
             setShown(previous => (previous.key === chatKey ? { key: chatKey, doc } : previous));
             if (activeKey.current === chatKey) field.current?.focus();
         } catch {
@@ -1812,7 +1828,19 @@ export function Composer({
                                 ))}
                             </Attachments>
                         )}
-                        <div ref={fieldBox} className={styles.fieldBox} data-collapsed={collapsed || undefined}>
+                        <div
+                            ref={fieldBox}
+                            className={styles.fieldBox}
+                            data-collapsed={collapsed || undefined}
+                            onFocus={() => {
+                                if (!editMode) setComposerDraftFocused(key, true);
+                            }}
+                            onBlur={event => {
+                                if (!editMode && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                                    setComposerDraftFocused(key, false);
+                                }
+                            }}
+                        >
                             <ComposerField
                                 ref={field}
                                 docBox={docBox}

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { OwnAnswerContext, QuestionCard } from '../../stream';
 import { answerBoxOf } from './answerBoxes';
 import { draftOf, dropDraft, messageOf } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
+import { composerDraftSync } from './draftSync';
 import { questionAnswerKey, questionNoteKey, useOwnAnswer, useOwnQuestions } from './useOwnAnswer';
 
 import type { Attachment, Chat, Run, StreamItemBody } from '@clowdy/protocol';
@@ -241,6 +243,94 @@ describe('useOwnAnswer: the own answer of the question a chat waits on', () => {
 
         expect(answerBoxOf(chat.id)).toBeUndefined();
         root = createRoot(container);
+    });
+
+    it('syncs ask_user answer drafts on blur/file/submit and hydrates remote updates safely when unfocused', async () => {
+        const upserts: Array<{ key: string; text: string; fileIds: string[] }> = [];
+        const deletes: string[] = [];
+        let revision = 0;
+        const syncTransport = {
+            upsertComposerDraft: vi.fn(
+                async (
+                    projectId: string,
+                    draftKey: string,
+                    body: {
+                        chatId: string;
+                        doc: import('@clowdy/protocol').SyncedComposerDoc;
+                        files: import('@clowdy/protocol').SyncedDraftFile[];
+                    }
+                ) => {
+                    upserts.push({
+                        key: draftKey,
+                        text: messageOf(body.doc),
+                        fileIds: body.files.map(file => file.attachment.id),
+                    });
+                    return { key: draftKey, projectId, ...body, revision: ++revision, updatedAt: 100 };
+                }
+            ),
+            deleteComposerDraft: vi.fn(async (_projectId: string, draftKey: string) => {
+                deletes.push(draftKey);
+            }),
+        } as unknown as import('../../daemon/transport').Transport;
+        const unregister = composerDraftSync.registerAdapter({
+            resolveTarget: targetChatId =>
+                targetChatId === chat.id ? { daemonId: 'local', projectId: 'p', transport: syncTransport } : undefined,
+        });
+
+        try {
+            await draw();
+            await pickOwn();
+
+            // Focus, type, and verify remote update does NOT clobber active dirty input.
+            await act(async () => {
+                field().dispatchEvent(new FocusEvent('focus', { bubbles: true }));
+            });
+            await write('Local answer');
+            expect(
+                composerDraftSync.applyRemoteDraft({
+                    key: key(),
+                    projectId: 'p',
+                    chatId: chat.id,
+                    doc: plainTextToDoc('Remote clobber') as import('@clowdy/protocol').SyncedComposerDoc,
+                    files: [],
+                    revision: 1,
+                    updatedAt: 150,
+                })
+            ).toBe(false);
+            expect(field().textContent).toContain('Local answer');
+
+            // Blur flushes immediately to the daemon.
+            revision = 1;
+            await act(async () => {
+                field().dispatchEvent(new FocusEvent('blur', { bubbles: true, relatedTarget: null }));
+            });
+            await vi.waitFor(() => expect(upserts).toHaveLength(1));
+            expect(upserts[0]).toEqual({ key: key(), text: 'Local answer', fileIds: [] });
+
+            // Remote update hydrates live into AnswerField when unfocused and clean.
+            await act(async () => {
+                composerDraftSync.applyRemoteDraft({
+                    key: key(),
+                    projectId: 'p',
+                    chatId: chat.id,
+                    doc: plainTextToDoc('Synced from web') as import('@clowdy/protocol').SyncedComposerDoc,
+                    files: [],
+                    revision: 3,
+                    updatedAt: 200,
+                });
+            });
+            expect(field().textContent).toContain('Synced from web');
+
+            // Attaching a file flushes when upload completes, and submitting sends DELETE.
+            await pick(text('notes.txt'));
+            await vi.waitFor(() => expect(upserts).toHaveLength(2));
+            expect(upserts[1]).toEqual({ key: key(), text: 'Synced from web', fileIds: ['a-notes.txt'] });
+
+            await act(async () => button('Next')?.click());
+            await vi.waitFor(() => expect(deletes).toContain(key()));
+        } finally {
+            unregister();
+        }
     });
 });
 

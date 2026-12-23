@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 import { SQL } from 'bun';
 
 import { PostgresBackendDatabase } from '../src/backend/database';
@@ -90,36 +89,24 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             });
             expect(await store.db.read(tx => machines.list(tx, boot.client.principal, () => false))).toEqual([]);
         });
-        // Removing workspace-grant revocation must restore authority after sharing resumes and fail this test.
-        test('permanently revokes workspace trust and fails queued work when a share ends', async () => {
+        // Machines are strictly owner-only; queued Space-scoped work fails when the owner loses the Space.
+        test('isolates machines to their owner and fails queued work when Space access ends', async () => {
             const machines = new BackendMachines(store);
+            const space = await store.db.write(tx => store.createSpace(tx, boot.client.principal, boot.team.id, 'Ops'));
             const member = await store.db.write(tx => store.createUser(tx, boot.admin.principal, 'Member'));
             await store.db.write(tx =>
                 store.setMembership(tx, boot.admin.principal, boot.team.id, member.user.id, 'member')
             );
-            const pairing = await store.db.write(tx => machines.createPairing(tx, boot.client.principal));
+            const pairing = await store.db.write(tx => machines.createPairing(tx, member.credential.principal));
             const paired = await store.db.write(tx =>
                 machines.pair(tx, {
                     code: pairing.code,
-                    machineKey: 'shared',
-                    name: 'Shared',
+                    machineKey: 'member-machine',
+                    name: 'Member Box',
                     platform: 'linux',
                     arch: 'x64',
                 })
             );
-            await store.db.write(tx =>
-                machines.update(tx, boot.client.principal, paired.machine.id, { teamId: boot.team.id }, false)
-            );
-            await store.db.write(tx =>
-                machines.grantWorkspace(tx, boot.client.principal, paired.machine.id, member.user.id, {
-                    confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-                })
-            );
-            expect(
-                await store.db.write(tx =>
-                    machines.authorizeWorkspace(tx, member.credential.principal, paired.machine.id)
-                )
-            ).toMatchObject({ access: 'granted' });
             await store.db.write(tx =>
                 machines.hello(tx, paired.machine.id, {
                     type: 'hello',
@@ -128,27 +115,40 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     capabilities: { version: '1', ops: ['machine.ping'] },
                 } as never)
             );
+            // Even an Organization administrator cannot see, authorize, or request another member's machine.
+            expect(await store.db.read(tx => machines.list(tx, boot.client.principal, () => false))).toEqual([]);
+            await expect(
+                store.db.write(tx => machines.authorizeWorkspace(tx, boot.client.principal, paired.machine.id))
+            ).rejects.toMatchObject({ code: 'not_found' });
+            await expect(
+                store.db.write(tx =>
+                    machines.createRequest(tx, boot.client.principal, paired.machine.id, {
+                        requestId: 'denied',
+                        op: 'machine.ping',
+                    })
+                )
+            ).rejects.toMatchObject({ code: 'not_found' });
+            // The owner has workspace access and can queue a Space-scoped request without any Space grant.
+            expect(
+                await store.db.write(tx =>
+                    machines.authorizeWorkspace(tx, member.credential.principal, paired.machine.id)
+                )
+            ).toMatchObject({ access: 'owner' });
             await store.db.write(tx =>
                 machines.createRequest(tx, member.credential.principal, paired.machine.id, {
                     requestId: 'queued',
                     op: 'machine.ping',
+                    spaceId: space.id,
                 })
             );
+            // Removing the owner from the Organization fails their queued Space-scoped request before delivery.
             await store.db.write(tx =>
-                machines.update(tx, boot.client.principal, paired.machine.id, { teamId: null }, false)
+                store.setMembership(tx, boot.admin.principal, boot.team.id, member.user.id, null)
             );
             expect(await store.db.write(tx => machines.outgoing(tx, paired.machine.id))).toEqual([]);
-            await store.db.write(tx =>
-                machines.update(tx, boot.client.principal, paired.machine.id, { teamId: boot.team.id }, false)
-            );
             await expect(
-                store.db.write(tx => machines.authorizeWorkspace(tx, member.credential.principal, paired.machine.id))
-            ).rejects.toMatchObject({ code: 'forbidden' });
-            expect(
-                await store.db.write(tx =>
-                    machines.getRequest(tx, member.credential.principal, paired.machine.id, 'queued')
-                )
-            ).toMatchObject({ state: 'failed' });
+                store.db.write(tx => machines.getRequest(tx, member.credential.principal, paired.machine.id, 'queued'))
+            ).rejects.toMatchObject({ code: 'not_found' });
         });
     });
 }

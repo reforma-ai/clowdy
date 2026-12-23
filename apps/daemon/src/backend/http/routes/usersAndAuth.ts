@@ -1,0 +1,263 @@
+import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { z } from 'zod';
+
+import { BackendError } from '../../errors';
+import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
+import { emptyBodySchema, parseJson, profileUpdateSchema } from '../validation';
+import { AfterBackendCommit } from './types';
+
+import type { BackendRouteServices, RouteEntry } from './types';
+
+const createUserSchema = z.strictObject({
+    name: z.string(),
+});
+
+const setUserStateSchema = z.strictObject({
+    disabled: z.boolean(),
+});
+
+const clientTrustRequestSchema = z.strictObject({
+    name: z.string().optional(),
+    numberMatch: z.boolean().optional(),
+});
+
+const clientTrustRequestIdSchema = z.strictObject({
+    requestId: z.string(),
+});
+
+const clientTrustConfirmSchema = z.strictObject({
+    requestId: z.string(),
+    code: z.string(),
+});
+
+const clientTrustApproveSchema = z.strictObject({
+    requestId: z.string(),
+    number: z.string(),
+});
+
+const physicalConfirmDesktopSchema = z.strictObject({
+    desktopToken: z.unknown(),
+    name: z.string().optional(),
+});
+
+const revokeByIdSchema = z.strictObject({
+    id: z.string().min(1),
+});
+
+export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[] {
+    const { store, auth, limiter, profiles, clientTrust, hub } = services;
+
+    return [
+        [
+            'GET',
+            /^\/v1\/identity$/,
+            async ({ tx, actor }) => {
+                const user = actor.kind === 'client' ? await profiles.identityUser(tx, actor.userId) : undefined;
+                return {
+                    backendId: store.backendId,
+                    protocol: BACKEND_PROTOCOL_VERSION,
+                    principal: actor,
+                    ...(user && { user }),
+                };
+            },
+        ],
+        ['GET', /^\/v1\/users$/, ({ tx, actor, query }) => store.users(tx, actor, query.get('teamId') ?? undefined)],
+        [
+            'POST',
+            /^\/v1\/users$/,
+            ({ tx, actor, body }) => {
+                store.assertAdmin(actor);
+                const { name } = parseJson(body, createUserSchema);
+                return store.createUser(tx, actor, name);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/users\/([^/]+)\/state$/,
+            async ({ tx, actor, params: [user], body }) => {
+                store.assertAdmin(actor);
+                const { disabled } = parseJson(body, setUserStateSchema);
+                const view = await store.setUserDisabled(tx, actor, user!, disabled);
+                // The account's machines act for it: their connections close and reconnect is refused until it is enabled.
+                if (!view.disabled) return view;
+                const machineIds = await tx.all<{ id: string }>(
+                    'SELECT id FROM machines WHERE "ownerUserId"=$1 AND "revokedAt" IS NULL',
+                    [user!]
+                );
+                return new AfterBackendCommit(() => {
+                    for (const { id } of machineIds) hub.disconnect(id);
+                    return view;
+                });
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/users\/([^/]+)\/credentials$/,
+            ({ tx, actor, params: [user], body }) => {
+                parseJson(body, emptyBodySchema);
+                return store.resetCredential(tx, actor, user!);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/profile$/,
+            ({ tx, actor }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                return profiles.get(tx, actor.userId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/profile$/,
+            ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const input = parseJson(body, profileUpdateSchema);
+                return profiles.update(tx, actor.userId, input);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/client-trust$/,
+            ({ tx, actor, credentialId }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                return clientTrust.status(tx, actor.userId, credentialId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/request$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                limiter.consume(`client-trust:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const input = parseJson(body, clientTrustRequestSchema);
+                return await clientTrust.request(tx, actor.userId, credentialId, input);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/code$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                limiter.consume(`client-trust:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { requestId } = parseJson(body, clientTrustRequestIdSchema);
+                return await clientTrust.code(tx, actor.userId, credentialId, requestId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/confirm$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                limiter.consume(`client-trust:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { requestId, code } = parseJson(body, clientTrustConfirmSchema);
+                const result = await clientTrust.confirm(tx, actor.userId, credentialId, requestId, code);
+                if (!result) throw new BackendError('invalid');
+                return { ok: true };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/approve$/,
+            async ({ tx, actor, credentialId, body }) => {
+                if (actor.kind !== 'client' || !credentialId) throw new BackendError('forbidden');
+                limiter.consume(`client-trust-approve:${credentialId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { requestId, number } = parseJson(body, clientTrustApproveSchema);
+                const result = await clientTrust.approveNumber(tx, actor.userId, credentialId, requestId, number);
+                if (result === true) return { ok: true };
+                return new AfterBackendCommit(() => {
+                    throw new BackendError(
+                        result,
+                        result === 'rate_limited'
+                            ? 'Too many attempts for this sign-in request'
+                            : 'The number does not match'
+                    );
+                });
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/client-trust\/physical-requests$/,
+            ({ tx, actor, token }) => {
+                if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                return clientTrust.physicalRequests(tx, token);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/physical-code$/,
+            ({ tx, actor, token, body }) => {
+                if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                limiter.consume(`physical-trust:${actor.machineId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { requestId } = parseJson(body, clientTrustRequestIdSchema);
+                return clientTrust.physicalCode(tx, token, requestId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/client-trust\/physical-confirm-desktop$/,
+            ({ tx, actor, token, body }) => {
+                if (actor.kind !== 'worker') throw new BackendError('forbidden');
+                limiter.consume(`physical-trust:${actor.machineId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { desktopToken, name } = parseJson(body, physicalConfirmDesktopSchema);
+                return clientTrust.confirmLocalDesktop(tx, token, desktopToken, name);
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/client-trust\/([^/]+)$/,
+            async ({ tx, actor, credentialId, params: [id] }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                await clientTrust.revoke(tx, actor.userId, credentialId, id!);
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/sessions$/,
+            async ({ tx, actor, token }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const identity = await auth.clientIdentity(tx, actor.userId, token);
+                return auth.sessions(tx, actor.userId, identity.kind === 'browser' ? identity.id : undefined);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/sessions\/revoke$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const { id } = parseJson(body, revokeByIdSchema);
+                await auth.revoke(tx, actor.userId, id);
+                return { ok: true };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/sessions\/revoke-others$/,
+            async ({ tx, actor, token, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                parseJson(body, emptyBodySchema);
+                await auth.revokeOthers(tx, actor.userId, await auth.clientIdentity(tx, actor.userId, token));
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/credentials$/,
+            async ({ tx, actor, token }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const identity = await auth.clientIdentity(tx, actor.userId, token);
+                return auth.credentials(tx, actor.userId, identity.kind === 'desktop' ? identity.id : undefined);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/credentials\/revoke$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const { id } = parseJson(body, revokeByIdSchema);
+                await auth.revokeCredential(tx, actor.userId, id);
+                return { ok: true };
+            },
+        ],
+    ];
+}

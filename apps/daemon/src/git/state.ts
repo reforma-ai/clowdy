@@ -448,9 +448,15 @@ export function shortHash(hash: string): string {
  * whole repository, so a folder inside it has none of its own). A git that does not answer (not there, too slow) is `unavailable`, never "no", which a caller would take for the truth.
  */
 export async function workingTreeRoot(folder: string): Promise<string | undefined> {
-    const [root, top] = await Promise.all([placeOf(folder), gitRead(folder, ['rev-parse', '--show-toplevel'])]);
+    const [root, top] = await Promise.all([
+        placeOf(folder),
+        gitRead(folder, ['rev-parse', '--show-toplevel'], { diagnose: true }),
+    ]);
 
     if (!top.ok) {
+        if (root !== undefined && top.detail === 'not_found') {
+            throw unavailable('Git is not installed', { reason: 'git_not_installed' });
+        }
         if (top.reason === 'unavailable') throw unavailable('git did not answer');
 
         return undefined;

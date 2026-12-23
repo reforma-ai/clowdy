@@ -73,8 +73,6 @@ export const machine = (patch: Partial<BackendMachineView> & { id: string; name:
     ownerUserId: ME.id,
     platform: 'darwin',
     arch: 'arm64',
-    teamId: null,
-    restricted: false,
     capabilities: null,
     online: true,
     lastSeenAt: null,

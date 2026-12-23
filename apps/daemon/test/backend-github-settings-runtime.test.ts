@@ -87,7 +87,6 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     arch: 'x64',
                 })
             );
-            await store.db.write(tx => machines.setSpaceGrant(tx, actor, worker.machine.id, space.id, true));
             await store.db.write(tx => github.bindInstallation(tx, boot.admin.principal, 1, boot.team.id));
             await store.db.write(tx =>
                 github.put(tx, actor, space.id, {

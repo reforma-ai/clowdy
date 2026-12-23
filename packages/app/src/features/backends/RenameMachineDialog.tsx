@@ -15,17 +15,31 @@ import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { Backends } from './backendsStore';
 
+export interface RenameMachineOptions {
+    maxLength?: number;
+    onRenamed?: (nextName: string) => Promise<void> | void;
+}
+
 /** Opens the form that renames a paired remote device. */
 export function openRenameMachineDialog(
     store: Backends,
     connection: BackendConnection,
-    machine: Pick<BackendMachineView, 'id' | 'name'>
+    machine: Pick<BackendMachineView, 'id' | 'name'>,
+    options?: RenameMachineOptions
 ): void {
     const title = m.desktop_connections_rename_v0({ v0: machine.name });
     openFormDialog({
         width: 420,
         ariaLabel: title,
-        component: <RenameMachineForm store={store} connection={connection} machine={machine} title={title} />,
+        component: (
+            <RenameMachineForm
+                store={store}
+                connection={connection}
+                machine={machine}
+                title={title}
+                options={options}
+            />
+        ),
     });
 }
 
@@ -34,17 +48,20 @@ function RenameMachineForm({
     connection,
     machine,
     title,
+    options,
 }: {
     store: Backends;
     connection: BackendConnection;
     machine: Pick<BackendMachineView, 'id' | 'name'>;
     title: string;
+    options?: RenameMachineOptions;
 }) {
     const { modal } = useModalContext();
     const [name, setName] = useState(machine.name);
     const [nameError, setNameError] = useState<string>();
     const [failure, setFailure] = useState<string | Error>('');
     const [isPending, setIsPending] = useState(false);
+    const maxLength = options?.maxLength ?? MAX_MACHINE_NAME_LENGTH;
 
     const submit = async () => {
         if (isPending) return;
@@ -53,8 +70,8 @@ function RenameMachineForm({
             setNameError(m.common_enter_a_name());
             return;
         }
-        if (next.length > MAX_MACHINE_NAME_LENGTH) {
-            setNameError(m.desktop_connections_use_v0_characters_or_fewer({ v0: MAX_MACHINE_NAME_LENGTH }));
+        if (next.length > maxLength) {
+            setNameError(m.desktop_connections_use_v0_characters_or_fewer({ v0: maxLength }));
             return;
         }
         if (next === machine.name) {
@@ -69,6 +86,7 @@ function RenameMachineForm({
 
         try {
             await renameMachine(store, connection, machine, next);
+            await options?.onRenamed?.(next);
             modal.setDismissable(true);
             modal.cancel();
         } catch (error) {
@@ -98,7 +116,7 @@ function RenameMachineForm({
                     autoFocus
                     autoSelect
                     isDisabled={isPending}
-                    maxLength={MAX_MACHINE_NAME_LENGTH}
+                    maxLength={maxLength}
                     onChange={value => {
                         setName(value);
                         setNameError(undefined);

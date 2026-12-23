@@ -103,6 +103,19 @@ async function fakeBackend(backendId = 'remote-backend'): Promise<Fake> {
         socket.on('message', raw => {
             const frame = JSON.parse(String(raw));
             if (frame.type !== 'request') return;
+            if (frame.method !== 'GET' && frame.lane === 'background') {
+                socket.send(
+                    JSON.stringify({
+                        v: 1,
+                        type: 'error',
+                        id: frame.id,
+                        code: 'unsupported_lane',
+                        outcome: 'not_started',
+                        message: `${frame.method} ${frame.path} does not run on the background lane`,
+                    })
+                );
+                return;
+            }
             const request = Readable.from(
                 frame.body === undefined ? [] : [JSON.stringify(frame.body)]
             ) as IncomingMessage;
@@ -1140,8 +1153,7 @@ test('automatically retries an unreachable cloud backend on the reconnect interv
     }
 });
 
-test('enrolls connected SSH machines into active remote, grants only owner Spaces, and routes via direct tunnel', async () => {
-    const grantedCalls: { machineId: string; spaceId: string; granted: boolean }[] = [];
+test('enrolls connected SSH machines into active remote and routes via direct tunnel', async () => {
     const sshDaemonCalls: { method: string; path: string; body?: unknown }[] = [];
     let sshPaired = false;
 
@@ -1160,38 +1172,15 @@ test('enrolls connected SSH machines into active remote, grants only owner Space
         if (request.url === '/v1/machines' && request.method === 'GET') {
             response.writeHead(200, { 'content-type': 'application/json' });
             response.end(
-                JSON.stringify([
-                    ...(sshPaired
-                        ? [{ id: 'm_ssh_cloud', ownerUserId: 'u1', spaceIds: [], workspace: { access: 'owner' } }]
-                        : []),
-                    { id: 'm_teammate', ownerUserId: 'u_teammate', spaceIds: [], workspace: { access: 'granted' } },
-                ])
+                JSON.stringify(
+                    sshPaired ? [{ id: 'm_ssh_cloud', ownerUserId: 'u1', workspace: { access: 'owner' } }] : []
+                )
             );
             return;
         }
-        if (request.url === '/v1/spaces' && request.method === 'GET') {
+        if (request.url === '/v1/machines/m_ssh_cloud' && request.method === 'GET') {
             response.writeHead(200, { 'content-type': 'application/json' });
-            response.end(JSON.stringify([{ id: 'spc_owner', teamId: 't_owner', name: 'Owner Space' }]));
-            return;
-        }
-        if (request.url === '/v1/spaces' && request.method === 'POST') {
-            response.writeHead(200, { 'content-type': 'application/json' });
-            response.end(JSON.stringify({ id: 'spc_new', teamId: 't_owner', name: 'New Space' }));
-            return;
-        }
-        const grantMatch = /^\/v1\/machines\/([^/]+)\/spaces$/.exec(request.url ?? '');
-        if (grantMatch && request.method === 'POST') {
-            const chunks: Buffer[] = [];
-            request.on('data', c => chunks.push(Buffer.from(c)));
-            request.on('end', () => {
-                const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-                    spaceId: string;
-                    granted: boolean;
-                };
-                grantedCalls.push({ machineId: grantMatch[1]!, ...parsed });
-                response.writeHead(200, { 'content-type': 'application/json' });
-                response.end(JSON.stringify({ ok: true }));
-            });
+            response.end(JSON.stringify({ id: 'm_ssh_cloud', ownerUserId: 'u1', controllerRequired: true }));
             return;
         }
         originalHandler(request, response);
@@ -1257,21 +1246,18 @@ test('enrolls connected SSH machines into active remote, grants only owner Space
         expect(sshDaemonCalls).toContainEqual({
             method: 'POST',
             path: '/v1/backend-worker/pair',
-            body: { url: remote.url, code: 'CLOUD_PAIR_1', name: 'GPU Box' },
+            body: { url: remote.url, code: 'CLOUD_PAIR_1', name: 'GPU Box', remoteAccess: true },
         });
-        expect(grantedCalls).toContainEqual({ machineId: 'm_ssh_cloud', spaceId: 'spc_owner', granted: true });
-        expect(grantedCalls.some(g => g.machineId === 'm_teammate')).toBe(false);
-
-        await instance.request({
-            connectionId: 'cloud',
+        expect(sshDaemonCalls).toContainEqual({
             method: 'POST',
-            path: '/v1/spaces',
-            body: { name: 'New Space' },
+            path: '/v1/backend-worker/client-trust/b_cloud/confirm-desktop',
+            body: {
+                backendUrl: remote.url,
+                backendCa: null,
+                machineId: 'm_ssh_cloud',
+                desktopToken: CLIENT,
+            },
         });
-        await vi.waitFor(() =>
-            expect(grantedCalls).toContainEqual({ machineId: 'm_ssh_cloud', spaceId: 'spc_new', granted: true })
-        );
-
         const workspace = await instance.ensureWorkspace({ connectionId: 'cloud', machineId: 'm_ssh_cloud' });
         const snapshot = await fetch(`${workspace.url}/v1/snapshot`, {
             headers: { authorization: `Bearer ${workspace.token}`, origin: 'app://clowdy' },
@@ -1282,6 +1268,139 @@ test('enrolls connected SSH machines into active remote, grants only owner Space
         instance.dispose();
         directServer.closeAllConnections();
         await new Promise<void>(resolve => directServer.close(() => resolve()));
+    }
+});
+
+test('enables controllerRequired via PATCH when an older SSH daemon pairs without remoteAccess and falls back to SSH daemon for confirm-desktop', async () => {
+    const patchCalls: { url?: string; body?: unknown }[] = [];
+    const sshConfirmCalls: unknown[] = [];
+    const remote = await backend('b_cloud');
+    const pending = {
+        id: 'desktop:current',
+        trusted: false,
+        bootstrapMachineId: 'm_ssh_cloud',
+        requests: [],
+        clients: [],
+    };
+    const trusted = { id: pending.id, trusted: true, requests: [], clients: [] };
+    let desktopConfirmed = false;
+    let controllerRequired = false;
+    let sshPaired = false;
+
+    const originalHandler = remote.server.listeners('request').at(-1) as (
+        request: IncomingMessage,
+        response: import('node:http').ServerResponse
+    ) => void;
+    remote.server.removeAllListeners('request');
+    remote.server.on('request', (request, response) => {
+        if (request.url === '/v1/pairings' && request.method === 'POST') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ code: 'CLOUD_PAIR_LEGACY' }));
+            return;
+        }
+        if (request.url === '/v1/machines' && request.method === 'GET') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify([]));
+            return;
+        }
+        if (request.url === '/v1/machines/m_ssh_cloud' && request.method === 'GET') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ id: 'm_ssh_cloud', ownerUserId: 'u1', controllerRequired }));
+            return;
+        }
+        if (request.url === '/v1/machines/m_ssh_cloud' && request.method === 'PATCH') {
+            const chunks: Buffer[] = [];
+            request.on('data', c => chunks.push(Buffer.from(c)));
+            request.on('end', () => {
+                const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { controllerRequired?: boolean };
+                if (typeof body.controllerRequired === 'boolean') controllerRequired = body.controllerRequired;
+                patchCalls.push({ url: request.url, body });
+                response.writeHead(200, { 'content-type': 'application/json' });
+                response.end(JSON.stringify({ id: 'm_ssh_cloud', controllerRequired }));
+            });
+            return;
+        }
+        if (request.url === '/v1/spaces' && request.method === 'GET') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify([]));
+            return;
+        }
+        if (request.url === '/v1/client-trust' && request.method === 'GET') {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify(desktopConfirmed ? trusted : pending));
+            return;
+        }
+        originalHandler(request, response);
+    });
+
+    const store = new ConnectionStore(dir);
+    await store.load();
+    await store.save({
+        id: 'cloud',
+        name: 'Clowdy Cloud',
+        url: remote.url,
+        ca: null,
+        backendId: 'b_cloud',
+        userId: 'u1',
+        userName: 'Alice',
+    });
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    await secrets.save('cloud', CLIENT);
+
+    const instance = new BackendService({
+        store,
+        secrets,
+        daemon: async () => fakeDaemon().call,
+        cloud: { url: remote.url },
+        wait: async () => undefined,
+        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
+    });
+    try {
+        await instance.start();
+        await instance.retry('cloud');
+
+        let allowConfirm = false;
+        await instance.enrollSshDaemon({
+            environmentId: 'env_legacy',
+            name: 'Legacy Box',
+            address: { url: 'http://127.0.0.1:49999', token: 'direct-tok' },
+            daemon: async (method, urlPath, body) => {
+                if (method === 'GET' && urlPath === '/v1/backend-worker') {
+                    return {
+                        status: 200,
+                        body: {
+                            memberships: sshPaired
+                                ? [{ backendId: 'b_cloud', url: remote.url, machineId: 'm_ssh_cloud' }]
+                                : [],
+                            links: [],
+                        },
+                    };
+                }
+                if (method === 'POST' && urlPath === '/v1/backend-worker/pair') {
+                    sshPaired = true;
+                    return { status: 200, body: { machine: { id: 'm_ssh_cloud' } } };
+                }
+                if (method === 'POST' && urlPath === '/v1/backend-worker/client-trust/b_cloud/confirm-desktop') {
+                    sshConfirmCalls.push(body);
+                    if (allowConfirm) {
+                        desktopConfirmed = true;
+                        return { status: 200, body: { confirmed: true } };
+                    }
+                    return { status: 200, body: { confirmed: false } };
+                }
+                return { status: 404, body: null };
+            },
+        });
+
+        expect(patchCalls).toEqual([{ url: '/v1/machines/m_ssh_cloud', body: { controllerRequired: true } }]);
+        expect(sshConfirmCalls).toHaveLength(1);
+
+        allowConfirm = true;
+        const trust = await instance.request({ connectionId: 'cloud', method: 'GET', path: '/v1/client-trust' });
+        expect(trust).toMatchObject({ ok: true, body: trusted });
+        expect(sshConfirmCalls).toHaveLength(2);
+    } finally {
+        instance.dispose();
     }
 });
 

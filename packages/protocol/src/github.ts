@@ -44,6 +44,8 @@ export interface GitHubSignIn {
 export interface GitHubSetup {
     git: GitHubTool;
     gh: GitHubTool;
+    /** Installing `gh` also installs the missing Git prerequisite when both installers are available. */
+    installGitWithGh?: true;
     /** Absent while `gh` is not installed: there is nobody to ask. */
     signIn?: GitHubSignIn;
     /** The sign-in the daemon runs or has just finished (`gh auth login --web --hostname github.com`): its link and one-time code. */

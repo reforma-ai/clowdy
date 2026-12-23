@@ -3,15 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     ALL_ARCHIVED_ROWS,
     ALL_CHAT_ROWS,
+    ALL_COMMAND_ROWS,
     ALL_DOC_ROWS,
     ALL_FILE_ROWS,
     ALL_LINE_ROWS,
     ALL_RECENT_CHAT_ROWS,
+    ALL_RECENT_COMMAND_ROWS,
     CHAT_ROWS,
+    COMMAND_ROWS,
     DOC_ROWS,
     FILE_ROWS,
     type Found,
     type FoundChat,
+    type FoundCommand,
     QuickSearchModel,
     type QuickSearchSource,
     TYPING_DELAY,
@@ -39,6 +43,37 @@ function deferred<T>(): Deferred<T> {
     return out;
 }
 
+const command = (id: string, name: string, primaryAction: FoundCommand['primaryAction'] = 'start'): FoundCommand => ({
+    kind: 'command',
+    id: `command:${id}`,
+    row: {
+        key: id,
+        server: {
+            name,
+            kind: 'server',
+            status: 'stopped',
+            url: null,
+            command: name,
+            cwd: '',
+            file: '.clowdy/launch.json',
+            port: null,
+            terminalId: null,
+            changed: false,
+            problem: null,
+        },
+        pending: undefined,
+        canStart: true,
+        canStop: false,
+        canOpen: false,
+        canShowOutput: false,
+    } as unknown as FoundCommand['row'],
+    primaryAction,
+    open: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(),
+    showOutput: vi.fn(),
+});
+
 const chat = (id: string, title: string, archivedAt?: number): FoundChat => ({
     kind: 'chat',
     id: `chat:${id}`,
@@ -47,9 +82,15 @@ const chat = (id: string, title: string, archivedAt?: number): FoundChat => ({
     run: undefined,
 });
 
-/** The path of a result, or the id of a chat. */
+/** The path of a result, or the id of a chat/command. */
 const pathOf = (found: Found | undefined) =>
-    found === undefined ? undefined : found.kind === 'chat' ? found.chatId : found.path;
+    found === undefined
+        ? undefined
+        : found.kind === 'chat'
+          ? found.chatId
+          : found.kind === 'command'
+            ? found.id
+            : found.path;
 
 function source(overrides: Partial<QuickSearchSource> = {}) {
     const found = {
@@ -233,6 +274,8 @@ describe('the tabs', () => {
     it('go round with Tab and back with Shift+Tab', () => {
         const model = new QuickSearchModel(source());
 
+        model.stepTab(1);
+        expect(model.tab).toBe('commands');
         model.stepTab(1);
         expect(model.tab).toBe('chats');
         model.stepTab(1);
@@ -547,5 +590,74 @@ describe('closing', () => {
         expect(quick.files).toHaveBeenCalledOnce();
         expect(model.rows).toEqual([]);
         expect(quick.dispose).toHaveBeenCalledOnce();
+    });
+});
+
+describe('the commands', () => {
+    it('appear before recent chats on the All tab when blank, and are capped on All while listed in full on Commands', () => {
+        const many = Array.from({ length: COMMAND_ROWS + 5 }, (_, index) => command(`c${index}`, `Cmd ${index}`));
+        const recent = [chat('r1', 'Recent chat')];
+        const model = new QuickSearchModel(
+            source({
+                commands: query =>
+                    query.trim() === ''
+                        ? many
+                        : many.filter(item => item.row.server.name.toLowerCase().includes(query.toLowerCase())),
+                chats: () => recent,
+            })
+        );
+
+        expect(model.sections.map(({ id, title, items }) => [id, title, items.length])).toEqual([
+            ['commands', 'Commands and links', ALL_RECENT_COMMAND_ROWS],
+            ['chats', 'Recent chats', 1],
+        ]);
+
+        model.setQuery('cmd');
+        expect(model.sections[0]!.items).toHaveLength(ALL_COMMAND_ROWS);
+
+        model.setTab('commands');
+        expect(model.sections).toMatchObject([{ id: 'commands' }]);
+        expect(model.rows).toHaveLength(COMMAND_ROWS);
+    });
+
+    it('report loading and error state on the Commands tab without hiding other results on All', () => {
+        let pending = true;
+        let err: string | undefined;
+        const model = new QuickSearchModel(
+            source({
+                commands: () => [],
+                commandsPending: () => pending,
+                commandsError: () => err,
+                chats: () => [chat('c1', 'Only chat')],
+            }),
+            'commands'
+        );
+
+        expect(model.pending).toBe(true);
+        expect(model.answered).toBe(false);
+
+        pending = false;
+        err = 'Failed to read launch.json';
+
+        expect(model.pending).toBe(false);
+        expect(model.answered).toBe(false);
+        expect(model.error).toBe('Failed to read launch.json');
+
+        model.setTab('all');
+        expect(model.error).toBeNull();
+        expect(model.rows).toHaveLength(1);
+    });
+
+    it('keeps the palette open when source.open returns false', () => {
+        const item = command('c1', 'Busy server', undefined);
+        const model = new QuickSearchModel(
+            source({
+                commands: () => [item],
+                open: () => false,
+            }),
+            'commands'
+        );
+
+        expect(model.open()).toBe(false);
     });
 });

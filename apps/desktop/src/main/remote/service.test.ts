@@ -891,6 +891,36 @@ test('pairs connected SSH environments into the local backend and revokes remove
     expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
 });
 
+test('calls pairDaemon without a relayPort when no local backend is running, then re-pairs once syncLocalBackend supplies one', async () => {
+    let backendPort: number | undefined;
+    const pairDaemon = vi.fn(async () => ({ machineId: 'm_cloud_only' }));
+    const scripts: Record<string, Script> = {
+        build: { outcome: 'connected', port: 51000 },
+    };
+    const { service, connections } = await setup(scripts, runner, undefined, {
+        reverseTarget: () => backendPort,
+        pairDaemon,
+    });
+    const env = await service.save({ name: 'Cloud Only SSH', host: 'build' });
+
+    await service.connect(env.id);
+    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
+    expect(pairDaemon).toHaveBeenCalledWith(
+        expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
+        expect.not.objectContaining({ relayPort: expect.any(Number) })
+    );
+
+    backendPort = 5600;
+    scripts.build = { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5600 };
+    service.syncLocalBackend(5600);
+    await vi.waitFor(() => expect(connections).toHaveLength(2));
+    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
+    expect(pairDaemon).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
+        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 })
+    );
+});
+
 test('supports local dev package builds without a publicKey for install and update', async () => {
     const scripts: Record<string, Script> = {
         build: { outcome: 'no-daemon' },

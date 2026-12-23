@@ -10,6 +10,7 @@ import { startTransition, useEffect, useState, useSyncExternalStore } from 'reac
 
 import { filesOf, syncFiles } from './composerFiles';
 import { serializeMention } from './composerMentions';
+import { notifyComposerDraftChanged, registerComposerDraftBridge } from './draftSync';
 import { existingState, transitionExisting, updateExisting } from './existingChatJournal';
 
 import type { ChatId, ProjectId } from '@clowdy/protocol';
@@ -74,6 +75,7 @@ export function isDoc(value: unknown): value is ComposerDoc {
 }
 const listeners = new Set<() => void>();
 const docListeners = new Map<string, Set<() => void>>();
+const externalDocListeners = new Map<string, Set<(doc: ComposerDoc) => void>>();
 const emptyDraft = emptyComposerDoc();
 let revision = 0;
 
@@ -85,6 +87,17 @@ function changed() {
 export function subscribeDrafts(listener: () => void) {
     listeners.add(listener);
     return () => void listeners.delete(listener);
+}
+
+/** Notifies mounted composers when an external/remote update replaces the document for `key`. */
+export function subscribeExternalDraft(key: string, listener: (doc: ComposerDoc) => void): () => void {
+    const subscribers = externalDocListeners.get(key) ?? new Set();
+    externalDocListeners.set(key, subscribers);
+    subscribers.add(listener);
+    return () => {
+        subscribers.delete(listener);
+        if (subscribers.size === 0) externalDocListeners.delete(key);
+    };
 }
 
 /** Rich fields also pick up a document moved into their draft after they mounted. */
@@ -147,6 +160,7 @@ export function saveDraft(key: string, doc: ComposerDoc): void {
     drafts.set(key, doc);
     if (persistent(key)) {
         updateExisting(key, { doc });
+        notifyComposerDraftChanged(key, { immediate: false });
     }
     docListeners.get(key)?.forEach(listener => listener());
     // The rest of the window draws only when a draft gains its first words or loses its last.
@@ -156,8 +170,11 @@ export function saveDraft(key: string, doc: ComposerDoc): void {
 export function syncDraft(key: string, doc: ComposerDoc): void {
     drafts.set(key, doc);
     docListeners.get(key)?.forEach(listener => listener());
+    externalDocListeners.get(key)?.forEach(listener => listener(doc));
     changed();
 }
+
+registerComposerDraftBridge({ syncDoc: syncDraft });
 
 /** Moves the typed document into a question note, preserving any text already in the note. */
 export function moveDraftToNote(from: string, to: string): boolean {
@@ -200,6 +217,8 @@ function transferDraft(from: string, to: string, doc: ComposerDoc, withFiles: bo
     docListeners.get(from)?.forEach(listener => listener());
     docListeners.get(to)?.forEach(listener => listener());
     changed();
+    if (persistent(from)) notifyComposerDraftChanged(from, { immediate: true });
+    if (persistent(to)) notifyComposerDraftChanged(to, { immediate: true });
     return true;
 }
 
@@ -207,7 +226,10 @@ function transferDraft(from: string, to: string, doc: ComposerDoc, withFiles: bo
 export function dropDraft(key: string): void {
     const wasDirty = hasDraftWords(draftOf(key));
     drafts.set(key, emptyDraft);
-    if (persistent(key)) updateExisting(key, { doc: emptyDraft });
+    if (persistent(key)) {
+        updateExisting(key, { doc: emptyDraft });
+        notifyComposerDraftChanged(key, { immediate: true });
+    }
     docListeners.get(key)?.forEach(listener => listener());
     if (wasDirty) changed();
 }

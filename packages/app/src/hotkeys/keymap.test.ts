@@ -44,6 +44,7 @@ describe('the whole keymap', () => {
                 'agents.cursor.down',
                 'files.showHidden',
                 'search.open',
+                'search.commands',
                 'search.chats',
                 'search.files',
                 'search.docs',

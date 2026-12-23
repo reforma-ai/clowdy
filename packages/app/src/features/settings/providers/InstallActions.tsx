@@ -4,7 +4,11 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import * as m from '@clowdy/i18n/messages';
 
+import type { ReactNode } from 'react';
+
 export interface InstallActionsProps {
+    label?: string;
+    menuItems?: ReactNode;
     /** The daemon has an installer for it here: Install runs it, with no question (the press is the consent). */
     canInstall: boolean;
     /** The provider also offers an interactive install into the person's own environment (a menu item of Install). */
@@ -19,8 +23,6 @@ export interface InstallActionsProps {
     isPending: boolean;
     /** The program is being looked for again. */
     isChecking: boolean;
-    /** The install is off for a reason the card says (a program it needs is missing). */
-    isDisabled?: boolean;
     /** What the tooltip says when the daemon gives no command: Clowdy's own copy is made. */
     fallbackTooltip?: string;
     /** What the tooltip says of the command the daemon runs. A provider's is the vendor's own installer; a package manager's is not. */
@@ -35,6 +37,8 @@ export interface InstallActionsProps {
  * where nothing can be installed from here, the guide and Check again as two buttons.
  */
 export function InstallActions({
+    label = m.desktop_provider_install(),
+    menuItems,
     canInstall,
     canInstallGlobally,
     installCommand,
@@ -42,7 +46,6 @@ export function InstallActions({
     isRunning,
     isPending,
     isChecking,
-    isDisabled,
     fallbackTooltip = m.desktop_settings_provider_install_for_clowdy(),
     commandTooltip = command => m.desktop_settings_provider_runs_installer({ command }),
     onInstall,
@@ -57,7 +60,7 @@ export function InstallActions({
                 variant="filled"
                 color="secondary"
                 size="sm"
-                isDisabled={!canInstall || isDisabled}
+                isDisabled={!canInstall}
                 isPending={isPending}
                 spinnerPlacement="start"
                 onPress={onInstall}
@@ -66,6 +69,7 @@ export function InstallActions({
                 menuIcon={isChecking ? <Spinner size="inherit" aria-hidden="true" /> : undefined}
                 menu={
                     <Menu aria-label={m.desktop_settings_copy_installation_actions()} size="sm">
+                        {menuItems}
                         {canInstallGlobally && (
                             <MenuItem text={m.desktop_provider_install_global()} onAction={onInstallGlobally} />
                         )}
@@ -85,7 +89,7 @@ export function InstallActions({
                     </Menu>
                 }
             >
-                {m.desktop_provider_install()}
+                {label}
             </SplitButton>
         );
     }

@@ -8,6 +8,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-22
 
+- Sync chat read/unread state, unsent drafts (including `ask_user` answers and new-chat drafts with their uploaded attachments), and sidebar worktree and chat order per user across Desktop and Web through the machine daemon (awaiting integration).
 - Install the built-in provider CLIs from Providers on Windows through WinGet or the vendor's PowerShell installer. Official setup instructions are available when an installer cannot run on the selected computer (awaiting integration).
 
 ## 2026-12-21

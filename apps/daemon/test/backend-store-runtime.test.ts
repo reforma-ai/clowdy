@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { SQL } from 'bun';
 
 import { PostgresBackendDatabase } from '../src/backend/database';
+import { BackendMachines } from '../src/backend/machines';
 import { migratePostgres } from '../src/backend/postgres/schema';
 import { BackendStore } from '../src/backend/store';
+import { BackendTasks } from '../src/backend/tasks';
 
 import type { BackendBootstrap } from '../src/backend/store';
 
@@ -166,42 +168,57 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(page.nextAfter).toBe(page.events[0]!.seq);
             expect(typeof page.events[0]!.at).toBe('number');
         });
-        test('removes workspace trust permanently when membership is removed', async () => {
+        test('revokes Space access and releases live machine claims when membership is removed', async () => {
             const person = await store.db.write(tx => store.createUser(tx, boot.admin.principal, 'Owner'));
+            const space = await store.db.write(tx =>
+                store.createSpace(tx, boot.client.principal, boot.team.id, 'Shared')
+            );
+            const machines = new BackendMachines(store);
+            const tasks = new BackendTasks(store);
+            await store.db.write(tx =>
+                store.setMembership(tx, boot.admin.principal, boot.team.id, person.user.id, 'member')
+            );
+            const paired = await store.db.write(async tx =>
+                machines.pair(tx, {
+                    code: (await machines.createPairing(tx, person.credential.principal)).code,
+                    machineKey: 'member-key',
+                    name: 'Laptop',
+                    platform: 'linux',
+                    arch: 'x64',
+                })
+            );
+            const task = await store.db.write(tx =>
+                tasks.create(tx, boot.client.principal, space.id, { title: 'Work' })
+            );
             await store.db.write(async tx => {
-                await store.setMembership(tx, boot.admin.principal, boot.team.id, person.user.id, 'member');
-                await tx.execute(
-                    'INSERT INTO machines (id, "machineKey", name, "ownerUserId", platform, arch, "teamId", "createdAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-                    ['machine', 'key', 'Laptop', person.user.id, 'linux', 'x64', boot.team.id, 123]
-                );
-                await tx.execute(
-                    'INSERT INTO machine_workspace_grants ("machineId", "userId", "teamId", "grantedByUserId", "grantedAt", confirmation) VALUES ($1,$2,$3,$4,$5,$6)',
-                    ['machine', boot.user.id, boot.team.id, person.user.id, 123, '{}']
-                );
+                await tasks.registerMachineChat(tx, paired.credential.principal, space.id, 'cht_1', {}, {});
+                await tasks.claim(tx, paired.credential.principal, space.id, task.key, { chatId: 'cht_1' });
             });
             await store.db.write(tx =>
                 store.setMembership(tx, boot.admin.principal, boot.team.id, person.user.id, null)
             );
-            await store.db.write(tx =>
-                store.setMembership(tx, boot.admin.principal, boot.team.id, person.user.id, 'member')
-            );
-            expect(await store.db.read(tx => tx.all('SELECT "machineId" FROM machine_workspace_grants'))).toEqual([]);
+            await expect(
+                store.db.read(tx => store.spaceFor(tx, paired.credential.principal, space.id))
+            ).rejects.toMatchObject({ code: 'forbidden' });
             expect(
-                await store.db.read(tx =>
-                    tx.one<{ epoch: bigint }>(
-                        'SELECT epoch FROM workspace_grant_epochs WHERE "machineId"=$1 AND "userId"=$2',
-                        ['machine', boot.user.id]
-                    )
-                )
-            ).toEqual({ epoch: 1n });
+                (await store.db.read(tx => tasks.detail(tx, boot.client.principal, space.id, task.key))).task.claim
+            ).toBeNull();
             const audit = await store.db.read(tx =>
                 store.auditEvents(tx, boot.admin.principal, { teamId: boot.team.id })
             );
             expect(
-                audit.events
-                    .filter(event => event.action === 'machine.workspace-revoked')
-                    .map(event => event.detail.reason)
-            ).toEqual(['membership-removed']);
+                audit.events.filter(event => event.action === 'membership.removed').map(event => event.userId)
+            ).toEqual([person.user.id]);
+            // Re-adding membership restores Space access for the owner's machine without restoring the released claim.
+            await store.db.write(tx =>
+                store.setMembership(tx, boot.admin.principal, boot.team.id, person.user.id, 'member')
+            );
+            expect(
+                (await store.db.read(tx => store.spaceFor(tx, paired.credential.principal, space.id))).space.id
+            ).toBe(space.id);
+            expect(
+                (await store.db.read(tx => tasks.detail(tx, boot.client.principal, space.id, task.key))).task.claim
+            ).toBeNull();
         });
         test('enforces selected space membership and rejects foreign space grants atomically', async () => {
             const person = await store.db.write(tx => store.createUser(tx, boot.admin.principal, 'Scoped'));

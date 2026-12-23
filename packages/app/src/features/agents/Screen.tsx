@@ -50,13 +50,7 @@ export function Screen() {
     const [machineError, setMachineError] = useState<string | null>(null);
     const pickAttemptRef = useRef(0);
 
-    const activeBinding: DaemonProjectBinding | undefined = (() => {
-        if (ui.draft) {
-            if (ui.draftDaemonId) return bindings.find(binding => binding.daemonId === ui.draftDaemonId);
-            return bindings.find(binding => binding.isLocal && binding.state) ?? bindings[0];
-        }
-        return root.activePlaceBinding(spaceProject.id);
-    })();
+    const activeBinding = root.activePlaceBinding(spaceProject.id);
     const requestedUnavailableDaemonId = (() => {
         if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') {
             return activeBinding.daemonId;
@@ -79,7 +73,11 @@ export function Screen() {
         activeBinding?.transport ??
         (requestedUnavailableDaemonId ? root.daemons.transportOf(requestedUnavailableDaemonId) : undefined);
     const activeDaemonId =
-        ui.draft && ui.draftDaemonId ? ui.draftDaemonId : (activeBinding?.daemonId ?? machineChoices[0]?.daemonId);
+        ui.draft && ui.draftDaemonId
+            ? ui.draftDaemonId
+            : (activeBinding?.daemonId ??
+              machineChoices.find(choice => choice.online && choice.status !== 'revoked')?.daemonId ??
+              machineChoices[0]?.daemonId);
 
     const panel = useSidePanel();
     const expanded = panel.expanded;
@@ -103,15 +101,20 @@ export function Screen() {
         return release;
     }, [root, activeStreamRunId, activeProject, activeTransport]);
 
+    const activeChatCompletions =
+        typeof root.activity.chatCompletionsForDaemon === 'function'
+            ? root.activity.chatCompletionsForDaemon(activeBinding?.daemonId)
+            : root.activity.chatCompletions;
+
     useEffect(() => {
         if (expanded || settingsOpen || run || !chat) return;
 
         const markSeen = () => {
             if (document.visibilityState === 'visible' && document.hasFocus()) {
-                ui.markChatCompletionSeen(chat, chatRun, root.activity.chatCompletions);
+                ui.markChatCompletionSeen(chat, chatRun, activeChatCompletions);
                 if (chat.intermediateReply)
                     ui.markChatCompletionSeen(
-                        { id: `reply:${chat.id}`, completion: chat.intermediateReply },
+                        { id: `reply:${chat.id}`, projectId: chat.projectId, completion: chat.intermediateReply },
                         undefined,
                         true
                     );
@@ -125,7 +128,7 @@ export function Screen() {
             window.removeEventListener('focus', markSeen);
             document.removeEventListener('visibilitychange', markSeen);
         };
-    }, [expanded, settingsOpen, run, chat, chatRun, ui, root.activity.chatCompletions]);
+    }, [expanded, settingsOpen, run, chat, chatRun, ui, activeChatCompletions]);
 
     // The list and the new-chat page share the read that detects folders gone from disk.
     const { info } = useProjectsInfo({
@@ -296,26 +299,39 @@ export function Screen() {
         setMachineError(null);
     }, [spaceProject.id, activeDaemonId, ui.draftFolderId]);
 
+    const devicesLoading =
+        typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
+
     const autoEnsureTarget = (() => {
         if (disableRemoteReason) return undefined;
         if (ui.draft && ui.draftDaemonId && !activeBinding) {
+            const connectingTarget =
+                typeof root.isEnrolledDaemonConnecting === 'function' &&
+                root.isEnrolledDaemonConnecting(ui.draftDaemonId);
+            if (connectingTarget) return undefined;
             const targetChoice = machineChoices.find(
                 choice => choice.daemonId === ui.draftDaemonId && choice.online && choice.status !== 'revoked'
             );
             const entry = root.daemons.entryOf(ui.draftDaemonId);
             if (targetChoice && entry?.status !== 'offline' && entry?.status !== 'revoked') return targetChoice;
         }
-        if (bindings.length === 0 && machineChoices.length > 0 && spaceProject.backendOnly && !ui.draftDaemonId) {
+        if (
+            !devicesLoading &&
+            bindings.length === 0 &&
+            machineChoices.length > 0 &&
+            spaceProject.backendOnly &&
+            !ui.draftDaemonId
+        ) {
             return machineChoices.find(choice => choice.online && choice.status !== 'revoked');
         }
         return undefined;
     })();
-    const autoEnsureAttemptedRef = useRef<string | null>(null);
+    const autoEnsureAttemptRef = useRef<string | null>(null);
+    const autoEnsureAttemptKey = `${spaceProject.id}:${ui.draftDaemonId ?? ''}`;
     useEffect(() => {
         if (ensuringMachine || machineError || !autoEnsureTarget) return;
-        const attemptKey = `${spaceProject.id}:${ui.draftDaemonId ?? ''}`;
-        if (autoEnsureAttemptedRef.current === attemptKey) return;
-        autoEnsureAttemptedRef.current = attemptKey;
+        if (autoEnsureAttemptRef.current === autoEnsureAttemptKey) return;
+        autoEnsureAttemptRef.current = autoEnsureAttemptKey;
         void handlePickMachine(autoEnsureTarget, undefined, ui.draft && ui.draftDaemonId ? undefined : { auto: true });
     }, [
         spaceProject.id,
@@ -324,8 +340,51 @@ export function Screen() {
         ensuringMachine,
         machineError,
         autoEnsureTarget,
+        autoEnsureAttemptKey,
         handlePickMachine,
     ]);
+
+    const implicitDraftKeyRef = useRef<{
+        projectId: string;
+        key: string;
+        claimedId: string | null;
+        claimedNav: number | null;
+    } | null>(null);
+    const claimImplicitDraft = useCallback(
+        (draftId: string, navVersion: number) => {
+            const current = implicitDraftKeyRef.current;
+            if (current && current.projectId === spaceProject.id && current.claimedId === null) {
+                current.claimedId = draftId;
+                current.claimedNav = navVersion;
+            }
+        },
+        [spaceProject.id]
+    );
+    const draftKey = (() => {
+        const current = implicitDraftKeyRef.current;
+        if (ui.draftId === null) {
+            if (!current || current.projectId !== spaceProject.id || current.claimedId !== null) {
+                const next = {
+                    projectId: spaceProject.id,
+                    key: `landing:${spaceProject.id}:${ui.navigationVersion}`,
+                    claimedId: null,
+                    claimedNav: null,
+                };
+                implicitDraftKeyRef.current = next;
+                return next.key;
+            }
+            return current.key;
+        }
+        if (
+            current &&
+            current.projectId === spaceProject.id &&
+            current.claimedId === ui.draftId &&
+            current.claimedNav === ui.navigationVersion
+        ) {
+            return current.key;
+        }
+        return `${ui.draftId}:${ui.navigationVersion}`;
+    })();
 
     const hasOnlineMachine = machineChoices.some(
         choice =>
@@ -341,7 +400,7 @@ export function Screen() {
                     choice.status !== 'revoked'
             ) ?? machineChoices.find(choice => choice.online && choice.status !== 'revoked');
         if (target) {
-            autoEnsureAttemptedRef.current = null;
+            autoEnsureAttemptRef.current = null;
             void handlePickMachine(target);
         }
     }, [machineChoices, activeDaemonId, machineError, handlePickMachine]);
@@ -374,36 +433,78 @@ export function Screen() {
               : undefined;
 
     const hasReadyBinding = bindings.some(binding => binding.state?.status === 'ready');
+    const devicesKnown = machineChoices.length > 0 || bindings.length > 0;
+    const isBindingLoading = (binding: DaemonProjectBinding) =>
+        !binding.isLocal &&
+        (binding.status === 'connecting' ||
+            (binding.status === 'connected' && (!binding.state || binding.state.status === 'loading')));
+    const isChoiceLoading = (choice: DaemonMachineChoice) =>
+        !choice.isLocal &&
+        (choice.status === 'connecting' ||
+            (choice.online &&
+                typeof root.isEnrolledDaemonConnecting === 'function' &&
+                root.isEnrolledDaemonConnecting(choice.daemonId)));
+    const autoEnsurePending =
+        !machineError && autoEnsureTarget !== undefined && autoEnsureAttemptRef.current !== autoEnsureAttemptKey;
+    const anyDeviceLoading =
+        ensuringMachine !== null ||
+        devicesLoading ||
+        bindings.some(isBindingLoading) ||
+        machineChoices.some(isChoiceLoading) ||
+        autoEnsurePending;
+
     if (!machineError) {
-        if (activeBinding?.state?.status === 'loading') {
-            return (
-                <ScreenLoader
-                    label={m.desktop_loading_chats_from_device({
-                        machine: root.daemonLabel(activeBinding.daemonId),
-                    })}
-                />
-            );
-        }
-        if (
-            activeBinding &&
-            !activeBinding.isLocal &&
-            activeBinding.status === 'connected' &&
-            activeBinding.state?.status === 'failed'
-        ) {
-            return <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />;
-        }
-        if (spaceProject.backendOnly && !hasReadyBinding) {
-            const devicesLoading =
-                typeof root.isSpaceDevicesLoading === 'function' && root.isSpaceDevicesLoading(spaceProject.id);
+        if (spaceProject.backendOnly && !hasReadyBinding && !devicesKnown) {
             const connectingMachine =
-                ensuringMachine !== null || activeBinding?.status === 'connecting' || autoEnsureTarget !== undefined;
+                ensuringMachine !== null ||
+                activeBinding?.status === 'connecting' ||
+                Boolean(activeBinding && activeBinding.status === 'connected' && !activeBinding.state) ||
+                autoEnsurePending;
             if (devicesLoading || connectingMachine) {
                 return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
             }
-        } else if (!spaceProject.backendOnly && activeProject?.status === 'loading') {
+        } else if (
+            !spaceProject.backendOnly &&
+            (!activeBinding || activeBinding.isLocal) &&
+            activeProject?.status === 'loading'
+        ) {
             return <ScreenLoader label={m.desktop_loading_chats()} />;
         }
     }
+
+    const unavailableConnecting = Boolean(
+        unavailableBinding &&
+            (unavailableBinding.status === 'connecting' ||
+                ensuringMachine === unavailableBinding.daemonId ||
+                (typeof root.isEnrolledDaemonConnecting === 'function' &&
+                    root.isEnrolledDaemonConnecting(unavailableBinding.daemonId)))
+    );
+    const requestedChatOrRun = !ui.draft && (ui.chatId !== null || ui.runId !== null);
+    const loadingRequestedDaemonId = (() => {
+        if (!requestedChatOrRun) return undefined;
+        if (activeBinding && !activeBinding.isLocal && isBindingLoading(activeBinding)) {
+            return activeBinding.daemonId;
+        }
+        if (
+            root.pendingRemoteSelection?.projectId === spaceProject.id &&
+            root.pendingRemoteSelection.status === 'connecting'
+        ) {
+            return root.pendingRemoteSelection.daemonId;
+        }
+        if (unavailableConnecting && unavailableBinding) {
+            return unavailableBinding.daemonId;
+        }
+        const foundRequested =
+            (ui.runId !== null && Boolean(activeProject?.runs.has(ui.runId))) ||
+            (ui.chatId !== null && Boolean(activeProject?.chats.has(ui.chatId)));
+        if (!foundRequested && anyDeviceLoading) {
+            const loadingBinding = bindings.find(isBindingLoading);
+            const loadingChoice = machineChoices.find(isChoiceLoading);
+            return loadingBinding?.daemonId ?? loadingChoice?.daemonId ?? activeDaemonId;
+        }
+        return undefined;
+    })();
+    const deferOpenDraft = anyDeviceLoading && !ui.draft && !ui.chatId && !ui.runId;
 
     const backendStore = root.backends;
     if (
@@ -473,6 +574,7 @@ export function Screen() {
                         infoByDaemon={infoByDaemon}
                         missingByDaemon={missingByDaemon}
                         activeBinding={activeBinding}
+                        ensuringMachine={ensuringMachine}
                     />
                 </ProjectSidebar>
             }
@@ -482,23 +584,29 @@ export function Screen() {
                 aria-label={run ? m.desktop_conversation_sub_agent() : m.desktop_conversation_chat()}
                 data-covered={expanded || undefined}
             >
-                {unavailableBinding ? (
+                {loadingRequestedDaemonId ? (
+                    <ScreenLoader
+                        label={m.desktop_loading_chats_from_device({
+                            machine: root.daemonLabel(loadingRequestedDaemonId),
+                        })}
+                    />
+                ) : unavailableBinding && !unavailableConnecting ? (
                     <Unreachable
                         message={
-                            ensuringMachine === unavailableBinding.daemonId ||
-                            unavailableBinding.status === 'connecting'
-                                ? m.desktop_preparing_space_on_name({
-                                      name: root.daemonLabel(unavailableBinding.daemonId),
-                                  })
-                                : (unavailableBinding.error ??
-                                  (unavailableBinding.status === 'revoked'
-                                      ? m.desktop_conversation_workspace_access_was_revoked()
-                                      : m.desktop_conversation_this_remote_machine_is_offline()))
+                            unavailableBinding.error ??
+                            (unavailableBinding.status === 'revoked'
+                                ? m.desktop_conversation_workspace_access_was_revoked()
+                                : m.desktop_conversation_this_remote_machine_is_offline())
                         }
                         onRetry={() => {
                             void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
                         }}
                     />
+                ) : activeBinding &&
+                  !activeBinding.isLocal &&
+                  activeBinding.status === 'connected' &&
+                  activeBinding.state?.status === 'failed' ? (
+                    <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />
                 ) : run ? (
                     wrap(<RunDetail key={run.id} run={run} />)
                 ) : chat ? (
@@ -520,7 +628,8 @@ export function Screen() {
                             }
                         />
                     )
-                ) : !activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0 ? (
+                ) : (!activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0) &&
+                  !anyDeviceLoading ? (
                     root.cloudOnly ? (
                         <PanelEmptyState
                             className={styles.empty}
@@ -557,7 +666,9 @@ export function Screen() {
                 ) : (
                     wrap(
                         <DraftChat
-                            key={`${ui.draftId}:${ui.navigationVersion}`}
+                            key={draftKey}
+                            deferOpenDraft={deferOpenDraft}
+                            onClaimImplicitDraft={claimImplicitDraft}
                             missing={activeMissing}
                             sidebarWorktrees={activeSidebarWorktrees}
                             spaceFolders={spaceProject.project.folders}

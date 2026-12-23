@@ -11,7 +11,6 @@ import { BackendStore } from '../src/backend/store';
 import { pairWithBackend } from '../src/backend/worker/pair';
 import { validBackendUrl, WorkerStore } from '../src/backend/worker/store';
 import { BackendWorker, machinePlatform } from '../src/backend/worker/worker';
-import { confirmFixtureClient } from './backend-workspace-fixture';
 import { cleanTempDirs, startHarness } from './helpers';
 
 import type { BackendMachineRequest, BackendMachineView } from '@clowdy/protocol';
@@ -175,7 +174,7 @@ function gate() {
     };
     return { ops, release, started: startedPromise, runs: () => runs };
 }
-test('pairing gives a persistent machine identity that only its owner sees until it is shared', async () => {
+test('pairing gives a persistent machine identity that only its owner sees', async () => {
     const b = await backend();
     const w = worker();
     const paired = await pair(b, w);
@@ -188,11 +187,10 @@ test('pairing gives a persistent machine identity that only its owner sees until
         machine => machine.online
     );
     expect(view).toMatchObject({
-        teamId: null,
-        restricted: false,
+        ownerUserId: b.alice.id,
+        name: 'Build box',
+        online: true,
         capabilities: { ops: ['machine.ping'] },
-        allowedUserIds: [],
-        spaceIds: [],
     });
     expect(['linux', 'darwin', 'windows']).toContain(view.platform);
     // Personal: a teammate and an outsider can neither list, read nor use it, and get the same answer as for no machine.
@@ -232,7 +230,7 @@ test('pairing gives a persistent machine identity that only its owner sees until
     // Another user cannot take over a paired machine.
     await expect(pair(b, w, b.eve)).rejects.toThrow('another user');
 });
-test('team sharing, restriction and Space grants decide who may send which request', async () => {
+test('only the owner manages and requests a machine, and owner Spaces work automatically', async () => {
     const b = await backend();
     const w = worker();
     const { machine } = await pair(b, w);
@@ -241,67 +239,60 @@ test('team sharing, restriction and Space grants decide who may send which reque
         async () => (await machineOf(b, b.alice.token, machine.id)).body,
         view => view.online
     );
-    // Only the owner shares, and only with a team the owner belongs to.
-    expect((await b.call(b.bob.token, 'PATCH', `machines/${machine.id}`, { teamId: b.team.id })).status).toBe(404);
-    expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: b.evesTeam.id })).status).toBe(
-        403
-    );
-    expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: b.team.id })).status).toBe(200);
-    const bobsView = await machineOf(b, b.bob.token, machine.id);
-    expect(bobsView.status).toBe(200);
-    // Owner-only details are left out for others.
-    expect(bobsView.body.allowedUserIds).toBeUndefined();
-    expect(bobsView.body.spaceIds).toBeUndefined();
-    expect((await b.call(b.bob.token, 'PATCH', `machines/${machine.id}`, { name: 'Mine' })).status).toBe(403);
-    expect((await machineOf(b, b.eve.token, machine.id)).status).toBe(404);
-    const ping = await b.call(b.bob.token, 'POST', `machines/${machine.id}/requests`, {
-        requestId: 'bob-1',
+    // Non-owners (same team or another team) get 404 everywhere.
+    for (const other of [b.bob, b.eve]) {
+        expect((await machineOf(b, other.token, machine.id)).status).toBe(404);
+        expect((await b.call(other.token, 'PATCH', `machines/${machine.id}`, { name: 'Mine' })).status).toBe(404);
+        expect((await b.call(other.token, 'DELETE', `machines/${machine.id}`)).status).toBe(404);
+        expect(
+            (
+                await b.call(other.token, 'POST', `machines/${machine.id}/requests`, {
+                    requestId: 'other-1',
+                    op: 'machine.ping',
+                })
+            ).status
+        ).toBe(404);
+    }
+    // The owner can rename and send requests.
+    expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { name: 'Studio' })).body).toMatchObject({
+        name: 'Studio',
+    });
+    const ping = await b.call(b.alice.token, 'POST', `machines/${machine.id}/requests`, {
+        requestId: 'alice-1',
         op: 'machine.ping',
     });
     expect(ping.status).toBe(200);
-    const done = await settled(b, b.bob.token, machine.id, 'bob-1');
-    expect(done).toMatchObject({ state: 'completed', result: { pong: true, userId: b.bob.id } });
+    const done = await settled(b, b.alice.token, machine.id, 'alice-1');
+    expect(done).toMatchObject({ state: 'completed', result: { pong: true, userId: b.alice.id } });
     // Requests are the requester's own.
-    expect((await b.call(b.alice.token, 'GET', `machines/${machine.id}/requests/bob-1`)).status).toBe(404);
+    expect((await b.call(b.bob.token, 'GET', `machines/${machine.id}/requests/alice-1`)).status).toBe(404);
     // Only listed operations travel.
     expect(
-        (await b.call(b.bob.token, 'POST', `machines/${machine.id}/requests`, { requestId: 'x', op: 'shell.exec' }))
+        (await b.call(b.alice.token, 'POST', `machines/${machine.id}/requests`, { requestId: 'x', op: 'shell.exec' }))
             .status
     ).toBe(400);
-    // A request in a Space needs the machine's grant for it; a Space outside the owner's teams is not disclosed.
+    // Owner's machine works automatically in every active Space the owner can use, and refuses foreign Spaces.
     const inSpace = { requestId: 'space-1', op: 'machine.ping', spaceId: b.space.id, chatId: 'cht_1' };
-    expect((await b.call(b.bob.token, 'POST', `machines/${machine.id}/requests`, inSpace)).status).toBe(403);
-    expect(
-        (
-            await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, {
-                spaceId: b.evesSpace.id,
-                granted: true,
-            })
-        ).status
-    ).toBe(404);
-    expect(
-        (await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, { spaceId: b.space.id, granted: true }))
-            .status
-    ).toBe(200);
-    expect((await b.call(b.bob.token, 'POST', `machines/${machine.id}/requests`, inSpace)).status).toBe(200);
-    expect(await settled(b, b.bob.token, machine.id, 'space-1')).toMatchObject({
+    expect((await b.call(b.alice.token, 'POST', `machines/${machine.id}/requests`, inSpace)).status).toBe(200);
+    expect(await settled(b, b.alice.token, machine.id, 'space-1')).toMatchObject({
         state: 'completed',
         spaceId: b.space.id,
         chatId: 'cht_1',
     });
-    // Restricted to Alice: Bob loses the machine.
     expect(
-        (await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { allowedUserIds: [b.eve.id] })).status
-    ).toBe(400);
+        (
+            await b.call(b.alice.token, 'POST', `machines/${machine.id}/requests`, {
+                requestId: 'foreign-space',
+                op: 'machine.ping',
+                spaceId: b.evesSpace.id,
+            })
+        ).status
+    ).toBe(404);
+    // Removed Space-grant endpoint answers 404.
     expect(
-        (await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { allowedUserIds: [b.alice.id] })).body
-    ).toMatchObject({ restricted: true, allowedUserIds: [b.alice.id] });
-    expect((await machineOf(b, b.bob.token, machine.id)).status).toBe(404);
-    // Leaving the team ends the share for good.
-    expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { allowedUserIds: null })).status).toBe(200);
-    expect((await machineOf(b, b.bob.token, machine.id)).status).toBe(200);
-    await b.store.db.write(tx => b.store.setMembership(tx, b.admin.principal, b.team.id, b.bob.id, null));
-    expect((await machineOf(b, b.bob.token, machine.id)).status).toBe(404);
+        (await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, { spaceId: b.space.id, granted: true }))
+            .status
+    ).toBe(404);
     // Unpairing stops the credential and the connection.
     const token = w.store.membership(b.store.backendId)!.token;
     expect((await b.call(b.alice.token, 'DELETE', `machines/${machine.id}`)).status).toBe(200);
@@ -451,7 +442,6 @@ test('a worker restart fails the request it was running, and stale or revoked re
     const dataDir = directory('clowdy-machines-restart-');
     const w = worker(g.ops, dataDir);
     const { machine } = await pair(b, w);
-    await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: b.team.id });
     w.start();
     await until(
         async () => (await machineOf(b, b.alice.token, machine.id)).body,
@@ -470,15 +460,16 @@ test('a worker restart fails the request it was running, and stale or revoked re
         error: 'The worker restarted before the request finished',
     });
     expect(g.runs()).toBe(1);
-    // Offline: a request that outlives its time expires, and one whose sender lost the machine fails; neither runs.
+    // Offline: a request that outlives its time expires, and a Space-scoped request whose Space is archived fails; neither runs.
     restarted.stop();
     await until(
         async () => (await machineOf(b, b.alice.token, machine.id)).body.online,
         online => !online
     );
     await b.call(b.alice.token, 'POST', path, { requestId: 'short', op: 'machine.ping', ttlMs: 1000 });
-    await b.call(b.bob.token, 'POST', path, { requestId: 'bobs', op: 'machine.ping' });
-    await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: null });
+    await b.call(b.alice.token, 'POST', path, { requestId: 'archived', op: 'machine.ping', spaceId: b.space.id });
+    const alicePrincipal = (await b.store.db.read(tx => b.store.authenticate(tx, b.alice.token)))!;
+    await b.store.db.write(tx => b.store.updateSpace(tx, alicePrincipal, b.team.id, b.space.id, { archived: true }));
     await Bun.sleep(1100);
     expect((await b.call(b.alice.token, 'GET', `${path}/short`)).body.state).toBe('expired');
     g.release();
@@ -487,11 +478,11 @@ test('a worker restart fails the request it was running, and stale or revoked re
     await until(
         () =>
             b.store.db.read(tx =>
-                tx.one<{ state: string }>('SELECT state FROM machine_requests WHERE id=$1', ['bobs'])
+                tx.one<{ state: string }>('SELECT state FROM machine_requests WHERE id=$1', ['archived'])
             ),
         row => row?.state === 'failed'
     );
-    expect((await b.call(b.bob.token, 'GET', `${path}/bobs`)).status).toBe(404);
+    expect((await b.call(b.alice.token, 'GET', `${path}/archived`)).status).toBe(404);
     expect(g.runs()).toBe(1);
 });
 test('the execution daemon connects to the backends its machine is paired with', async () => {
@@ -790,55 +781,6 @@ test('opportunistic cleanup removes expired pairings and old settled requests wh
         { id: 'recent' },
     ]);
 });
-test('exposes spaceIds filtered by user access when workspace access is granted to a member', async () => {
-    const b = await backend();
-    const w = worker();
-    const { machine } = await pair(b, w);
-    w.start();
-    await until(
-        async () => (await machineOf(b, b.alice.token, machine.id)).body,
-        view => view.online
-    );
-    expect((await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { teamId: b.team.id })).status).toBe(200);
-    const alicePrincipal = (await b.store.db.read(tx => b.store.authenticate(tx, b.alice.token)))!;
-    await b.store.db.write(tx =>
-        b.store.setMembership(tx, b.admin.principal, b.team.id, b.alice.id, { role: 'admin', spaceAccess: 'all' })
-    );
-    const secondSpace = await b.store.db.write(tx =>
-        b.store.createSpace(tx, alicePrincipal, b.team.id, 'Restricted space')
-    );
-    await b.store.db.write(tx =>
-        b.store.setMembership(tx, b.admin.principal, b.team.id, b.bob.id, {
-            role: 'member',
-            spaceAccess: 'selected',
-            spaceIds: [b.space.id],
-        })
-    );
-    expect(
-        (await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, { spaceId: b.space.id, granted: true }))
-            .status
-    ).toBe(200);
-    expect(
-        (
-            await b.call(b.alice.token, 'POST', `machines/${machine.id}/spaces`, {
-                spaceId: secondSpace.id,
-                granted: true,
-            })
-        ).status
-    ).toBe(200);
-    // Without workspace grant, Bob still sees no spaceIds.
-    expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toBeUndefined();
-    await confirmFixtureClient({ store: b.store, machines: new BackendMachines(b.store) }, b.bob.token);
-    await b.call(b.alice.token, 'PATCH', `machines/${machine.id}`, { controllerRequired: true });
-    // Once workspace access is granted, Bob sees only granted spaces he can use.
-    await b.store.db.write(tx =>
-        new BackendMachines(b.store).grantWorkspace(tx, alicePrincipal, machine.id, b.bob.id, {
-            confirmation: 'machine-workspace-os-account-v1',
-        })
-    );
-    expect((await machineOf(b, b.bob.token, machine.id)).body.spaceIds).toEqual([b.space.id]);
-});
-
 test('worker hello reports optional Linux distro in capabilities and backend sanitizes it', async () => {
     const b = await backend();
     const dataDir = directory('clowdy-machines-distro-worker-');
@@ -879,3 +821,21 @@ function rawBackend(store: BackendStore): Database {
     cleanup.push(() => db.close());
     return db;
 }
+
+test('POST /v1/backend-worker/pair forwards remoteAccess to enable controllerRequired on the paired machine', async () => {
+    const b = await backend();
+    const h = await startHarness();
+    cleanup.push(() => h.stop());
+    const { body } = await b.call(b.alice.token, 'POST', 'pairings', {});
+    const response = await h.fetch('/v1/backend-worker/pair', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: b.url, code: body.code, name: 'SSH Box', remoteAccess: true }),
+    });
+    expect(response.status).toBe(200);
+    const { machine } = (await response.json()) as { machine: { id: string } };
+    expect((await machineOf(b, b.alice.token, machine.id)).body).toMatchObject({
+        id: machine.id,
+        controllerRequired: true,
+    });
+});

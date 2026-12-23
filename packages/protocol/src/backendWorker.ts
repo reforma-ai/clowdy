@@ -37,6 +37,8 @@ export interface WorkerBackendPairRequest {
     name?: string;
     /** PEM of the certificate authority to pin. */
     ca?: string;
+    /** Enables full workspace remote access (`controllerRequired`) during pairing. */
+    remoteAccess?: boolean;
 }
 
 export interface WorkerBackendPairResult {

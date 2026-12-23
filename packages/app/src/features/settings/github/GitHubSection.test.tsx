@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -102,6 +103,15 @@ const button = (within: ParentNode, label: string) =>
 const press = (element: HTMLElement | undefined) => act(async () => element!.click());
 const isDisabled = (element: HTMLElement | undefined) =>
     element!.hasAttribute('disabled') || element!.getAttribute('aria-disabled') === 'true';
+
+async function installGitOnlyFromMenu() {
+    await press(button(gitHub(), m.desktop_settings_copy_installation_actions()));
+    await press(
+        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            item => item.textContent === m.desktop_install_git_only()
+        )
+    );
+}
 
 beforeEach(() => {
     toasts.error.mockClear();
@@ -320,49 +330,50 @@ describe('gh that is installed and not signed in', () => {
 });
 
 describe('git that is not installed', () => {
-    it('shows a Git card before the GitHub card, with Not installed and Install', async () => {
-        await start(machine('no_git'));
+    it('installs both tools from the GitHub CLI card on a machine that has neither', async () => {
+        const transport = machine('none');
+        await start(transport);
 
-        const labels = [...container.querySelectorAll('section[aria-label]')].map(section =>
-            section.getAttribute('aria-label')
-        );
+        expect(card('Git')).toBeNull();
+        await press(button(gitHub(), 'Install Git and GitHub CLI'));
+        await until(() => expect(button(gitHub(), 'Sign in')).toBeDefined());
 
-        expect(labels).toEqual(['Git', 'GitHub CLI']);
-        expect(card('Git')!.textContent).toContain('Not installed');
-        expect(button(card('Git')!, 'Install')).toBeDefined();
+        expect(await transport.getGitHubSetup()).toMatchObject({
+            git: { installed: true },
+            gh: { installed: true },
+        });
     });
 
-    it('makes the GitHub card wait, with its buttons off', async () => {
-        await start(machine('none'));
-
-        expect(gitHub().textContent).toContain('Needs Git first');
-        expect(isDisabled(button(gitHub(), 'Install'))).toBe(true);
-        expect(button(card('Git')!, 'Install')).toBeDefined();
-        expect(isDisabled(button(card('Git')!, 'Install'))).toBe(false);
-    });
-
-    it('turns the sign-in off too while Git is missing, and back on when Git is installed', async () => {
+    it('offers to install Git alone when GitHub CLI is already installed', async () => {
         await start(machine('no_git'));
 
-        expect(gitHub().textContent).toContain('Needs Git first');
+        expect(card('Git')).toBeNull();
         expect(isDisabled(button(gitHub(), 'Sign in again'))).toBe(true);
-
-        await press(button(card('Git')!, 'Install'));
-        await until(() => expect(card('Git')).toBeNull());
+        await press(button(gitHub(), 'Install Git'));
+        await until(() => expect(isDisabled(button(gitHub(), 'Sign in again'))).toBe(false));
 
         expect(toasts.success).toHaveBeenCalledWith(expect.objectContaining({ title: 'Git' }));
-        expect(gitHub().textContent).toContain(`Signed in as @${FIXTURE_GITHUB_LOGIN}`);
-        expect(isDisabled(button(gitHub(), 'Sign in again'))).toBe(false);
     });
 
-    it('lets the GitHub card go on when Git is installed on a machine that has neither', async () => {
-        await start(machine('none'));
+    it('installs just Git when chosen from the installation menu', async () => {
+        const transport = machine('none');
+        await start(transport);
 
-        await press(button(card('Git')!, 'Install'));
-        await until(() => expect(card('Git')).toBeNull());
+        await installGitOnlyFromMenu();
+        await until(() => expect(toasts.success).toHaveBeenCalledWith(expect.objectContaining({ title: 'Git' })));
 
-        expect(gitHub().textContent).toContain('Not installed');
-        expect(isDisabled(button(gitHub(), 'Install'))).toBe(false);
+        expect(await transport.getGitHubSetup()).toMatchObject({
+            git: { installed: true },
+            gh: { installed: false },
+        });
+    });
+
+    it('keeps the Git installer output and retry action visible after a Git-only failure', async () => {
+        await start(machine('none', { install: 'failed' }));
+
+        await installGitOnlyFromMenu();
+        await until(() => expect(button(gitHub(), m.desktop_workspace_show_output())).toBeDefined());
+        expect(button(gitHub(), m.desktop_install_name({ name: 'Git' }))).toBeDefined();
     });
 });
 

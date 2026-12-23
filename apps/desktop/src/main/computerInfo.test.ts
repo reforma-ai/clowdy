@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     formatMemory,
+    friendlyDeviceName,
     parseMacIoregProduct,
     parseOsReleasePrettyName,
     parseSystemVersionPlist,
@@ -14,6 +15,18 @@ describe('computerInfo helpers', () => {
         expect(formatMemory(32 * 1024 ** 3)).toBe('32 GB');
         expect(formatMemory(512 * 1024 ** 2)).toBe('512 MB');
         expect(formatMemory(0)).toBeUndefined();
+    });
+
+    it.each([
+        ['MacBook Pro (16-inch, 2023)', 'MacBook Pro'],
+        ['  MacBook Air (15-inch, M3)  ', 'MacBook Air'],
+        ['Mac Studio', 'Mac Studio'],
+        ['Mac14,6', undefined],
+        ['MacBookPro18,2', undefined],
+        ['   ', undefined],
+        [undefined, undefined],
+    ])('extracts friendly device name from %j as %j', (input, expected) => {
+        expect(friendlyDeviceName(input)).toBe(expected);
     });
 
     it('extracts marketing model and chip from macOS ioreg product output', () => {

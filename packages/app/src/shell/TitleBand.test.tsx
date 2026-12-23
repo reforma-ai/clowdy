@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
+import { WebClientConfirmation } from '../features/backends/ClientTrustNotice';
 import { CLOUD_IN, mockBackends, ok } from '../features/backends/testing';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
@@ -108,7 +109,7 @@ describe('the search button of the title band', () => {
         await act(async () => searchButton()!.click());
         await vi.waitFor(() => expect(field()).not.toBeNull());
 
-        expect(field()!.placeholder).toBe('Search chats, files, documents and the text in them');
+        expect(field()!.placeholder).toBe('Search commands, chats, files, documents and the text in them');
     });
 
     it("stays in place but is disabled while Settings is over the project's screen", async () => {
@@ -162,8 +163,14 @@ it('shows one approval request at a time and moves to the next when it is hidden
         expect(document.body.textContent).not.toContain('Next desktop');
         expect(document.body.textContent).not.toContain('ABCD-2345');
 
-        await press(buttonNamed(container, m.web_show_confirmation_code()));
-        await press(buttonNamed(container, 'ABCD-2345'));
+        const showCode = buttonNamed(container, m.web_show_confirmation_code())!;
+        const notice = showCode.closest('section');
+        await act(async () => showCode.focus());
+        await press(showCode);
+        const copyCode = buttonNamed(container, 'ABCD-2345')!;
+        expect(copyCode.closest('section')).toBe(notice);
+        expect(document.activeElement).toBe(copyCode);
+        await press(copyCode);
         expect(writeText).toHaveBeenCalledExactlyOnceWith('ABCD-2345');
         expect(bridge.request).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -180,7 +187,7 @@ it('shows one approval request at a time and moves to the next when it is hidden
 
         const label = m.web_confirmation_number();
         const numberInput = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-        const confirm = buttonNamed(container, m.common_confirm())!;
+        const confirm = buttonNamed(container, m.web_approve_sign_in())!;
         expect(confirm.disabled).toBe(true);
         await type(numberInput, '057');
         await press(confirm);
@@ -210,6 +217,9 @@ it('prompts a newly signed-in client to request and enter the account confirmati
             return ok(request);
         },
         'POST /v1/client-trust/confirm': ({ body }) => {
+            if ((body as { code: string }).code === 'DDDDDDDD') {
+                return { ok: false, status: 400, error: 'invalid' };
+            }
             expect(body).toEqual({ requestId: request.id, code: 'ABCD2345' });
             trusted = true;
             return ok({ ok: true });
@@ -225,14 +235,23 @@ it('prompts a newly signed-in client to request and enter the account confirmati
         await settle();
 
         const label = m.web_enter_confirmation_code();
-        const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-        expect(input).not.toBeNull();
-        await type(input!, 'ABCD2345');
-        await press(buttonNamed(container, m.common_confirm()));
+        const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+        const confirm = buttonNamed(container, m.common_confirm());
+        await type(input, 'dddd-dddd');
+        await press(confirm);
+        const alert = container.querySelector('[role="alert"]');
+        expect(alert?.textContent).toBe(m.web_invalid_confirmation_code());
+        expect(input.getAttribute('aria-invalid')).toBe('true');
+        expect(input.getAttribute('aria-describedby')).toBe(alert?.id);
+
+        await type(input, 'abcd-2345');
+        expect(input.hasAttribute('aria-invalid')).toBe(false);
+        expect(alert?.isConnected).toBe(false);
+        await press(confirm);
         await settle();
 
         expect(trusted).toBe(true);
-        expect(input?.isConnected).toBe(false);
+        expect(input.isConnected).toBe(false);
     } finally {
         started.stop();
     }
@@ -270,6 +289,82 @@ it('shows the number for a new client immediately and can replace its request wi
         const enterCode = m.web_enter_confirmation_code();
         expect(container.querySelector(`input[aria-label="${enterCode}"]`)).not.toBeNull();
     } finally {
+        started.stop();
+    }
+});
+
+it('waits a minute before resending a browser recovery code and lets the new code be verified', async () => {
+    const backends = new Backends();
+    const request = {
+        id: 'recovery-request',
+        clientId: 'browser:new',
+        name: 'Browser',
+        expiresAt: Date.now() + 5 * 60_000,
+    };
+    let trusted = false;
+    let emailsSent = 0;
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': () =>
+            ok({ id: request.clientId, trusted, requests: trusted ? [] : [request], clients: [] }),
+        'POST /v1/client-trust/recovery': ({ body }) => {
+            expect(body).toEqual({ requestId: request.id });
+            emailsSent++;
+            return ok({ ok: true });
+        },
+        'POST /v1/client-trust/confirm': ({ body }) => {
+            expect(body).toEqual({ requestId: request.id, code: 'ABCD2345' });
+            trusted = true;
+            return ok({ ok: true });
+        },
+    });
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <WebClientConfirmation />
+                </RootStoreProvider>
+            );
+        });
+        await settle();
+
+        const send = buttonNamed(container, m.web_send_code_to_verified_email())!;
+        const card = send.closest('section');
+        await press(send);
+
+        const input = container.querySelector<HTMLInputElement>(
+            `input[aria-label="${m.web_email_confirmation_code()}"]`
+        );
+        const verify = buttonNamed(container, m.web_verify())!;
+        expect(input?.closest('section')).toBe(card);
+        const coolingDown = buttonNamed(container, m.web_resend_confirmation_code_in({ seconds: 60 }));
+        expect(coolingDown?.disabled).toBe(true);
+        await act(async () => coolingDown?.click());
+        expect(emailsSent).toBe(1);
+        expect(verify.disabled).toBe(true);
+
+        await type(input!, 'wxyz-6789');
+        await act(() => vi.advanceTimersByTimeAsync(59_000));
+        expect(buttonNamed(container, m.web_resend_confirmation_code_in({ seconds: 1 }))?.disabled).toBe(true);
+        await act(() => vi.advanceTimersByTimeAsync(1000));
+        const resend = buttonNamed(container, m.web_resend_confirmation_code());
+        expect(resend?.disabled).toBe(false);
+        await press(resend);
+        expect(emailsSent).toBe(2);
+        expect(buttonNamed(container, m.web_resend_confirmation_code_in({ seconds: 60 }))?.disabled).toBe(true);
+        expect(input?.value).toBe('');
+        expect(verify.disabled).toBe(true);
+
+        await type(input!, 'abcd-2345');
+        await press(verify);
+        expect(trusted).toBe(true);
+    } finally {
+        vi.useRealTimers();
         started.stop();
     }
 });

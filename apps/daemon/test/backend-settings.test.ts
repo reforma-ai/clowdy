@@ -121,7 +121,6 @@ test('two paired workers read the same member preferences without changing local
                 arch: 'x64',
             })
         );
-        await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true));
         local.saveMembership({
             backendId: store.backendId,
             url,
@@ -156,6 +155,6 @@ test('two paired workers read the same member preferences without changing local
     ]);
     expect((await request(a.token, 'settings/user')).status).toBe(403);
     expect((await request(a.token, `spaces/${space.id}/settings`, { branchPrefix: 'attack' })).status).toBe(403);
-    await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, a.machineId, space.id, false));
+    await store.db.write(tx => machines.revoke(tx, b.client.principal, a.machineId));
     await expect(settingsForProject(a.directory, 'project')).rejects.toMatchObject({ code: 'unauthorized' });
 });

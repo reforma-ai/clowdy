@@ -1,6 +1,6 @@
 import * as m from '@clowdy/i18n/messages';
 
-import type { GitHubSetup, GitHubTool } from '@clowdy/protocol';
+import type { GitHubSetup } from '@clowdy/protocol';
 
 /** What a card says of its program on one line, in the tone a provider's account line uses. `detail` is the daemon's reason, for a note under the row. */
 export interface ToolLine {
@@ -9,21 +9,11 @@ export interface ToolLine {
     detail?: string;
 }
 
-/** The Git card's line: it is drawn only while Git is missing, and says what a provider's card says of a program that is not installed. */
-export function gitLine(git: GitHubTool): ToolLine {
-    return git.installed
-        ? { text: m.desktop_settings_dictation_installed(), tone: 'default' }
-        : { text: m.desktop_connections_not_installed(), tone: 'warning' };
-}
-
-/**
- * The GitHub card's line: what `gh` is and who it is signed in as. A card whose prerequisite is missing says so, as a provider that needs a program to start does (`Needs Bun to
- * start`): it waits for Git, and its buttons are off.
- */
+/** The GitHub card shows the missing prerequisite first, then the state of `gh` and its login. */
 export function gitHubLine(setup: GitHubSetup): ToolLine {
     const { git, gh, signIn } = setup;
 
-    if (!git.installed) return { text: m.desktop_needs_git_first(), tone: 'warning' };
+    if (!git.installed) return { text: m.desktop_git_not_installed(), tone: 'warning' };
     if (!gh.installed) return { text: m.desktop_connections_not_installed(), tone: 'warning' };
     if (signIn?.status === 'signed-in') {
         return {

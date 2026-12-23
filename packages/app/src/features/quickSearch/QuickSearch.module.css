@@ -87,6 +87,10 @@
     @ruleset typography-text-sm;
 }
 
+.row:not([data-pressable]) {
+    cursor: default;
+}
+
 .row[data-active] {
     background-color: var(--color-secondary-muted-light);
 }
@@ -149,6 +153,17 @@
     white-space: nowrap;
 }
 
+.commandControls {
+    display: none;
+    flex: none;
+    gap: var(--spacing-4);
+}
+
+.row:hover .commandControls,
+.row:focus-within .commandControls {
+    display: inline-flex;
+}
+
 .main mark {
     border-radius: var(--radius-xs);
     background-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
@@ -182,16 +197,25 @@
 
 .tabs {
     display: flex;
+    flex: 1 1 auto;
     align-items: center;
     gap: var(--spacing-xs);
     min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+    display: none;
 }
 
 .folder {
     display: inline-flex;
+    flex: 0 1 auto;
     align-items: center;
     gap: var(--spacing-6);
-    min-width: 0;
+    min-width: 4rem;
+    max-width: 12rem;
     margin-inline-end: var(--palette-gap);
 }
 

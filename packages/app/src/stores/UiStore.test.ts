@@ -1,5 +1,5 @@
 import { plainTextToDoc } from '@clowdy/components/RichInput';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     COLLAPSED_TASKS_LIMIT,
@@ -109,6 +109,147 @@ describe('UiStore', () => {
         const again = new UiStore(storage).forProject('p1');
         again.observeChatCompletion(chat);
         expect(again.hasUnreadChatCompletion(chat, undefined, true)).toBe(false);
+    });
+
+    it('hydrates remote daemon read state per daemon project and emits mark-read callbacks once per new generation', () => {
+        const storage = memoryStorage({
+            'clowdy:ui:space-1:chat-completions': JSON.stringify({ since: 1000, seen: {} }),
+        });
+        const onMarkChatRead = vi.fn();
+        const ui = new UiStore(storage, undefined, undefined, undefined, undefined, onMarkChatRead).forProject(
+            'space-1'
+        );
+        const localChat = { id: 'c-local', projectId: 'p-local', completion: { id: 'g-local', at: 1500, runId: 'r1' } };
+        const peerChat = { id: 'c-peer', projectId: 'p-peer', completion: { id: 'g-peer', at: 1500, runId: 'r2' } };
+
+        ui.noteChatCompletion(localChat.id, localChat.completion.id);
+        ui.applyRemoteReadState('p-local', { since: 1000, seen: { 'c-local': 'g-local' } });
+        ui.applyRemoteReadState('p-peer', { since: 2000, seen: {} });
+
+        expect([
+            ui.hasUnreadChatCompletion(localChat, undefined, true),
+            ui.hasUnreadChatCompletion(peerChat, undefined, true),
+            ui.hasUnreadChatCompletion(
+                { id: 'c-local-new', projectId: 'p-local', completion: { id: 'g-new', at: 1500, runId: 'r3' } },
+                undefined,
+                true
+            ),
+        ]).toEqual([false, false, true]);
+
+        const nextLocal = { ...localChat, completion: { id: 'g-local-2', at: 2500, runId: 'r1' } };
+        ui.markChatCompletionSeen(nextLocal, undefined, true, { sync: false });
+        expect(onMarkChatRead).not.toHaveBeenCalled();
+
+        const nextPeer = { ...peerChat, completion: { id: 'g-peer-2', at: 2500, runId: 'r2' } };
+        ui.markChatCompletionSeen(nextPeer, undefined, true);
+        ui.markChatCompletionSeen(nextPeer, undefined, true);
+        expect(onMarkChatRead).toHaveBeenCalledTimes(1);
+        expect(onMarkChatRead).toHaveBeenCalledWith({
+            uiProjectId: 'space-1',
+            projectId: 'p-peer',
+            targetKey: 'c-peer',
+            generationId: 'g-peer-2',
+        });
+    });
+
+    it('migrates local Desktop history once without letting remote Web baselines overwrite Desktop history', () => {
+        // 1. Web connects first with a stale browser baseline and stale seen generation: it seeds `now` and drops stale pre-baseline entries.
+        const webStorage = memoryStorage({
+            'clowdy:ui:p1:chat-completions': JSON.stringify({
+                since: 100,
+                seen: {},
+                generations: { 'c-hist': 'g-old', 'c-web-read': 'g-web-now' },
+            }),
+        });
+        const webUi = new UiStore(webStorage).forProject('p1');
+        const histChat = { id: 'c-hist', projectId: 'p1', completion: { id: 'g-hist', at: 500, runId: 'r-hist' } };
+        const webReadChat = {
+            id: 'c-web-read',
+            projectId: 'p1',
+            completion: { id: 'g-web-now', at: 1800, runId: 'r-web' },
+        };
+        const desktopReadChat = {
+            id: 'c-desk-read',
+            projectId: 'p1',
+            completion: { id: 'g-desk', at: 1200, runId: 'r-desk' },
+        };
+        const legacyReadChat = {
+            id: 'c-legacy-read',
+            projectId: 'p1',
+            completion: { id: 'g-leg', at: 1800, runId: 'r-leg', legacyFinishedAt: 1250 },
+        };
+        const unreadChat = {
+            id: 'c-unread',
+            projectId: 'p1',
+            completion: { id: 'g-unread', at: 1500, runId: 'r-unread' },
+        };
+        const chats = [histChat, webReadChat, desktopReadChat, legacyReadChat, unreadChat];
+
+        const webUpdate = webUi.reconcileRemoteReadState('p1', undefined, chats, { isLocal: false, now: 2000 });
+        expect(webUpdate).toEqual({ seedSince: 2000, seen: { 'c-web-read': 'g-web-now' } });
+        expect([
+            webUi.hasUnreadChatCompletion(histChat, undefined, true),
+            webUi.hasUnreadChatCompletion(webReadChat, undefined, true),
+        ]).toEqual([false, false]);
+
+        // 2. Desktop connects after Web seeded `since: 2000`: Desktop restores its earlier `since: 1000` with its seen set once.
+        const desktopStorage = memoryStorage({
+            'clowdy:ui:p1:chat-completions': JSON.stringify({
+                since: 1000,
+                seen: { 'r-leg': 1250 },
+                generations: { 'c-desk-read': 'g-desk' },
+            }),
+        });
+        const desktopUi = new UiStore(desktopStorage).forProject('p1');
+        const daemonAfterWeb = { since: 2000, seen: { 'c-web-read': 'g-web-now' } };
+        const desktopUpdate = desktopUi.reconcileRemoteReadState('p1', daemonAfterWeb, chats, { isLocal: true });
+        expect(desktopUpdate).toEqual({
+            since: 1000,
+            seen: { 'c-desk-read': 'g-desk', 'c-legacy-read': 'g-leg' },
+        });
+        desktopUi.markReadStateMigrated('p1');
+
+        const daemonAfterDesktop = {
+            since: 1000,
+            seen: { 'c-web-read': 'g-web-now', 'c-desk-read': 'g-desk', 'c-legacy-read': 'g-leg' },
+        };
+        // Restarting Desktop after migration sends no further migration update and preserves exact unread state.
+        const restartedDesktop = new UiStore(desktopStorage).forProject('p1');
+        expect(
+            restartedDesktop.reconcileRemoteReadState('p1', daemonAfterDesktop, chats, { isLocal: true })
+        ).toBeUndefined();
+        expect([
+            restartedDesktop.hasUnreadChatCompletion(histChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(webReadChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(desktopReadChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(legacyReadChat, undefined, true),
+            restartedDesktop.hasUnreadChatCompletion(unreadChat, undefined, true),
+        ]).toEqual([false, false, false, false, true]);
+    });
+
+    it('ignores an out-of-order stale remote read state while a newer local mark-seen push is in flight', () => {
+        const storage = memoryStorage({
+            'clowdy:ui:p1:chat-completions': JSON.stringify({
+                since: 1,
+                seen: {},
+                generations: { c1: 'g2' },
+            }),
+        });
+        const ui = new UiStore(storage).forProject('p1');
+        const chatV2 = { id: 'c1', projectId: 'p1', completion: { id: 'g2', at: 20, runId: 'r1' } };
+
+        // Reconciling a stale daemon snapshot (`g1`) preserves newer local `g2` and queues `g2` to push.
+        expect(
+            ui.reconcileRemoteReadState('p1', { since: 1, seen: { c1: 'g1' } }, [chatV2], { isLocal: true })
+        ).toEqual({ seen: { c1: 'g2' } });
+        expect(ui.hasUnreadChatCompletion(chatV2, undefined, true)).toBe(false);
+
+        // An out-of-order `chatRead.upserted` with `g1` while `g2` is still pending is ignored.
+        ui.applyRemoteReadState('p1', { since: 1, seen: { c1: 'g1' } });
+        expect(ui.hasUnreadChatCompletion(chatV2, undefined, true)).toBe(false);
+
+        ui.applyRemoteReadState('p1', { since: 1, seen: { c1: 'g2' } });
+        expect(ui.hasUnreadChatCompletion(chatV2, undefined, true)).toBe(false);
     });
 
     it('opens a place of a project from elsewhere: a task (in the side panel), a run, a chat', () => {
@@ -1704,5 +1845,176 @@ describe('UiStore', () => {
             ui.openChat('c_main');
             expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([false, 'tasks']);
         });
+    });
+
+    it('updates the open draft header when a remote new-chat draft update arrives', () => {
+        const ui = new UiStore(memoryStorage()).forProject('p1');
+        const created = ui.newChatDrafts.createOrOpen('fld-1', null);
+        ui.openDraftId(created.id);
+
+        ui.applyRemoteNewChatDraft(
+            {
+                id: created.id,
+                projectId: 'p1',
+                folderId: 'fld-2',
+                workspace: { mode: 'new', base: 'origin/main' },
+                doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Remote' }] }] },
+                files: [],
+                attachments: [],
+                engine: 'codex',
+                revision: 2,
+                updatedAt: 200,
+            },
+            undefined,
+            'local'
+        );
+
+        expect([ui.draftFolderId, ui.draftWorkspace, ui.draftEngine]).toEqual([
+            'fld-2',
+            { mode: 'new', base: 'origin/main' },
+            'codex',
+        ]);
+
+        // Deleting the currently open draft remotely replaces draftId with a live draft so typing still persists.
+        expect(ui.applyRemoteNewChatDraftDelete(created.id, 'local', 'p1')).toBe(true);
+        expect(ui.draft).toBe(true);
+        expect(ui.draftId).toBeTruthy();
+        expect(ui.draftId).not.toBe(created.id);
+        expect(ui.newChatDrafts.get(ui.draftId!)).toBeDefined();
+        ui.dispose();
+    });
+
+    it('hydrates remote UI order echo-free without altering per-device layout, folds, or selection', () => {
+        const storage = memoryStorage();
+        const onOrderChange = vi.fn();
+        const ui = new UiStore(
+            storage,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            onOrderChange
+        ).forProject('p1');
+
+        ui.setChatListLayout('folder');
+        ui.toggleFolderCollapsed('fld-1');
+        ui.toggleWorktreeCollapsed('@worktree:fld-1:wt-a');
+        ui.toggleChatExpanded('c-1');
+        ui.openChat('c-1');
+
+        const applied = ui.applyRemoteUiOrder('local\0p1', {
+            worktreeOrder: ['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a'],
+            worktreeCreations: { '@worktree:fld-1:wt-b': { time: 500, chatId: 'c-2' } },
+            worktreeMoves: ['@worktree:fld-1:wt-b'],
+            chatOrder: ['c-2', 'c-1'],
+            revision: 2,
+            updatedAt: 1000,
+        });
+
+        expect(applied).toBe(true);
+        expect(onOrderChange).not.toHaveBeenCalled();
+        expect({
+            worktreeOrder: ui.worktreeOrder,
+            worktreeCreations: ui.worktreeCreations,
+            worktreeMoves: ui.worktreeMoves,
+            chatOrder: ui.chatOrder,
+            groupByFolder: ui.groupByFolder,
+            groupByWorktree: ui.groupByWorktree,
+            collapsedFolders: ui.collapsedFolders,
+            collapsedWorktrees: ui.collapsedWorktrees,
+            expandedChats: ui.expandedChats,
+            chatId: ui.chatId,
+        }).toEqual({
+            worktreeOrder: ['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a'],
+            worktreeCreations: { '@worktree:fld-1:wt-b': { time: 500, chatId: 'c-2' } },
+            worktreeMoves: ['@worktree:fld-1:wt-b'],
+            chatOrder: ['c-2', 'c-1'],
+            groupByFolder: true,
+            groupByWorktree: false,
+            collapsedFolders: ['fld-1'],
+            collapsedWorktrees: ['@worktree:fld-1:wt-a'],
+            expandedChats: ['c-1'],
+            chatId: 'c-1',
+        });
+
+        // Duplicate or older revisions are ignored without touching current order.
+        expect(
+            ui.applyRemoteUiOrder('local\0p1', {
+                worktreeOrder: ['@worktree:fld-1:stale'],
+                worktreeCreations: {},
+                worktreeMoves: [],
+                chatOrder: ['c-stale'],
+                revision: 2,
+                updatedAt: 900,
+            })
+        ).toBe(false);
+        expect(ui.worktreeOrder).toEqual(['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a']);
+
+        // No-op mutations do not fire outbound notifications; real mutations do.
+        ui.setWorktreeOrder(['@worktree:fld-1:wt-b', '@worktree:fld-1:wt-a']);
+        ui.markWorktreesMoved(['@worktree:fld-1:wt-b']);
+        ui.setChatOrder(['c-2', 'c-1']);
+        expect(onOrderChange).not.toHaveBeenCalled();
+
+        ui.setChatOrder(['c-1', 'c-2']);
+        expect(onOrderChange).toHaveBeenCalledTimes(1);
+        expect(onOrderChange).toHaveBeenCalledWith('p1');
+        ui.dispose();
+    });
+
+    it('sanitizes invalid legacy UI order keys and preserves other daemons during multi-daemon merge', () => {
+        const storage = memoryStorage({
+            'clowdy:ui:space-1': JSON.stringify({
+                worktreeOrder: ['', '@worktree:fld_a:%2Fa', '@worktree:fld_b:%2Fb'],
+                worktreeCreations: {
+                    '@worktree:fld_a:%2Fa': { time: 123.9, chatId: 'c-a1' },
+                    '@worktree:fld_bad:%2Fbad': { time: 10, chatId: 'bad id with spaces' },
+                    '@worktree:fld_b:%2Fb': { time: 456, chatId: 'c-b1' },
+                },
+                worktreeMoves: ['', '@worktree:fld_b:%2Fb'],
+                chatOrder: ['c-a1', 'invalid chat!', 'c-b1'],
+            }),
+        });
+        const ui = new UiStore(storage).forProject('space-1');
+
+        expect(ui.uiOrderInput()).toEqual({
+            worktreeOrder: ['@worktree:fld_a:%2Fa', '@worktree:fld_b:%2Fb'],
+            worktreeCreations: {
+                '@worktree:fld_a:%2Fa': { time: 123, chatId: 'c-a1' },
+                '@worktree:fld_b:%2Fb': { time: 456, chatId: 'c-b1' },
+            },
+            worktreeMoves: ['@worktree:fld_b:%2Fb'],
+            chatOrder: ['c-a1', 'c-b1'],
+        });
+
+        ui.applyRemoteUiOrder(
+            'daemon-a\0prj-a',
+            {
+                worktreeOrder: ['@worktree:fld_a:%2Fa2', '@worktree:fld_a:%2Fa'],
+                worktreeCreations: { '@worktree:fld_a:%2Fa2': { time: 999, chatId: 'c-a2' } },
+                worktreeMoves: ['@worktree:fld_a:%2Fa2'],
+                chatOrder: ['c-a2', 'c-a1'],
+                revision: 1,
+                updatedAt: 1000,
+            },
+            {
+                folderIds: new Set(['fld_b']),
+                chatIds: new Set(['c-b1']),
+                worktreeKeys: new Set(['@worktree:fld_b:%2Fb']),
+            }
+        );
+
+        expect(ui.uiOrderInput()).toEqual({
+            worktreeOrder: ['@worktree:fld_a:%2Fa2', '@worktree:fld_a:%2Fa', '@worktree:fld_b:%2Fb'],
+            worktreeCreations: {
+                '@worktree:fld_b:%2Fb': { time: 456, chatId: 'c-b1' },
+                '@worktree:fld_a:%2Fa2': { time: 999, chatId: 'c-a2' },
+            },
+            worktreeMoves: ['@worktree:fld_a:%2Fa2', '@worktree:fld_b:%2Fb'],
+            chatOrder: ['c-a2', 'c-a1', 'c-b1'],
+        });
+        ui.dispose();
     });
 });

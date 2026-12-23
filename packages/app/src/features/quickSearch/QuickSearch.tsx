@@ -1,24 +1,31 @@
 import { Button } from '@clowdy/components/Button';
 import { FileIcon } from '@clowdy/components/FileIcon';
+import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Modal, useModalContext } from '@clowdy/components/Modal';
 import { Scrollable } from '@clowdy/components/Scrollable';
+import { Shimmer } from '@clowdy/components/Shimmer';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { basename, dirname } from '@clowdy/file-manager/paths';
 import * as m from '@clowdy/i18n/messages';
-import { Folder, Search } from '@clowdy/icons/14';
+import { Stop } from '@clowdy/icons/12';
+import { Folder, Search, TerminalSquare } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { formatDate, formatRelativeDate } from '@clowdy/lib/date';
 import { observer } from 'mobx-react-lite';
 import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
 import { CommandHotkey } from '../../hotkeys';
+import { StatusDot } from '../../shared';
 import { ChatIcon } from '../agents/ChatIcon';
+import { serverTypeIcon } from '../servers/serverIcon';
+import { SERVER_CONTROL_GLYPH, serverDotTone, serverType } from '../servers/serverRows';
 import { Marked, visiblePreview, wordRanges } from './preview';
 import styles from './QuickSearch.module.css';
 import {
     type Found,
     type FoundChat,
+    type FoundCommand,
     type FoundDoc,
     type FoundFile,
     type FoundLine,
@@ -38,6 +45,9 @@ const PLACEHOLDERS: Record<QuickSearchTab, string> = {
     get all() {
         return m.desktop_workspace_search_chats_files_documents_and_the_text_in_them();
     },
+    get commands() {
+        return m.desktop_workspace_search_commands_and_links();
+    },
     get chats() {
         return m.desktop_workspace_search_chats_by_title();
     },
@@ -52,10 +62,13 @@ const PLACEHOLDERS: Record<QuickSearchTab, string> = {
     },
 };
 
-/** What an empty list says while nothing is typed: the chats tabs list the latest chats, so they say so only when there are none. */
+/** What an empty list says while nothing is typed: the commands and chats tabs list their entries directly, so they say so only when there are none. */
 const HINTS: Record<QuickSearchTab, string> = {
     get all() {
         return m.desktop_workspace_find_a_chat_by_its_title_a_file_or_a_document_by_its_name_or_a_line_by_its_words();
+    },
+    get commands() {
+        return m.desktop_conversation_no_commands_or_links();
     },
     get chats() {
         return m.desktop_workspace_no_chats_yet();
@@ -75,6 +88,9 @@ const EMPTY: Record<QuickSearchTab, string> = {
     get all() {
         return m.desktop_workspace_nothing_found();
     },
+    get commands() {
+        return m.desktop_workspace_no_commands_or_links_found();
+    },
     get chats() {
         return m.desktop_workspace_no_chats_found();
     },
@@ -92,12 +108,41 @@ const EMPTY: Record<QuickSearchTab, string> = {
 /** The id of the row at `index`, for the field to name the row the keys are on. */
 const rowId = (list: string, index: number) => `${list}-${index}`;
 
+function emptyNotice({
+    tab,
+    blank,
+    error,
+    answered,
+    pending,
+}: {
+    tab: QuickSearchTab;
+    blank: boolean;
+    error: string | null;
+    answered: boolean;
+    pending: boolean;
+}): { text: string; isError: boolean } {
+    if (blank) {
+        if (tab === 'commands') {
+            if (error) return { text: `Couldn't load: ${error}`, isError: true };
+
+            return { text: answered && !pending ? HINTS.commands : '', isError: false };
+        }
+
+        return { text: HINTS[tab], isError: false };
+    }
+
+    if (error) return { text: `Couldn't search: ${error}`, isError: true };
+
+    return { text: answered && !pending ? EMPTY[tab] : '', isError: false };
+}
+
 function Row({
     id,
     found,
     query,
     active,
     onOpen,
+    onClose,
     onHover,
 }: {
     id: string;
@@ -105,19 +150,25 @@ function Row({
     query: string;
     active: boolean;
     onOpen: () => void;
+    onClose: () => void;
     onHover: () => void;
 }) {
+    const pressable = found.kind !== 'command' || found.primaryAction !== undefined;
+
     return (
         <div
             id={id}
             role="option"
             aria-selected={active}
             data-active={active || undefined}
+            data-pressable={pressable || undefined}
             className={styles.row}
             onClick={onOpen}
             onMouseMove={onHover}
         >
-            {found.kind === 'chat' ? (
+            {found.kind === 'command' ? (
+                <CommandRow found={found} query={query} onClose={onClose} />
+            ) : found.kind === 'chat' ? (
                 <ChatRow found={found} query={query} />
             ) : found.kind === 'line' ? (
                 <LineRow found={found} />
@@ -127,6 +178,64 @@ function Row({
         </div>
     );
 }
+
+const CommandRow = observer(function CommandRow({
+    found,
+    query,
+    onClose,
+}: {
+    found: FoundCommand;
+    query: string;
+    onClose: () => void;
+}) {
+    const { row, note, showOutput, stop } = found;
+    const { server } = row;
+    const starting = server.status === 'starting' || row.pending === 'start';
+    const type = serverType(server);
+    const hasControls = row.canShowOutput || row.canStop;
+
+    return (
+        <>
+            <span className={styles.chatIcon}>{serverTypeIcon(server, type)}</span>
+            <span className={styles.main}>
+                <Marked text={server.name} ranges={wordRanges(server.name, query)} />
+            </span>
+            <span className={styles.trail}>
+                {server.kind !== 'link' && <StatusDot size="sm" tone={serverDotTone(server.status)} />}
+                {note && (
+                    <Text truncate variant="xs" color="secondary" className={styles.meta}>
+                        {starting ? <Shimmer duration={1}>{note}</Shimmer> : note}
+                    </Text>
+                )}
+                {hasControls && (
+                    <RowControls className={styles.commandControls}>
+                        {row.canShowOutput && (
+                            <RowActionButton
+                                data-action="output"
+                                icon={<TerminalSquare />}
+                                label={m.desktop_show_output_named({ name: server.name })}
+                                tooltip={m.desktop_workspace_show_output()}
+                                onPress={() => {
+                                    onClose();
+                                    showOutput();
+                                }}
+                            />
+                        )}
+                        {row.canStop && (
+                            <RowActionButton
+                                data-action="stop"
+                                icon={<Stop size={SERVER_CONTROL_GLYPH} />}
+                                label={m.desktop_stop_named({ name: server.name })}
+                                tooltip={m.desktop_workspace_stop()}
+                                onPress={() => stop()}
+                            />
+                        )}
+                    </RowControls>
+                )}
+            </span>
+        </>
+    );
+});
 
 function ChatRow({ found: { chat, run, unread, note }, query }: { found: FoundChat; query: string }) {
     const lastActive = formatDate(chat.updatedAt);
@@ -203,13 +312,21 @@ function LineRow({ found }: { found: FoundLine }) {
 export const QuickSearch = observer(function QuickSearch({ model, folder }: QuickSearchProps) {
     const { modal } = useModalContext();
     const field = useRef<HTMLInputElement>(null);
+    const tabsRef = useRef<HTMLDivElement>(null);
     const historySelection = useRef(false);
     const list = useId();
     const { tab, query, sections, rows, active, pending, error, answered, blank } = model;
     const activeIndex = active ? rows.indexOf(active) : -1;
+    const emptyState = rows.length === 0 ? emptyNotice({ tab, blank, error, answered, pending }) : null;
 
-    // After a tab was pressed with the pointer, the keys are still the field's.
-    useEffect(() => field.current?.focus(), [tab]);
+    // After a tab was pressed with the pointer, the keys are still the field's; keep the active tab visible when tabs scroll horizontally.
+    useEffect(() => {
+        field.current?.focus();
+        tabsRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({
+            block: 'nearest',
+            inline: 'nearest',
+        });
+    }, [tab]);
 
     useLayoutEffect(() => {
         if (!historySelection.current) return;
@@ -315,6 +432,7 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
                                             query={query}
                                             active={index === activeIndex}
                                             onOpen={() => open(found)}
+                                            onClose={() => modal.cancel()}
                                             onHover={() => model.activate(found)}
                                         />
                                     );
@@ -324,13 +442,18 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
                     </div>
                 </Scrollable>
             ) : (
-                <div className={styles.empty} role={error ? 'alert' : 'status'}>
-                    {blank ? HINTS[tab] : error ? `Couldn't search: ${error}` : answered && !pending ? EMPTY[tab] : ''}
+                <div className={styles.empty} role={emptyState?.isError ? 'alert' : 'status'}>
+                    {emptyState?.text ?? ''}
                 </div>
             )}
 
             <div className={styles.footer}>
-                <div className={styles.tabs} role="group" aria-label={m.desktop_workspace_what_to_search()}>
+                <div
+                    ref={tabsRef}
+                    className={styles.tabs}
+                    role="group"
+                    aria-label={m.desktop_workspace_what_to_search()}
+                >
                     {QUICK_SEARCH_TABS.map(({ value, label }) => (
                         <Button
                             key={value}

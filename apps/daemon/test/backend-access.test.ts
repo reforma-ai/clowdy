@@ -250,20 +250,7 @@ test('assignees and AI profiles follow exact Space access and keep historical at
     );
 });
 test('an administrator reads no private chat tasks of another person and settings follow the role', async () => {
-    const { ada, sam, web, tasks, machines, worker, as, acme, store } = await fixture();
-    await store.db.write(tx =>
-        machines.setSpaceGrant(
-            tx,
-            as(sam),
-            (
-                worker as {
-                    machineId: string;
-                }
-            ).machineId,
-            web.id,
-            true
-        )
-    );
+    const { ada, sam, web, tasks, worker, as, acme, store } = await fixture();
     await store.db.write(tx => tasks.registerMachineChat(tx, worker, web.id, 'chat_sam', {}, {}));
     const task = await store.db.write(tx => tasks.create(tx, as(sam), web.id, { title: 'Sam work' }));
     await store.db.write(tx => tasks.recordLocalChat(tx, worker, web.id, task.id, { chatId: 'chat_sam' }, {}));
@@ -286,18 +273,11 @@ test('an administrator reads no private chat tasks of another person and setting
     expect((await store.db.read(tx => settings.resolved(tx, as(sam), web.id))).canEditPolicy).toBe(false);
     expect((await store.db.read(tx => settings.resolved(tx, as(ada), web.id))).canEditPolicy).toBe(true);
 });
-test('narrowing access revokes at once: claims released, grants removed, revision moved, grants never widen', async () => {
-    const { store, ada, sam, acme, web, ops, tasks, machines, worker, as } = await fixture();
-    const machineId = (
-        worker as {
-            machineId: string;
-        }
-    ).machineId;
-    // A grant for a Space the owner does not reach is refused as unknown.
-    expect(
-        await code(async () => await store.db.write(tx => machines.setSpaceGrant(tx, as(sam), machineId, ops.id, true)))
-    ).toBe('not_found');
-    await store.db.write(tx => machines.setSpaceGrant(tx, as(sam), machineId, web.id, true));
+test('narrowing access revokes at once: claims released, revision moved, and worker access follows owner membership', async () => {
+    const { store, ada, sam, acme, web, ops, tasks, worker, as } = await fixture();
+    // Sam's machine reaches only the Spaces Sam reaches.
+    expect(await code(async () => await store.db.write(tx => tasks.board(tx, worker, ops.id)))).toBe('forbidden');
+    expect(await code(async () => await store.db.write(tx => tasks.board(tx, worker, web.id)))).toBe('ok');
     const task = await store.db.write(tx => tasks.create(tx, as(sam), web.id, { title: 'Claimed' }));
     await store.db.write(tx => tasks.registerMachineChat(tx, worker, web.id, 'chat_w', {}, {}));
     await store.db.write(tx => tasks.claim(tx, worker, web.id, task.id, { chatId: 'chat_w' }));
@@ -311,14 +291,14 @@ test('narrowing access revokes at once: claims released, grants removed, revisio
     );
     expect(await code(async () => await store.db.write(tx => tasks.board(tx, as(sam), web.id)))).toBe('forbidden');
     expect(await code(async () => await store.db.write(tx => tasks.board(tx, worker, web.id)))).toBe('forbidden');
+    expect(await code(async () => await store.db.write(tx => tasks.board(tx, worker, ops.id)))).toBe('ok');
     expect((await store.db.write(tx => tasks.revision(tx, as(ada), web.id))).revision).toBeGreaterThan(before);
     expect((await store.db.write(tx => tasks.detail(tx, as(ada), web.id, task.id))).task.claim).toBeNull();
-    expect((await store.db.write(tx => machines.get(tx, as(sam), machineId, false))).spaceIds).not.toContain(web.id);
-    // Access back: the old grant does not come back by itself.
+    // Access back: the owner's machine automatically regains every active Space the owner can use.
     await store.db.write(tx =>
         store.setMembership(tx, as(ada), acme.id, sam.user.id, { role: 'member', spaceAccess: 'all' })
     );
-    expect(await code(async () => await store.db.write(tx => tasks.board(tx, worker, web.id)))).toBe('forbidden');
+    expect(await code(async () => await store.db.write(tx => tasks.board(tx, worker, web.id)))).toBe('ok');
 });
 test('Organization administrators manage their own members only and the final administrator stays', async () => {
     const { directory, store, root, ada, sam, al, gil, acme, globex, as } = await fixture();

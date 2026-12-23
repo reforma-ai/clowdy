@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendGitHub } from '../src/backend/github';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
@@ -69,10 +70,14 @@ test('team repository onboarding through space ensure uses scoped clone lease cl
             url: `http://127.0.0.1:${server.port}`,
             code: (await store.db.write(tx => machines.createPairing(tx, b.client.principal))).code,
         });
-        await store.db.write(tx => machines.setSpaceGrant(tx, b.client.principal, paired.machine.id, space.id, true));
-        await store.db.write(tx =>
-            machines.update(tx, b.client.principal, paired.machine.id, { teamId: b.team.id }, false)
-        );
+        await store.db.write(async tx => {
+            await machines.update(tx, b.client.principal, paired.machine.id, { controllerRequired: true }, false);
+            const trust = new BackendClientTrust(store);
+            const credentialId = await store.credentialId(tx, b.client.token);
+            const request = await trust.request(tx, b.user.id, credentialId, { name: 'Onboarding client' });
+            const code = await trust.physicalCode(tx, local.membership(store.backendId)!.token, request.id);
+            expect(await trust.confirm(tx, b.user.id, credentialId, request.id, code.code)).toBe(true);
+        });
         const tasks = new BackendTasks(store);
         const folder = await store.db.write(tx =>
             tasks.createFolder(tx, b.client.principal, space.id, {

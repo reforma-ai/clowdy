@@ -5,6 +5,8 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
+    chatIdFromComposerDraftKey,
+    chatIdFromReadTargetKey,
     chatModeForAutopilotLevel,
     chatsForRemovedFolders,
     commitMessageAgent,
@@ -15,6 +17,7 @@ import {
     followedPreset,
     isBusyRunStatus,
     isTerminalRunStatus,
+    isValidComposerDraftKey,
     latestBranchPullRequest,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
@@ -24,9 +27,12 @@ import {
     normalizeAutopilotProfiles,
     PROTOCOL_VERSION,
     parsePullRequestUrl,
+    projectUiOrderInputSchema,
     resolveAutopilotPolicy,
     resolveSpaceAutopilotProfiles,
     STOPPED_TOOL,
+    syncedComposerDocHasContent,
+    syncedComposerDocText,
     turnScopeTrees,
     writesCommitMessages,
 } from '@clowdy/protocol';
@@ -101,6 +107,8 @@ import type {
     ChatId,
     ChatPullRequestItem,
     ChatPullRequestLink,
+    ChatReadState,
+    ChatReadUpdate,
     ChatWorkspace,
     ChatWorkspaceRemoval,
     ClowdyEvent,
@@ -167,6 +175,8 @@ import type {
     ProjectId,
     ProjectInfo,
     ProjectSnapshot,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     ProjectWorkspaceInfo,
     QuestionNoteInput,
     QueuedMessage,
@@ -181,6 +191,10 @@ import type {
     SleepMode,
     StreamItem,
     StreamItemBody,
+    SyncedComposerDraft,
+    SyncedComposerDraftInput,
+    SyncedNewChatDraft,
+    SyncedNewChatDraftInput,
     Task,
     TaskArchivePage,
     TaskCommentsPage,
@@ -220,6 +234,18 @@ export interface FixtureTransportOptions {
     gitLab?: FixtureGitLabScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
+    /** Advertises durable chat completion generations on `ActivitySnapshot`. */
+    chatCompletions?: boolean;
+    /** Enables synced per-actor read states in `ActivitySnapshot` and seeds initial per-project read states. */
+    readStates?: Record<ProjectId, ChatReadState>;
+    /** Enables synced per-actor composer and new-chat drafts in snapshots. */
+    draftSync?: boolean;
+    /** Seeds initial synced existing-chat / `ask_user` drafts (also enables draft sync). */
+    composerDrafts?: readonly SyncedComposerDraft[];
+    /** Seeds initial synced new-chat drafts (also enables draft sync). */
+    newChatDrafts?: readonly SyncedNewChatDraft[];
+    /** Seeds initial per-actor sidebar worktree and root chat order by project ID. */
+    uiOrders?: Record<ProjectId, ProjectUiOrder>;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -409,6 +435,13 @@ export class FixtureTransport implements Transport {
     readonly #mergeConflicts = new Map<string, Extract<GitBranchMergeResult, { state: 'conflicts' }>>();
     readonly #archivedPullRequests = new Map<string, boolean>();
     readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
+    readonly #chatCompletions: boolean;
+    readonly #readSyncEnabled: boolean;
+    readonly #readStates = new Map<ProjectId, ChatReadState>();
+    readonly #draftSyncEnabled: boolean;
+    readonly #composerDrafts = new Map<string, SyncedComposerDraft>();
+    readonly #newChatDrafts = new Map<string, SyncedNewChatDraft>();
+    readonly #uiOrders = new Map<ProjectId, ProjectUiOrder>();
 
     constructor({
         data = createFixtureData(),
@@ -419,9 +452,38 @@ export class FixtureTransport implements Transport {
         gitHub,
         gitLab,
         servers,
+        chatCompletions = false,
+        readStates,
+        draftSync,
+        composerDrafts,
+        newChatDrafts,
+        uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
+        this.#chatCompletions = chatCompletions;
+        this.#readSyncEnabled = readStates !== undefined;
+        this.#draftSyncEnabled = Boolean(draftSync || composerDrafts !== undefined || newChatDrafts !== undefined);
+        if (readStates) {
+            for (const [projectId, state] of Object.entries(readStates)) {
+                this.#readStates.set(projectId, structuredClone(state));
+            }
+        }
+        if (composerDrafts) {
+            for (const draft of composerDrafts) {
+                this.#composerDrafts.set(`${draft.projectId}\0${draft.key}`, structuredClone(draft));
+            }
+        }
+        if (newChatDrafts) {
+            for (const draft of newChatDrafts) {
+                this.#newChatDrafts.set(`${draft.projectId}\0${draft.id}`, structuredClone(draft));
+            }
+        }
+        if (uiOrders) {
+            for (const [projectId, order] of Object.entries(uiOrders)) {
+                this.#uiOrders.set(projectId, structuredClone(order));
+            }
+        }
         this.#servers = new FixtureServers(
             {
                 openTerminal: (projectId, place, terminal) => {
@@ -500,18 +562,34 @@ export class FixtureTransport implements Transport {
             cursor: this.#cursor,
             projects: this.#listed(),
             activity: {
+                ...(this.#chatCompletions && { chatCompletions: true }),
                 chats: this.#data.chats
                     .filter(chat => visible.has(chat.id))
-                    .map(({ id, projectId, title, engine, orchestratorRunId, parentChatId, sideChat, archivedAt }) => ({
-                        id,
-                        projectId,
-                        title,
-                        engine,
-                        orchestratorRunId,
-                        parentChatId,
-                        sideChat,
-                        archivedAt,
-                    })),
+                    .map(
+                        ({
+                            id,
+                            projectId,
+                            title,
+                            engine,
+                            orchestratorRunId,
+                            parentChatId,
+                            sideChat,
+                            archivedAt,
+                            completion,
+                            intermediateReply,
+                        }) => ({
+                            id,
+                            projectId,
+                            title,
+                            engine,
+                            orchestratorRunId,
+                            parentChatId,
+                            sideChat,
+                            archivedAt,
+                            ...(completion && { completion }),
+                            ...(intermediateReply && { intermediateReply }),
+                        })
+                    ),
                 runs: this.#data.runs
                     .filter(
                         run =>
@@ -551,6 +629,45 @@ export class FixtureTransport implements Transport {
                             finishedAt,
                         })
                     ),
+                ...((this.#readSyncEnabled || this.#readStates.size > 0) && {
+                    readStates: Object.fromEntries(this.#readStates),
+                }),
+                ...((this.#draftSyncEnabled || this.#composerDrafts.size > 0 || this.#newChatDrafts.size > 0) && {
+                    drafts: [...this.#composerDrafts.values()]
+                        .filter(draft => {
+                            const chat = byId.get(draft.chatId);
+                            return (
+                                chat &&
+                                chat.archivedAt === undefined &&
+                                (syncedComposerDocHasContent(draft.doc) ||
+                                    draft.files.length > 0 ||
+                                    draft.reply !== undefined)
+                            );
+                        })
+                        .map(({ projectId, chatId, key, updatedAt }) => ({ projectId, chatId, key, updatedAt })),
+                    newDrafts: [...this.#newChatDrafts.values()].map(draft => {
+                        const firstLine = syncedComposerDocText(draft.doc)
+                            .split('\n')
+                            .map(line => line.trim())
+                            .find(Boolean);
+                        const title = !firstLine
+                            ? ''
+                            : firstLine.length > 60
+                              ? `${firstLine.slice(0, 59)}…`
+                              : firstLine;
+                        return {
+                            id: draft.id,
+                            projectId: draft.projectId,
+                            title,
+                            hasContent:
+                                syncedComposerDocHasContent(draft.doc) ||
+                                draft.files.length > 0 ||
+                                draft.attachments.length > 0 ||
+                                draft.reply !== undefined,
+                            updatedAt: draft.updatedAt,
+                        };
+                    }),
+                }),
             },
             home: '/Users/dev',
             worktreeStart: this.#worktreeStart,
@@ -560,6 +677,161 @@ export class FixtureTransport implements Transport {
             threadLimits: this.#threadLimits,
             workflowMaxConcurrentAgents: this.#workflowMaxConcurrentAgents,
         });
+    }
+
+    async updateChatReadState(projectId: ProjectId, update: ChatReadUpdate): Promise<ChatReadState> {
+        this.#project(projectId);
+        if (update.seedSince === undefined && update.since === undefined && update.seen === undefined) {
+            throw new TransportError('At least one of seedSince, since, or seen is required', 400);
+        }
+
+        const validatedSeen: Array<[string, string]> = [];
+        for (const [targetKey, generationId] of Object.entries(update.seen ?? {})) {
+            const chatId = chatIdFromReadTargetKey(targetKey);
+            if (!chatId) throw new TransportError(`Invalid chat read target key: ${targetKey}`, 400);
+            const chat = this.#data.chats.find(
+                candidate => candidate.id === chatId && candidate.projectId === projectId
+            );
+            if (!chat) throw new TransportError(`No such chat: ${chatId}`, 404);
+            validatedSeen.push([targetKey, generationId]);
+        }
+
+        const current = this.#readStates.get(projectId);
+        const next: ChatReadState = {
+            ...(current?.since !== undefined && { since: current.since }),
+            seen: { ...(current?.seen ?? {}) },
+        };
+        let changed = false;
+
+        if (update.seedSince !== undefined && next.since === undefined) {
+            next.since = update.seedSince;
+            changed = true;
+        }
+        if (update.since !== undefined) {
+            next.since = update.since;
+            changed = true;
+        }
+        if (validatedSeen.length > 0) {
+            for (const [targetKey, generationId] of validatedSeen) {
+                next.seen[targetKey] = generationId;
+            }
+            changed = true;
+        }
+
+        if (changed) {
+            this.#readStates.set(projectId, next);
+            this.#emit(projectId, { type: 'chatRead.upserted', readState: structuredClone(next) });
+        }
+
+        return structuredClone(next);
+    }
+
+    async upsertComposerDraft(
+        projectId: ProjectId,
+        draftKey: string,
+        body: SyncedComposerDraftInput
+    ): Promise<SyncedComposerDraft> {
+        this.#project(projectId);
+        if (!isValidComposerDraftKey(draftKey, body.chatId)) {
+            throw new TransportError('Invalid composer draft key', 400);
+        }
+        const chat = this.#data.chats.find(
+            candidate => candidate.id === body.chatId && candidate.projectId === projectId
+        );
+        if (!chat) throw new TransportError(`No such chat: ${body.chatId}`, 404);
+
+        const mapKey = `${projectId}\0${draftKey}`;
+        const existing = this.#composerDrafts.get(mapKey);
+        const draft: SyncedComposerDraft = {
+            key: draftKey,
+            projectId,
+            chatId: body.chatId,
+            doc: structuredClone(body.doc),
+            files: structuredClone(body.files),
+            ...(body.reply !== undefined && { reply: structuredClone(body.reply) }),
+            revision: (existing?.revision ?? 0) + 1,
+            updatedAt: Date.now(),
+        };
+        this.#composerDrafts.set(mapKey, draft);
+        this.#emit(projectId, { type: 'composerDraft.upserted', draft: structuredClone(draft) });
+        return structuredClone(draft);
+    }
+
+    async deleteComposerDraft(projectId: ProjectId, draftKey: string): Promise<void> {
+        this.#project(projectId);
+        const chatId = chatIdFromComposerDraftKey(draftKey);
+        if (!chatId) throw new TransportError('Invalid composer draft key', 400);
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId && candidate.projectId === projectId);
+        if (!chat) throw new TransportError(`No such chat: ${chatId}`, 404);
+
+        const mapKey = `${projectId}\0${draftKey}`;
+        if (this.#composerDrafts.delete(mapKey)) {
+            this.#emit(projectId, { type: 'composerDraft.deleted', chatId, key: draftKey });
+        }
+    }
+
+    async upsertNewChatDraft(
+        projectId: ProjectId,
+        draftId: string,
+        body: SyncedNewChatDraftInput
+    ): Promise<SyncedNewChatDraft> {
+        this.#project(projectId);
+        if (!/^[A-Za-z0-9_-]{1,200}$/.test(draftId)) {
+            throw new TransportError('Invalid new-chat draft id', 400);
+        }
+
+        const mapKey = `${projectId}\0${draftId}`;
+        const existing = this.#newChatDrafts.get(mapKey);
+        const draft: SyncedNewChatDraft = {
+            id: draftId,
+            projectId,
+            folderId: body.folderId,
+            workspace: structuredClone(body.workspace),
+            doc: structuredClone(body.doc),
+            files: structuredClone(body.files),
+            attachments: structuredClone(body.attachments),
+            ...(body.reply !== undefined && { reply: structuredClone(body.reply) }),
+            ...(body.engine !== undefined && { engine: body.engine }),
+            ...(body.model !== undefined && { model: body.model }),
+            ...(body.effort !== undefined && { effort: body.effort }),
+            ...(body.fast !== undefined && { fast: body.fast }),
+            ...(body.taskId !== undefined && { taskId: body.taskId }),
+            revision: (existing?.revision ?? 0) + 1,
+            updatedAt: Date.now(),
+        };
+        this.#newChatDrafts.set(mapKey, draft);
+        this.#emit(projectId, { type: 'newChatDraft.upserted', draft: structuredClone(draft) });
+        return structuredClone(draft);
+    }
+
+    async deleteNewChatDraft(projectId: ProjectId, draftId: string): Promise<void> {
+        this.#project(projectId);
+        if (!/^[A-Za-z0-9_-]{1,200}$/.test(draftId)) {
+            throw new TransportError('Invalid new-chat draft id', 400);
+        }
+
+        const mapKey = `${projectId}\0${draftId}`;
+        if (this.#newChatDrafts.delete(mapKey)) {
+            this.#emit(projectId, { type: 'newChatDraft.deleted', draftId });
+        }
+    }
+
+    async saveProjectUiOrder(projectId: ProjectId, order: ProjectUiOrderInput): Promise<ProjectUiOrder> {
+        this.#project(projectId);
+        const parsed = projectUiOrderInputSchema.safeParse(order);
+        if (!parsed.success) {
+            throw new TransportError('Invalid UI order', 400);
+        }
+
+        const existing = this.#uiOrders.get(projectId);
+        const saved: ProjectUiOrder = {
+            ...structuredClone(parsed.data),
+            revision: (existing?.revision ?? 0) + 1,
+            updatedAt: Date.now(),
+        };
+        this.#uiOrders.set(projectId, saved);
+        this.#emit(projectId, { type: 'projectOrder.upserted', uiOrder: structuredClone(saved) });
+        return structuredClone(saved);
     }
 
     async getFolderRemovalPreview(projectId: ProjectId, folderId: FolderId): Promise<FolderRemovalPreview> {
@@ -2065,6 +2337,11 @@ export class FixtureTransport implements Transport {
             runs: data.runs.filter(run => run.projectId === projectId),
             chatTaskLinks: data.chatTaskLinks.filter(link => chatIds.has(link.chatId)),
             runTaskLinks: data.runTaskLinks.filter(link => runIds.has(link.runId)),
+            ...((this.#draftSyncEnabled || this.#composerDrafts.size > 0 || this.#newChatDrafts.size > 0) && {
+                composerDrafts: [...this.#composerDrafts.values()].filter(draft => draft.projectId === projectId),
+                newChatDrafts: [...this.#newChatDrafts.values()].filter(draft => draft.projectId === projectId),
+            }),
+            ...(this.#uiOrders.has(projectId) && { uiOrder: structuredClone(this.#uiOrders.get(projectId)!) }),
         });
     }
 

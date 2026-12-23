@@ -1,4 +1,5 @@
 import { type ComposerDoc, emptyComposerDoc } from '@clowdy/components/RichInput';
+import { isValidSyncedComposerDoc, syncedComposerDocHasContent } from '@clowdy/protocol';
 
 import { browserStorage, readStored } from '../../stores/storage';
 import { saveDraftStorage } from './draftStorage';
@@ -29,9 +30,71 @@ interface State {
     reply?: ReplyMessage;
 }
 const states = new Map<string, State>();
-const storageKey = (key: string) => `clowdy:existing-composer:${key}`;
+const EXISTING_PREFIX = 'clowdy:existing-composer:';
+const LEGACY_DRAFT_PREFIX = 'clowdy:composer-draft:';
+const LEGACY_FILES_PREFIX = 'clowdy:composer-files:';
+const storageKey = (key: string) => `${EXISTING_PREFIX}${key}`;
 export const existingChatKey = (key: string) =>
     key.startsWith('question:') || (!key.startsWith('@') && !key.includes(':'));
+
+function storageKeys(): string[] {
+    const storage = browserStorage();
+    if (!storage || typeof (storage as Storage).length !== 'number' || typeof (storage as Storage).key !== 'function') {
+        return [];
+    }
+    const native = storage as Storage;
+    const keys: string[] = [];
+    for (let i = 0; i < native.length; i++) {
+        const key = native.key(i);
+        if (key) keys.push(key);
+    }
+    return keys;
+}
+
+/** Lists every known existing-chat or `question:*` draft key held in memory or `localStorage`. */
+export function listExistingDraftKeys(): string[] {
+    const found = new Set<string>();
+    for (const key of states.keys()) {
+        if (existingChatKey(key)) found.add(key);
+    }
+    for (const rawKey of storageKeys()) {
+        let draftKey: string | undefined;
+        if (rawKey.startsWith(EXISTING_PREFIX)) draftKey = rawKey.slice(EXISTING_PREFIX.length);
+        else if (rawKey.startsWith(LEGACY_DRAFT_PREFIX)) draftKey = rawKey.slice(LEGACY_DRAFT_PREFIX.length);
+        else if (rawKey.startsWith(LEGACY_FILES_PREFIX)) draftKey = rawKey.slice(LEGACY_FILES_PREFIX.length);
+        if (draftKey && existingChatKey(draftKey)) found.add(draftKey);
+    }
+    return [...found];
+}
+
+/** Whether `chatId` has any non-empty `ask_user` (`question:<chatId>:*`) draft locally. */
+export function hasQuestionDraftForChat(chatId: string): boolean {
+    const prefix = `question:${chatId}:`;
+    const candidateKeys = new Set<string>();
+    for (const key of states.keys()) {
+        if (key.startsWith(prefix)) candidateKeys.add(key);
+    }
+    for (const rawKey of storageKeys()) {
+        if (rawKey.startsWith(`${EXISTING_PREFIX}${prefix}`)) {
+            candidateKeys.add(rawKey.slice(EXISTING_PREFIX.length));
+        } else if (rawKey.startsWith(`${LEGACY_DRAFT_PREFIX}${prefix}`)) {
+            candidateKeys.add(rawKey.slice(LEGACY_DRAFT_PREFIX.length));
+        } else if (rawKey.startsWith(`${LEGACY_FILES_PREFIX}${prefix}`)) {
+            candidateKeys.add(rawKey.slice(LEGACY_FILES_PREFIX.length));
+        }
+    }
+    for (const key of candidateKeys) {
+        const state = existingState(key);
+        if (
+            (isValidSyncedComposerDoc(state.doc) && syncedComposerDocHasContent(state.doc)) ||
+            state.files.length > 0 ||
+            state.reply !== undefined
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
 
 function serialFiles(files: readonly DraftFile[]) {
     return files.map(({ key, name, mediaType, size, attachment, status, error, sent }) => ({

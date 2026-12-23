@@ -13,6 +13,8 @@ import type {
     ChatId,
     ChatPullRequestItem,
     ChatPullRequestLink,
+    ChatReadState,
+    ChatReadUpdate,
     ChatWorkspaceRemoval,
     ClowdyEvent,
     Command,
@@ -74,6 +76,8 @@ import type {
     ProjectId,
     ProjectInfo,
     ProjectSnapshot,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
@@ -83,6 +87,10 @@ import type {
     SkillCatalog,
     SleepMode,
     StreamItem,
+    SyncedComposerDraft,
+    SyncedComposerDraftInput,
+    SyncedNewChatDraft,
+    SyncedNewChatDraftInput,
     TaskArchivePage,
     TaskCommentsPage,
     TaskDetail,
@@ -628,6 +636,26 @@ export interface Transport {
     cancelAnnotationCapture: (projectId: ProjectId, draftId: string, pinId: string) => Promise<void>;
     uploadAnnotationImage: (projectId: ProjectId, draftId: string, pinId: string, file: File) => Promise<Attachment>;
     getAnnotationImage: (projectId: ProjectId, draftId: string, imageId: string, signal?: AbortSignal) => Promise<Blob>;
+    /** Merges per-actor chat read state (`seedSince`, `since`, `seen`) for one project (`PUT /v1/projects/:id/chat-read`). */
+    updateChatReadState?: (projectId: ProjectId, update: ChatReadUpdate) => Promise<ChatReadState>;
+    /** Upserts a per-actor synced draft for an existing chat or `ask_user` question (`PUT /v1/projects/:id/composer-drafts?key=`). */
+    upsertComposerDraft?: (
+        projectId: ProjectId,
+        draftKey: string,
+        body: SyncedComposerDraftInput
+    ) => Promise<SyncedComposerDraft>;
+    /** Deletes a per-actor synced draft for an existing chat or `ask_user` question (`DELETE /v1/projects/:id/composer-drafts?key=`). */
+    deleteComposerDraft?: (projectId: ProjectId, draftKey: string) => Promise<void>;
+    /** Upserts a per-actor synced pre-creation new-chat draft (`PUT /v1/projects/:id/new-chat-drafts/:draftId`). */
+    upsertNewChatDraft?: (
+        projectId: ProjectId,
+        draftId: string,
+        body: SyncedNewChatDraftInput
+    ) => Promise<SyncedNewChatDraft>;
+    /** Deletes a per-actor synced pre-creation new-chat draft (`DELETE /v1/projects/:id/new-chat-drafts/:draftId`). */
+    deleteNewChatDraft?: (projectId: ProjectId, draftId: string) => Promise<void>;
+    /** Upserts per-actor sidebar worktree and root chat order (`PUT /v1/projects/:id/ui-order`). */
+    saveProjectUiOrder?: (projectId: ProjectId, order: ProjectUiOrderInput) => Promise<ProjectUiOrder>;
     /** The icon the daemon finds in the project's main folder (a favicon, an app icon), or `undefined` when there is none. */
     getProjectIcon: (projectId: ProjectId) => Promise<Blob | undefined>;
     /** The skills agents get: system and user ones, and with a project also that project's. */

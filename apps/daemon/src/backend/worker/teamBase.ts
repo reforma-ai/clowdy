@@ -1,6 +1,6 @@
 import { inheritedEnv } from '../../process/env';
 import { runProgram } from '../../process/run';
-import { BackendError } from '../store';
+import { BackendError } from '../errors';
 
 /** Local-only resolution after authenticated initial fetch; persist the immutable commit, never a remote ref requiring another fetch. */
 export async function teamWorktreeBase(cwd: string, base?: string): Promise<string> {

@@ -199,6 +199,12 @@ export interface RunPromptSuggestion {
  * GET, DELETE /v1/projects/:id/annotation-images/:attachmentId?draftId= -> bytes or removal, scoped to that draft
  * DELETE /v1/projects/:id/annotation-drafts?draftId= -> discard an unbound draft's images and cancel unfinished uploads
  * GET /v1/projects/:id/annotation-drafts?draftId= -> the draft's binding or discard state
+ * PUT /v1/projects/:id/chat-read           -> ChatReadState (merges per-actor `seedSince`, `since`, and `seen` generations)
+ * PUT /v1/projects/:id/composer-drafts?key= -> SyncedComposerDraft (upserts per-actor existing-chat or `ask_user` question draft)
+ * DELETE /v1/projects/:id/composer-drafts?key= -> { ok: true; deleted: boolean } (deletes per-actor composer draft)
+ * PUT /v1/projects/:id/new-chat-drafts/:draftId -> SyncedNewChatDraft (upserts per-actor new-chat draft)
+ * DELETE /v1/projects/:id/new-chat-drafts/:draftId -> { ok: true; deleted: boolean } (deletes per-actor new-chat draft)
+ * PUT /v1/projects/:id/ui-order            -> ProjectUiOrder (upserts per-actor sidebar worktree and chat order)
  * GET  /v1/projects/:id/icon              -> the icon found in the project's main folder (a favicon, an app icon: SVG, PNG or ICO, at most
  *                                            512 KB), with its media type; `not_found` when there is none, and for the personal space. The
  *                                            icon the person uploaded is `ProjectSettings.icon`, which the app shows first
@@ -334,6 +340,12 @@ export const ROUTES = {
         `/v1/projects/${encodeURIComponent(projectId)}/annotation-capture-pins/${encodeURIComponent(pinId)}`,
     projectAnnotationImage: (projectId: string, attachmentId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/annotation-images/${encodeURIComponent(attachmentId)}`,
+    projectChatRead: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/chat-read`,
+    projectComposerDraft: (projectId: string, draftKey: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/composer-drafts?key=${encodeURIComponent(draftKey)}`,
+    projectNewChatDraft: (projectId: string, draftId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/new-chat-drafts/${encodeURIComponent(draftId)}`,
+    projectUiOrder: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/ui-order`,
     projectIcon: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/icon`,
     projectFs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/fs`,
     terminals: '/v1/terminals',

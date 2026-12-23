@@ -705,3 +705,122 @@ test('managed servers validate native projectId/folderId/name bodies strictly', 
     expect(parseBackendWorkspaceBody('server-start', JSON.stringify(start))).not.toBeNull();
     expect(parseBackendWorkspaceBody('server-stop', JSON.stringify(start))).toBeNull();
 });
+
+describe('client state sync routes and bodies', () => {
+    const emptyDoc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello' }] }] };
+    const attachment = { id: 'att_1', name: 'note.txt', mediaType: 'text/plain', size: 12 };
+    const draftFile = { key: 'f1', name: 'note.txt', mediaType: 'text/plain', size: 12, attachment };
+
+    test.each([
+        ['PUT', '/v1/projects/prj_1/chat-read', 'chat-read-put'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts?key=cht_1', 'composer-draft-put'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts?key=question%3Acht_1%3Aqst_1%3Asub_1', 'composer-draft-put'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts?key=question%3Acht_1%3Aqst_1%3A', 'composer-draft-put'],
+        ['DELETE', '/v1/projects/prj_1/composer-drafts?key=question%3Acht_1%3Aqst_1', 'composer-draft-delete'],
+        ['PUT', '/v1/projects/prj_1/new-chat-drafts/drf_1', 'new-chat-draft-put'],
+        ['DELETE', '/v1/projects/prj_1/new-chat-drafts/drf_1', 'new-chat-draft-delete'],
+        ['PUT', '/v1/projects/prj_1/ui-order', 'project-ui-order-put'],
+    ] as const)('admits non-owner-only %s %s as %s', (method, target, operation) => {
+        expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({
+            operation,
+            transport: 'http',
+            method,
+            target,
+        });
+        expect(BACKEND_WORKSPACE_LIVE_OPERATIONS).toContain(operation);
+    });
+
+    test.each([
+        ['GET', '/v1/projects/prj_1/chat-read'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts'],
+        ['DELETE', '/v1/projects/prj_1/composer-drafts'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts?key=edit%3Acht_1%3Aitm_1'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts?key=question%3Acht_1%3A'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts?key=question%3Acht_1%3A%3Asub'],
+        ['PUT', '/v1/projects/prj_1/composer-drafts?key=..%2Fbad'],
+        ['PUT', '/v1/projects/prj_1/new-chat-drafts/bad%20id'],
+        ['GET', '/v1/projects/prj_1/ui-order'],
+    ] as const)('refuses invalid client state target %s %s', (method, target) => {
+        expect(classifyBackendWorkspaceRoute(method, target, 'http')).toBeNull();
+    });
+
+    test('validates canonical JSON bodies and rejects malformed or oversized structures', () => {
+        const readBody = { seedSince: 1000, seen: { cht_1: 'gen_1', 'reply:cht_1': 'gen_2' } };
+        expect(JSON.parse(parseBackendWorkspaceBody('chat-read-put', JSON.stringify(readBody))!)).toEqual(readBody);
+        expect(parseBackendWorkspaceBody('chat-read-put', JSON.stringify({}))).toBeNull();
+        expect(parseBackendWorkspaceBody('chat-read-put', JSON.stringify({ seen: { 'bad:key:1': 'g' } }))).toBeNull();
+
+        const composerBody = {
+            chatId: 'cht_1',
+            doc: emptyDoc,
+            files: [draftFile],
+            reply: { role: 'assistant', text: 'Quoted', itemId: 'itm_1', chatId: 'cht_1' },
+        };
+        expect(JSON.parse(parseBackendWorkspaceBody('composer-draft-put', JSON.stringify(composerBody))!)).toEqual(
+            composerBody
+        );
+        expect(
+            parseBackendWorkspaceBody(
+                'composer-draft-put',
+                JSON.stringify({ ...composerBody, doc: { type: 'paragraph' } })
+            )
+        ).toBeNull();
+        expect(
+            parseBackendWorkspaceBody('composer-draft-put', JSON.stringify({ ...composerBody, extra: true }))
+        ).toBeNull();
+
+        // Deeply nested hostile composer doc must be rejected without overflowing the stack.
+        let deep: Record<string, unknown> = { type: 'text', text: 'x' };
+        for (let i = 0; i < 40; i++) deep = { type: 'blockquote', content: [deep] };
+        expect(
+            parseBackendWorkspaceBody(
+                'composer-draft-put',
+                JSON.stringify({ ...composerBody, doc: { type: 'doc', content: [deep] } })
+            )
+        ).toBeNull();
+
+        const newDraftBody = {
+            folderId: 'fld_1',
+            workspace: { mode: 'new', base: 'main', branchName: 'feat' },
+            doc: emptyDoc,
+            files: [draftFile],
+            attachments: [attachment],
+            engine: 'codex',
+            model: 'o3',
+            effort: 'high',
+            fast: true,
+            taskId: 'tsk_1',
+        };
+        expect(JSON.parse(parseBackendWorkspaceBody('new-chat-draft-put', JSON.stringify(newDraftBody))!)).toEqual(
+            newDraftBody
+        );
+        expect(
+            parseBackendWorkspaceBody(
+                'new-chat-draft-put',
+                JSON.stringify({ ...newDraftBody, operation: { type: 'chat.create' } })
+            )
+        ).toBeNull();
+        expect(
+            parseBackendWorkspaceBody(
+                'new-chat-draft-put',
+                JSON.stringify({
+                    ...newDraftBody,
+                    attachments: [{ ...attachment, id: 'att\0bad' }],
+                })
+            )
+        ).toBeNull();
+
+        const orderBody = {
+            worktreeOrder: ['@worktree:fld_1:%2Ftmp%2Frepo'],
+            worktreeCreations: { '@worktree:fld_1:%2Ftmp%2Frepo': { time: 1700000000000, chatId: 'cht_1' } },
+            worktreeMoves: ['@worktree:fld_1:%2Ftmp%2Frepo'],
+            chatOrder: ['cht_1', 'cht_2'],
+        };
+        expect(JSON.parse(parseBackendWorkspaceBody('project-ui-order-put', JSON.stringify(orderBody))!)).toEqual(
+            orderBody
+        );
+        expect(
+            parseBackendWorkspaceBody('project-ui-order-put', JSON.stringify({ ...orderBody, collapsedFolders: [] }))
+        ).toBeNull();
+    });
+});

@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { BackendAuth } from '../src/backend/auth';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
-import { BackendStore, MAX_SPACE_ICON_BYTES } from '../src/backend/store';
+import { BackendStore } from '../src/backend/store';
+import { MAX_SPACE_ICON_BYTES } from '../src/backend/store/spaceIcons';
 import { BackendTasks } from '../src/backend/tasks';
 
 const cleanup: (() => unknown)[] = [];
@@ -281,7 +282,7 @@ test('Space icons upload, serve with sandbox CSP, reject personal/oversized/unau
     expect((await api(apiToken, 'GET', `spaces/${shared.id}/icon`, undefined, { origin })).status).toBe(404);
 });
 
-test('moving a Space requires admin in both Organizations, refuses Personal, cleans grants, and keeps eligible machines', async () => {
+test('moving a Space requires admin in both Organizations, refuses Personal, releases ineligible claims, and keeps eligible machines', async () => {
     const { store, local, machines, tasks, api } = await fixture();
     const targetOrg = await store.db.write(tx =>
         store.createTeam(tx, local.admin.principal, 'Target Org', local.user.id)
@@ -310,9 +311,6 @@ test('moving a Space requires admin in both Organizations, refuses Personal, cle
             arch: 'arm64',
         })
     );
-    await store.db.write(tx =>
-        machines.setSpaceGrant(tx, local.client.principal, ownerMachine.machine.id, space.id, true)
-    );
 
     const colleaguePairing = await store.db.write(tx => machines.createPairing(tx, colleague.credential.principal));
     const colleagueMachine = await store.db.write(tx =>
@@ -324,11 +322,14 @@ test('moving a Space requires admin in both Organizations, refuses Personal, cle
             arch: 'arm64',
         })
     );
-    await store.db.write(tx =>
-        machines.setSpaceGrant(tx, colleague.credential.principal, colleagueMachine.machine.id, space.id, true)
-    );
 
     const task = await store.db.write(tx => tasks.create(tx, local.client.principal, space.id, { title: 'Task 1' }));
+    await store.db.write(tx =>
+        tasks.registerMachineChat(tx, colleagueMachine.credential.principal, space.id, 'cht_colleague', {}, {})
+    );
+    await store.db.write(tx =>
+        tasks.claim(tx, colleagueMachine.credential.principal, space.id, task.key, { chatId: 'cht_colleague' })
+    );
 
     // Foreign org where user is not admin is rejected.
     const foreignTeam = await store.db.write(tx =>
@@ -351,7 +352,7 @@ test('moving a Space requires admin in both Organizations, refuses Personal, cle
     expect(uploadLarge.status).toBe(200);
     expect((await api(local.client.token, 'DELETE', `spaces/${space.id}/icon`)).status).toBe(200);
 
-    // Valid move succeeds, preserves owner machine grant, drops colleague's machine grant, and keeps task data.
+    // Valid move succeeds, preserves owner machine access, cuts off colleague's machine and releases its claim, and keeps task data.
     const moveRes = await api(local.client.token, 'PATCH', `spaces/${space.id}`, { teamId: targetOrg.id });
     expect(moveRes.status).toBe(200);
     const moved = (await moveRes.json()) as { id: string; teamId: string };
@@ -359,21 +360,10 @@ test('moving a Space requires admin in both Organizations, refuses Personal, cle
 
     const detail = await store.db.read(tx => tasks.detail(tx, local.client.principal, space.id, task.key));
     expect(detail.task.title).toBe('Task 1');
+    expect(detail.task.claim).toBeNull();
     expect((await api(colleague.credential.token, 'GET', `spaces/${space.id}`)).status).toBe(403);
-
-    const ownerGrants = await store.db.read(tx =>
-        tx.all<{ spaceId: string }>('SELECT "spaceId" FROM machine_grants WHERE "machineId"=$1', [
-            ownerMachine.machine.id,
-        ])
-    );
-    expect(ownerGrants.map(g => g.spaceId)).toContain(space.id);
-
-    const colleagueGrants = await store.db.read(tx =>
-        tx.all<{ spaceId: string }>('SELECT "spaceId" FROM machine_grants WHERE "machineId"=$1', [
-            colleagueMachine.machine.id,
-        ])
-    );
-    expect(colleagueGrants.map(g => g.spaceId)).not.toContain(space.id);
+    expect((await api(ownerMachine.credential.token, 'GET', `spaces/${space.id}/tasks`)).status).toBe(200);
+    expect((await api(colleagueMachine.credential.token, 'GET', `spaces/${space.id}/tasks`)).status).toBe(403);
 
     // Also cleans github_grants and selected-space invitations when moving across Organizations.
     await store.db.write(tx =>

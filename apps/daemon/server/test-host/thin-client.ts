@@ -2,7 +2,7 @@
  * A thin client of the collaboration backend: HTTPS calls with member credentials, no daemon on this side. Run only against disposable
  * fixtures; stop machine A after setup and start it after offline:
  *
- *   bun thin-client.ts setup <state.json>     Space, machine sharing and grant, folder, task, a native chat through the daemon tunnel
+ *   bun thin-client.ts setup <state.json>     Space, owner-only machine isolation, folder, task, a native chat through the daemon tunnel
  *                                             on machine A, and the actor isolation / permission denials
  *   bun thin-client.ts offline <state.json>   machine A is stopped: Space tasks stay readable, tunnel calls return offline conflict (409)
  *   bun thin-client.ts reconnect <state.json> machine A is back: the chat and its transcript are readable again for Alice, hidden from Bob
@@ -11,7 +11,6 @@
  * Create it in a private disposable folder; tokens are never printed.
  */
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
-import { BACKEND_WORKSPACE_CONFIRMATION } from '@clowdy/protocol';
 
 import type {
     BackendFolder,
@@ -160,21 +159,11 @@ async function setup(): Promise<void> {
         (await api('alice', 'GET', `machines/${state.machineB}`)).status === 404
     );
     check(
-        'personal machine A is invisible to Bob before sharing',
+        'personal machine A is invisible to Bob',
         (await api('bob', 'GET', `machines/${state.machineA}`)).status === 404
     );
-
-    await ok('alice', 'PATCH', `machines/${state.machineA}`, { teamId: state.teamId });
-    await ok('alice', 'POST', `machines/${state.machineA}/spaces`, { spaceId: state.spaceId, granted: true });
-    await ok('alice', 'PUT', `machines/${state.machineA}/workspace-grants/${state.bobId}`, {
-        confirmation: BACKEND_WORKSPACE_CONFIRMATION,
-    });
     check(
-        'Bob sees machine A once it is shared with the team',
-        (await api('bob', 'GET', `machines/${state.machineA}`)).status === 200
-    );
-    check(
-        'Eve, outside the team, still does not',
+        'Eve, outside the team, also does not see machine A',
         (await api('eve', 'GET', `machines/${state.machineA}`)).status === 404
     );
 
@@ -232,20 +221,28 @@ async function setup(): Promise<void> {
         [403, 404].includes((await api('eve', 'GET', `spaces/${state.spaceId}`)).status)
     );
     const onB = await api('bob', 'POST', `machines/${state.machineB}/spaces/${state.spaceId}/ensure`);
-    check('ensuring a Space on machine B, not granted the Space, is refused', onB.status === 403, `${onB.status}`);
+    check(
+        'ensuring a Space on machine B succeeds for its owner Bob in the shared Space',
+        onB.status === 200,
+        `${onB.status}`
+    );
     const generic = await api('bob', 'POST', `machines/${state.machineA}/requests`, {
         requestId: crypto.randomUUID(),
         op: 'chat.send',
         payload: {},
         spaceId: state.spaceId,
     });
-    check('removed chat machine requests are rejected', [400, 403].includes(generic.status), `${generic.status}`);
+    check(
+        'machine requests from Bob to Alice machine are rejected',
+        [400, 403, 404].includes(generic.status),
+        `${generic.status}`
+    );
 }
 
 async function offline(): Promise<void> {
     await until(
         'machine A offline',
-        async () => (await ok<BackendMachineView>('bob', 'GET', `machines/${state.machineA}`)).online === false
+        async () => (await ok<BackendMachineView>('alice', 'GET', `machines/${state.machineA}`)).online === false
     );
     check('the backend reports machine A offline', true);
     const board = await ok<BackendTaskBoard>('bob', 'GET', `spaces/${state.spaceId}/tasks`);
@@ -260,7 +257,7 @@ async function offline(): Promise<void> {
 async function reconnect(): Promise<void> {
     await until(
         'machine A online',
-        async () => (await ok<BackendMachineView>('bob', 'GET', `machines/${state.machineA}`)).online === true
+        async () => (await ok<BackendMachineView>('alice', 'GET', `machines/${state.machineA}`)).online === true
     );
     check('machine A reconnects', true);
     const rows = await items('alice', state.machineA!, state.chatId!);

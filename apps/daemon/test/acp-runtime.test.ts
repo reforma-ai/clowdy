@@ -272,8 +272,7 @@ describe('runs on an ACP agent, through the real runtime', () => {
         say('info');
         await waitFor(() => texts(runId).length === 3, 'the second turn', 15_000);
 
-        // Every tool of an autopilot chat is a shell command for this agent, so the session names no MCP server.
-        expect(JSON.parse(texts(runId)[2])).toMatchObject({ servers: [], model: 'fast' });
+        expect(JSON.parse(texts(runId)[2])).toMatchObject({ model: 'fast' });
         expect(h.run(runId).sessionId).toBe('fake-1');
     });
 
@@ -285,23 +284,26 @@ describe('runs on an ACP agent, through the real runtime', () => {
         expect(h.run(runId).context).toEqual({ used: 40_100, size: 200_000 });
     });
 
-    test('an agent that uses the MCP door calls the task tools through the bridge, and one on the shell door has no MCP server for them', async () => {
+    test('advertises task tools through MCP only for agents configured to use MCP for tasks', async () => {
         const shell = await setup();
 
-        // In autopilot the chat has no ask_user, the one tool that is MCP on every door, so the shell door leaves no MCP server at all.
         shell.h.ok('chat.setMode', { chatId: shell.chat.id, mode: 'autopilot' });
-        const noServer = shell.say('call task_get {"taskId":"REP-1"}');
+        const shellRun = shell.say('tools');
 
-        await waitFor(() => shell.h.run(noServer).status === 'succeeded', 'the turn', 15_000);
-        expect(shell.texts(noServer).join('\n')).toContain('no mcp server');
+        await waitFor(() => shell.h.run(shellRun).status === 'succeeded', 'the shell agent lists tools', 15_000);
+        const shellTools = JSON.parse(shell.texts(shellRun).at(-1) ?? '');
+        expect(shellTools).toContain('ask_user');
+        expect(shellTools).not.toContain('task_get');
 
         const { h, project, say, texts } = await setup({}, 'mcp');
         const task = h.ok('task.create', { projectId: project.id, title: 'Fix the footer' }).task;
-        const runId = say(`call task_get {"taskId":"${task.key}"}`);
+        const runId = say(`tools\ncall task_get {"taskId":"${task.key}"}`);
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn', 15_000);
 
-        const answer = texts(runId).join('\n');
+        const [, advertisedTools, ...results] = texts(runId);
+        expect(JSON.parse(advertisedTools)).toContain('task_get');
+        const answer = results.join('\n');
 
         expect(answer).toContain('result: ');
         expect(answer).toContain('Fix the footer');

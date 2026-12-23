@@ -182,6 +182,7 @@ export class FixtureGitHubSetup {
         return structuredClone({
             git: this.#tool('git'),
             gh: this.#tool('gh'),
+            ...(!this.#machine.git && !this.#machine.gh && this.#machine.installers && { installGitWithGh: true }),
             ...(signIn && { signIn }),
             ...(this.#session && { signInSession: this.#session }),
         });
@@ -219,6 +220,7 @@ export class FixtureGitHubSetup {
                     log: `${WORKING_LOG(tool)}\n${FIXTURE_GITHUB_INSTALL_FAILED_LINE}`,
                 });
             } else {
+                if (tool === 'gh') this.#machine.git = true;
                 this.#machine[tool] = true;
                 this.#jobs.set(tool, { state: 'done', action: 'install', message: `Installed ${VERSIONS[tool]}` });
             }

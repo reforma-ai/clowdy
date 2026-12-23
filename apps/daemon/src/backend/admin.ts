@@ -79,18 +79,13 @@ switch (command) {
         path = '/v1/pairings';
         body = { ownerUserId: args[0] };
         break;
-    case 'machine-grant':
-    case 'machine-revoke':
-        path = `/v1/machines/${encodeURIComponent(args[0] ?? '')}/spaces`;
-        body = { spaceId: args[1], granted: command === 'machine-grant' };
-        break;
     case 'machine-remove':
         path = `/v1/machines/${encodeURIComponent(args[0] ?? '')}`;
         method = 'DELETE';
         break;
     default:
         throw new Error(
-            'Expected github-installation-bind <installation> <team>, github-installation-revoke <installation>, users, teams, memberships <team>, user-create <name>, org-create <name> <admin user> (alias team-create), member-set <org> <user> <admin|member> [all|<space>,<space>...], member-remove <org> <user>, user-disable <user>, user-enable <user>, account-setup <user>, account-recover <user>, credential-reset <user>, audit [org], machines, pairing-create <owner user>, machine-grant <machine> <space>, machine-revoke <machine> <space>, machine-remove <machine>'
+            'Expected github-installation-bind <installation> <team>, github-installation-revoke <installation>, users, teams, memberships <team>, user-create <name>, org-create <name> <admin user> (alias team-create), member-set <org> <user> <admin|member> [all|<space>,<space>...], member-remove <org> <user>, user-disable <user>, user-enable <user>, account-setup <user>, account-recover <user>, credential-reset <user>, audit [org], machines, pairing-create <owner user>, machine-remove <machine>'
         );
 }
 const response = await fetch(`${endpoint.url ?? `http://127.0.0.1:${endpoint.port}`}${path}`, {

@@ -100,6 +100,11 @@
     width: 100%;
 }
 
+.stage[data-measured] .listLayer {
+    display: flex;
+    max-height: 100%;
+}
+
 /* The face sinks a little as the list rises over it; the list is out of sight and out of reach (`inert`) until asked for. */
 .faceLayer[data-hidden] {
     opacity: 0;
@@ -194,10 +199,12 @@
     display: flex;
     flex-direction: column;
     width: 100%;
+    min-height: 0;
 }
 
 .listHead {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: var(--spacing-sm);
     padding: var(--spacing-lg) var(--spacing-sm) var(--spacing-sm);
@@ -257,12 +264,9 @@
     outline-offset: 0;
 }
 
-/*
- * The list scrolls inside this. The popover is as tall as the room above the pill and clips what does not fit, and on the new-chat page
- * the card sits in the middle of the window, so in a low window the cap leaves room for the head and what lies above the card.
- */
+/* Long lists have a preferred cap. When the popover has less room, the model list shrinks around this scrollport. */
 .modelScroll {
-    max-height: min(360px, calc(100vh - 24rem));
+    max-height: 360px;
 }
 
 .modelList {

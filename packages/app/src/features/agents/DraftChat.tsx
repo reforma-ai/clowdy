@@ -11,7 +11,7 @@ import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { ChatDropZone } from '../chats/ChatDropZone';
 import { ChatGreeting } from '../chats/ChatGreeting';
 import { Composer, type ComposerHandle } from '../chats/Composer';
-import { saveDraft } from '../chats/composerDrafts';
+import { dropDraft, hasDraftWords, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
@@ -70,6 +70,8 @@ export function DraftChat({
     selectedDaemonId,
     ensuringMachine,
     machineStatusError,
+    deferOpenDraft = false,
+    onClaimImplicitDraft,
     onPickMachine,
     onEnsureFolder,
     onRetryMachine,
@@ -83,6 +85,8 @@ export function DraftChat({
     selectedDaemonId?: string;
     ensuringMachine?: string | null;
     machineStatusError?: string | null;
+    deferOpenDraft?: boolean;
+    onClaimImplicitDraft?: (draftId: string, navVersion: number) => void;
     onPickMachine?: (choice: DaemonMachineChoice) => void;
     onEnsureFolder?: (folder: ProjectFolder) => void;
     onRetryMachine?: () => void;
@@ -99,6 +103,7 @@ export function DraftChat({
     const composer = useRef<ComposerHandle>(null);
     const pending = ui.pendingFiles;
     const { folders } = project.project;
+    const placeReady = !project.backendOnly && project.status !== 'loading';
     const sidebarCards = worktreeCards(
         visibleChats([...project.chats.values()]),
         project.chats.values(),
@@ -107,11 +112,17 @@ export function DraftChat({
         undefined,
         ui.worktreeOrder
     );
-    const target = draftTarget(folders, ui.draftFolderId);
+    const target = folders.length > 0 ? draftTarget(folders, ui.draftFolderId) : undefined;
     // The main folder is what a chat works in when it names no folder.
-    const folderId = target.isMain ? undefined : target.folder.id;
-    const repository = useFolderRepository(project.id, target.folder.id);
-    const folderHead = useFolderGit(project.id, target.folder.id);
+    const folderId = target && !target.isMain ? target.folder.id : undefined;
+    const targetFolderId = target?.folder.id;
+    const daemonId = selectedDaemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const repository = useFolderRepository(project.id, targetFolderId, daemonId);
+    const canSetUpGit =
+        repository.status === 'failed' &&
+        repository.gitNotInstalled &&
+        root.availableCreateMachines({ ownerOnly: true }).some(machine => machine.daemonId === daemonId);
+    const folderHead = useFolderGit(project.id, targetFolderId ?? '', undefined, placeReady && Boolean(targetFolderId));
     const selected = ui.draftWorkspace;
     // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.
     const workspace =
@@ -119,13 +130,18 @@ export function DraftChat({
         (selected?.mode === 'existing' || selected?.mode === 'new' ? selected : undefined);
 
     // The branch of the folder's own checkout, when the person picked one: the daemon switches it as the chat is made.
-    const mainBranch = useMainBranch(project.id, target.folder.id, workspace);
+    const mainBranch = useMainBranch(project.id, targetFolderId ?? '', workspace);
     // A worktree that exists is the place of the page (its files, shells and `@` list) as soon as it is chosen, and the chat the first message makes works in the same row.
-    useDraftWorkspaceRow(project.id, target.folder.id, workspace);
+    useDraftWorkspaceRow(project.id, targetFolderId ?? '', workspace);
 
     // The worktree the page works in once its row is there: the same the window's tabs show, and the box's `@` list reads.
-    const workspaceRow = currentPlace(project, ui).workspace;
-    const workspaceHead = useFolderGit(project.id, target.folder.id, workspaceRow, !!workspaceRow);
+    const workspaceRow = folders.length > 0 ? currentPlace(project, ui).workspace : undefined;
+    const workspaceHead = useFolderGit(
+        project.id,
+        targetFolderId ?? '',
+        workspaceRow,
+        placeReady && Boolean(targetFolderId) && Boolean(workspaceRow)
+    );
     const draftId = ui.draftId;
     const draftScopeId = ui.projectId;
     const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
@@ -177,18 +193,34 @@ export function DraftChat({
               ? "Wait until the folder's worktrees are read"
               : undefined;
 
+    const defaultDraftDaemonId = project.backendOnly ? null : (selectedDaemonId ?? null);
+    const openImplicitDraft = (daemonIdOverride?: string | null) => {
+        if (ui.draft || ui.chatId || ui.runId) return;
+        ui.openDraft(
+            [],
+            null,
+            newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
+            null,
+            daemonIdOverride !== undefined ? daemonIdOverride : defaultDraftDaemonId
+        );
+        if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
+    };
+
     // A project with no chat shows this page whether or not the store says the new-chat page is open (`resolveSelection`), and the store keeps what is chosen here (the folder, where it works, the
     // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
+    // While devices are still loading on initial Space landing (`deferOpenDraft`), wait for user input or loading to settle so arriving chats are not hijacked into a draft.
     useEffect(() => {
-        if (!ui.draft && !ui.chatId && !ui.runId)
+        if (!deferOpenDraft && !ui.draft && !ui.chatId && !ui.runId) {
             ui.openDraft(
                 [],
                 null,
                 newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
                 null,
-                selectedDaemonId ?? null
+                defaultDraftDaemonId
             );
-    }, [ui, selectedDaemonId]);
+            if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
+        }
+    }, [deferOpenDraft, ui, defaultDraftDaemonId, onClaimImplicitDraft]);
 
     // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is
     // what the store hands over, so a second run of it (strict mode) finds nothing and adds nothing.
@@ -225,13 +257,17 @@ export function DraftChat({
                                     journal: journalFor(draftId),
                                 }),
                                 ensureJournal: () => {
-                                    if (!ui.draftId) ui.openDraft();
+                                    if (!ui.draftId) openImplicitDraft();
                                     return journalFor(ui.draftId!);
                                 },
                                 onDraftChange: (doc: import('@clowdy/components/RichInput').ComposerDoc) => {
-                                    if (!draftId && !ui.draft && !ui.chatId && !ui.runId) ui.openDraft();
+                                    if (!draftId && !ui.draft && !ui.chatId && !ui.runId) {
+                                        if (deferOpenDraft && !hasDraftWords(doc)) return;
+                                        openImplicitDraft();
+                                    }
                                     const id = draftId ?? ui.draftId;
                                     if (!id) return;
+                                    if (!draftId) dropDraft(newChatDraftKey(draftScopeId));
                                     saveDraft(`@new-chat:${draftScopeId}:${id}`, doc);
                                     ui.newChatDrafts.updateDoc(id, doc);
                                 },
@@ -244,7 +280,9 @@ export function DraftChat({
                                     waiting ??
                                     (ensuringMachine
                                         ? m.desktop_conversation_preparing_space_on_the_selected_machine()
-                                        : undefined),
+                                        : !placeReady
+                                          ? m.desktop_connecting_to_devices()
+                                          : undefined),
                                 onStarted: (chatId, key) => {
                                     const id = key?.slice(`@new-chat:${draftScopeId}:`.length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
@@ -287,7 +325,12 @@ export function DraftChat({
                                                 disabled={locked}
                                                 disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                                 disableRemoteReason={disableRemoteReason}
-                                                onPick={onPickMachine}
+                                                onPick={choice => {
+                                                    if (!ui.draft && !ui.chatId && !ui.runId) {
+                                                        openImplicitDraft(choice.isLocal ? null : choice.daemonId);
+                                                    }
+                                                    onPickMachine(choice);
+                                                }}
                                             />
                                         )}
                                     {(spaceFolders ?? folders).length > 1 &&
@@ -302,17 +345,18 @@ export function DraftChat({
                                             );
                                             const activeNames = folderNames(folders);
                                             const menuNames = folderNames(menuFolders);
-                                            const currentActiveIndex = folders.findIndex(
-                                                f => f.id === target.folder.id
-                                            );
+                                            const currentActiveIndex = target
+                                                ? folders.findIndex(f => f.id === target.folder.id)
+                                                : -1;
                                             const currentActiveName =
                                                 currentActiveIndex !== -1 ? activeNames[currentActiveIndex] : undefined;
                                             const selectedMenuFolder =
-                                                menuFolders.find(f => f.id === target.folder.id) ??
+                                                (target && menuFolders.find(f => f.id === target.folder.id)) ??
                                                 (currentActiveName
                                                     ? menuFolders.find((_, i) => menuNames[i] === currentActiveName)
                                                     : undefined) ??
-                                                target.folder;
+                                                target?.folder ??
+                                                menuFolders[0];
                                             return (
                                                 <DraftFolderSelect
                                                     folders={menuFolders}
@@ -320,9 +364,14 @@ export function DraftChat({
                                                     missing={missing}
                                                     remoteNoGitIds={remoteNoGitIds}
                                                     isRemoteMachine={isRemote}
-                                                    disabled={locked}
-                                                    disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                                    disabled={locked || !placeReady}
+                                                    disabledReason={
+                                                        locked
+                                                            ? m.desktop_conversation_the_place_stays_until_this_message_is_sent()
+                                                            : m.desktop_connecting_to_devices()
+                                                    }
                                                     onPick={picked => {
+                                                        if (!ui.draft && !ui.chatId && !ui.runId) openImplicitDraft();
                                                         const direct = folders.find(f => f.id === picked.id);
                                                         const pickedIndex = menuFolders.indexOf(picked);
                                                         const pickedName =
@@ -344,36 +393,49 @@ export function DraftChat({
                                                 />
                                             );
                                         })()}
-                                    <WorkspaceChips
-                                        worktreeStart={root.worktreeStart}
-                                        folderHead={folderHead}
-                                        workspaceHead={workspaceHead}
-                                        onOpen={() => refreshFolderGit(project.id, target.folder.id)}
-                                        folders={folders}
-                                        selectedFolderId={target.folder.id}
-                                        missing={missing}
-                                        repository={repository}
-                                        choice={workspace}
-                                        workspaceRow={workspaceRow}
-                                        chats={project.chats}
-                                        worktreeOrder={ui.worktreeOrder}
-                                        sidebarCards={sidebarCards}
-                                        sidebarGrouped={ui.groupByWorktree}
-                                        draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
-                                            (draft.folderId ?? mainFolder(project.project).id) === target.folder.id &&
-                                            draft.workspace?.mode === 'existing'
-                                                ? [draft.workspace.path]
-                                                : []
-                                        )}
-                                        showUnusedWorktrees={
-                                            ui.groupByWorktree && chatListPreferences.showUnusedWorktrees
-                                        }
-                                        main={mainBranch.controls}
-                                        disabled={locked}
-                                        disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
-                                        onChoose={choice => ui.setDraftWorkspace(choice)}
-                                        onManage={() => root.ui.openWorktreeSettings(project.id, target.folder.id)}
-                                    />
+                                    {target && placeReady && (
+                                        <WorkspaceChips
+                                            worktreeStart={root.worktreeStart}
+                                            folderHead={folderHead}
+                                            workspaceHead={workspaceHead}
+                                            onOpen={() => refreshFolderGit(project.id, target.folder.id)}
+                                            folders={folders}
+                                            selectedFolderId={target.folder.id}
+                                            missing={missing}
+                                            repository={repository}
+                                            choice={workspace}
+                                            workspaceRow={workspaceRow}
+                                            chats={project.chats}
+                                            worktreeOrder={ui.worktreeOrder}
+                                            sidebarCards={sidebarCards}
+                                            sidebarGrouped={ui.groupByWorktree}
+                                            draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
+                                                (draft.folderId ?? mainFolder(project.project).id) ===
+                                                    target.folder.id && draft.workspace?.mode === 'existing'
+                                                    ? [draft.workspace.path]
+                                                    : []
+                                            )}
+                                            showUnusedWorktrees={
+                                                ui.groupByWorktree && chatListPreferences.showUnusedWorktrees
+                                            }
+                                            main={mainBranch.controls}
+                                            disabled={locked}
+                                            disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                            onChoose={choice => {
+                                                if (!ui.draft && !ui.chatId && !ui.runId) openImplicitDraft();
+                                                ui.setDraftWorkspace(choice);
+                                            }}
+                                            onManage={() => root.ui.openWorktreeSettings(project.id, target.folder.id)}
+                                            onSetUpGit={
+                                                canSetUpGit
+                                                    ? () => {
+                                                          root.ui.setSettingsDaemonId(daemonId);
+                                                          root.ui.openSettings('source-control');
+                                                      }
+                                                    : undefined
+                                            }
+                                        />
+                                    )}
                                     {locked && !sending && (
                                         <Text color="secondary">{m.desktop_conversation_message_ready_to_retry()}</Text>
                                     )}

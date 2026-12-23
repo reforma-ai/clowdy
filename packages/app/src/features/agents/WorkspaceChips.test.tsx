@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1076,6 +1077,34 @@ describe('a folder that offers no worktree', () => {
         expect(await hint()).toBe('Git did not answer');
     });
 
+    it('opens Source Control for missing Git and rereads the folder when installation finishes', async () => {
+        const transport = new FixtureTransport({ gitWrites: { github: 'no_git' } });
+        const read = vi
+            .spyOn(transport, 'getFolderGit')
+            .mockRejectedValueOnce(
+                new TransportError('Git is not installed', 503, undefined, { reason: 'git_not_installed' })
+            );
+        await start({ transport });
+
+        const setup = [...container.querySelectorAll('button')].find(
+            button => button.textContent === m.desktop_git_not_installed()
+        );
+        await press(setup!);
+        expect(store.ui).toMatchObject({ settingsOpen: true, settingsPage: 'source-control' });
+
+        await act(async () => {
+            await store.github.refresh();
+            await transport.installGitHubTool('git');
+        });
+        await draw(() => store.ui.closeSettings());
+        await vi.waitFor(async () => {
+            await settle();
+            expect(chip()?.disabled).toBe(false);
+        }, 2500);
+
+        expect(read).toHaveBeenCalledTimes(2);
+    });
+
     it('says something when the daemon gave no reason', async () => {
         const transport = new FixtureTransport();
 
@@ -1750,5 +1779,29 @@ describe('the place of the page', () => {
         expect(ui().draftWorkspace).toEqual({ mode: 'existing', path: WORKTREE });
         expect(ui().draftWorkspaceRow).toBeNull();
         expect(placeOfPage().workspace).toBeUndefined();
+    });
+
+    it('pushes new worktree placement to the daemon without echoing on projectOrder.upserted', async () => {
+        const transport = new FixtureTransport();
+        const saveSpy = vi.spyOn(transport, 'saveProjectUiOrder');
+        await start({ transport });
+
+        const before = new Set(store.selectedProject!.chats.keys());
+        await chooseMode('New worktree');
+        await send('Sync this worktree');
+
+        const created = made(before)[0]!;
+        const expectedKey = worktreeKey(created.workspace!.folderId, created.workspace!.path);
+        await vi.waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+        expect(saveSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+            worktreeOrder: [expectedKey],
+            worktreeCreations: { [expectedKey]: { time: created.createdAt, chatId: created.id } },
+            worktreeMoves: [],
+            chatOrder: [],
+        });
+
+        // Allow the emitted `projectOrder.upserted` echo to settle; it must not trigger a second PUT.
+        await settle();
+        expect(saveSpy).toHaveBeenCalledTimes(1);
     });
 });

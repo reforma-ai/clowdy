@@ -1,7 +1,7 @@
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
 import { databaseNumber } from './database';
-import { BackendError } from './store';
+import { BackendError } from './errors';
 import { assertChatOwner } from './tasks';
 
 import type {

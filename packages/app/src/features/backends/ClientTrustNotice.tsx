@@ -5,12 +5,12 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Text } from '@clowdy/components/Text';
+import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Close, Refresh, Shield } from '@clowdy/icons/14';
+import { Close, Mail, Refresh, Shield } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
@@ -28,6 +28,8 @@ import type { Backends } from './backendsStore';
 
 const POLL_MS = 5000;
 const MATCH_LENGTH = 3;
+const CODE_LENGTH = 8;
+const EMAIL_RESEND_DELAY_MS = 60_000;
 
 type ConfirmationPlacement = 'account' | 'banner' | 'center' | 'dialog';
 
@@ -59,16 +61,14 @@ function ClientTrustDialog({
         [modal, onConfirmed]
     );
     return (
-        <DialogLayout title={m.web_confirm_this_client()}>
-            <ClientTrustControl
-                store={store}
-                connection={connection}
-                clientName={window.desktop ? thisComputerName() : m.web_browser_client()}
-                placement="dialog"
-                onStatus={onStatus}
-                onCanceled={() => modal.close(false)}
-            />
-        </DialogLayout>
+        <ClientTrustControl
+            store={store}
+            connection={connection}
+            clientName={window.desktop ? thisComputerName() : m.web_browser_client()}
+            placement="dialog"
+            onStatus={onStatus}
+            onCanceled={() => modal.close(false)}
+        />
     );
 }
 
@@ -299,120 +299,160 @@ function ClientTrustControl({
 
     if (centered && status === null && fallback !== undefined) return fallback;
 
-    const label = trusted && !centered ? m.web_new_clowdy_sign_in() : m.web_confirm_this_client();
     const hide = (id: string) => setHidden(current => [...current, id]);
+    const onDismiss = floating ? () => setDismissed(true) : undefined;
 
-    let content: ReactNode;
-    if (centered && (!status || trusted)) {
-        content =
-            failed || status === null ? (
-                <div className={styles.form}>
-                    <Text color="inherit" className={styles.hint} variant="sm">
-                        {m.web_couldn_t_check_access_to_your_machines()}
-                    </Text>
-                    <Button size="sm" className={styles.primaryAction} onPress={() => void refresh().catch(() => {})}>
-                        {m.common_retry()}
-                    </Button>
-                </div>
-            ) : (
-                <div className={styles.loading} role="status">
-                    <Spinner size="sm" aria-hidden />
-                    <Text color="inherit">{trusted ? m.web_opening_your_machines() : m.common_loading()}</Text>
-                </div>
-            );
-    } else if (trusted && next) {
-        content = (
+    if ((centered && trusted) || (!status && (centered || placement === 'dialog'))) {
+        return (
+            <TrustCard placement={placement} title={m.web_confirm_this_client()}>
+                {failed || status === null ? (
+                    <div className={styles.form}>
+                        <Text color="secondary" variant="sm">
+                            {m.web_couldn_t_check_access_to_your_machines()}
+                        </Text>
+                        <div className={styles.actions}>
+                            <Button size="sm" color="contrast" onPress={() => void refresh().catch(() => {})}>
+                                {m.common_retry()}
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                    <div className={styles.loading} role="status">
+                        <Spinner size="sm" aria-hidden />
+                        <Text color="secondary">{trusted ? m.web_opening_your_machines() : m.common_loading()}</Text>
+                    </div>
+                )}
+            </TrustCard>
+        );
+    }
+
+    if (trusted && next) {
+        return (
             <ApprovalRequest
                 key={next.id}
                 store={store}
                 connectionId={connectionId}
+                placement={placement}
                 request={next}
+                onDismiss={floating ? () => hide(next.id) : undefined}
                 onApproved={() => {
                     hide(next.id);
                     void refresh().catch(() => {});
                 }}
             />
         );
-    } else if (status && !trusted && showIncoming && !dismissed) {
-        const showNumber = Boolean(pending?.numberMatch?.number);
-        content = (
-            <div className={styles.form}>
-                <Text color="inherit" className={styles.hint} variant="sm">
-                    {showNumber
-                        ? m.web_enter_this_number_on_your_trusted_device()
-                        : m.web_use_code_from_trusted_client()}
-                </Text>
-                {pending ? (
-                    <ConfirmClient
-                        key={pending.id}
-                        store={store}
-                        connectionId={connectionId}
-                        clientId={status.id}
-                        request={pending}
-                        onUseCode={() => requestCode(false)}
-                        onConfirmed={() => {
-                            if (placement === 'account' || placement === 'dialog') {
-                                void store.refreshDirectory(connection);
-                            }
-                            void refresh().catch(() => {});
-                        }}
-                        onCanceled={() => {
-                            if (floating) setDismissed(true);
-                            if (onCanceled) onCanceled();
-                            else void refresh().catch(() => {});
-                        }}
-                    />
-                ) : (
-                    <Button
-                        size="sm"
-                        className={styles.primaryAction}
-                        isPending={requesting}
-                        onPress={() => void requestCode(true)}
-                    >
-                        {m.web_request_confirmation_code()}
-                    </Button>
-                )}
-                {error && (
-                    <Text role="alert" color="inherit">
-                        {error}
-                    </Text>
-                )}
-            </div>
-        );
-    } else {
-        return null;
     }
 
-    if (placement === 'account') return <SettingsLayout.Section title={label}>{content}</SettingsLayout.Section>;
-    if (placement === 'dialog') return content;
+    if (!status || trusted || !showIncoming || dismissed) return null;
+
+    if (pending) {
+        return (
+            <ConfirmClient
+                key={pending.id}
+                store={store}
+                connectionId={connectionId}
+                clientId={status.id}
+                placement={placement}
+                request={pending}
+                requestError={error}
+                onDismiss={onDismiss}
+                onUseCode={() => requestCode(false)}
+                onConfirmed={() => {
+                    if (placement === 'account' || placement === 'dialog') {
+                        void store.refreshDirectory(connection);
+                    }
+                    void refresh().catch(() => {});
+                }}
+                onCanceled={() => {
+                    onDismiss?.();
+                    if (onCanceled) onCanceled();
+                    else void refresh().catch(() => {});
+                }}
+            />
+        );
+    }
 
     return (
-        <section aria-label={label} className={`${styles.panel} ${floating ? styles.floating : styles.centered}`}>
+        <TrustCard placement={placement} title={m.web_confirm_this_client()} onDismiss={onDismiss}>
+            {error && <Text role="alert">{error}</Text>}
+            <div className={styles.actions}>
+                <Button size="md" color="contrast" isPending={requesting} onPress={() => void requestCode(true)}>
+                    {m.web_request_confirmation_code()}
+                </Button>
+            </div>
+        </TrustCard>
+    );
+}
+
+function TrustCard({
+    placement,
+    title,
+    email,
+    device,
+    headerAction,
+    onDismiss,
+    dismissLabel = m.common_close(),
+    children,
+}: {
+    placement: ConfirmationPlacement;
+    title: string;
+    email?: boolean;
+    device?: string;
+    headerAction?: ReactNode;
+    onDismiss?: () => void;
+    dismissLabel?: string;
+    children?: ReactNode;
+}) {
+    const titleId = useId();
+    const Icon = email ? Mail : Shield;
+    if (placement === 'dialog') {
+        return (
+            <DialogLayout
+                className={styles.dialog}
+                title={
+                    <span className={styles.heading}>
+                        <Icon aria-hidden />
+                        {title}
+                    </span>
+                }
+            >
+                {children}
+            </DialogLayout>
+        );
+    }
+
+    const overlay = placement === 'banner' || placement === 'center';
+    return (
+        <section
+            aria-labelledby={titleId}
+            className={`${styles.card} ${overlay ? styles.panel : ''} ${styles[placement]}`}
+            data-theme={overlay ? 'dark' : undefined}
+        >
             <div className={styles.header}>
-                <div className={styles.icon}>
-                    <Shield aria-hidden />
-                </div>
-                <Text as="h2" variant="md" weight="medium" color="inherit" className={styles.label}>
-                    {label}
-                </Text>
-                {floating && (
-                    <Button
-                        size="sm"
-                        variant="filling"
-                        color="inherit"
-                        className={styles.secondaryAction}
-                        iconOnly
-                        aria-label={trusted ? m.web_hide_sign_in() : m.common_close()}
-                        onPress={() => {
-                            if (next) hide(next.id);
-                            else setDismissed(true);
-                        }}
+                <Icon aria-hidden className={styles.icon} />
+                <div className={styles.caption}>
+                    <Text
+                        id={titleId}
+                        as="h2"
+                        variant={placement === 'center' ? 'heading-5' : 'heading-6'}
+                        weight="semibold"
                     >
+                        {title}
+                    </Text>
+                    {device && (
+                        <Text variant="sm" color="secondary" wrap="anywhere">
+                            {device}
+                        </Text>
+                    )}
+                </div>
+                {headerAction}
+                {onDismiss && (
+                    <Button size="sm" variant="ghost" iconOnly aria-label={dismissLabel} onPress={onDismiss}>
                         <Close aria-hidden />
                     </Button>
                 )}
             </div>
-            {content}
+            {children}
         </section>
     );
 }
@@ -421,19 +461,31 @@ function ApprovalRequest({
     store,
     connectionId,
     request,
+    placement,
+    onDismiss,
     onApproved,
 }: {
     store: Backends;
     connectionId: string;
     request: BackendClientTrustRequest;
+    placement: ConfirmationPlacement;
+    onDismiss?: () => void;
     onApproved: () => void;
 }) {
     const [issued, setIssued] = useState<{ code: string; expiresAt: number }>();
     const [number, setNumber] = useState('');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
+    const showCodeButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+    const copyCodeButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+    const focusRevealedCode = useRef(false);
     const now = useNow(1000);
     const code = issued && issued.expiresAt > now ? issued.code : undefined;
+
+    useLayoutEffect(() => {
+        if (code && focusRevealedCode.current) copyCodeButton.current?.focus();
+        focusRevealedCode.current = false;
+    }, [code]);
 
     const reveal = async () => {
         setPending(true);
@@ -445,6 +497,7 @@ function ApprovalRequest({
                 '/v1/client-trust/code',
                 { requestId: request.id }
             );
+            focusRevealedCode.current = document.activeElement === showCodeButton.current;
             setIssued(result);
         } catch (error) {
             setError(reasonOf(error));
@@ -467,11 +520,28 @@ function ApprovalRequest({
         }
     };
 
+    const needsCode = !request.numberMatch && !code;
     return (
-        <div className={styles.form}>
-            <Text variant="sm" weight="medium" color="inherit" truncate>
-                {request.name}
-            </Text>
+        <TrustCard
+            placement={placement}
+            title={request.numberMatch ? m.web_approve_new_sign_in() : m.web_new_clowdy_sign_in()}
+            device={request.name}
+            onDismiss={onDismiss}
+            dismissLabel={m.web_hide_sign_in()}
+            headerAction={
+                needsCode && (
+                    <Button
+                        ref={showCodeButton}
+                        color="contrast"
+                        size="sm"
+                        isPending={pending}
+                        onPress={() => void reveal()}
+                    >
+                        {m.web_show_confirmation_code()}
+                    </Button>
+                )
+            }
+        >
             {request.numberMatch ? (
                 <form
                     className={styles.form}
@@ -480,13 +550,12 @@ function ApprovalRequest({
                         void approve();
                     }}
                 >
-                    <Text color="inherit" className={styles.hint} variant="sm">
+                    <Text color="secondary" variant="sm">
                         {m.web_enter_the_number_from_the_new_device()}
                     </Text>
-                    <div className={styles.numberActions}>
+                    <div className={styles.approvalActions}>
                         <CodeInput
                             size="md"
-                            mode="numeric"
                             length={MATCH_LENGTH}
                             aria-label={m.web_confirmation_number()}
                             value={number}
@@ -495,58 +564,50 @@ function ApprovalRequest({
                         />
                         <Button
                             type="submit"
-                            className={styles.primaryAction}
                             color="contrast"
-                            size="sm"
+                            size="md"
                             isPending={pending}
                             isDisabled={number.length !== MATCH_LENGTH}
                         >
-                            {m.common_confirm()}
+                            {m.web_approve_sign_in()}
                         </Button>
                     </div>
                 </form>
             ) : (
-                <div className={styles.actions}>
-                    {code && (
-                        <Button
-                            variant="filling"
-                            size="sm"
-                            className={styles.secondaryAction}
-                            iconOnly
-                            aria-label={m.desktop_connections_new_code()}
-                            tooltip={m.desktop_connections_new_code()}
-                            isPending={pending}
-                            onPress={() => void reveal()}
-                        >
-                            <Refresh aria-hidden />
-                        </Button>
-                    )}
-                    <Button
-                        variant="filled"
-                        size="sm"
-                        className={styles.primaryAction}
-                        tooltip={m.common_copy()}
-                        tooltipDisabled={!code}
-                        isPending={!code && pending}
-                        isDisabled={Boolean(code && pending)}
-                        onPress={() => {
-                            if (code && issued && issued.expiresAt > Date.now()) {
-                                copyWithFeedback(code, () => toast.success({ message: m.common_copied() }));
-                            } else {
-                                void reveal();
-                            }
-                        }}
-                    >
-                        {code ?? m.web_show_confirmation_code()}
-                    </Button>
-                </div>
+                code && (
+                    <div className={styles.form}>
+                        <Text color="secondary" variant="sm" role="status">
+                            {m.web_enter_this_code_on_your_new_device()}
+                        </Text>
+                        <div className={styles.approvalActions}>
+                            <Button
+                                ref={copyCodeButton}
+                                variant="filled"
+                                size="md"
+                                color="secondary"
+                                className={styles.pairingCode}
+                                tooltip={m.common_copy()}
+                                isDisabled={pending}
+                                onPress={() => {
+                                    if (issued && issued.expiresAt > Date.now()) {
+                                        copyWithFeedback(code, () => toast.success({ message: m.common_copied() }));
+                                    } else {
+                                        void reveal();
+                                    }
+                                }}
+                            >
+                                {code}
+                            </Button>
+                            <Button variant="ghost" size="sm" isPending={pending} onPress={() => void reveal()}>
+                                <Refresh aria-hidden />
+                                {m.desktop_connections_new_code()}
+                            </Button>
+                        </div>
+                    </div>
+                )
             )}
-            {error && (
-                <Text role="alert" color="inherit">
-                    {error}
-                </Text>
-            )}
-        </div>
+            {error && <Text role="alert">{error}</Text>}
+        </TrustCard>
     );
 }
 
@@ -555,6 +616,9 @@ function ConfirmClient({
     connectionId,
     clientId,
     request,
+    placement,
+    requestError,
+    onDismiss,
     onUseCode,
     onConfirmed,
     onCanceled,
@@ -563,20 +627,41 @@ function ConfirmClient({
     connectionId: string;
     clientId: string;
     request: BackendClientTrustRequest;
+    placement: ConfirmationPlacement;
+    requestError: string;
+    onDismiss?: () => void;
     onUseCode: () => Promise<void>;
     onConfirmed: () => void;
     onCanceled: () => void;
 }) {
     const [code, setCode] = useState('');
     const [action, setAction] = useState<'confirm' | 'recovery' | 'cancel' | 'useCode'>();
-    const [emailSent, setEmailSent] = useState(false);
+    const [resendAt, setResendAt] = useState<number>();
     const [error, setError] = useState('');
+    const [invalidCode, setInvalidCode] = useState(false);
+    const now = useNow(1000);
+    const emailSent = resendAt !== undefined;
+    const resendIn = Math.max(0, Math.ceil(((resendAt ?? now) - now) / 1000));
     const number = request.numberMatch?.number;
+    const instructionsId = useId();
+    const codeErrorId = useId();
+    const secondaryVariant = placement === 'center' ? 'filling' : 'ghost';
+    const title = number
+        ? m.web_confirm_this_client()
+        : emailSent
+          ? m.web_check_your_email()
+          : m.web_enter_pairing_code();
+    const instructions = number
+        ? m.web_enter_this_number_on_your_trusted_device()
+        : emailSent
+          ? m.web_confirmation_code_sent_by_email()
+          : undefined;
 
     const send = async (next: 'confirm' | 'recovery' | 'cancel' | 'useCode') => {
-        if (action) return;
+        if (action || (next === 'recovery' && resendAt !== undefined && Date.now() < resendAt)) return;
         setAction(next);
         setError('');
+        setInvalidCode(false);
         try {
             if (next === 'cancel') {
                 await store.request(connectionId, 'DELETE', `/v1/client-trust/${encodeURIComponent(clientId)}`);
@@ -591,104 +676,129 @@ function ConfirmClient({
                 requestId: request.id,
                 ...(next === 'confirm' && { code }),
             });
-            if (next === 'confirm') onConfirmed();
-            else setEmailSent(true);
+            if (next === 'confirm') {
+                onConfirmed();
+            } else {
+                setCode('');
+                setResendAt(Date.now() + EMAIL_RESEND_DELAY_MS);
+            }
         } catch (error) {
-            setError(reasonOf(error));
+            if (next === 'confirm' && error instanceof BackendRequestError && error.status === 400) {
+                setInvalidCode(true);
+            } else {
+                setError(reasonOf(error));
+            }
         } finally {
             setAction(undefined);
         }
     };
 
     return (
-        <form
-            className={styles.form}
-            onSubmit={event => {
-                event.preventDefault();
-                if (!number && code.length === 8) void send('confirm');
-            }}
-        >
-            {number ? (
-                <Text
-                    as="code"
-                    variant="heading-1"
-                    color="inherit"
-                    select="all"
-                    align="center"
-                    className={styles.number}
-                    aria-label={m.web_confirmation_number()}
-                >
-                    {number}
-                </Text>
-            ) : (
-                <CodeInput
-                    mode="alphanumeric"
-                    size="md"
-                    length={8}
-                    groupSize={4}
-                    aria-label={m.web_enter_confirmation_code()}
-                    value={code}
-                    onChange={setCode}
-                    isReadOnly={Boolean(action)}
-                />
-            )}
-            {error && (
-                <Text role="alert" color="inherit">
-                    {error}
-                </Text>
-            )}
-            {emailSent && (
-                <Text role="status" color="inherit">
-                    {m.web_confirmation_code_sent_by_email()}
-                </Text>
-            )}
-            <div className={styles.actions}>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className={styles.secondaryAction}
-                    isPending={action === 'cancel'}
-                    isDisabled={Boolean(action && action !== 'cancel')}
-                    onPress={() => void send('cancel')}
-                >
-                    {m.common_cancel()}
-                </Button>
+        <TrustCard placement={placement} title={title} email={emailSent} onDismiss={onDismiss}>
+            <form
+                className={styles.form}
+                onSubmit={event => {
+                    event.preventDefault();
+                    if (!number && code.length === CODE_LENGTH) void send('confirm');
+                }}
+            >
+                {instructions && (
+                    <Text id={instructionsId} color="secondary" variant="sm" role={emailSent ? 'status' : undefined}>
+                        {instructions}
+                    </Text>
+                )}
                 {number ? (
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className={styles.secondaryAction}
-                        isPending={action === 'useCode'}
-                        isDisabled={Boolean(action && action !== 'useCode')}
-                        onPress={() => void send('useCode')}
+                    <Text
+                        as="code"
+                        variant="heading-1"
+                        select="all"
+                        align="center"
+                        className={styles.number}
+                        aria-label={m.web_confirmation_number()}
                     >
-                        {m.web_use_a_code_instead()}
-                    </Button>
+                        {number}
+                    </Text>
                 ) : (
-                    <>
+                    <CodeInput
+                        className={styles.confirmationCode}
+                        size="md"
+                        mode="alphanumeric"
+                        length={CODE_LENGTH}
+                        groupSize={4}
+                        aria-label={emailSent ? m.web_email_confirmation_code() : m.web_enter_confirmation_code()}
+                        aria-describedby={
+                            [emailSent && instructionsId, invalidCode && codeErrorId].filter(Boolean).join(' ') ||
+                            undefined
+                        }
+                        autoFocus={placement === 'center' || placement === 'dialog'}
+                        value={code}
+                        onChange={value => {
+                            setCode(value);
+                            setInvalidCode(false);
+                        }}
+                        isInvalid={invalidCode}
+                        isReadOnly={Boolean(action)}
+                    />
+                )}
+                {invalidCode && (
+                    <Text id={codeErrorId} role="alert" variant="sm" color="danger">
+                        {m.web_invalid_confirmation_code()}
+                    </Text>
+                )}
+                {!number && (
+                    <Text className={styles.recovery} variant="sm" color="secondary">
+                        {emailSent ? m.web_did_not_get_the_confirmation_code() : m.web_dont_have_access_to_the_device()}{' '}
                         <Button
-                            variant="ghost"
-                            size="sm"
-                            className={styles.secondaryAction}
+                            variant="inline"
+                            size="unset"
+                            color="contrast"
+                            className={inlineLink}
                             isPending={action === 'recovery'}
-                            isDisabled={Boolean(action && action !== 'recovery')}
+                            isDisabled={resendIn > 0 || Boolean(action && action !== 'recovery')}
                             onPress={() => void send('recovery')}
                         >
-                            {m.web_send_code_to_verified_email()}
+                            {resendIn > 0
+                                ? m.web_resend_confirmation_code_in({ seconds: resendIn })
+                                : emailSent
+                                  ? m.web_resend_confirmation_code()
+                                  : m.web_send_code_to_verified_email()}
                         </Button>
+                    </Text>
+                )}
+                {(error || requestError) && <Text role="alert">{error || requestError}</Text>}
+                <div className={styles.footer}>
+                    <Button
+                        variant={secondaryVariant}
+                        size="sm"
+                        isPending={action === 'cancel'}
+                        isDisabled={Boolean(action && action !== 'cancel')}
+                        onPress={() => void send('cancel')}
+                    >
+                        {m.common_cancel()}
+                    </Button>
+                    {number ? (
+                        <Button
+                            variant={secondaryVariant}
+                            size="sm"
+                            isPending={action === 'useCode'}
+                            isDisabled={Boolean(action && action !== 'useCode')}
+                            onPress={() => void send('useCode')}
+                        >
+                            {m.web_use_a_code_instead()}
+                        </Button>
+                    ) : (
                         <Button
                             type="submit"
                             size="sm"
                             color="contrast"
-                            className={styles.primaryAction}
                             isPending={action === 'confirm'}
-                            isDisabled={code.length !== 8 || Boolean(action && action !== 'confirm')}
+                            isDisabled={code.length !== CODE_LENGTH || Boolean(action && action !== 'confirm')}
                         >
-                            {m.common_confirm()}
+                            {emailSent ? m.web_verify() : m.common_confirm()}
                         </Button>
-                    </>
-                )}
-            </div>
-        </form>
+                    )}
+                </div>
+            </form>
+        </TrustCard>
     );
 }

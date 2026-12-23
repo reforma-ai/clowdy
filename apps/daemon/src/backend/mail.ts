@@ -47,7 +47,7 @@ export function createBackendMailer(config: BackendMailConfig): BackendMailer {
         connectionTimeout: 10_000,
         greetingTimeout: 10_000,
         socketTimeout: 20_000,
-        ...(transport.auth && { auth: transport.auth }),
+        ...(transport.auth && { auth: { user: transport.auth.user, pass: transport.auth.password } }),
     });
     return {
         async send(message) {

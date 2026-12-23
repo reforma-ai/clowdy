@@ -1,9 +1,11 @@
-import { undoDepth } from '@tiptap/pm/history';
 // @vitest-environment happy-dom
+import { undo, undoDepth } from '@tiptap/pm/history';
+import { TextSelection } from '@tiptap/pm/state';
 import { act, createRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { plainTextToDoc } from './composerDoc';
 import { RichInput } from './RichInput';
 
 import type { Editor } from '@tiptap/core';
@@ -25,6 +27,38 @@ afterEach(() => {
 });
 
 describe('RichInput', () => {
+    it('surrounds a partial or whole-draft selection with backticks and keeps the selection through undo', async () => {
+        const text = 'В поле ввода';
+        const ref = createRef<RichInputHandle>();
+        await act(async () => root.render(<RichInput ref={ref} value={plainTextToDoc(text)} />));
+        const editable = host.querySelector('[contenteditable="true"]') as HTMLElement & { editor: Editor };
+        const { view } = editable.editor;
+        const pressBacktick = () => {
+            const event = new KeyboardEvent('keydown', { key: '`', bubbles: true, cancelable: true });
+            act(() => editable.dispatchEvent(event));
+            return event.defaultPrevented;
+        };
+
+        expect(pressBacktick()).toBe(false);
+        act(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 7, 3))));
+        expect(pressBacktick()).toBe(true);
+        expect(ref.current?.getPlainText()).toBe('В `поле` ввода');
+        expect(editable.querySelector('[data-code-preview="inline"]')?.textContent).toBe('поле');
+        expect(view.state.selection).toMatchObject({ anchor: 8, head: 4 });
+
+        act(() => view.dispatch(view.state.tr.insertText('окне')));
+        act(() => undo(view.state, view.dispatch));
+        expect(ref.current?.getPlainText()).toBe('В `поле` ввода');
+
+        act(() => undo(view.state, view.dispatch));
+        expect(ref.current?.getPlainText()).toBe(text);
+        expect(view.state.selection).toMatchObject({ anchor: 7, head: 3 });
+
+        act(() => editable.editor.commands.selectAll());
+        expect(pressBacktick()).toBe(true);
+        expect(ref.current?.getPlainText()).toBe('`В поле ввода`');
+    });
+
     it('distinguishes literal backticks, inline code, and same-line or multiline fences', async () => {
         const ref = createRef<RichInputHandle>();
         const onSubmit = vi.fn();

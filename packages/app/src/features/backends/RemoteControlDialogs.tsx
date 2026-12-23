@@ -310,8 +310,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
         )
             return;
         connectedRef.current = true;
-        if (added.online && (added.workspace?.access === 'owner' || added.workspace?.access === 'granted'))
-            onConnected?.(added, current);
+        if (added.online && added.workspace?.access === 'owner') onConnected?.(added, current);
         modal.close(true);
     };
 

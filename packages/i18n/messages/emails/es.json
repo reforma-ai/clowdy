@@ -28,7 +28,10 @@
     "emails_8a65ec4364dc": "Si no hiciste este cambio, contacta con el administrador de tu servidor de Clowdy",
     "emails_paste": "O pega este enlace en tu navegador:",
     "emails_signin": "Iniciar sesión",
-    "emails_sent": "Enviado por el servidor de Clowdy en",
     "emails_changed_lead": "La dirección de correo de tu cuenta de Clowdy ahora es {email}. Ya no puedes usar la dirección anterior para iniciar sesión ni recuperar la cuenta.",
-    "emails_code_preheader": "Tu código de verificación de Clowdy es {code}"
+    "emails_code_preheader": "Tu código de verificación de Clowdy es {code}",
+    "emails_trust_recovery_subject": "Confirma el acceso remoto a Clowdy",
+    "emails_trust_recovery_headline": "Confirma el acceso remoto",
+    "emails_trust_recovery_lead": "Introduce este código en el cliente con sesión iniciada que solicitó el acceso remoto.",
+    "emails_trust_recovery_note": "Este código caduca en 10 minutos. Si no lo solicitaste, ignora este correo."
 }

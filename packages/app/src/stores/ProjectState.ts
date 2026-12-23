@@ -139,12 +139,14 @@ export class ProjectState implements TaskHost {
 
     constructor(
         readonly transport: Transport,
-        project: Project
+        project: Project,
+        private readonly onSnapshot?: (snapshot: ProjectSnapshot) => void
     ) {
         this.id = project.id;
         this.project = project;
-        makeAutoObservable<ProjectState, 'transport'>(this, {
+        makeAutoObservable<ProjectState, 'transport' | 'onSnapshot'>(this, {
             transport: false,
+            onSnapshot: false,
             project: observableRef,
             statuses: observableRef,
             labels: observableRef,
@@ -226,6 +228,7 @@ export class ProjectState implements TaskHost {
         this.error = '';
         this.commentsReload++;
         this.chatPullRequestsReload++;
+        this.onSnapshot?.(snapshot);
 
         const queued = this.#queue.splice(0);
 
@@ -376,9 +379,15 @@ export class ProjectState implements TaskHost {
             case 'artifact.added':
                 this.artifactsRevision++;
                 break;
-            // Stream items belong to `StreamStore`; notices and a deleted project are handled by the root store.
+            // Stream items belong to `StreamStore`; notices, client-state sync, and a deleted project are handled by the root store.
             case 'project.deleted':
             case 'stream.item':
+            case 'chatRead.upserted':
+            case 'composerDraft.upserted':
+            case 'composerDraft.deleted':
+            case 'newChatDraft.upserted':
+            case 'newChatDraft.deleted':
+            case 'projectOrder.upserted':
             case 'notice':
                 break;
         }

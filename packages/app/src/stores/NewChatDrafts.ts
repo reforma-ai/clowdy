@@ -1,11 +1,24 @@
 import { type ComposerDoc, emptyComposerDoc } from '@clowdy/components/RichInput';
-import { commandSchema } from '@clowdy/protocol';
-import { makeAutoObservable, observableRef } from 'mobx';
+import { commandSchema, syncedComposerDocHasContent } from '@clowdy/protocol';
+import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
+import { TransportError } from '../daemon/transport';
 import { samePath } from '../features/agents/workspaceChoice';
 import { type AnnotationEdit, registerNewChatAnnotations } from '../features/chats/composerAnnotations';
-import { hasDraftWords } from '../features/chats/composerDrafts';
+import { hasDraftWords, syncDraft } from '../features/chats/composerDrafts';
+import { filesOf, syncFiles } from '../features/chats/composerFiles';
+import { syncReplyQuoteFor } from '../features/chats/composerQuotes';
 import { saveDraftStorage } from '../features/chats/draftStorage';
+import {
+    COMPOSER_DRAFT_SYNC_DELAY_MS,
+    mergeRemoteDraftFiles,
+    sameSyncedDraftFiles,
+    subscribeDraftBlur,
+    subscribeDraftFlush,
+    toSyncedComposerDoc,
+    toSyncedDraftFiles,
+    toSyncedReplyMessage,
+} from '../features/chats/draftSync';
 import { registerNewChatFiles } from '../features/chats/newChatFileStore';
 import { browserStorage, type KeyValueStorage, readStored } from './storage';
 
@@ -17,9 +30,93 @@ import type {
     Command,
     FolderId,
     ProjectId,
+    SyncedNewChatDraft,
+    SyncedNewChatDraftInput,
 } from '@clowdy/protocol';
+import type { Transport } from '../daemon/transport';
 import type { DraftFile } from '../features/chats/composerFiles';
 import type { ReplyMessage } from '../stream/MessageActions';
+
+export interface NewChatDraftSyncTarget {
+    daemonId: string;
+    projectId: ProjectId;
+    isLocal: boolean;
+    transport: Transport;
+}
+
+export interface NewChatDraftSync {
+    resolveTarget: (uiProjectId: ProjectId, daemonId?: string) => NewChatDraftSyncTarget | undefined;
+    onSynced?: (daemonId: string, draft: SyncedNewChatDraft) => void;
+    onDeleted?: (daemonId: string, projectId: ProjectId, draftId: string) => void;
+}
+
+type DeferredNewDraftRemote =
+    | { kind: 'upsert'; draft: SyncedNewChatDraft; stampedDaemonId: string | undefined; daemonId: string }
+    | { kind: 'delete'; daemonId?: string; daemonProjectId?: ProjectId };
+
+interface NewDraftSyncState {
+    lastRevision: number;
+    dirty: boolean;
+    inFlight: boolean;
+    pendingImmediate: boolean;
+    localVersion: number;
+    timer?: ReturnType<typeof setTimeout>;
+    deferredRemote?: DeferredNewDraftRemote;
+    knownRemote?: boolean;
+    knownRemoteDaemonId?: string;
+    knownRemoteProjectId?: ProjectId;
+    deletedLocally?: boolean;
+}
+
+function toSyncedWorkspaceChoice(workspace: ChatWorkspaceChoice | null): ChatWorkspaceChoice | null {
+    if (!workspace) return null;
+    if (workspace.mode === 'existing') {
+        return workspace.path ? { mode: 'existing', path: workspace.path } : null;
+    }
+    if (workspace.mode === 'main') {
+        return { mode: 'main', branch: workspace.branch };
+    }
+    return {
+        mode: 'new',
+        ...(workspace.base ? { base: workspace.base } : {}),
+        ...(workspace.branchPrefix !== undefined && { branchPrefix: workspace.branchPrefix }),
+        ...(workspace.branchName !== undefined && { branchName: workspace.branchName }),
+    };
+}
+
+function toSyncedNewChatDraftInput(draft: NewChatDraft): SyncedNewChatDraftInput {
+    const doc = toSyncedComposerDoc(draft.doc);
+    const files = toSyncedDraftFiles(draft.files ?? []);
+    const attachments: Attachment[] = (draft.attachments ?? []).map(({ id, name, mediaType, size }) => ({
+        id,
+        name,
+        mediaType,
+        size,
+    }));
+    const reply = toSyncedReplyMessage(draft.reply);
+    return {
+        folderId: draft.folderId,
+        workspace: toSyncedWorkspaceChoice(draft.workspace),
+        doc,
+        files,
+        attachments,
+        ...(reply !== undefined && { reply }),
+        ...(draft.engine ? { engine: draft.engine } : {}),
+        ...(draft.model ? { model: draft.model } : {}),
+        ...(draft.effort ? { effort: draft.effort } : {}),
+        ...(draft.fast !== undefined && { fast: draft.fast }),
+        ...(draft.taskId ? { taskId: draft.taskId } : {}),
+    };
+}
+
+function hasSyncedNewChatContent(input: SyncedNewChatDraftInput): boolean {
+    return (
+        syncedComposerDocHasContent(input.doc) ||
+        input.files.length > 0 ||
+        input.attachments.length > 0 ||
+        input.reply !== undefined
+    );
+}
 
 export interface NewChatDraft {
     readonly id: string;
@@ -236,13 +333,28 @@ const DOC_NEWS_DELAY = 400;
 
 export class NewChatDrafts {
     drafts: readonly NewChatDraft[];
+    readonly #projectId: ProjectId;
     readonly #storage: KeyValueStorage | undefined;
     readonly #key: string;
+    readonly #sync: NewChatDraftSync | undefined;
+    readonly #syncState = new Map<string, NewDraftSyncState>();
+    readonly #migratedProjects = new Set<string>();
+    readonly #remoteIdsByProject = new Map<string, Set<string>>();
+    readonly #unsupportedDaemons = new Set<string>();
+    readonly #unsubscribeBlur: () => void;
+    readonly #unsubscribeFlush: () => void;
     #news: ReturnType<typeof setTimeout> | undefined;
+    #disposed = false;
 
-    constructor(projectId: ProjectId, storage: KeyValueStorage | undefined = browserStorage()) {
+    constructor(
+        projectId: ProjectId,
+        storage: KeyValueStorage | undefined = browserStorage(),
+        sync?: NewChatDraftSync
+    ) {
+        this.#projectId = projectId;
         this.#storage = storage;
         this.#key = `new-chat-drafts:${projectId}`;
+        this.#sync = sync;
         const raw = readStored(storage, this.#key);
         const migrated = Array.isArray(raw)
             ? raw.map(item => {
@@ -275,7 +387,401 @@ export class NewChatDrafts {
             write: (id, state) =>
                 this.updateAnnotations(id, state.annotations, state.annotationEdit, state.annotationCaptures),
         });
+        const prefix = `@new-chat:${projectId}:`;
+        this.#unsubscribeBlur = subscribeDraftBlur(key => {
+            if (key.startsWith(prefix)) this.#handleBlur(key.slice(prefix.length));
+        });
+        this.#unsubscribeFlush = subscribeDraftFlush(key => {
+            if (key.startsWith(prefix)) void this.flushSync(key.slice(prefix.length));
+        });
         makeAutoObservable(this, { drafts: observableRef });
+    }
+
+    #draftKey(id: string): string {
+        return `@new-chat:${this.#projectId}:${id}`;
+    }
+
+    #syncStateOf(id: string): NewDraftSyncState {
+        let state = this.#syncState.get(id);
+        if (!state) {
+            state = { lastRevision: 0, dirty: false, inFlight: false, pendingImmediate: false, localVersion: 0 };
+            this.#syncState.set(id, state);
+        }
+        return state;
+    }
+
+    #resolveTarget(daemonId?: string): NewChatDraftSyncTarget | undefined {
+        if (this.#disposed || !this.#sync) return undefined;
+        const target = this.#sync.resolveTarget(this.#projectId, daemonId);
+        if (!target || this.#unsupportedDaemons.has(target.daemonId)) return undefined;
+        return target;
+    }
+
+    #scheduleSync(id: string, { immediate = false }: { immediate?: boolean } = {}): void {
+        if (this.#disposed || !this.#sync) return;
+        const draft = this.get(id);
+        if (!draft || draft.deleting || draft.createdChat || draft.operation || draft.firstMessage) return;
+
+        const target = this.#resolveTarget(draft.daemonId);
+        if (!target) return;
+
+        const state = this.#syncStateOf(id);
+        state.localVersion++;
+        state.dirty = true;
+        state.deletedLocally = false;
+        state.deferredRemote = undefined;
+
+        if (immediate) {
+            state.pendingImmediate = true;
+            clearTimeout(state.timer);
+            state.timer = undefined;
+            void this.flushSync(id);
+            return;
+        }
+
+        clearTimeout(state.timer);
+        state.timer = setTimeout(() => {
+            state.timer = undefined;
+            void this.flushSync(id);
+        }, COMPOSER_DRAFT_SYNC_DELAY_MS);
+    }
+
+    #handleBlur(id: string): void {
+        const state = this.#syncState.get(id);
+        if (!state) return;
+        if (state.dirty) {
+            state.pendingImmediate = true;
+            clearTimeout(state.timer);
+            state.timer = undefined;
+            void this.flushSync(id);
+            return;
+        }
+        if (!state.inFlight && state.deferredRemote) {
+            const deferred = state.deferredRemote;
+            state.deferredRemote = undefined;
+            runInAction(() => {
+                if (deferred.kind === 'upsert') {
+                    this.applyRemoteDraft(deferred.draft, deferred.stampedDaemonId, deferred.daemonId);
+                } else {
+                    this.applyRemoteDelete(id, deferred.daemonId, deferred.daemonProjectId);
+                }
+            });
+        }
+    }
+
+    async flushSync(id: string): Promise<void> {
+        if (this.#disposed || !this.#sync) return;
+        const state = this.#syncState.get(id);
+        if (!state || !state.dirty || state.inFlight) return;
+
+        clearTimeout(state.timer);
+        state.timer = undefined;
+
+        const draft = this.get(id);
+        if (!draft || draft.deleting || draft.createdChat || draft.operation || draft.firstMessage) {
+            state.dirty = false;
+            return;
+        }
+
+        const target = this.#resolveTarget(draft.daemonId);
+        if (!target) {
+            state.dirty = false;
+            return;
+        }
+
+        const body = toSyncedNewChatDraftInput(draft);
+        const hasContent = hasSyncedNewChatContent(body);
+
+        if (!hasContent && !state.knownRemote && state.lastRevision === 0) {
+            state.dirty = false;
+            return;
+        }
+
+        const sendVersion = state.localVersion;
+        state.dirty = false;
+        state.pendingImmediate = false;
+        state.inFlight = true;
+
+        try {
+            if (!hasContent) {
+                const deleteFn = target.transport.deleteNewChatDraft;
+                if (typeof deleteFn !== 'function') return;
+                this.#sync.onDeleted?.(target.daemonId, target.projectId, id);
+                await deleteFn.call(target.transport, target.projectId, id);
+                state.lastRevision = 0;
+                state.knownRemote = false;
+                this.#remoteIdsByProject.get(`${target.daemonId}\0${target.projectId}`)?.delete(id);
+            } else {
+                const upsertFn = target.transport.upsertNewChatDraft;
+                if (typeof upsertFn !== 'function') return;
+                const saved = await upsertFn.call(target.transport, target.projectId, id, body);
+                state.lastRevision = Math.max(state.lastRevision, saved.revision);
+                state.knownRemote = true;
+                state.knownRemoteDaemonId = target.daemonId;
+                state.knownRemoteProjectId = target.projectId;
+                state.deletedLocally = false;
+                this.#trackRemoteId(target.daemonId, target.projectId, id);
+                this.#sync.onSynced?.(target.daemonId, saved);
+            }
+        } catch (error) {
+            if (error instanceof TransportError && error.status === 404 && !error.message.includes('Project')) {
+                this.#unsupportedDaemons.add(target.daemonId);
+            } else if (
+                !(
+                    error instanceof TransportError &&
+                    error.status !== undefined &&
+                    error.status >= 400 &&
+                    error.status < 500
+                )
+            ) {
+                if (state.localVersion === sendVersion) state.dirty = true;
+            }
+        } finally {
+            state.inFlight = false;
+        }
+
+        if (this.#disposed) return;
+
+        if (state.localVersion > sendVersion) {
+            state.dirty = true;
+            if (state.pendingImmediate) {
+                clearTimeout(state.timer);
+                state.timer = undefined;
+                void this.flushSync(id);
+            } else if (!state.timer) {
+                state.timer = setTimeout(() => {
+                    state.timer = undefined;
+                    void this.flushSync(id);
+                }, COMPOSER_DRAFT_SYNC_DELAY_MS);
+            }
+            return;
+        }
+
+        if (state.deferredRemote && !state.dirty) {
+            const deferred = state.deferredRemote;
+            state.deferredRemote = undefined;
+            runInAction(() => {
+                if (deferred.kind === 'upsert') {
+                    if (deferred.draft.revision > state.lastRevision) {
+                        this.applyRemoteDraft(deferred.draft, deferred.stampedDaemonId, deferred.daemonId);
+                    }
+                } else if (!state.knownRemote) {
+                    this.applyRemoteDelete(id, deferred.daemonId, deferred.daemonProjectId);
+                }
+            });
+        }
+    }
+
+    #deleteRemote(id: string, daemonId?: string, knownProjectId?: ProjectId): void {
+        if (this.#disposed || !this.#sync) return;
+        const state = this.#syncStateOf(id);
+        clearTimeout(state.timer);
+        state.timer = undefined;
+        state.dirty = false;
+        state.deferredRemote = undefined;
+        state.deletedLocally = true;
+
+        const targetDaemonId = state.knownRemoteDaemonId ?? daemonId;
+        const target = this.#resolveTarget(targetDaemonId);
+        const remoteProjectId = state.knownRemoteProjectId ?? knownProjectId ?? target?.projectId;
+        const shouldSend = state.knownRemote || state.lastRevision > 0;
+        state.lastRevision = 0;
+        state.knownRemote = false;
+
+        if (target && remoteProjectId) {
+            this.#remoteIdsByProject.get(`${target.daemonId}\0${remoteProjectId}`)?.delete(id);
+            this.#sync.onDeleted?.(target.daemonId, remoteProjectId, id);
+            if (shouldSend && typeof target.transport.deleteNewChatDraft === 'function') {
+                void target.transport.deleteNewChatDraft(remoteProjectId, id).catch(() => undefined);
+            }
+        }
+    }
+
+    #trackRemoteId(daemonId: string, daemonProjectId: ProjectId, id: string): void {
+        const key = `${daemonId}\0${daemonProjectId}`;
+        let ids = this.#remoteIdsByProject.get(key);
+        if (!ids) {
+            ids = new Set();
+            this.#remoteIdsByProject.set(key, ids);
+        }
+        ids.add(id);
+    }
+
+    /** Whether this draft was deleted or promoted locally (prevents stale remote activity entries while DELETE is in flight). */
+    isLocallyDeleted(id: string): boolean {
+        return Boolean(this.#syncState.get(id)?.deletedLocally);
+    }
+
+    /** Hydrates a remote `SyncedNewChatDraft` from a snapshot or `newChatDraft.upserted` event safely. */
+    applyRemoteDraft(remote: SyncedNewChatDraft, stampedDaemonId: string | undefined, daemonId: string): boolean {
+        const state = this.#syncStateOf(remote.id);
+        if (remote.revision <= state.lastRevision) return false;
+
+        this.#trackRemoteId(daemonId, remote.projectId, remote.id);
+        state.knownRemote = true;
+        state.knownRemoteDaemonId = daemonId;
+        state.knownRemoteProjectId = remote.projectId;
+        state.deletedLocally = false;
+
+        const existing = this.get(remote.id);
+        if (existing && (existing.operation || existing.createdChat || existing.firstMessage || existing.deleting)) {
+            return false;
+        }
+
+        const draftKey = this.#draftKey(remote.id);
+        if (state.inFlight || state.dirty) {
+            if (
+                !state.deferredRemote ||
+                state.deferredRemote.kind === 'delete' ||
+                remote.revision > state.deferredRemote.draft.revision
+            ) {
+                state.deferredRemote = { kind: 'upsert', draft: remote, stampedDaemonId, daemonId };
+            }
+            return false;
+        }
+
+        const nextDoc = toSyncedComposerDoc(remote.doc);
+        const localLiveFiles = filesOf(draftKey);
+        const mergedFiles = mergeRemoteDraftFiles(
+            localLiveFiles.length > 0 ? localLiveFiles : (existing?.files ?? []),
+            remote.files
+        );
+        const serialFiles = mergedFiles.map(({ key, name, mediaType, size, attachment }) => ({
+            key,
+            name,
+            mediaType,
+            size,
+            status: attachment ? ('ready' as const) : ('error' as const),
+            attachment,
+        }));
+
+        const next: NewChatDraft = {
+            id: remote.id,
+            ...(stampedDaemonId && { daemonId: stampedDaemonId }),
+            folderId: remote.folderId,
+            workspace: remote.workspace,
+            doc: nextDoc,
+            ...(existing?.createdChat && { createdChat: existing.createdChat }),
+            ...(existing?.operation && { operation: existing.operation }),
+            ...(existing?.firstMessage && { firstMessage: existing.firstMessage }),
+            ...(remote.attachments.length > 0 && { attachments: remote.attachments.map(att => ({ ...att })) }),
+            ...(serialFiles.length > 0 && { hasFiles: true, files: serialFiles }),
+            ...(existing?.annotations && { annotations: existing.annotations }),
+            ...(existing?.annotationEdit && { annotationEdit: existing.annotationEdit }),
+            ...(existing?.annotationCaptures && { annotationCaptures: existing.annotationCaptures }),
+            ...(existing?.deleting && { deleting: existing.deleting }),
+            ...(remote.reply && { reply: { ...remote.reply } }),
+            ...(remote.engine && { engine: remote.engine }),
+            ...(remote.model && { model: remote.model }),
+            ...(remote.effort && { effort: remote.effort }),
+            ...(remote.fast && { fast: true }),
+            ...(remote.taskId && { taskId: remote.taskId }),
+        };
+
+        state.lastRevision = remote.revision;
+        this.drafts = existing
+            ? this.drafts.map(item => (item.id === remote.id ? next : item))
+            : [...this.drafts, next];
+        this.persist();
+
+        syncDraft(draftKey, nextDoc);
+        syncFiles(draftKey, mergedFiles);
+        syncReplyQuoteFor(draftKey, remote.reply ? { ...remote.reply } : undefined);
+        return true;
+    }
+
+    /** Applies a remote `newChatDraft.deleted` event without disturbing local recovery or active edits. */
+    applyRemoteDelete(draftId: string, daemonId?: string, daemonProjectId?: ProjectId): boolean {
+        if (daemonId && daemonProjectId) {
+            this.#remoteIdsByProject.get(`${daemonId}\0${daemonProjectId}`)?.delete(draftId);
+        }
+        const state = this.#syncStateOf(draftId);
+        state.knownRemote = false;
+
+        const existing = this.get(draftId);
+        if (
+            state.inFlight ||
+            state.dirty ||
+            existing?.operation ||
+            existing?.createdChat ||
+            existing?.firstMessage ||
+            existing?.deleting ||
+            existing?.annotationCaptures?.length
+        ) {
+            state.lastRevision = 0;
+            return false;
+        }
+
+        state.lastRevision = 0;
+        if (!existing) return false;
+
+        this.drafts = this.drafts.filter(item => item.id !== draftId);
+        this.persist();
+
+        const draftKey = this.#draftKey(draftId);
+        syncDraft(draftKey, emptyComposerDoc());
+        syncFiles(draftKey, []);
+        syncReplyQuoteFor(draftKey, undefined);
+        return true;
+    }
+
+    /**
+     * Hydrates `ProjectSnapshot.newChatDrafts`, removes previously-synced drafts absent from the snapshot,
+     * and pushes non-empty local drafts once when the daemon does not hold them yet.
+     */
+    reconcileRemoteSnapshot(
+        daemonId: string,
+        daemonProjectId: ProjectId,
+        isLocal: boolean,
+        remoteDrafts: readonly SyncedNewChatDraft[]
+    ): void {
+        const stampedDaemonId = isLocal ? undefined : daemonId;
+        const projectKey = `${daemonId}\0${daemonProjectId}`;
+        const previousRemote = this.#remoteIdsByProject.get(projectKey);
+        const remoteById = new Map<string, SyncedNewChatDraft>();
+
+        for (const remote of remoteDrafts) {
+            remoteById.set(remote.id, remote);
+            this.applyRemoteDraft(remote, stampedDaemonId, daemonId);
+        }
+
+        if (previousRemote) {
+            for (const id of [...previousRemote]) {
+                if (!remoteById.has(id)) {
+                    this.applyRemoteDelete(id, daemonId, daemonProjectId);
+                }
+            }
+        }
+        this.#remoteIdsByProject.set(projectKey, new Set(remoteById.keys()));
+
+        if (!this.#migratedProjects.has(projectKey)) {
+            this.#migratedProjects.add(projectKey);
+            for (const draft of this.drafts) {
+                if ((draft.daemonId ?? undefined) !== stampedDaemonId) continue;
+                if (remoteById.has(draft.id)) continue;
+                if (draft.deleting || draft.createdChat || draft.operation || draft.firstMessage) continue;
+                if (!hasSyncedNewChatContent(toSyncedNewChatDraftInput(draft))) continue;
+                this.#scheduleSync(draft.id, { immediate: true });
+            }
+        }
+
+        for (const [id, state] of this.#syncState) {
+            if (!state.dirty || state.inFlight) continue;
+            const draft = this.get(id);
+            if (draft && (draft.daemonId ?? undefined) === stampedDaemonId) {
+                void this.flushSync(id);
+            }
+        }
+    }
+
+    dispose(): void {
+        this.#disposed = true;
+        clearTimeout(this.#news);
+        this.#news = undefined;
+        for (const state of this.#syncState.values()) clearTimeout(state.timer);
+        this.#syncState.clear();
+        this.#unsubscribeBlur();
+        this.#unsubscribeFlush();
     }
 
     createOrOpen(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null, daemonId?: string): NewChatDraft {
@@ -299,6 +805,7 @@ export class NewChatDrafts {
         };
         this.drafts = [...this.drafts, draft];
         this.persist();
+        if (nonempty(doc)) this.#scheduleSync(draft.id, { immediate: true });
         return draft;
     }
 
@@ -351,6 +858,7 @@ export class NewChatDrafts {
         };
         this.drafts = [...this.drafts, draft];
         this.persist();
+        if (nonempty(doc)) this.#scheduleSync(draft.id, { immediate: true });
         return draft;
     }
 
@@ -364,6 +872,8 @@ export class NewChatDrafts {
         workspace: ChatWorkspaceChoice | null,
         daemonId?: string | null
     ): void {
+        const previous = this.get(id);
+        const prevDaemonId = previous?.daemonId;
         this.drafts = this.drafts.map(draft => {
             if (draft.id !== id) return draft;
             if (daemonId === undefined) return { ...draft, folderId, workspace };
@@ -376,6 +886,13 @@ export class NewChatDrafts {
             return next;
         });
         this.persist();
+        const updated = this.get(id);
+        if (previous && updated) {
+            if (daemonId !== undefined && prevDaemonId !== updated.daemonId) {
+                this.#deleteRemote(id, prevDaemonId);
+            }
+            this.#scheduleSync(id, { immediate: true });
+        }
     }
 
     /**
@@ -400,6 +917,7 @@ export class NewChatDrafts {
         }
 
         this.persist();
+        if (draft && !draft.deleting) this.#scheduleSync(id, { immediate: false });
     }
 
     /** Tells the lists that show the drafts that the words of one changed. */
@@ -450,6 +968,7 @@ export class NewChatDrafts {
             );
             this.#storage.setItem(this.#key, value);
             if (this.#storage.getItem(this.#key) !== value) throw new Error('Storage unavailable');
+            if (createdChat) this.#deleteRemote(id, before.find(item => item.id === id)?.daemonId);
             return true;
         } catch {
             this.drafts = before;
@@ -460,10 +979,12 @@ export class NewChatDrafts {
     updateAttachments(id: string, attachments: readonly Attachment[]): void {
         this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, attachments } : draft));
         this.persist();
+        this.#scheduleSync(id, { immediate: true });
     }
 
     updateFiles(id: string, files: readonly DraftFile[]): boolean {
-        if (!this.get(id)) return false;
+        const previous = this.get(id);
+        if (!previous) return false;
         const serial = files.map(({ key, name, mediaType, size, attachment }) => ({
             key,
             name,
@@ -482,7 +1003,11 @@ export class NewChatDrafts {
                   }
                 : draft
         );
-        return this.persist();
+        const saved = this.persist();
+        if (saved && !sameSyncedDraftFiles(previous.files ?? [], serial)) {
+            this.#scheduleSync(id, { immediate: true });
+        }
+        return saved;
     }
 
     updateAnnotations(
@@ -510,6 +1035,7 @@ export class NewChatDrafts {
     updateReply(id: string, reply?: ReplyMessage): void {
         this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, reply } : draft));
         this.persist();
+        this.#scheduleSync(id, { immediate: true });
     }
 
     updateEngine(id: string, engine: string | null): void {
@@ -519,6 +1045,7 @@ export class NewChatDrafts {
                 : draft
         );
         this.persist();
+        this.#scheduleSync(id, { immediate: true });
     }
 
     updateHandoffChoice(
@@ -530,6 +1057,7 @@ export class NewChatDrafts {
     ): void {
         this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, engine, model, effort, fast } : draft));
         this.persist();
+        this.#scheduleSync(id, { immediate: true });
     }
 
     clearRefused(id: string): boolean {
@@ -566,8 +1094,12 @@ export class NewChatDrafts {
 
     remove(id: string): boolean {
         const previous = this.drafts;
+        const removed = previous.find(draft => draft.id === id);
         this.drafts = this.drafts.filter(draft => draft.id !== id);
-        if (this.persist()) return true;
+        if (this.persist()) {
+            this.#deleteRemote(id, removed?.daemonId);
+            return true;
+        }
         this.drafts = previous;
         return false;
     }
@@ -590,7 +1122,15 @@ export class NewChatDrafts {
             return false;
         const previous = this.drafts;
         this.drafts = this.drafts.map(item => (item.id === id ? { ...item, deleting: true } : item));
-        if (this.persist()) return true;
+        if (this.persist()) {
+            const state = this.#syncState.get(id);
+            if (state) {
+                clearTimeout(state.timer);
+                state.timer = undefined;
+                state.dirty = false;
+            }
+            return true;
+        }
         this.drafts = previous;
         return false;
     }

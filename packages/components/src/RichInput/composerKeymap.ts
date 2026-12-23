@@ -1,5 +1,7 @@
 import { chainCommands, exitCode, liftEmptyBlock, newlineInCode, splitBlock } from '@tiptap/pm/commands';
+import { closeHistory } from '@tiptap/pm/history';
 import { splitListItem } from '@tiptap/pm/schema-list';
+import { AllSelection, TextSelection } from '@tiptap/pm/state';
 
 import type { EditorView } from '@tiptap/pm/view';
 
@@ -30,6 +32,32 @@ export function handleComposerKeyDown(
     event: KeyboardEvent,
     options: ComposerKeyDownOptions
 ): boolean {
+    if (event.key === '`') {
+        const { state } = view;
+        if (
+            !view.editable ||
+            !state.schema.marks.code ||
+            event.isComposing ||
+            view.composing ||
+            event.metaKey ||
+            event.ctrlKey
+        ) {
+            return false;
+        }
+
+        const current = state.selection;
+        const selection = current instanceof AllSelection ? TextSelection.between(current.$from, current.$to) : current;
+        if (!(selection instanceof TextSelection) || selection.empty) return false;
+
+        const { from, to, anchor, head } = selection;
+        const tr = closeHistory(state.tr).insertText('`', to).insertText('`', from);
+        tr.setSelection(TextSelection.create(tr.doc, anchor + 1, head + 1));
+        view.dispatch(tr.scrollIntoView());
+        // Typing over the retained selection should have its own undo step.
+        view.dispatch(closeHistory(view.state.tr));
+        return true;
+    }
+
     if (event.key === 'Escape') {
         if (options.hasMenuItems) {
             options.closeMenu?.();

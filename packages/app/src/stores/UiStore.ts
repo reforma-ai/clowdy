@@ -1,22 +1,36 @@
-import { makeAutoObservable, type ObservableMap, observable, observableRef, reaction } from 'mobx';
+import { MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
+import {
+    type IObservableValue,
+    makeAutoObservable,
+    type ObservableMap,
+    observable,
+    observableRef,
+    reaction,
+} from 'mobx';
 
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { isDraftSending } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
-import { NewChatDrafts } from './NewChatDrafts';
+import { type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
 
 import type { ComposerDoc } from '@clowdy/components/RichInput';
 import type {
+    ActivityChat,
     ChatId,
+    ChatReadState,
+    ChatReadUpdate,
     ChatWorkspace,
     ChatWorkspaceChoice,
     FolderId,
     ProjectId,
+    ProjectUiOrder,
+    ProjectUiOrderInput,
     Run,
     RunId,
+    SyncedNewChatDraft,
     Task,
     TaskId,
 } from '@clowdy/protocol';
@@ -111,6 +125,149 @@ export interface PanelScopeResolvers {
     chatKey?: (projectId: ProjectId, ui: ProjectUi) => string | null;
 }
 
+export interface MarkChatReadPayload {
+    uiProjectId: ProjectId;
+    projectId?: ProjectId;
+    targetKey: string;
+    generationId: string;
+}
+
+export type OnMarkChatRead = (payload: MarkChatReadPayload) => void;
+
+export type OnUiOrderChange = (uiProjectId: ProjectId) => void;
+
+export interface UiOrderPreserveScope {
+    folderIds: ReadonlySet<FolderId>;
+    chatIds: ReadonlySet<ChatId>;
+    worktreeKeys: ReadonlySet<string>;
+}
+
+const SAFE_ORDER_ID = /^[A-Za-z0-9_-]{1,200}$/;
+const MAX_ORDER_KEY_LENGTH = 4096;
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isValidOrderKey(key: string): boolean {
+    return key.length > 0 && key.length <= MAX_ORDER_KEY_LENGTH;
+}
+
+/** Extracts `folderId` from a `@worktree:<encodedFolderId>:<encodedPath>` key, or `undefined` if not in that form. */
+export function folderIdFromWorktreeKey(key: string): string | undefined {
+    if (!key.startsWith('@worktree:')) return undefined;
+    const rest = key.slice('@worktree:'.length);
+    const separator = rest.indexOf(':');
+    if (separator <= 0) return undefined;
+    try {
+        return decodeURIComponent(rest.slice(0, separator));
+    } catch {
+        return undefined;
+    }
+}
+
+/** Returns whether `key` belongs to a preserved/other-daemon worktree scope. */
+export function isWorktreeKeyInScope(key: string, scope: UiOrderPreserveScope): boolean {
+    const folderId = folderIdFromWorktreeKey(key);
+    if (folderId !== undefined && scope.folderIds.has(folderId)) return true;
+    return scope.worktreeKeys.has(key);
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+    return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function sameWorktreeCreations(
+    a: Readonly<Record<string, { time: number; chatId: ChatId }>>,
+    b: Readonly<Record<string, { time: number; chatId: ChatId }>>
+): boolean {
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const key of aKeys) {
+        const aEntry = a[key];
+        const bEntry = Object.hasOwn(b, key) ? b[key] : undefined;
+        if (!aEntry || !bEntry || aEntry.time !== bEntry.time || aEntry.chatId !== bEntry.chatId) return false;
+    }
+    return true;
+}
+
+/** Normalizes and bounds a `ProjectUiOrderInput` so it strictly matches `projectUiOrderInputSchema`. */
+export function sanitizeProjectUiOrderInput(order: {
+    worktreeOrder: readonly string[];
+    worktreeCreations: Readonly<Record<string, { time: number; chatId: ChatId }>>;
+    worktreeMoves: readonly string[];
+    chatOrder: readonly ChatId[];
+}): ProjectUiOrderInput {
+    const worktreeOrder: string[] = [];
+    const seenWorktreeOrder = new Set<string>();
+    for (const key of order.worktreeOrder) {
+        if (worktreeOrder.length >= MAX_UI_ORDER_ITEMS) break;
+        if (typeof key !== 'string' || !isValidOrderKey(key) || seenWorktreeOrder.has(key)) continue;
+        seenWorktreeOrder.add(key);
+        worktreeOrder.push(key);
+    }
+
+    const worktreeMoves: string[] = [];
+    const seenWorktreeMoves = new Set<string>();
+    for (const key of order.worktreeMoves) {
+        if (worktreeMoves.length >= MAX_UI_ORDER_ITEMS) break;
+        if (typeof key !== 'string' || !isValidOrderKey(key) || seenWorktreeMoves.has(key)) continue;
+        seenWorktreeMoves.add(key);
+        worktreeMoves.push(key);
+    }
+
+    const worktreeCreations: Record<string, { time: number; chatId: ChatId }> = {};
+    let creationsCount = 0;
+    for (const [key, entry] of Object.entries(order.worktreeCreations)) {
+        if (creationsCount >= MAX_UI_ORDER_ITEMS) break;
+        if (
+            !isValidOrderKey(key) ||
+            FORBIDDEN_RECORD_KEYS.has(key) ||
+            !entry ||
+            typeof entry.time !== 'number' ||
+            !Number.isFinite(entry.time) ||
+            entry.time < 0 ||
+            typeof entry.chatId !== 'string' ||
+            !SAFE_ORDER_ID.test(entry.chatId)
+        ) {
+            continue;
+        }
+        worktreeCreations[key] = {
+            time: Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.trunc(entry.time))),
+            chatId: entry.chatId,
+        };
+        creationsCount++;
+    }
+
+    const chatOrder: ChatId[] = [];
+    const seenChats = new Set<ChatId>();
+    for (const id of order.chatOrder) {
+        if (chatOrder.length >= MAX_UI_ORDER_ITEMS) break;
+        if (typeof id !== 'string' || !SAFE_ORDER_ID.test(id) || seenChats.has(id)) continue;
+        seenChats.add(id);
+        chatOrder.push(id);
+    }
+
+    return { worktreeOrder, worktreeCreations, worktreeMoves, chatOrder };
+}
+
+export function isEmptyProjectUiOrder(order: ProjectUiOrderInput): boolean {
+    return (
+        order.worktreeOrder.length === 0 &&
+        Object.keys(order.worktreeCreations).length === 0 &&
+        order.worktreeMoves.length === 0 &&
+        order.chatOrder.length === 0
+    );
+}
+
+export function sameProjectUiOrder(a: ProjectUiOrderInput | undefined, b: ProjectUiOrderInput | undefined): boolean {
+    if (!a || !b) return a === b;
+    return (
+        sameStringList(a.worktreeOrder, b.worktreeOrder) &&
+        sameStringList(a.worktreeMoves, b.worktreeMoves) &&
+        sameStringList(a.chatOrder, b.chatOrder) &&
+        sameWorktreeCreations(a.worktreeCreations, b.worktreeCreations)
+    );
+}
+
 interface StoredProjectUi {
     chatId: ChatId | null;
     taskId: TaskId | null;
@@ -143,6 +300,7 @@ interface StoredChatCompletions {
     generations?: Record<string, string>;
     arrivals?: Record<string, string>;
     known?: Record<string, string>;
+    migratedProjects?: ProjectId[];
 }
 
 /** The most folded tasks a project keeps: the newest folds stay, so a project that folded tasks for months does not carry them all. */
@@ -408,7 +566,17 @@ export class ProjectUi {
     /** Chats: the running-agents strip starts folded and remembers only that chat's choice. */
     readonly #agentsFoldedByChat = observable.map<ChatId, boolean>();
     readonly #agentsFoldedByDefault: boolean;
-    readonly #chatCompletionsSince: number;
+    readonly #hadStoredCompletions: boolean;
+    readonly #initialLocalSince: number;
+    readonly #chatCompletionsSince: IObservableValue<number>;
+    readonly #remoteSinceByProject = observable.map<ProjectId, number>();
+    readonly #migratedReadProjects = observable.set<ProjectId>();
+    readonly #pendingReadPushes = new Map<string, string>();
+    readonly #syncedGenerations = new Map<string, string>();
+    readonly #onMarkChatRead: OnMarkChatRead | undefined;
+    readonly #onUiOrderChange: OnUiOrderChange | undefined;
+    readonly #uiOrderRevisions = new Map<string, number>();
+    #applyingRemoteOrder = false;
     readonly #seenChatCompletions = observable.map<RunId, number>();
     readonly #seenGenerations = observable.map<string, string>();
     readonly #arrivedGenerations = observable.map<string, string>();
@@ -422,9 +590,12 @@ export class ProjectUi {
         windowFitsHalf: () => boolean = () => true,
         browserEnabled: () => boolean = () => true,
         globalPanel: SidePanelState = observable({ open: false, tab: 'files', expandedTabs: {} }),
-        panelScope: PanelScopeResolvers = {}
+        panelScope: PanelScopeResolvers = {},
+        onMarkChatRead?: OnMarkChatRead,
+        newChatDraftSync?: NewChatDraftSync,
+        onUiOrderChange?: OnUiOrderChange
     ) {
-        this.newChatDrafts = new NewChatDrafts(projectId, storage);
+        this.newChatDrafts = new NewChatDrafts(projectId, storage, newChatDraftSync);
         this.taskDraft = new TaskComposerDraft(projectId, storage);
         const key = uiKey(projectId);
         const completionKey = completionsKey(projectId);
@@ -457,13 +628,17 @@ export class ProjectUi {
                         : null;
         this.#initialPanelOpen = initialSidePanelOpen;
         this.#initialPanelTab = initialSidePanelTab;
+        this.#onMarkChatRead = onMarkChatRead;
+        this.#onUiOrderChange = onUiOrderChange;
         this.#spacePanel = observable({
             open: initialSidePanelOpen ?? false,
             tab: initialSidePanelTab ?? 'files',
             expandedTabs: {},
         });
         // On upgrade there is no read history. Start with the old completions already seen.
-        this.#chatCompletionsSince = tracksCompletions ? since : Date.now();
+        this.#hadStoredCompletions = tracksCompletions;
+        this.#initialLocalSince = tracksCompletions ? since : Date.now();
+        this.#chatCompletionsSince = observable.box(this.#initialLocalSince);
         if (tracksCompletions && completions?.seen && typeof completions.seen === 'object') {
             this.#seenChatCompletions.merge(
                 Object.entries(completions.seen).filter(([, finishedAt]) => Number.isFinite(finishedAt))
@@ -481,6 +656,11 @@ export class ProjectUi {
         }
         if (completions?.known && typeof completions.known === 'object') {
             this.#knownGenerations.merge(Object.entries(completions.known).filter(([, id]) => typeof id === 'string'));
+        }
+        if (Array.isArray(completions?.migratedProjects)) {
+            for (const migratedId of completions.migratedProjects) {
+                if (typeof migratedId === 'string') this.#migratedReadProjects.add(migratedId);
+            }
         }
         const stored = readStored(storage, key) as Partial<Record<keyof StoredProjectUi, unknown>> | undefined;
 
@@ -602,19 +782,244 @@ export class ProjectUi {
         );
         reaction(
             (): StoredChatCompletions => ({
-                since: this.#chatCompletionsSince,
+                since: this.#chatCompletionsSince.get(),
                 seen: Object.fromEntries(this.#seenChatCompletions),
                 generations: Object.fromEntries(this.#seenGenerations),
                 arrivals: Object.fromEntries(this.#arrivedGenerations),
                 known: Object.fromEntries(this.#knownGenerations),
+                ...(this.#migratedReadProjects.size > 0 && { migratedProjects: [...this.#migratedReadProjects] }),
             }),
             value => writeStored(storage, completionKey, value),
             { fireImmediately: !tracksCompletions }
         );
     }
 
+    hasRemoteReadSince(daemonProjectId: ProjectId): boolean {
+        return this.#remoteSinceByProject.has(daemonProjectId);
+    }
+
+    /** Hydrates a remote `SyncedNewChatDraft` and keeps open draft header fields (`folderId`/`workspace`/`engine`) in sync. */
+    applyRemoteNewChatDraft(draft: SyncedNewChatDraft, stampedDaemonId: string | undefined, daemonId: string): boolean {
+        const applied = this.newChatDrafts.applyRemoteDraft(draft, stampedDaemonId, daemonId);
+        if (applied && this.draft && this.draftId === draft.id) {
+            this.#syncOpenDraftHeader(draft.id);
+        }
+        return applied;
+    }
+
+    /** Reconciles `ProjectSnapshot.newChatDrafts` for one daemon project and refreshes the active draft header if updated. */
+    reconcileRemoteNewChatDrafts(
+        daemonId: string,
+        daemonProjectId: ProjectId,
+        isLocal: boolean,
+        remoteDrafts: readonly SyncedNewChatDraft[]
+    ): void {
+        const openIdBefore = this.draft ? this.draftId : null;
+        this.newChatDrafts.reconcileRemoteSnapshot(daemonId, daemonProjectId, isLocal, remoteDrafts);
+        if (openIdBefore && !this.newChatDrafts.get(openIdBefore)) {
+            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+            return;
+        }
+        if (this.draft && this.draftId) this.#syncOpenDraftHeader(this.draftId);
+    }
+
+    /** Applies a remote `newChatDraft.deleted` event and replaces the open draft ID if the active draft was deleted. */
+    applyRemoteNewChatDraftDelete(draftId: string, daemonId?: string, daemonProjectId?: ProjectId): boolean {
+        const deleted = this.newChatDrafts.applyRemoteDelete(draftId, daemonId, daemonProjectId);
+        if (deleted && this.draft && this.draftId === draftId) {
+            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+        }
+        return deleted;
+    }
+
+    #syncOpenDraftHeader(draftId: string): void {
+        const saved = this.newChatDrafts.get(draftId);
+        if (!saved) return;
+        if (this.draftFolderId !== saved.folderId) {
+            this.draftFolderId = saved.folderId;
+            this.draftWorkspaceRow = null;
+        }
+        if (JSON.stringify(this.draftWorkspace) !== JSON.stringify(saved.workspace)) {
+            this.draftWorkspace = saved.workspace;
+            this.draftWorkspaceRow = null;
+        }
+        this.draftEngine = saved.engine ?? null;
+    }
+
+    dispose(): void {
+        this.newChatDrafts.dispose();
+    }
+
+    hasMigratedReadState(daemonProjectId: ProjectId): boolean {
+        return this.#migratedReadProjects.has(daemonProjectId);
+    }
+
+    markReadStateMigrated(daemonProjectId: ProjectId): void {
+        this.#migratedReadProjects.add(daemonProjectId);
+    }
+
+    notePendingReadPush(targetKey: string, generationId: string): void {
+        this.#pendingReadPushes.set(targetKey, generationId);
+    }
+
+    clearPendingReadPush(targetKey: string, generationId: string, synced = true, keepPendingGuard = false): void {
+        if (!keepPendingGuard && this.#pendingReadPushes.get(targetKey) === generationId) {
+            this.#pendingReadPushes.delete(targetKey);
+        }
+        if (!synced && this.#syncedGenerations.get(targetKey) === generationId) {
+            this.#syncedGenerations.delete(targetKey);
+        }
+    }
+
+    /** Applies synced per-actor read state from a daemon snapshot or `chatRead.upserted` event. */
+    applyRemoteReadState(daemonProjectId: ProjectId, readState: ChatReadState): void {
+        if (typeof readState.since === 'number' && Number.isFinite(readState.since)) {
+            this.#remoteSinceByProject.set(daemonProjectId, readState.since);
+            if (daemonProjectId === this.projectId || this.#remoteSinceByProject.size === 1) {
+                this.#chatCompletionsSince.set(readState.since);
+            }
+        }
+        for (const [targetKey, generationId] of Object.entries(readState.seen)) {
+            const pending = this.#pendingReadPushes.get(targetKey);
+            if (pending !== undefined && pending !== generationId) continue;
+            if (pending === generationId) this.#pendingReadPushes.delete(targetKey);
+            this.#syncedGenerations.set(targetKey, generationId);
+            this.#seenGenerations.set(targetKey, generationId);
+            if (this.#arrivedGenerations.get(targetKey) === generationId) {
+                this.#arrivedGenerations.delete(targetKey);
+            }
+        }
+    }
+
+    /**
+     * Hydrates remote daemon read state for one daemon project and computes any one-time migration or unsynced
+     * seen-generation merge to push back to the daemon. Remote/Web clients never seed or lower `since` from browser
+     * `localStorage`; local Desktop clients migrate their prior `since` + `seen` history once.
+     */
+    reconcileRemoteReadState(
+        daemonProjectId: ProjectId,
+        remote: ChatReadState | undefined,
+        chats: readonly Pick<ActivityChat, 'id' | 'completion' | 'intermediateReply'>[],
+        {
+            isLocal,
+            includeReplies = false,
+            now = Date.now(),
+        }: { isLocal: boolean; includeReplies?: boolean; now?: number }
+    ): ChatReadUpdate | undefined {
+        const alreadyMigrated = this.#migratedReadProjects.has(daemonProjectId);
+        const remoteSeen = remote?.seen ?? {};
+        const seenToPush: Record<string, string> = {};
+        const localBaseline = Math.max(0, Math.trunc(this.#initialLocalSince));
+
+        let seedSince: number | undefined;
+        let since: number | undefined;
+
+        if (isLocal) {
+            if (remote?.since === undefined) {
+                seedSince = localBaseline;
+            } else if (!alreadyMigrated && this.#hadStoredCompletions && localBaseline < remote.since) {
+                since = localBaseline;
+            }
+        } else if (remote?.since === undefined) {
+            seedSince = Math.max(0, Math.trunc(now));
+        }
+
+        const effectiveSince = since ?? remote?.since ?? seedSince;
+
+        for (const chat of chats) {
+            const completion = chat.completion;
+            if (completion) {
+                const remoteGen = remoteSeen[chat.id];
+                const localGen = this.#seenGenerations.get(chat.id);
+                if (remoteGen !== completion.id) {
+                    if (localGen === completion.id) {
+                        seenToPush[chat.id] = completion.id;
+                    } else if (!alreadyMigrated && isLocal) {
+                        const seenRunAt = this.#seenChatCompletions.get(completion.runId);
+                        const finishedAt = completion.legacyFinishedAt ?? completion.at;
+                        if (seenRunAt !== undefined && finishedAt <= seenRunAt && finishedAt > localBaseline) {
+                            seenToPush[chat.id] = completion.id;
+                        } else if (localGen !== undefined && remoteGen === undefined) {
+                            seenToPush[chat.id] = localGen;
+                        }
+                    } else if (
+                        !isLocal &&
+                        remoteGen === undefined &&
+                        localGen !== undefined &&
+                        effectiveSince !== undefined &&
+                        (completion.legacyFinishedAt ?? completion.at) <= effectiveSince
+                    ) {
+                        this.#seenGenerations.delete(chat.id);
+                        if (this.#arrivedGenerations.get(chat.id) === completion.id) {
+                            this.#arrivedGenerations.delete(chat.id);
+                        }
+                    }
+                }
+            }
+
+            const reply = chat.intermediateReply;
+            if (reply) {
+                const replyKey = `reply:${chat.id}`;
+                const remoteReplyGen = remoteSeen[replyKey];
+                const localReplyGen = this.#seenGenerations.get(replyKey);
+                if (remoteReplyGen !== reply.id) {
+                    if (includeReplies && localReplyGen === reply.id) {
+                        seenToPush[replyKey] = reply.id;
+                    } else if (
+                        !alreadyMigrated &&
+                        isLocal &&
+                        includeReplies &&
+                        localReplyGen !== undefined &&
+                        remoteReplyGen === undefined
+                    ) {
+                        seenToPush[replyKey] = localReplyGen;
+                    } else if (
+                        !isLocal &&
+                        remoteReplyGen === undefined &&
+                        localReplyGen !== undefined &&
+                        localReplyGen !== reply.id &&
+                        effectiveSince !== undefined &&
+                        reply.at <= effectiveSince
+                    ) {
+                        this.#seenGenerations.delete(replyKey);
+                        if (this.#arrivedGenerations.get(replyKey) === reply.id) {
+                            this.#arrivedGenerations.delete(replyKey);
+                        }
+                    }
+                }
+            }
+        }
+
+        for (const [targetKey, generationId] of Object.entries(seenToPush)) {
+            this.notePendingReadPush(targetKey, generationId);
+        }
+
+        this.applyRemoteReadState(daemonProjectId, {
+            ...(effectiveSince !== undefined && { since: effectiveSince }),
+            seen: remoteSeen,
+        });
+
+        const hasSeen = Object.keys(seenToPush).length > 0;
+        if (seedSince === undefined && since === undefined && !hasSeen) {
+            if (!alreadyMigrated && remote?.since !== undefined) {
+                this.#migratedReadProjects.add(daemonProjectId);
+            }
+            return undefined;
+        }
+
+        return {
+            ...(seedSince !== undefined && { seedSince }),
+            ...(since !== undefined && { since }),
+            ...(hasSeen && { seen: seenToPush }),
+        };
+    }
+
     hasUnreadChatCompletion(
-        chat: { id: string; completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number } },
+        chat: {
+            id: string;
+            projectId?: ProjectId;
+            completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number };
+        },
         run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
         supported: boolean
     ): boolean {
@@ -626,7 +1031,10 @@ export class ProjectUi {
         if (this.#arrivedGenerations.get(chat.id) === completion.id) return true;
         if (seen !== undefined) return true;
         const finishedAt = completion.legacyFinishedAt ?? completion.at;
-        return finishedAt > Math.max(this.#chatCompletionsSince, this.#seenChatCompletions.get(completion.runId) ?? 0);
+        const baseline =
+            (chat.projectId !== undefined ? this.#remoteSinceByProject.get(chat.projectId) : undefined) ??
+            this.#chatCompletionsSince.get();
+        return finishedAt > Math.max(baseline, this.#seenChatCompletions.get(completion.runId) ?? 0);
     }
 
     /** Compare a snapshot against the last generation observed on this device, even across restarts. */
@@ -651,17 +1059,32 @@ export class ProjectUi {
     }
 
     markChatCompletionSeen(
-        chat: { id: string; completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number } },
+        chat: {
+            id: string;
+            projectId?: ProjectId;
+            completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number };
+        },
         run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
-        supported: boolean
+        supported: boolean,
+        options?: { sync?: boolean }
     ): void {
         if (!supported) {
             if (run) this.markCompletionSeen(run);
             return;
         }
         if (chat.completion) {
+            const alreadySynced = this.#syncedGenerations.get(chat.id) === chat.completion.id;
             this.#seenGenerations.set(chat.id, chat.completion.id);
             this.#arrivedGenerations.delete(chat.id);
+            if (options?.sync !== false && !alreadySynced) {
+                this.#syncedGenerations.set(chat.id, chat.completion.id);
+                this.#onMarkChatRead?.({
+                    uiProjectId: this.projectId,
+                    projectId: chat.projectId,
+                    targetKey: chat.id,
+                    generationId: chat.completion.id,
+                });
+            }
         }
     }
 
@@ -669,7 +1092,7 @@ export class ProjectUi {
         return (
             run?.status === 'succeeded' &&
             run.finishedAt !== undefined &&
-            run.finishedAt > (this.#seenChatCompletions.get(run.id) ?? this.#chatCompletionsSince)
+            run.finishedAt > (this.#seenChatCompletions.get(run.id) ?? this.#chatCompletionsSince.get())
         );
     }
 
@@ -978,11 +1401,16 @@ export class ProjectUi {
     }
 
     setWorktreeOrder(order: readonly string[]): void {
+        if (sameStringList(this.worktreeOrder, order)) return;
         this.worktreeOrder = order;
+        this.#notifyUiOrderChanged();
     }
 
     markWorktreesMoved(keys: readonly string[]): void {
-        this.worktreeMoves = [...new Set([...this.worktreeMoves, ...keys])];
+        const next = [...new Set([...this.worktreeMoves, ...keys])];
+        if (sameStringList(this.worktreeMoves, next)) return;
+        this.worktreeMoves = next;
+        this.#notifyUiOrderChanged();
     }
 
     placeNewWorktree(folderId: FolderId, keys: readonly string[], createdAt: number, chatId: ChatId): void {
@@ -1010,12 +1438,19 @@ export class ProjectUi {
             });
             order.splice(insertAt, 0, ...unique);
         }
-        this.worktreeCreations = {
+        const nextCreations = {
             ...this.worktreeCreations,
             ...Object.fromEntries(unique.map(key => [key, { time: createdAt, chatId }])),
         };
-        this.worktreeMoves = this.worktreeMoves.filter(key => !unique.includes(key));
+        const nextMoves = this.worktreeMoves.filter(key => !unique.includes(key));
+        const changed =
+            !sameStringList(this.worktreeOrder, order) ||
+            !sameStringList(this.worktreeMoves, nextMoves) ||
+            !sameWorktreeCreations(this.worktreeCreations, nextCreations);
+        this.worktreeCreations = nextCreations;
+        this.worktreeMoves = nextMoves;
         this.worktreeOrder = order;
+        if (changed) this.#notifyUiOrderChanged();
     }
 
     toggleWorktreeCollapsed(key: string): void {
@@ -1030,9 +1465,89 @@ export class ProjectUi {
     }
 
     setChatOrder(order: readonly ChatId[], visibleChatId?: ChatId): void {
-        this.chatOrder = order;
+        const changed = !sameStringList(this.chatOrder, order);
+        if (changed) this.chatOrder = order;
         // The first listed chat can be on screen without a remembered selection.
         if (!this.draft && visibleChatId !== undefined) this.chatId = visibleChatId;
+        if (changed) this.#notifyUiOrderChanged();
+    }
+
+    /** Returns the sanitized synced order payload (`worktreeOrder`, `worktreeCreations`, `worktreeMoves`, `chatOrder`). */
+    uiOrderInput(): ProjectUiOrderInput {
+        return sanitizeProjectUiOrderInput({
+            worktreeOrder: this.worktreeOrder,
+            worktreeCreations: this.worktreeCreations,
+            worktreeMoves: this.worktreeMoves,
+            chatOrder: this.chatOrder,
+        });
+    }
+
+    /** Last synced or applied daemon UI-order revision for `daemonKey`. */
+    uiOrderRevision(daemonKey: string): number {
+        return this.#uiOrderRevisions.get(daemonKey) ?? 0;
+    }
+
+    /** Records a confirmed daemon UI-order revision from a local push response to suppress its echo event. */
+    recordSyncedUiOrderRevision(daemonKey: string, revision: number): void {
+        const current = this.#uiOrderRevisions.get(daemonKey) ?? 0;
+        if (revision > current) this.#uiOrderRevisions.set(daemonKey, revision);
+    }
+
+    /**
+     * Hydrates `worktreeOrder`, `worktreeCreations`, `worktreeMoves`, and `chatOrder` from a daemon snapshot or
+     * `projectOrder.upserted` event without triggering an outbound push or modifying per-device layout/collapse state.
+     */
+    applyRemoteUiOrder(daemonKey: string, uiOrder: ProjectUiOrder, preserve?: UiOrderPreserveScope): boolean {
+        const currentRevision = this.#uiOrderRevisions.get(daemonKey) ?? 0;
+        if (uiOrder.revision <= currentRevision) return false;
+        this.#uiOrderRevisions.set(daemonKey, uiOrder.revision);
+
+        const remote = sanitizeProjectUiOrderInput(uiOrder);
+        let next: ProjectUiOrderInput = remote;
+
+        if (preserve) {
+            const belongsToPreservedWorktree = (key: string) => isWorktreeKeyInScope(key, preserve);
+            const remoteWorktrees = new Set(remote.worktreeOrder);
+            const remoteMoves = new Set(remote.worktreeMoves);
+            const remoteChats = new Set(remote.chatOrder);
+            const preservedCreations: Record<string, { time: number; chatId: ChatId }> = {};
+            for (const [key, entry] of Object.entries(this.worktreeCreations)) {
+                if (!Object.hasOwn(remote.worktreeCreations, key) && belongsToPreservedWorktree(key)) {
+                    preservedCreations[key] = entry;
+                }
+            }
+            next = sanitizeProjectUiOrderInput({
+                worktreeOrder: [
+                    ...remote.worktreeOrder,
+                    ...this.worktreeOrder.filter(key => !remoteWorktrees.has(key) && belongsToPreservedWorktree(key)),
+                ],
+                worktreeCreations: { ...preservedCreations, ...remote.worktreeCreations },
+                worktreeMoves: [
+                    ...remote.worktreeMoves,
+                    ...this.worktreeMoves.filter(key => !remoteMoves.has(key) && belongsToPreservedWorktree(key)),
+                ],
+                chatOrder: [
+                    ...remote.chatOrder,
+                    ...this.chatOrder.filter(id => !remoteChats.has(id) && preserve.chatIds.has(id)),
+                ],
+            });
+        }
+
+        this.#applyingRemoteOrder = true;
+        try {
+            if (!sameStringList(this.worktreeOrder, next.worktreeOrder)) this.worktreeOrder = next.worktreeOrder;
+            if (!sameWorktreeCreations(this.worktreeCreations, next.worktreeCreations))
+                this.worktreeCreations = next.worktreeCreations;
+            if (!sameStringList(this.worktreeMoves, next.worktreeMoves)) this.worktreeMoves = next.worktreeMoves;
+            if (!sameStringList(this.chatOrder, next.chatOrder)) this.chatOrder = next.chatOrder;
+        } finally {
+            this.#applyingRemoteOrder = false;
+        }
+        return true;
+    }
+
+    #notifyUiOrderChanged(): void {
+        if (!this.#applyingRemoteOrder) this.#onUiOrderChange?.(this.projectId);
     }
 
     /** Folds the group of a folder in the list, or opens it again. */
@@ -1399,7 +1914,10 @@ export class UiStore {
         private readonly tasksOf?: (projectId: ProjectId) => RevealTasks | undefined,
         /** Whether the built-in browser is on: the root store hands over its setting, a test of the window state alone has the browser on. */
         private readonly browserEnabled: () => boolean = () => true,
-        private readonly panelScope: PanelScopeResolvers = {}
+        private readonly panelScope: PanelScopeResolvers = {},
+        private readonly onMarkChatRead?: OnMarkChatRead,
+        private readonly newChatDraftSync?: NewChatDraftSync,
+        private readonly onUiOrderChange?: OnUiOrderChange
     ) {
         this.#globalPanel = observable(
             normalizeSidePanelState(
@@ -1410,12 +1928,25 @@ export class UiStore {
         );
         if (initial?.sidePanelOpen !== undefined) this.#globalPanel.open = initial.sidePanelOpen;
         if (initial?.sidePanelTab !== undefined) this.#globalPanel.tab = initial.sidePanelTab;
-        makeAutoObservable<UiStore, 'storage' | 'initial' | 'tasksOf' | 'browserEnabled' | 'panelScope'>(this, {
+        makeAutoObservable<
+            UiStore,
+            | 'storage'
+            | 'initial'
+            | 'tasksOf'
+            | 'browserEnabled'
+            | 'panelScope'
+            | 'onMarkChatRead'
+            | 'newChatDraftSync'
+            | 'onUiOrderChange'
+        >(this, {
             storage: false,
             initial: false,
             tasksOf: false,
             browserEnabled: false,
             panelScope: false,
+            onMarkChatRead: false,
+            newChatDraftSync: false,
+            onUiOrderChange: false,
         });
         reaction(
             (): StoredSidePanelState => ({
@@ -1439,7 +1970,10 @@ export class UiStore {
                 () => this.windowFitsHalf,
                 this.browserEnabled,
                 this.#globalPanel,
-                this.panelScope
+                this.panelScope,
+                this.onMarkChatRead,
+                this.newChatDraftSync,
+                this.onUiOrderChange
             );
             this.#projects.set(projectId, ui);
         }
@@ -1537,6 +2071,7 @@ export class UiStore {
 
     /** The project was removed: its window state goes with it, kept or not. */
     forgetProject(projectId: ProjectId): void {
+        this.#projects.get(projectId)?.dispose();
         this.#projects.delete(projectId);
 
         if (this.settingsProjectId === projectId) {
@@ -1548,5 +2083,10 @@ export class UiStore {
         removeStored(this.storage, uiKey(projectId));
         removeStored(this.storage, completionsKey(projectId));
         TaskComposerDraft.forget(projectId, this.storage);
+    }
+
+    /** Clears active timers across all project UI instances. */
+    dispose(): void {
+        for (const ui of this.#projects.values()) ui.dispose();
     }
 }

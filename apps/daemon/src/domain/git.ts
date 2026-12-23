@@ -102,7 +102,11 @@ export interface GitReadOptions extends GitOptions {
 /** What a read of git came to: its stdout, or why there is none (`failed`: git ran and said no, as it does outside a repository; `unavailable`: it could not be run, did not answer in time or printed too much). */
 export type GitRead =
     | { ok: true; stdout: string }
-    | { ok: false; reason: 'failed' | 'unavailable'; detail?: 'failed' | 'timeout' | 'output_limit' | 'unavailable' };
+    | {
+          ok: false;
+          reason: 'failed' | 'unavailable';
+          detail?: 'failed' | 'timeout' | 'output_limit' | 'not_found' | 'unavailable';
+      };
 
 const withConfig = (args: string[], parsed: boolean | undefined) =>
     parsed ? [...PARSED_OUTPUT_CONFIG, ...args] : args;
@@ -112,6 +116,7 @@ const withConfig = (args: string[], parsed: boolean | undefined) =>
  * takes). It gives up after `READ_TIMEOUT_MS` and for more than `MAX_OUTPUT_BYTES`; a read that needs more says so in its `options`.
  */
 export async function gitRead(cwd: string, args: string[], options: GitReadOptions = {}): Promise<GitRead> {
+    const env = { ...readEnvironment(), ...options.env };
     try {
         const pending = run('git', withConfig(args, options.parsed), {
             cwd,
@@ -120,7 +125,7 @@ export async function gitRead(cwd: string, args: string[], options: GitReadOptio
             windowsHide: true,
             maxBuffer: options.maxBytes ?? MAX_OUTPUT_BYTES,
             signal: options.signal,
-            env: { ...readEnvironment(), ...options.env },
+            env,
         });
 
         // A git that exits before it reads its input closes the pipe: that is its answer, which the read below reports, not a failure of ours.
@@ -140,6 +145,9 @@ export async function gitRead(cwd: string, args: string[], options: GitReadOptio
         const { code, killed } = error as { code?: unknown; killed?: boolean };
         const reason = typeof code === 'number' && !killed ? 'failed' : 'unavailable';
         if (!options.diagnose) return { ok: false, reason };
+        if (code === 'ENOENT' && !Bun.which('git', { PATH: env.PATH ?? '' })) {
+            return { ok: false, reason, detail: 'not_found' };
+        }
         const detail = code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output_limit' : killed ? 'timeout' : reason;
 
         return { ok: false, reason, detail };

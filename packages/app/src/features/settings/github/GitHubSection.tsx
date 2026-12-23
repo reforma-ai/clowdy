@@ -8,14 +8,11 @@ import { daemonGitHub, useTargetTransport } from '../../../stores/daemonScope';
 import { ReadFailed } from '../ReadFailed';
 import { GitHubAppConnection } from './GitHubAppConnection';
 import { GitHubCard } from './GitHubCard';
-import styles from './GitHubSection.module.css';
-import { gitLine } from './gitHubView';
-import { GitHubToolLoadingCard, ToolCard } from './ToolCard';
+import { GitHubToolLoadingCard } from './ToolCard';
 import { useGitHubCommands } from './useGitHubCommands';
 
 /**
- * Settings > Source control > GitHub: what takes a clean machine to a working GitHub setup. One GitHub card, always shown (`gh` and who it is signed in as), and, only while Git is missing, a Git
- * card with its own Install before it. Git and `gh` serve every repository by default. Under them, the optional Clowdy GitHub App, which only repositories switched to it in their folder's settings
+ * Settings > Source control > GitHub: one CLI card handles Git and GitHub CLI setup. Under it, the optional Clowdy GitHub App, which only repositories switched to it in their folder's settings
  * or the Changes tab use. The page reads the setup when it opens, when the window gets the focus back (a program installed in a terminal shows up) and when the daemon says it changed.
  */
 export const GitHubSection = observer(function GitHubSection() {
@@ -43,14 +40,7 @@ export const GitHubSection = observer(function GitHubSection() {
                 />
             )}
             {!setup && status !== 'failed' && <GitHubToolLoadingCard />}
-            {setup && (
-                <div className={styles.cards}>
-                    {!setup.git.installed && (
-                        <ToolCard tool={setup.git} line={gitLine(setup.git)} commands={commands} />
-                    )}
-                    <GitHubCard setup={setup} commands={commands} />
-                </div>
-            )}
+            {setup && <GitHubCard setup={setup} commands={commands} />}
             <SettingsLayout.Card aria-label="Clowdy GitHub App">
                 <GitHubAppConnection transport={transport} settings />
             </SettingsLayout.Card>
