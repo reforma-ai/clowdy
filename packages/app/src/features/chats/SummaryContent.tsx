@@ -1,7 +1,8 @@
+import * as m from '@clowdy/i18n/messages';
 import { useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useProjectState } from '../../stores';
+import { useProjectState, useProjectUi } from '../../stores';
 import styles from './ChatSummary.module.css';
 import { restingItems } from './LastRunBanner';
 import { SummaryLastRun, useLastRunPlate } from './LastRunPlate';
@@ -10,6 +11,8 @@ import { RunningAgents } from './RunningAgents';
 import { SummaryPullRequests } from './SummaryBlocks';
 import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
+import { WorkspaceMenuButton } from './SummaryEnvironment';
+import { SummaryGroup } from './SummaryRow';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
@@ -38,6 +41,7 @@ export function SummaryContent({
     pickerKey: string;
 }) {
     const project = useProjectState();
+    const ui = useProjectUi();
     const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
     const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
     const changes = useSummaryChanges(git);
@@ -46,6 +50,19 @@ export function SummaryContent({
 
     return (
         <div className={styles.blocks} data-summary-content tabIndex={-1}>
+            {!ui.groupByWorktree && (
+                <SummaryGroup
+                    title={m.desktop_conversation_workspace()}
+                    summary={
+                        <WorkspaceMenuButton
+                            key={pickerKey}
+                            git={git}
+                            pending={summaryGitState(git).kind === 'pending'}
+                        />
+                    }
+                    children={null}
+                />
+            )}
             <SummaryChanges git={git} pickerKey={pickerKey} />
             <SummaryPullRequests key={`pr:${JSON.stringify([checkout, git.branch])}`} git={git} />
             {progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />}

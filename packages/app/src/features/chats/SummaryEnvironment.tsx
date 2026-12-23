@@ -23,7 +23,7 @@ import { useCloseSummary } from './summaryContext';
 import type { Chat } from '@clowdy/protocol';
 import type { SummaryGit } from './useSummaryGit';
 
-/** The checkout in the Workspace header, with the same worktree actions as the Chats list. */
+/** The checkout in Info, with the same worktree actions as the Chats list. */
 export function WorkspaceMenuButton({ git, pending }: { git: SummaryGit; pending: boolean }) {
     const closeSummary = useCloseSummary();
     const root = useRootStore();
