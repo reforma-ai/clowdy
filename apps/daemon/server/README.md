@@ -2,18 +2,20 @@
 
 The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon listens on `127.0.0.1` by default. Backend enrollment is the primary way to connect machines across computers.
 
-Everything here installs for one account, without root. The package is a tarball with the daemon, the collaboration backend, the Bun they run on, ripgrep, the system skills, an installer and the `clowdy-server` command.
+Clowdy installs for the account running the installer. The package is a tarball with the daemon, the collaboration backend, the Bun they run on, ripgrep, the system skills, an installer and the `clowdy-server` command.
 
 ## Install
 
 See the [installation guide](../../../INSTALL.md#linux) for installing from the Clowdy desktop app over SSH, downloading a Linux release directly on the host, or running `./clowdy server install me@build-host` from a repository checkout.
 
-Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`), `install.sh` installs and starts `clowdy-daemon.service` for your user without root. Verify it with `~/.local/bin/clowdy-server status`. Use an SSH key that works without a password prompt and verify the host fingerprint before trusting it. See [host requirements](#what-the-host-needs).
+Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`), `install.sh` installs and starts `clowdy-daemon.service` for your user. Verify it with `~/.local/bin/clowdy-server status`. Use an SSH key that works without a password prompt and verify the host fingerprint before trusting it. See [host requirements](#what-the-host-needs).
 
 ## What the host needs
 
 - Linux with glibc: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. A systemd user manager is used when available (including automatic `loginctl enable-linger` bootstrapping for `root`, `docker exec`, `su` and cloud-init shells on systemd hosts). On hosts or containers without a systemd user manager, `clowdy-server` runs the daemon and backend as detached background processes (`setsid` or `nohup`) with logs under `<data>/logs/daemon.log` and `<backend data>/logs/backend.log`. Musl distributions (Alpine) are not tested; `clowdy-server run` starts the daemon in the foreground under whatever supervisor you have.
-- `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed, updated and signed in from the app's Providers page, on this host and as the same account (see Agents on the server); you can also install them yourself. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
+- `tar`, coreutils, and `flock` from `util-linux` are needed to unpack or install the package. The direct download also needs `curl` and a working HTTPS trust store.
+- On Ubuntu and Debian, a fresh install or adding a role installs missing runtime packages via APT. Both roles need `ca-certificates`. The daemon also needs Git, an OpenSSH client for SSH Git remotes, and `libatomic1` for provider tools that run on Node.js. It installs `curl` when neither `curl` nor `wget` is available for provider setup. APT runs as root or through passwordless `sudo`. If it cannot install the packages, the script prints the package command for an administrator and exits with code 6. Run the installer again under the account that will use Clowdy.
+- Install, update, and sign in to agents (`claude`, `codex` and the rest) from the app's Providers page or on the host as the same account. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders. Private Git repositories use credentials available to the account that runs the daemon.
 - Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
 ## Roles
@@ -91,7 +93,7 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server machine client-trust <backend-id> [request-id]` | List pending client confirmations or show the code for one request from this enrolled host. |
 | `clowdy-server --version`, `help` | The version of this package; the command list. |
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
+Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either, 6 required host packages could not be installed.
 
 ## Upgrade and roll back
 

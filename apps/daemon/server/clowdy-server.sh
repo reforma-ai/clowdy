@@ -1,6 +1,6 @@
 #!/bin/sh
-# clowdy-server: install, run and upgrade the Clowdy daemon on a Linux host, as the account that owns the work. No root, no dependency beyond
-# coreutils and systemd; the Bun that ships beside this script does the JSON, HTTP and SQLite work (lib/ctl.js).
+# clowdy-server: install, run and upgrade the Clowdy daemon on a Linux host, as the account that owns the work.
+# The Bun that ships beside this script does the JSON, HTTP and SQLite work (lib/ctl.js).
 #
 # Layout (CLOWDY_SERVER_DIR, default ~/.local/share/clowdy/server):
 #   releases/<version>/   one unpacked package each (bun/, daemon/, system-skills/, rg, lib/, bin/, VERSION)
@@ -26,6 +26,7 @@ BACKEND_UNIT=clowdy-backend.service
 EXIT_ACTIVE_RUNS=3
 EXIT_ROLLED_BACK=4
 EXIT_ROLLBACK_FAILED=5
+EXIT_HOST_DEPENDENCIES=6
 
 HEALTH_WAIT=30
 STOP_WAIT=${CLOWDY_SERVER_STOP_WAIT:-15}
@@ -1061,7 +1062,8 @@ The daemon's machine connection (pairs this host with backends, as an execution 
 Commands without a role name (start, stop, restart, logs, run, backup) act on the daemon.
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back
-(with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
+(with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either,
+6 required host packages could not be installed.
 
 Files: releases under $SERVER_DIR
        roles: $(roles_get)
@@ -1077,6 +1079,50 @@ cmd_prepare_data() {
 
 cmd_print_unit() {
     ctl unit "$HOME" "$SERVER_DIR" "$ENV_FILE"
+}
+
+run_apt() {
+    if [ "$(id -u)" = 0 ]; then
+        DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get "$@" </dev/null
+    else
+        DEBIAN_FRONTEND=noninteractive sudo -n /usr/bin/apt-get "$@" </dev/null
+    fi
+}
+
+apt_package_installed() {
+    [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
+}
+
+ensure_host_dependencies() {
+    local roles="$1" distro
+    distro=$(env_file_get ID /etc/os-release)
+    case $distro in
+    debian | ubuntu) ;;
+    *)
+        case " $roles " in
+        *" daemon "*) command -v git >/dev/null 2>&1 || warn 'install Git using the host package manager for projects and worktrees' ;;
+        esac
+        return 0
+        ;;
+    esac
+
+    set --
+    apt_package_installed ca-certificates || set -- "$@" ca-certificates
+    case " $roles " in
+    *" daemon "*)
+        command -v git >/dev/null 2>&1 || set -- "$@" git
+        command -v ssh >/dev/null 2>&1 || set -- "$@" openssh-client
+        command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || set -- "$@" curl
+        apt_package_installed libatomic1 || set -- "$@" libatomic1
+        ;;
+    esac
+    [ "$#" -gt 0 ] || return 0
+
+    say "Installing required host packages: $*"
+    if ! run_apt update || ! run_apt install -y --no-install-recommends --no-remove "$@"; then
+        printf '%s: install required packages with: sudo apt-get update && sudo apt-get install %s\n' "$PROG" "$*" >&2
+        exit "$EXIT_HOST_DEPENDENCIES"
+    fi
 }
 
 # Installs the package this script belongs to. With nothing installed yet that is a fresh install; with another version current it is an upgrade
@@ -1123,14 +1169,13 @@ cmd_install() {
         say "Clowdy server $current is installed and current already"
         return 0
     fi
-    command -v git >/dev/null 2>&1 || warn 'git is not installed: the daemon needs it for projects, worktrees and commits (apt install git)'
-
     if [ -n "$current" ] && [ "$current" != "$version" ] && [ -d "$SERVER_DIR/releases/$current" ]; then
         say "Clowdy server $current is installed: upgrading to $version"
         upgrade_from_dir "$RELEASE_DIR" "$force"
         return
     fi
 
+    ensure_host_dependencies "$roles"
     say "Installing Clowdy server $version for $(id -un)"
     place_release "$RELEASE_DIR" "$version"
     switch_current "$version"
@@ -1541,6 +1586,7 @@ cmd_roles() {
         return 0
     fi
     case " $removed " in *" daemon "*) refuse_active_runs "$force" 'removing the daemon role' ;; esac
+    [ -z "$added" ] || ensure_host_dependencies "$added"
     for role in $removed; do
         if have_systemd; then
             if [ "$role" = daemon ]; then

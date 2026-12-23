@@ -62,6 +62,16 @@ export async function installServer(
     }
     if (mode === 'update' && result.code === 3)
         throw new Error('Chats are active on the server. Wait for them to finish and try again');
+    if (result.code === 6 && !result.truncated) {
+        // Only surface the installer's known package names, never arbitrary remote shell output.
+        const packages = result.stderr.match(
+            /^clowdy-server: install required packages with: sudo apt-get update && sudo apt-get install((?: (?:ca-certificates|curl|git|openssh-client|libatomic1))+)\r?$/m
+        )?.[1];
+        if (packages)
+            throw new Error(
+                `Required Linux packages could not be installed. On the server, run sudo apt-get update && sudo apt-get install${packages}, then try again.`
+            );
+    }
     if (result.code !== 0 || result.timedOut || result.truncated) {
         throw new Error(
             mode === 'update'
