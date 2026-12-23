@@ -202,6 +202,7 @@ export class TerminalView implements TerminalViewHandle {
         this.#stream = this.#options.transport.openTerminal(this.#session.id, {
             onScreen: screen => this.#showScreen(screen),
             onOutput: data => this.#xterm?.write(data),
+            onBusy: busy => this.#session.update({ busy }),
             onExit: code => this.#showExit(code),
             onStatus: status => {
                 this.#session.setStatus(status);
@@ -217,7 +218,13 @@ export class TerminalView implements TerminalViewHandle {
 
         if (!xterm) return;
 
-        this.#session.update({ cols: screen.cols, rows: screen.rows, state: screen.state, exitCode: screen.exitCode });
+        this.#session.update({
+            cols: screen.cols,
+            rows: screen.rows,
+            state: screen.state,
+            exitCode: screen.exitCode,
+            busy: Boolean(screen.busy),
+        });
         xterm.resize(screen.cols, screen.rows);
         xterm.write(RESET + screen.screen, () => {
             if (screen.state === 'exited') this.#writeExitLine(screen.exitCode);
@@ -228,7 +235,7 @@ export class TerminalView implements TerminalViewHandle {
     }
 
     #showExit(code: number): void {
-        this.#session.update({ state: 'exited', exitCode: code });
+        this.#session.update({ state: 'exited', exitCode: code, busy: false });
         this.#writeExitLine(code);
         this.#syncInput();
     }

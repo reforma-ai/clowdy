@@ -33,6 +33,22 @@
     color: var(--color-text);
 }
 
+.tabIcon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+.busyDot {
+    position: absolute;
+    top: calc(var(--spacing-xxs) * -1);
+    right: calc(var(--spacing-xxs) * -1);
+    box-shadow: 0 0 0 var(--spacing-1) var(--color-surface);
+}
+
 .banner {
     display: flex;
     flex-shrink: 0;

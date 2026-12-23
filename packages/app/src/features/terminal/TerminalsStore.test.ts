@@ -329,6 +329,52 @@ describe('TerminalsStore', () => {
         expect(dispose).toHaveBeenCalledTimes(2);
         expect(store.sessions).toEqual([]);
     });
+
+    it('clears isBusy on reload when the daemon omits busy on an idle terminal', async () => {
+        const { transport, projectId, folderId } = await setup();
+        let busy = true;
+        const base = await transport.createTerminal({ projectId, folderId, cols: 80, rows: 24 });
+        const store = new TerminalsStore(
+            overrideTransport(transport, {
+                listTerminals: async () => [{ ...base, ...(busy && { busy: true }) }],
+            })
+        );
+
+        await store.load(projectId);
+        expect(store.sessionsOf(projectId, folderId)[0]?.isBusy).toBe(true);
+
+        busy = false;
+        await store.reload(projectId);
+        expect(store.sessionsOf(projectId, folderId)[0]?.isBusy).toBe(false);
+    });
+
+    it('ignores stale reload results that overlap with close or start', async () => {
+        const { transport, projectId, folderId } = await setup();
+        const existing = await transport.createTerminal({ projectId, folderId, cols: 80, rows: 24 });
+        let resolveList: ((value: Awaited<ReturnType<typeof transport.listTerminals>>) => void) | undefined;
+        const store = new TerminalsStore(
+            overrideTransport(transport, {
+                listTerminals: () =>
+                    new Promise(resolve => {
+                        resolveList = resolve;
+                    }),
+            })
+        );
+
+        const firstLoad = store.load(projectId);
+        resolveList?.([existing]);
+        await firstLoad;
+
+        // Start a reload, then close the existing session and start a new one before the reload resolves.
+        const staleReload = store.reload(projectId);
+        await store.close(store.sessions[0]!);
+        const created = await store.start(projectId, folderId);
+
+        resolveList?.([existing]);
+        await staleReload;
+
+        expect(store.sessions.map(session => session.id)).toEqual([created!.id]);
+    });
 });
 
 describe('the fixture shell', () => {

@@ -74,6 +74,8 @@ export interface TerminalInfo {
     logPath?: string;
     /** Set when the terminal runs a preview server (`servers.ts`): the server's name, which is what a tab is called. */
     server?: string;
+    /** Whether a foreground command is running inside the terminal, rather than an idle shell prompt. */
+    busy?: boolean;
 }
 
 export interface TerminalCreate {
@@ -111,11 +113,15 @@ export interface TerminalScreen {
     rows: number;
     state: TerminalState;
     exitCode?: number;
+    /** Whether a foreground command is running inside the shell. */
+    busy?: boolean;
 }
 
 export type TerminalServerMessage =
     /** The screen as it is now; whatever the client showed before is replaced by it. */
     | ({ type: 'screen' } & TerminalScreen)
+    /** Whether a foreground command is running inside the shell changed. */
+    | { type: 'busy'; busy: boolean }
     /** The shell ended; all its output was sent before this. */
     | { type: 'exit'; exitCode: number };
 

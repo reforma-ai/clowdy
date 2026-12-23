@@ -246,6 +246,29 @@ describe('the Terminal tab', () => {
         expect(ui.sidePanelOpen).toBe(false);
         expect(container.textContent).not.toContain('No terminals');
     });
+
+    it('shows a green status dot on the tab icon while a command is running inside the terminal', async () => {
+        await draw(<Tab />);
+
+        const session = terminalsStoreOf(store.transport).sessions[0];
+
+        expect(tabs()[0].getAttribute('aria-description')).toBeNull();
+        expect(tabs()[0].querySelector('[data-tone="success"]')).toBeNull();
+
+        act(() => session.update({ busy: true }));
+
+        expect(tabs()[0].getAttribute('aria-description')).toBe('Running command');
+        expect(tabs()[0].querySelector('[data-tone="success"]')).not.toBeNull();
+
+        act(() => session.update({ busy: false }));
+
+        expect(tabs()[0].getAttribute('aria-description')).toBeNull();
+        expect(tabs()[0].querySelector('[data-tone="success"]')).toBeNull();
+
+        act(() => session.update({ busy: true, state: 'exited', exitCode: 0 }));
+
+        expect(tabs()[0].querySelector('[data-tone="success"]')).toBeNull();
+    });
 });
 
 describe('a shell in the tab', () => {

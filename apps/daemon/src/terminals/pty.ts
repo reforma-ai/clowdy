@@ -25,6 +25,50 @@ export interface Pty {
 export type SpawnPty = (spec: PtySpec) => Pty;
 
 const KILL_GRACE_MS = 2000;
+const FOREGROUND_PS_TIMEOUT_MS = 1000;
+
+/** Parses `ps -o pgid=,tpgid=` output: a shell has a foreground command when the terminal's foreground group differs from the shell's own group. */
+export function parseForegroundBusy(output: string): boolean {
+    const parts = output.trim().split(/\s+/);
+    if (parts.length < 2) {
+        return false;
+    }
+
+    const pgid = Number(parts[0]);
+    const tpgid = Number(parts[1]);
+
+    return Number.isInteger(pgid) && Number.isInteger(tpgid) && pgid > 0 && tpgid > 0 && tpgid !== pgid;
+}
+
+/** Whether the shell `pid` currently has a foreground command on its controlling terminal. Always false on Windows or without a real process. */
+export async function probeForegroundProcess(pid: number): Promise<boolean> {
+    if (process.platform === 'win32' || pid <= 1) {
+        return false;
+    }
+
+    try {
+        const proc = Bun.spawn(['ps', '-o', 'pgid=,tpgid=', '-p', String(pid)], {
+            stdout: 'pipe',
+            stderr: 'ignore',
+        });
+        const timer = setTimeout(() => {
+            try {
+                proc.kill('SIGKILL');
+            } catch {
+                // Already exited.
+            }
+        }, FOREGROUND_PS_TIMEOUT_MS);
+        timer.unref?.();
+
+        const [output, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]).finally(() =>
+            clearTimeout(timer)
+        );
+
+        return exitCode === 0 && parseForegroundBusy(output);
+    } catch {
+        return false;
+    }
+}
 
 /**
  * A pseudo-terminal from Bun itself: `openpty` on macOS and Linux, ConPTY on Windows, with no native module and no second runtime to ship. The terminal is

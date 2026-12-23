@@ -67,6 +67,7 @@ function setup(exists: () => Promise<boolean | undefined> = async () => true) {
     const handlers: TerminalStreamHandlers = {
         onScreen: value => void events.push(`screen ${value.screen}`),
         onOutput: data => void events.push(`output ${new TextDecoder().decode(data)}`),
+        onBusy: busy => void events.push(`busy ${busy}`),
         onExit: code => void events.push(`exit ${code}`),
         onStatus: status => void events.push(status),
         onGone: () => void events.push('gone'),
@@ -127,16 +128,18 @@ describe('TerminalSocket', () => {
         expect(stream.write('x')).toBe(true);
     });
 
-    it('hands on the output as bytes, in order, and the end of the shell', async () => {
+    it('hands on the output as bytes, in order, busy changes, and the end of the shell', async () => {
         const { events, socket } = setup();
 
         await settle();
         socket().open();
         socket().text({ type: 'screen', ...screen });
         socket().bytes('one ');
+        socket().text({ type: 'busy', busy: true });
         socket().bytes('two');
+        socket().text({ type: 'busy', busy: false });
         socket().text({ type: 'exit', exitCode: 3 });
-        expect(events.slice(3)).toEqual(['output one ', 'output two', 'exit 3']);
+        expect(events.slice(3)).toEqual(['output one ', 'busy true', 'output two', 'busy false', 'exit 3']);
     });
 
     it('sends input as binary frames and the size as a message, only while it is open', async () => {
