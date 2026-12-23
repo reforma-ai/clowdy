@@ -9,6 +9,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
 import { Backends } from './backendsStore';
+import { deviceOrder } from './deviceOrder';
 import { MachinesPage } from './MachinesPage';
 import { openConnectMachineDialog } from './RemoteControlDialogs';
 import {
@@ -25,6 +26,7 @@ import {
 } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
+import type { SortableList as SortableListComponent } from '@clowdy/components/SortableList';
 import type {
     BackendClientTrustRequest,
     BackendMachineView,
@@ -43,11 +45,37 @@ const toasts = vi.hoisted(() => ({
     progress: vi.fn(() => ({ update: vi.fn(), close: progressClose })),
 }));
 const shared = vi.hoisted(() => ({ store: undefined as unknown }));
+const sortables = vi.hoisted(
+    () =>
+        new Map<
+            string,
+            {
+                items: unknown[];
+                onChange: (items: unknown[]) => void;
+            }
+        >()
+);
 
 vi.mock('@clowdy/components/modals', async importOriginal => ({
     ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
     openConfirmModal: confirm,
 }));
+vi.mock('@clowdy/components/SortableList', async importOriginal => {
+    const actual = await importOriginal<{ SortableList: typeof SortableListComponent }>();
+    const { createElement } = await import('react');
+
+    return {
+        ...actual,
+        SortableList: (props: Parameters<typeof actual.SortableList>[0]) => {
+            sortables.set(props['aria-label'], {
+                items: [...props.items],
+                onChange: items => props.onChange(items, { item: items[0], index: 0 }),
+            });
+
+            return createElement(actual.SortableList, props);
+        },
+    };
+});
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 vi.mock('./backendsStore', async importOriginal => {
     const actual = await importOriginal<typeof import('./backendsStore')>();
@@ -155,6 +183,8 @@ beforeEach(() => {
     document.body.append(container);
     root = createRoot(container);
     confirm.mockReset();
+    sortables.clear();
+    deviceOrder.reset();
     toasts.info.mockReset();
     toasts.error.mockReset();
     toasts.success.mockReset();
@@ -172,6 +202,8 @@ afterEach(async () => {
     stop?.();
     stopRemote?.();
     stopRemote = undefined;
+    sortables.clear();
+    deviceOrder.reset();
     container.remove();
     document.body.innerHTML = '';
 });
@@ -496,7 +528,7 @@ describe('Machines page', () => {
         await press(buttonNamed(document.body, 'Connect'));
         await settle();
         expect(toasts.success).toHaveBeenCalledWith({ message: 'Connected to Build box' });
-        const remoteRow = container.querySelector('li[aria-label="Build box"]');
+        const remoteRow = container.querySelector('[role="listitem"] [aria-label="Build box"]');
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
         expect(text(remoteRow)).toContain('Linux');
@@ -627,7 +659,7 @@ describe('Machines page', () => {
         await settle();
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(toasts.success).not.toHaveBeenCalled();
-        expect(text(container.querySelector('li[aria-label="Build box"]'))).toContain('Build box');
+        expect(text(container.querySelector('[role="listitem"] [aria-label="Build box"]'))).toContain('Build box');
     });
 
     it('closes the Linux guide when an owned machine enrolls before the client can connect', async () => {
@@ -695,12 +727,12 @@ describe('Machines page', () => {
         const section = [...container.querySelectorAll('section')].find(
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
-        const sshRow = section.querySelector('li[aria-label="Build server"]')!;
+        const sshRow = section.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(text(sshRow)).toContain('deploy@build.example.com:22');
         expect(text(sshRow)).toContain('SSH');
         expect(text(sshRow)).toContain('Online');
 
-        const remoteRow = section.querySelector('li[aria-label="Office Mac"]')!;
+        const remoteRow = section.querySelector('[role="listitem"] [aria-label="Office Mac"]')!;
         expect(text(remoteRow)).toContain(m.web_confirm_this_client());
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
@@ -782,19 +814,21 @@ describe('Machines page', () => {
                 const gate = m.web_confirm_this_device_to_access_your_machines();
                 const enterCode = m.web_enter_confirmation_code();
                 expect(text(container)).toContain(m.web_couldn_t_check_access_to_your_machines());
-                expect(container.querySelector('li[aria-label="Build box"]')).toBeNull();
+                expect(container.querySelector('[role="listitem"] [aria-label="Build box"]')).toBeNull();
                 checkingFailed = false;
                 await press(buttonNamed(container, m.common_retry()));
                 expect(text(container)).toContain(gate);
                 expect(text(container)).toContain(m.web_find_the_code_on_one_of_your_devices());
                 expect(
-                    container.querySelectorAll('li[aria-label="Build box"], li[aria-label="Studio Mac"]')
+                    container.querySelectorAll(
+                        '[role="listitem"] [aria-label="Build box"], [role="listitem"] [aria-label="Studio Mac"]'
+                    )
                 ).toHaveLength(0);
                 if (cloudOnly) {
                     expect(buttonNamed(container, m.desktop_connections_connect_machine())).toBeUndefined();
                 } else {
                     expect(text(container)).toContain(m.desktop_connections_this_device());
-                    expect(container.querySelector('li[aria-label="Build server"]')).not.toBeNull();
+                    expect(container.querySelector('[role="listitem"] [aria-label="Build server"]')).not.toBeNull();
                     await press(buttonNamed(container, m.desktop_connections_connect_machine()));
                     const dialog = document.body.querySelector('[role="dialog"]')!;
                     expect(dialog.querySelector('input[aria-label="Host"]')).not.toBeNull();
@@ -820,7 +854,9 @@ describe('Machines page', () => {
 
                 expect(text(container)).not.toContain(gate);
                 expect(
-                    container.querySelectorAll('li[aria-label="Build box"], li[aria-label="Studio Mac"]')
+                    container.querySelectorAll(
+                        '[role="listitem"] [aria-label="Build box"], [role="listitem"] [aria-label="Studio Mac"]'
+                    )
                 ).toHaveLength(2);
             } finally {
                 rootStore.dispose();
@@ -842,7 +878,7 @@ describe('Machines page', () => {
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="clowdy-linux-2"]')!;
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="clowdy-linux-2"]')!;
         expect(text(row)).toContain('Offline');
         await press(buttonNamed(row, 'clowdy-linux-2 actions'));
         await settle();
@@ -854,7 +890,7 @@ describe('Machines page', () => {
         await act(async () => modal.onConfirm?.());
         await settle();
 
-        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
     });
 
     it('hides the actions menu for machines owned by another user, including approved controllers', async () => {
@@ -873,7 +909,7 @@ describe('Machines page', () => {
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="Teammate box"]')!;
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Teammate box"]')!;
         expect(row).not.toBeNull();
         expect(buttonNamed(row, 'Teammate box actions')).toBeUndefined();
     });
@@ -911,7 +947,7 @@ describe('Machines page', () => {
         );
 
         const openRename = async () => {
-            const row = container.querySelector<HTMLElement>('li[aria-label="clowdy-linux-2"]')!;
+            const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="clowdy-linux-2"]')!;
             await press(buttonNamed(row, 'clowdy-linux-2 actions'));
             await settle();
             const renameItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
@@ -947,7 +983,7 @@ describe('Machines page', () => {
         await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
         await settle();
         expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
-        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).not.toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).not.toBeNull();
         await act(async () => {
             dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         });
@@ -986,8 +1022,8 @@ describe('Machines page', () => {
         await settle();
 
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
-        expect(container.querySelector('li[aria-label="Docker 2"]')).not.toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 2"]')).not.toBeNull();
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
@@ -1193,7 +1229,7 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
         expect(sshChip?.getAttribute('data-tone')).toBe('success');
         expect(text(sshRow)).toContain('Not installed');
@@ -1225,7 +1261,7 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
         expect(sshChip?.getAttribute('data-tone')).toBeNull();
         expect(text(sshRow)).toContain('Key refused');
@@ -1248,7 +1284,7 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
 
         await press(buttonNamed(sshRow, 'Install server'));
@@ -1284,7 +1320,9 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
-        expect(text(container.querySelector('li[aria-label="Build server"]'))).toContain('Check failed');
+        expect(text(container.querySelector('[role="listitem"] [aria-label="Build server"]'))).toContain(
+            'Check failed'
+        );
 
         act(() => {
             root.unmount();
@@ -1294,7 +1332,7 @@ describe('Machines page', () => {
         await settle();
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
 
-        let sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        let sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         await press(buttonNamed(sshRow, 'Check again'));
         await settle();
         expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
@@ -1307,7 +1345,7 @@ describe('Machines page', () => {
         });
         await settle();
         expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
-        sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(text(sshRow)).toContain('Not installed');
 
         await press(buttonNamed(sshRow, 'Build server actions'));
@@ -1332,7 +1370,7 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
         expect(text(sshRow)).toContain('A new server version is available');
 
@@ -1475,7 +1513,7 @@ describe('Machines page', () => {
         const section = [...container.querySelectorAll('section')].find(
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
-        const rows = section.querySelectorAll('li[aria-label="Docker 2"]');
+        const rows = section.querySelectorAll('[role="listitem"] [aria-label="Docker 2"]');
         expect(rows).toHaveLength(1);
         expect(text(rows[0])).toContain('SSH/Cloud');
         expect(text(rows[0])).toContain('Online');
@@ -1505,7 +1543,7 @@ describe('Machines page', () => {
         );
         expect(ssh.save).toHaveBeenCalledWith(expect.objectContaining({ id: sshEnv.id, name: 'Docker 2 Renamed' }));
 
-        await press(buttonNamed(section.querySelector('li')!, 'Docker 2 Renamed actions'));
+        await press(buttonNamed(section.querySelector('[role="listitem"]')!, 'Docker 2 Renamed actions'));
         await settle();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
@@ -1560,7 +1598,7 @@ describe('Machines page', () => {
             }
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="Docker 2"]')!;
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker 2"]')!;
         expect(row).not.toBeNull();
         expect(text(row)).toContain('SSH');
         expect(text(row)).not.toContain('SSH/Cloud');
@@ -1623,7 +1661,7 @@ describe('Machines page', () => {
             }
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="Docker Locked"]')!;
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker Locked"]')!;
         expect(text(row)).not.toContain('SSH/Cloud');
         expect(text(row)).not.toContain('Cloud');
         await press(buttonNamed(row, 'Docker Locked actions'));
@@ -1699,16 +1737,138 @@ describe('Machines page', () => {
         // Local Fedora machine renders OsFedora (#51a2da).
         expect(iconSvg('section[aria-label="Workstation"]')?.innerHTML).toContain('#51a2da');
         // Paired Ubuntu machine renders OsUbuntu (#e65e17).
-        expect(iconSvg('li[aria-label="Ubuntu box"]')?.innerHTML).toContain('#e65e17');
+        expect(iconSvg('[role="listitem"] [aria-label="Ubuntu box"]')?.innerHTML).toContain('#e65e17');
         // Paired unknown Linux distro falls back to OsLinux (viewBox 80 32 352 416).
-        expect(iconSvg('li[aria-label="Generic Linux box"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
+        expect(iconSvg('[role="listitem"] [aria-label="Generic Linux box"]')?.getAttribute('viewBox')).toBe(
+            '80 32 352 416'
+        );
         // Offline SSH with persisted Debian distro renders OsDebian (#d70751).
-        expect(iconSvg('li[aria-label="Debian offline"]')?.innerHTML).toContain('#d70751');
+        expect(iconSvg('[role="listitem"] [aria-label="Debian offline"]')?.innerHTML).toContain('#d70751');
         // Connected SSH with Arch distro in status renders OsArch (#1793D1).
-        expect(iconSvg('li[aria-label="Arch live"]')?.innerHTML).toContain('#1793D1');
+        expect(iconSvg('[role="listitem"] [aria-label="Arch live"]')?.innerHTML).toContain('#1793D1');
         // SSH with generic linux distro falls back to OsLinux.
-        expect(iconSvg('li[aria-label="Generic SSH"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
+        expect(iconSvg('[role="listitem"] [aria-label="Generic SSH"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
         // SSH before first connect (no distro) renders Server icon (14x14 viewBox 0 0 14 14).
-        expect(iconSvg('li[aria-label="New SSH"]')?.getAttribute('viewBox')).toBe('0 0 14 14');
+        expect(iconSvg('[role="listitem"] [aria-label="New SSH"]')?.getAttribute('viewBox')).toBe('0 0 14 14');
+    });
+
+    it('lets you reorder Remote devices locally and keeps the order across rerenders', async () => {
+        const docker1 = machine({ id: 'machine_docker_1', name: 'Docker 1', platform: 'linux' });
+        const macbook = machine({ id: 'machine_macbook', name: 'Macbook Pro', platform: 'darwin' });
+        const ssh = mockBridge({
+            environments: [{ ...BUILD, id: 'env_docker_2', name: 'Docker 2' }],
+            statuses: {},
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        await draw([CLOUD_IN], [docker1, macbook], [], {
+            'GET /v1/client-trust': ok({ id: 'browser:current', trusted: true, requests: [], clients: [] }),
+        });
+
+        const rowNames = () =>
+            [
+                ...container.querySelectorAll<HTMLElement>('[role="list"] [role="listitem"] [aria-label]:not(button)'),
+            ].map(el => el.getAttribute('aria-label'));
+        expect(rowNames()).toEqual(['Docker 1', 'Macbook Pro', 'Docker 2']);
+
+        const sortable = sortables.get(m.desktop_connections_remote_machines());
+        expect(sortable).toBeDefined();
+        await act(async () => sortable!.onChange([sortable!.items[1], sortable!.items[2], sortable!.items[0]]));
+        await settle();
+
+        expect(rowNames()).toEqual(['Macbook Pro', 'Docker 2', 'Docker 1']);
+        expect(deviceOrder.order).toEqual(['machine_macbook', 'ssh:env_docker_2', 'machine_docker_1']);
+    });
+
+    it('keeps trusted Cloud devices visible without a lock flicker when reopening MachinesPage', async () => {
+        const docker1 = machine({ id: 'machine_docker_1', name: 'Docker 1', platform: 'linux' });
+        let resolveTrust: ((value: ReturnType<typeof ok>) => void) | undefined;
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, docker1],
+            [{ backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+            {
+                'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
+
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 1"]')).not.toBeNull();
+
+        const baseRequest = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(req =>
+            req.method === 'GET' && req.path === '/v1/client-trust'
+                ? new Promise(resolve => {
+                      resolveTrust = resolve;
+                  })
+                : baseRequest(req)
+        );
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() =>
+            root.render(
+                <RootStoreProvider value={new RootStore(daemon.transport, { backends: store() })}>
+                    <MachinesPage />
+                </RootStoreProvider>
+            )
+        );
+
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 1"]')).not.toBeNull();
+        resolveTrust?.(ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }));
+        await settle();
+    });
+
+    it('keeps paired SSH machineId order and avoids duplicate alias keys while Cloud is locked', async () => {
+        const sshEnv1 = {
+            ...BUILD,
+            id: 'env_1',
+            name: 'Docker 1',
+            remoteMachineIds: { [CLOUD_IN.backendId!]: 'machine_docker_1' },
+        };
+        const sshEnv2 = { ...BUILD, id: 'env_2', name: 'Docker 2' };
+        const ssh = mockBridge({ environments: [sshEnv1, sshEnv2], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        deviceOrder.setOrder([{ primaryKey: 'ssh:env_2' }, { primaryKey: 'machine_docker_1' }]);
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ],
+            {
+                'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: false, requests: [], clients: [] }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
+        const rootStore = new RootStore(daemon.transport, { backends: store() });
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={rootStore}>
+                    <MachinesPage />
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+
+        const rowNames = () =>
+            [
+                ...container.querySelectorAll<HTMLElement>('[role="list"] [role="listitem"] [aria-label]:not(button)'),
+            ].map(el => el.getAttribute('aria-label'));
+        expect(rowNames()).toEqual(['Docker 2', 'Docker 1']);
+
+        const sortable = sortables.get(m.desktop_connections_remote_machines());
+        await act(async () => sortable!.onChange([sortable!.items[1], sortable!.items[0]]));
+        await settle();
+
+        expect(rowNames()).toEqual(['Docker 1', 'Docker 2']);
+        expect(deviceOrder.order).toEqual(['machine_docker_1', 'ssh:env_2']);
     });
 });
