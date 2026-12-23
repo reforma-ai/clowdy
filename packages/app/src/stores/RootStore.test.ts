@@ -17,7 +17,7 @@ import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource } from '../features/backends/taskSource';
 import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { ProjectState } from './ProjectState';
-import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, RootStore } from './RootStore';
+import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, FEED_RECOVERY_MS, RootStore } from './RootStore';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
 import type { CommunicationStatus, FeedStatus } from '../daemon/transport';
@@ -587,6 +587,71 @@ describe('RootStore sync status', () => {
         vi.advanceTimersByTime(1000);
 
         expect(root.bannerVisible).toBe(true);
+    });
+
+    it('takes everything again when the feed stays down after the daemon moved, until it is back', async () => {
+        const transport = new FixtureTransport();
+        const feeds: Array<(status: FeedStatus) => void> = [];
+        // The second feed, the one followed at the new address, never answers: the window must not wait on it for good.
+        const spy = overrideTransport(transport, {
+            subscribe: (cursor, onEvent, onStatus) => {
+                feeds.push(onStatus);
+                return feeds.length === 2 ? () => undefined : transport.subscribe(cursor, onEvent, onStatus);
+            },
+        });
+        const root = new RootStore(spy, { storage: memoryStorage() });
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+
+        await root.load();
+        await settle();
+        expect(root.syncStatus).toBe('connected');
+
+        // The daemon is replaced: its socket closes, and the window is told the new address.
+        feeds[0]!('reconnecting');
+        root.applyDaemonChange({ url: 'http://127.0.0.1:4311', token: 'new' });
+        await vi.advanceTimersByTimeAsync(BANNER_DELAY_MS);
+        expect(feeds).toHaveLength(2);
+        expect(root.bannerVisible).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(FEED_RECOVERY_MS);
+        expect(feeds).toHaveLength(3);
+        expect(root.syncStatus).toBe('connected');
+        expect(root.bannerVisible).toBe(false);
+
+        // Back for good: no more rounds.
+        await vi.advanceTimersByTimeAsync(FEED_RECOVERY_MS * 2);
+        expect(feeds).toHaveLength(3);
+        root.dispose();
+    });
+
+    it('lets a slow resync finish instead of starting it over each recovery period', async () => {
+        const transport = new FixtureTransport();
+        let slow = false;
+        let snapshots = 0;
+        const spy = overrideTransport(transport, {
+            getRootSnapshot: async () => {
+                snapshots++;
+                // A big snapshot over a slow link: longer than one recovery period.
+                if (slow) await new Promise(resolve => setTimeout(resolve, FEED_RECOVERY_MS * 1.5));
+                return transport.getRootSnapshot();
+            },
+        });
+        const root = new RootStore(spy, { storage: memoryStorage() });
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+
+        await root.load();
+        await settle();
+        slow = true;
+        const before = snapshots;
+        root.handleFeedStatus('reconnecting');
+        root.applyDaemonChange({ url: 'http://127.0.0.1:4311', token: 'new' });
+
+        // The recovery period passes while the first resync still reads: it is not started over.
+        await vi.advanceTimersByTimeAsync(FEED_RECOVERY_MS + 1);
+        expect(snapshots - before).toBe(1);
+        await vi.advanceTimersByTimeAsync(FEED_RECOVERY_MS / 2);
+        expect(root.syncStatus).toBe('connected');
+        root.dispose();
     });
 });
 

@@ -7,6 +7,7 @@ import { LOCAL_DAEMON_ID } from '../shared/daemons';
 import { bundleRuntime, installBun, installedRipgrep, installedRtk } from './bundle';
 import { daemonAddress, ensureDaemon, environmentRuntime, findRunning } from './daemon';
 import { fromOlderBundle, keepDaemonFresh, newestSourceTime, sourcesChangedSince } from './daemonKeeper';
+import { isTrustedUrl } from './security';
 
 import type { DaemonContext, DaemonRuntime } from './daemon';
 import type { DaemonKeeper, KeeperOptions } from './daemonKeeper';
@@ -101,7 +102,10 @@ export function startKeeper(
 
             onWaitingChange(false);
 
-            BrowserWindow.getAllWindows().forEach(window =>
+            const windows = BrowserWindow.getAllWindows();
+
+            console.info(`Telling ${windows.length} window(s) that the daemon moved to port ${info.port}.`);
+            windows.forEach(window =>
                 window.webContents.send(IPC_CHANNELS.daemonChanged, { ...address, daemonId: LOCAL_DAEMON_ID })
             );
 
@@ -127,3 +131,20 @@ export function startKeeper(
 
     return keepDaemonFresh({ ...common, dirs, isStale: sourcesChangedSince(() => newestSourceTime(dirs)) });
 }
+
+/**
+ * Copies the windows' `[connection]` console lines (the link to the daemon: moves, resyncs, the feed's state) into this process's output, which a
+ * development run keeps in its log, so a window that stayed disconnected leaves a trace beside the daemon's own.
+ */
+export function forwardConnectionLogs(trustedOrigin: string): void {
+    app.on('web-contents-created', (_event, contents) => {
+        // Only the app's own windows: a browser tab or a webview could write anything with the same prefix.
+        if (contents.getType() !== 'window') return;
+        contents.on('console-message', ({ message, frame }) => {
+            if (!message.startsWith('[connection]') || !isTrustedUrl(frame?.url, trustedOrigin)) return;
+            console.info(`[window ${contents.id}] ${message.slice(0, CONNECTION_LOG_MAX)}`);
+        });
+    });
+}
+
+const CONNECTION_LOG_MAX = 500;

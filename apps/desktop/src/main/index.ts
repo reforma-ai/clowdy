@@ -78,7 +78,7 @@ import { attachDaemon, currentContext, daemonAddress, findRunning } from './daem
 import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
-import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
+import { connectDaemon, daemonRuntime, forwardConnectionLogs, startKeeper } from './daemonLifecycle';
 import { registerIpc } from './ipc';
 import { initLocale } from './locale';
 import { createMcpOAuthBroker } from './mcpOAuth';
@@ -1122,6 +1122,7 @@ function start(): void {
             }
         };
         const firstWindow = Promise.withResolvers<BrowserWindow>();
+        forwardConnectionLogs(trustedOrigin);
         keeper = startKeeper(context, bundle, {
             onWaitingChange: waiting => changeUpdateStatus({ daemonWaiting: waiting }),
             onReplaced: () =>

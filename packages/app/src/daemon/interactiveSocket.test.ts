@@ -436,6 +436,32 @@ describe('InteractiveSocket connection loss', () => {
         expect(at(0).sent).toEqual([]);
     });
 
+    it('ignores what a probe of the previous address answers after the daemon moved', async () => {
+        let answer: (status: number) => void = () => undefined;
+        const diagnose = vi.fn(() => new Promise<number>(resolve => (answer = resolve)));
+        const statuses: FeedStatus[] = [];
+        const { socket, sockets, at } = session({ diagnose, lanes: ['background'], name: 'bg' });
+        const pending = socket.request({ lane: 'background', method: 'GET', path: '/v1/agents' });
+        at(0).drop(1006);
+        await expect(pending).rejects.toMatchObject({ outcome: 'not_started' });
+        expect(diagnose).toHaveBeenCalledTimes(1);
+
+        // The daemon moved while the probe of its old address was out; that probe then answers as a refusal.
+        socket.reset();
+        answer(401);
+        await vi.advanceTimersByTimeAsync(1);
+
+        socket.subscribe(
+            0,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        at(1).reply({ type: 'subscribed', id: at(1).sent[0]!.id, cursor: 0 });
+        expect(statuses).toEqual(['connected']);
+    });
+
     it('closes the old socket when the daemon moves and leaves its requests unknown', async () => {
         let port = 4310;
         const { socket, sockets, at } = session({
@@ -455,6 +481,32 @@ describe('InteractiveSocket connection loss', () => {
 });
 
 describe('InteractiveSocket liveness', () => {
+    it('drops a socket whose subscription the daemon never confirms and subscribes again on a new one', async () => {
+        const statuses: FeedStatus[] = [];
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            7,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).ready();
+        expect(at(0).sent[0]).toMatchObject({ type: 'subscribe', cursor: 7 });
+
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS + 5_000);
+        expect(at(0).closedWith?.code).toBe(4000);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        const again = at(1).sent.find(frame => frame.type === 'subscribe')!;
+        expect(again).toMatchObject({ cursor: 7 });
+        at(1).reply({ type: 'subscribed', id: again.id, cursor: 7 });
+        expect(statuses).toEqual(['reconnecting', 'connected']);
+
+        // A confirmed subscription is left alone, however quiet the feed.
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS * 2);
+        expect(at(1).closedWith).toBeUndefined();
+    });
+
     it('probes a silent socket that has work, keeps it when anything answers and drops it when nothing does', async () => {
         const { socket, sockets, at } = session();
         const outcome = socket.request({ ...read(), timeoutMs: 300_000 }).catch(error => error);

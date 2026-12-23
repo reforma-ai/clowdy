@@ -149,6 +149,8 @@ interface Subscription {
     onEvent: (event: ClowdyEvent) => void;
     onStatus: (status: FeedStatus) => void;
     live: boolean;
+    /** When the `subscribe` went out on the current socket; a subscription unconfirmed past `SOCKET_PROBE_TIMEOUT_MS` drops the socket. */
+    sentAt?: number;
     retry?: ReturnType<typeof setTimeout>;
 }
 
@@ -200,6 +202,8 @@ export class InteractiveSocket {
     #probe: { id: string; sentAt: number } | undefined;
     #wakePending = false;
     #confirming = false;
+    /** Bumped by `reset`: what an attempt at a previous address learns later (its `diagnose`) says nothing of the current one. */
+    #generation = 0;
 
     constructor(options: InteractiveSocketOptions) {
         this.#options = options;
@@ -324,6 +328,7 @@ export class InteractiveSocket {
 
     /** The daemon moved or was replaced: the socket closes (its open requests end `unknown`) and the next work opens one to the new address. */
     reset(): void {
+        this.#generation += 1;
         this.#fatal = undefined;
         this.#backoff = SOCKET_RECONNECT_MIN_MS;
         this.#drop(1000, 'The daemon moved');
@@ -493,6 +498,7 @@ export class InteractiveSocket {
                     return;
                 }
                 subscription.live = true;
+                subscription.sentAt = undefined;
                 this.#backoff = SOCKET_RECONNECT_MIN_MS;
                 return subscription.onStatus('connected');
             }
@@ -611,6 +617,7 @@ export class InteractiveSocket {
 
     #sendSubscribe(subscription: Subscription): void {
         subscription.live = false;
+        subscription.sentAt = this.#now();
         this.#send(
             JSON.stringify({
                 v: INTERACTIVE_VERSION,
@@ -622,8 +629,9 @@ export class InteractiveSocket {
     }
 
     #subscriptionFailed(subscription: Subscription, message: string): void {
-        console.error(`The change feed could not follow: ${message}`);
+        console.error(`[connection] The change feed could not follow (${this.#options.name}): ${message}`);
         subscription.live = false;
+        subscription.sentAt = undefined;
         subscription.onStatus('reconnecting');
         clearTimeout(subscription.retry);
         subscription.retry = setTimeout(() => {
@@ -651,6 +659,7 @@ export class InteractiveSocket {
         this.#inFlight.clear();
         for (const subscription of this.#subscriptions.values()) {
             clearTimeout(subscription.retry);
+            subscription.sentAt = undefined;
             if (wasReady) subscription.onStatus('reconnecting');
         }
         if (code === INTERACTIVE_CLOSE.policy || code === INTERACTIVE_CLOSE.unsupported) {
@@ -677,10 +686,12 @@ export class InteractiveSocket {
         for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
         const diagnose = this.#options.diagnose;
         if (!diagnose) return this.#scheduleReconnect();
+        const generation = this.#generation;
         void diagnose()
             .catch(() => undefined)
             .then(status => {
-                if (this.#closed || this.#socket) return;
+                // The daemon moved while the probe ran: its answer was the previous address's, and `reset` has reconnected already.
+                if (this.#closed || this.#socket || generation !== this.#generation) return;
                 // A reachable daemon answers this probe 400 (it is no WebSocket upgrade) once the bearer and origin pass, so only those two are told apart.
                 if (status === 401 || status === 403) {
                     this.#stop(
@@ -719,7 +730,7 @@ export class InteractiveSocket {
     /** No more attempts until `reset`: what waits fails with `error`. */
     #stop(error: TransportError, code?: number): void {
         this.#fatal = error;
-        console.error(error.message);
+        console.error(`[connection] The ${this.#options.name} socket stops until the daemon moves: ${error.message}`);
         clearTimeout(this.#reconnect);
         this.#reconnect = undefined;
         if (this.#socket) {
@@ -805,6 +816,11 @@ export class InteractiveSocket {
         const now = this.#now();
         const gap = now - this.#lastTickAt;
         this.#lastTickAt = now;
+        // The daemon confirms a subscription at once; one left unconfirmed would keep the feed down for good while the socket looks alive.
+        if (gap < SLEEP_GAP_MS && this.#unconfirmedSubscription(now)) {
+            this.#drop(4000, 'The daemon did not confirm the change feed');
+            return;
+        }
         if (this.#probe) {
             if (gap >= SLEEP_GAP_MS) {
                 // The event loop jumped across OS sleep: re-arm the probe from wake instead of dropping a live daemon at once.
@@ -838,6 +854,13 @@ export class InteractiveSocket {
             if (now - this.#lastFrameAt < SOCKET_PROBE_TIMEOUT_MS) return;
             this.#drop(4000, 'The daemon stopped answering');
         }, 0);
+    }
+
+    #unconfirmedSubscription(now: number): boolean {
+        for (const subscription of this.#subscriptions.values()) {
+            if (subscription.sentAt !== undefined && now - subscription.sentAt >= SOCKET_PROBE_TIMEOUT_MS) return true;
+        }
+        return false;
     }
 
     /** Nothing waits and nothing follows: no reconnect is pending for this session. */

@@ -106,6 +106,13 @@ export const BANNER_DELAY_MS = 3000;
 /** How long an enrolled machine may stay offline before its frozen chat list clears until reconnect. */
 export const ENROLLED_OFFLINE_STALE_MS = 30_000;
 const RESYNC_RETRY_MS = 2000;
+/**
+ * The feed has been down this long while the window is loaded: whatever the sockets and the resync are doing, the window takes everything again
+ * from the daemon and follows anew, and does so again each time this passes until the feed is back. A reconnect that works never waits for it.
+ */
+export const FEED_RECOVERY_MS = 30_000;
+/** A resync still running is left alone by the recovery until it has run this long: a big snapshot over a slow link may need more than one period. */
+export const RESYNC_STALL_MS = 60_000;
 const ENROLLED_RETRY_COOLDOWN_MS = 10_000;
 /** Wakes closer together than this run once more at the end of the window instead of each at once. */
 export const WAKE_DEBOUNCE_MS = 5000;
@@ -859,6 +866,13 @@ export class RootStore {
     #unsubscribeCommunication: (() => void) | undefined;
     #resyncTimer: ReturnType<typeof setTimeout> | undefined;
     #resyncSeq = 0;
+    /** The feed answered `connected` since it was last followed or lost. */
+    #feedLive = false;
+    #lastFeedStatus: FeedStatus | undefined;
+    #feedRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
+    #resyncFailing = false;
+    /** When the resync under way started; undefined while none runs (one waiting for `RESYNC_RETRY_MS` does not count). */
+    #resyncStartedAt: number | undefined;
     #activityRetryTimer: ReturnType<typeof setTimeout> | undefined;
     #activityRefreshId = 0;
     #activityRefreshing = false;
@@ -4031,8 +4045,14 @@ export class RootStore {
         this.daemons.applyDaemonChange(payload);
         const daemonId = payload.daemonId ?? this.daemons.primaryId;
         if (daemonId === this.daemons.primaryId) {
+            connectionLog(
+                `The daemon moved to ${hostOf(payload.url)}; ${this.phase === 'unreachable' ? 'loading' : 'resyncing'}`
+            );
             if (this.phase === 'unreachable') void this.load();
-            else void this.#resync();
+            else {
+                void this.#resync();
+                this.#armFeedRecovery();
+            }
             return;
         }
         const peer = this.enrolled.get(daemonId);
@@ -4328,13 +4348,19 @@ export class RootStore {
         clearTimeout(this.#communicationTimer);
         clearTimeout(this.#bannerTimer);
         clearTimeout(this.#resyncTimer);
+        clearTimeout(this.#feedRecoveryTimer);
         clearTimeout(this.#wakeTimer);
         this.#wakeTimer = undefined;
     }
 
     /** What the feed reports. Public for tests and for the dev console. */
     handleFeedStatus(status: FeedStatus): void {
+        if (status !== this.#lastFeedStatus) connectionLog(`The change feed is ${status}`);
+        this.#lastFeedStatus = status;
+        this.#feedLive = status === 'connected';
         if (status === 'connected') {
+            clearTimeout(this.#feedRecoveryTimer);
+            this.#feedRecoveryTimer = undefined;
             if (this.syncStatus === 'reconnecting' && !this.activity.resyncing) void this.#refreshActivity();
             void branchPrefix.flush();
             if (this.memory.supported) void this.memory.deliver();
@@ -4368,7 +4394,27 @@ export class RootStore {
             );
         }
 
+        this.#armFeedRecovery();
         if (status === 'resync') void this.#resync();
+    }
+
+    /** Starts the `FEED_RECOVERY_MS` clock unless it runs already: only the feed's `connected` stops it. */
+    #armFeedRecovery(): void {
+        if (this.disposed || this.cloudOnly || this.#feedRecoveryTimer !== undefined) return;
+        this.#feedRecoveryTimer = setTimeout(() => this.#recoverFeed(), FEED_RECOVERY_MS);
+    }
+
+    #recoverFeed(): void {
+        this.#feedRecoveryTimer = undefined;
+        if (this.disposed || this.#feedLive) return;
+        const running = this.#resyncStartedAt !== undefined && Date.now() - this.#resyncStartedAt < RESYNC_STALL_MS;
+        if (this.phase === 'ready' && !running) {
+            connectionLog(`The change feed has been down for ${FEED_RECOVERY_MS / 1000} s; taking everything again`);
+            // The daemon answers reads but the feed stays down: the sockets are probed at once. While reads fail too, their own backoff goes on.
+            if (!this.#resyncFailing) this.transport.wake?.();
+            void this.#resync();
+        }
+        this.#armFeedRecovery();
     }
 
     handleEvent(event: ClowdyEvent): void {
@@ -4531,8 +4577,11 @@ export class RootStore {
         const seq = ++this.#resyncSeq;
         const active = () => !this.disposed && this.#resyncSeq === seq;
         this.#unsubscribe?.();
+        this.#unsubscribe = undefined;
+        this.#feedLive = false;
         clearTimeout(this.#resyncTimer);
         this.activity.resyncing = true;
+        this.#resyncStartedAt = Date.now();
 
         try {
             const prefixRevision = branchPrefix.revision;
@@ -4569,6 +4618,8 @@ export class RootStore {
                 this.activity.applySnapshot(snapshot.activity, this.projects, snapshot.cursor);
                 this.activity.resyncing = false;
             });
+            this.#resyncFailing = false;
+            connectionLog(`Resynced at cursor ${snapshot.cursor}; following the change feed`);
             this.#follow(snapshot.cursor);
             void this.refreshAgents();
             // An `agents.changed` may have been lost in the gap, and the lists that were opened follow it.
@@ -4576,10 +4627,18 @@ export class RootStore {
             // So may a `github.changed` and a `gitlab.changed`.
             this.github.changed();
             this.gitlab.changed();
-        } catch {
+        } catch (error) {
             if (!active()) return;
+            // Once per outage: the retry runs every couple of seconds while the daemon is away.
+            if (!this.#resyncFailing)
+                connectionLog(
+                    `The resync failed and is tried again: ${error instanceof Error ? error.message : String(error)}`
+                );
+            this.#resyncFailing = true;
             clearTimeout(this.#resyncTimer);
             this.#resyncTimer = setTimeout(() => void this.#resync(), RESYNC_RETRY_MS);
+        } finally {
+            if (this.#resyncSeq === seq) this.#resyncStartedAt = undefined;
         }
     }
 
@@ -4602,5 +4661,21 @@ export class RootStore {
         const next = this.projects[0];
 
         if (next) this.selectProject(next.id);
+    }
+}
+
+/**
+ * A line about the window's link to its daemon, prefixed `[connection]`: a development run copies these from the window's console into its own log
+ * (`apps/desktop/src/main`), so a window that stayed disconnected leaves a trace. It never names the token.
+ */
+function connectionLog(message: string): void {
+    console.info(`[connection] ${message}`);
+}
+
+function hostOf(url: string): string {
+    try {
+        return new URL(url).host;
+    } catch {
+        return 'an address that does not parse';
     }
 }
