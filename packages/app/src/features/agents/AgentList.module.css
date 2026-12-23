@@ -381,7 +381,7 @@
     position: absolute;
     inset-inline-end: calc(100% + var(--spacing-xs));
     top: 50%;
-    transform: translateY(-50%);
+    translate: 0 -50%;
     visibility: hidden;
     pointer-events: none;
 }
