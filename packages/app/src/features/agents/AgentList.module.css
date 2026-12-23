@@ -505,17 +505,56 @@
     color: var(--color-danger-text);
 }
 
-.deviceLoading {
-    padding-block: var(--spacing-12);
-    color: var(--color-secondary-muted-text);
-    cursor: default;
+.syncCard {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    margin-bottom: var(--spacing-md);
+    padding: var(--spacing-8) var(--spacing-10);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-secondary-muted);
 }
 
-.deviceLoadingLabel {
+.syncHeader {
     display: flex;
     align-items: center;
+    gap: var(--spacing-6);
+    color: var(--color-text);
+}
+
+.syncList {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    margin: 0;
+    padding: 0 0 0 var(--spacing-4);
+    list-style: none;
+}
+
+.syncItem {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.syncIcon {
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
-    gap: var(--spacing-md);
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-secondary-muted-text);
+}
+
+.syncItem[data-sync-state='done'] .syncIcon {
+    color: var(--color-success-text);
+}
+
+.syncItem[data-sync-state='failed'] .syncIcon {
+    color: var(--color-warning-text);
 }
 
 .deviceHeader + .group,

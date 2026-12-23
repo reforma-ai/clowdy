@@ -4335,6 +4335,8 @@
     "desktop_loading_app": "Загрузка приложения…",
     "desktop_loading_spaces": "Загрузка пространств…",
     "desktop_connecting_to_devices": "Подключение к вашим устройствам…",
+    "desktop_syncing_with_devices": "Синхронизация с устройствами",
+    "desktop_loading_chat": "Загрузка чата…",
     "desktop_loading_chats_from_device": "Загрузка чатов с {machine}…",
     "desktop_loading_chats": "Загрузка чатов…",
     "desktop_loading_details": "Загрузка сведений…",

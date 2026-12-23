@@ -427,8 +427,10 @@ describe('Enrolled machines in one Space', () => {
         act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connecting' }));
         await renderList();
         expect(
-            container.querySelector('[data-device-section="enrolled:team:machine_build"] [role="status"]')
-        ).not.toBeNull();
+            container
+                .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
+                ?.getAttribute('data-sync-state')
+        ).toBe('loading');
         act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connected' }));
 
         act(() => ui.setChatListLayout('folder'));
@@ -600,8 +602,10 @@ describe('Enrolled machines in one Space', () => {
         }
         await renderWebList([{ ...webBinding, status: 'connecting' }]);
         expect(
-            container.querySelector('[data-device-section="enrolled:team:machine_build"] [role="status"]')
-        ).not.toBeNull();
+            container
+                .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
+                ?.getAttribute('data-sync-state')
+        ).toBe('loading');
         expect(container.querySelector('[aria-label="Agents"]')?.textContent).not.toContain('No chats yet');
         webRoot.dispose();
     });
@@ -1298,7 +1302,9 @@ describe('Enrolled machines in one Space', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-key="@loading:enrolled:team:machine_build"]')).not.toBeNull();
+        expect(
+            container.querySelector('[data-sync-device="enrolled:team:machine_build"]')?.getAttribute('data-sync-state')
+        ).toBe('loading');
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();

@@ -217,7 +217,7 @@ describe('cloudOnly workspace UI', () => {
             document.body.querySelector(`input[aria-label="${m.desktop_connections_pairing_code()}"]`)
         ).not.toBeNull();
         expect(confirmationRequests).toEqual([]);
-        await press(buttonNamed(document.body, m.common_cancel()));
+        await press(buttonNamed(document.body, m.common_close()));
     });
 
     afterEach(() => {
@@ -742,9 +742,13 @@ describe('cloudOnly workspace UI', () => {
             await root.selectedProject?.load();
         });
 
-        // Phase 2: The first-device screen waits for the machine directory.
+        // Phase 2: Space is already known, so Shell renders the sidebar immediately with Syncing with devices
+        // while waiting for the machine directory instead of blocking the whole screen.
         expect(root.phase).toBe('ready');
-        expect(container.textContent).toContain(m.desktop_connecting_to_devices());
+        expect(container.querySelector('[data-syncing-devices]')?.textContent).toContain(
+            m.desktop_syncing_with_devices()
+        );
+        expect(container.textContent).not.toContain(m.desktop_connecting_to_devices());
         expect(container.textContent).not.toContain(m.desktop_first_device_title());
 
         await act(async () => {
@@ -752,8 +756,8 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Phase 3: Machine directory arrived, project snapshot loading -> sidebar and editor render immediately
-        // without full-screen blocking; Studio Mac shows a compact inline "Loading chats…" row, never "No chats".
+        // Phase 3: Machine directory arrived, project snapshot loading -> sidebar shows Studio Mac inside the unified
+        // Syncing with devices checklist (no empty device section header yet) while the editor is already usable.
         expect(snapshotSpy).toHaveBeenCalled();
         expect({
             selectedId: root.selectedProjectId,
@@ -777,13 +781,10 @@ describe('cloudOnly workspace UI', () => {
             ],
         });
         expect(root.hasActivePlace).toBe(false);
-        const loadingSection = container.querySelector('[data-device-section="enrolled:cloud:mach_1"]');
-        expect(loadingSection?.getAttribute('data-device-loading')).toBe('true');
-        expect(loadingSection?.querySelector('[data-key="@loading:enrolled:cloud:mach_1"]')?.textContent).toContain(
-            m.desktop_loading_chats()
-        );
-        expect(loadingSection?.querySelector('[role="status"]')).not.toBeNull();
-        expect(container.querySelector('[data-device-header="enrolled:cloud:mach_1"] [data-status]')).toBeNull();
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_1"]')).toBeNull();
+        const syncRow = container.querySelector('[data-sync-device="enrolled:cloud:mach_1"]');
+        expect(syncRow?.getAttribute('data-sync-state')).toBe('loading');
+        expect(syncRow?.textContent).toContain('Studio Mac');
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
@@ -796,11 +797,13 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Phase 4: Snapshot ready -> chats appear and the immediate editor did NOT hijack the view into DraftChat.
+        // Phase 4: Snapshot ready -> Syncing with devices clears, chats appear under Studio Mac, and DraftChat did not hijack.
         expect(root.hasActivePlace).toBe(true);
         expect(root.selectedProjectUi?.draft).toBe(false);
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_1"]')).toBeNull();
-        expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
+        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_1"]')?.textContent).toContain(
+            remoteProjectSnap.chats[0]!.title
+        );
     });
 
     it('requests omitTasks=1 and defers worktree/git/info reads until the open chat stream settles', async () => {
@@ -1693,13 +1696,12 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Once mach_mac's root snapshot resolves and its project snapshot loads, sidebar renders inline loading
-        // under mach_mac (never full-screen Loading chats from … or false No chats).
-        const macSectionLoadingChats = container.querySelector('[data-device-section="enrolled:cloud:mach_mac"]');
-        expect(macSectionLoadingChats?.getAttribute('data-device-loading')).toBe('true');
+        // Once mach_mac's root snapshot resolves and its project snapshot loads, sidebar shows it inside
+        // Syncing with devices (never full-screen Loading chats from … or false No chats).
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_mac"]')).toBeNull();
         expect(
-            macSectionLoadingChats?.querySelector('[data-key="@loading:enrolled:cloud:mach_mac"]')?.textContent
-        ).toContain(m.desktop_loading_chats());
+            container.querySelector('[data-sync-device="enrolled:cloud:mach_mac"]')?.getAttribute('data-sync-state')
+        ).toBe('loading');
         expect(container.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'kachurun-macbook-pro' })
         );
@@ -1711,7 +1713,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_mac"]')).toBeNull();
+        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
         expect(container.textContent).toContain(macProjectSnap.chats[0]!.title);
         expect(ensureCalls).toEqual([]);
         expect(root.daemons.entryOf('enrolled:cloud:mach_docker')?.status).not.toBe('offline');
@@ -1834,11 +1836,13 @@ describe('cloudOnly workspace UI', () => {
 
         // mach_docker finished with no link, while mach_mac is still loading its root snapshot.
         expect(root.isSpaceDevicesLoading(root.selectedProjectId!)).toBe(true);
-        const macSection = container.querySelector('[data-device-section="enrolled:cloud:mach_mac"]');
-        expect(macSection?.getAttribute('data-device-loading')).toBe('true');
-        expect(macSection?.querySelector('[data-key="@loading:enrolled:cloud:mach_mac"]')?.textContent).toContain(
-            m.desktop_loading_chats()
-        );
+        expect(container.querySelector('[data-syncing-devices]')).not.toBeNull();
+        expect(
+            container.querySelector('[data-sync-device="enrolled:cloud:mach_mac"]')?.getAttribute('data-sync-state')
+        ).toBe('loading');
+        expect(
+            container.querySelector('[data-sync-device="enrolled:cloud:mach_docker"]')?.getAttribute('data-sync-state')
+        ).toBe('done');
         expect(ensureCalls).toEqual([]);
 
         await act(async () => {
@@ -2069,34 +2073,47 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        // Both devices show inline loaders in the sidebar while the editor is already usable.
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_fast"]')).not.toBeNull();
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_slow"]')).not.toBeNull();
+        // Both devices show inside the single Syncing with devices block in stable order while the editor is usable.
+        const initialSyncDevices = [...container.querySelectorAll<HTMLElement>('[data-sync-device]')].map(el => [
+            el.dataset.syncDevice,
+            el.dataset.syncState,
+        ]);
+        expect(initialSyncDevices).toEqual([
+            ['enrolled:cloud:mach_fast', 'loading'],
+            ['enrolled:cloud:mach_slow', 'loading'],
+        ]);
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')).toBeNull();
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
-        // Fast Mac finishes -> its chats appear immediately while Slow Linux still loads inline.
+        // Fast Mac finishes -> its chats appear immediately while Syncing with devices marks Fast Mac done and keeps Slow Linux loading.
         await act(async () => {
             releaseFastProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_fast"]')).toBeNull();
+        expect(
+            container.querySelector('[data-sync-device="enrolled:cloud:mach_fast"]')?.getAttribute('data-sync-state')
+        ).toBe('done');
+        expect(
+            container.querySelector('[data-sync-device="enrolled:cloud:mach_slow"]')?.getAttribute('data-sync-state')
+        ).toBe('loading');
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')?.textContent).toContain(
             'Fast Mac thread'
         );
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_slow"]')).not.toBeNull();
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
         expect(root.selectedProjectUi?.draft).toBe(false);
 
-        // Slow Linux finishes empty, leaving only the device with chats.
+        // Slow Linux finishes empty -> Syncing with devices disappears, leaving only the device with chats.
         await act(async () => {
             releaseSlowProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_slow"]')).toBeNull();
+        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')?.textContent).toContain(
             'Fast Mac thread'
@@ -2273,8 +2290,11 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_1"]')).not.toBeNull();
-        expect(container.querySelector('section')?.textContent).toContain(
+        expect(
+            container.querySelector('[data-sync-device="enrolled:cloud:mach_1"]')?.getAttribute('data-sync-state')
+        ).toBe('loading');
+        expect(container.querySelector('section')?.textContent).toContain(m.desktop_loading_chat());
+        expect(container.querySelector('section')?.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'Studio Mac' })
         );
 
@@ -2283,7 +2303,162 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_1"]')).toBeNull();
+        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
         expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
+    });
+
+    it('keeps device order stable across Syncing with devices and loaded sections when slower device finishes first', async () => {
+        act(() => reactRoot.unmount());
+        container.remove();
+        root.dispose();
+        backends.start(undefined, undefined);
+
+        container = document.createElement('div');
+        document.body.append(container);
+        reactRoot = createRoot(container);
+        backends = new Backends();
+
+        let releaseFirstProject!: () => void;
+        const firstProjectGate = new Promise<void>(resolve => {
+            releaseFirstProject = resolve;
+        });
+        let releaseSecondProject!: () => void;
+        const secondProjectGate = new Promise<void>(resolve => {
+            releaseSecondProject = resolve;
+        });
+
+        const firstTransport = new FixtureTransport();
+        const firstRootSnap = await firstTransport.getRootSnapshot();
+        const firstProjectId = firstRootSnap.projects.find(p => !p.personal)!.id;
+        const firstBaseSnap = await firstTransport.getProjectSnapshot(firstProjectId);
+        const firstProjectSnap = {
+            ...firstBaseSnap,
+            chats: [{ ...firstBaseSnap.chats[0]!, id: 'cht_first_1', title: 'First device chat' }],
+            runs: [],
+        };
+        vi.spyOn(firstTransport, 'getRootSnapshot').mockResolvedValue({
+            ...firstRootSnap,
+            spaceLinks: [{ projectId: firstProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+        });
+        vi.spyOn(firstTransport, 'getProjectSnapshot').mockImplementation(async () => {
+            await firstProjectGate;
+            return firstProjectSnap;
+        });
+
+        const secondTransport = new FixtureTransport();
+        const secondRootSnap = await secondTransport.getRootSnapshot();
+        const secondProjectId = secondRootSnap.projects.find(p => !p.personal)!.id;
+        const secondBaseSnap = await secondTransport.getProjectSnapshot(secondProjectId);
+        const secondProjectSnap = {
+            ...secondBaseSnap,
+            chats: [{ ...secondBaseSnap.chats[0]!, id: 'cht_second_1', title: 'Second device chat' }],
+            runs: [],
+        };
+        vi.spyOn(secondTransport, 'getRootSnapshot').mockResolvedValue({
+            ...secondRootSnap,
+            spaceLinks: [{ projectId: secondProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
+        });
+        vi.spyOn(secondTransport, 'getProjectSnapshot').mockImplementation(async () => {
+            await secondProjectGate;
+            return secondProjectSnap;
+        });
+
+        const routes: Record<string, unknown> = {
+            '/v1/identity': {
+                backendId: 'backend_cloud',
+                protocol: 1,
+                principal: { backendId: 'backend_cloud', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            },
+            '/v1/teams': [{ id: 'team_1', name: 'Core', role: 'owner', createdAt: 1 }],
+            '/v1/spaces': [{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }],
+            '/v1/machines': [
+                {
+                    id: 'mach_alpha',
+                    name: 'Alpha Mac',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+                {
+                    id: 'mach_beta',
+                    name: 'Beta Linux',
+                    platform: 'linux',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    spaceIds: ['spc_1'],
+                    createdAt: 2,
+                    workspace: { access: 'owner' },
+                },
+            ],
+            '/v1/spaces/spc_1/tasks': { revision: 1, statuses: [], tasks: [], labels: [], links: [] },
+            '/v1/spaces/spc_1/folders': [],
+            '/v1/spaces/spc_1/assignees': [],
+            '/v1/machines/mach_alpha/daemon/v1/health': { ok: true },
+            '/v1/machines/mach_beta/daemon/v1/health': { ok: true },
+        };
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            const body = routes[url.pathname];
+            if (body !== undefined) return Response.json(body);
+            return Response.json({ error: 'not_found' }, { status: 404 });
+        }) as unknown as typeof fetch;
+
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: fetchMock,
+        });
+
+        root = new RootStore(createUnavailableTransport('Local daemon is unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            ensureWorkspace: bridge.ensureWorkspace,
+            createEnrolledTransport: binding =>
+                binding.daemonId.endsWith(':mach_alpha') ? firstTransport : secondTransport,
+            cloudOnly: true,
+        });
+        root.watchLinks();
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        await root.load();
+        await root.refreshSharedSpaces(true);
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Shell />
+                </RootStoreProvider>
+            );
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        // Second device finishes first -> sync list keeps Alpha before Beta.
+        await act(async () => {
+            releaseSecondProject();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-sync-device]')].map(el => [
+                el.dataset.syncDevice,
+                el.dataset.syncState,
+            ])
+        ).toEqual([
+            ['enrolled:cloud:mach_alpha', 'loading'],
+            ['enrolled:cloud:mach_beta', 'done'],
+        ]);
+
+        // First device finishes second -> loaded sections also stay Alpha before Beta.
+        await act(async () => {
+            releaseFirstProject();
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-device-section]')].map(el => el.dataset.deviceSection)
+        ).toEqual(['enrolled:cloud:mach_alpha', 'enrolled:cloud:mach_beta']);
     });
 });
