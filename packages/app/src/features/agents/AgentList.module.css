@@ -317,9 +317,18 @@
     grid-area: 1 / 1;
 }
 
+.groupFold {
+    position: relative;
+}
+
 .groupToggle {
     --clowdy-button-size: var(--spacing-16);
+    --clowdy-button-bg--hover: var(--color-secondary-muted);
 
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
     opacity: 0;
     padding: 0;
 }
