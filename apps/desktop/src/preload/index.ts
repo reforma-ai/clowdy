@@ -41,6 +41,7 @@ const remote: RemoteBridge = {
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
     install: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.install, id, operationId),
     checkUpdate: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkUpdate, id),
+    serverAutoUpdate: (id, enabled) => ipcRenderer.invoke(REMOTE_CHANNELS.serverAutoUpdate, id, enabled),
     update: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.update, id, operationId),
     uninstall: (id, purge) => ipcRenderer.invoke(REMOTE_CHANNELS.uninstall, id, purge),
     checkInstall: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkInstall, id),

@@ -8,6 +8,12 @@ export const UNIT_NAME = 'clowdy-daemon.service';
 /** The collaboration backend role (`daemon/backend.js`), a unit of its own beside the daemon's. */
 export const BACKEND_UNIT_NAME = 'clowdy-backend.service';
 
+function managedServerEnvironment(serverDir: string, envFile?: string): string {
+    const args = ['/usr/bin/env', '-u', 'CLOWDY_SERVER_BACKGROUND', `CLOWDY_SERVER_DIR=${serverDir}`];
+    if (envFile) args.push(`CLOWDY_SERVER_ENV_FILE=${envFile}`);
+    return args.map(systemdWord).join(' ');
+}
+
 /**
  * Where the backend role keeps its data when its settings file names no `CLOWDY_BACKEND_DATA_DIR`: a `backend` folder beside the daemon's
  * default one, as the desktop app's local backend does (`backendDataDir` in `packages/protocol`). Never the daemon's own folder.
@@ -111,11 +117,13 @@ export function renderUnit({
         'LockPersonality=yes',
         'RestrictRealtime=yes',
 
-        `ReadWritePaths=${[home, dataDir, ...writablePaths].map(writablePath).join(' ')}`,
+        `ReadWritePaths=${[home, dataDir, ...writablePaths, serverDir].map(writablePath).join(' ')}`,
         // Closes the data folder to everyone else before every start, also after the account moved it with CLOWDY_DATA_DIR in its settings file; a
         // failure here (a folder that is not the account's) prevents the daemon from starting.
         `ExecStartPre=${systemdWord(join(current, 'bin/clowdy-server'))} prepare-data`,
-        `ExecStart=${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/main.js'))}`,
+        `ExecStart=${managedServerEnvironment(serverDir)} ${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/main.js'))}`,
+        // This also installs the timer when an older clowdy-server upgraded to this package and wrote its new daemon unit.
+        `ExecStartPost=-${managedServerEnvironment(serverDir, envFile)} ${systemdWord(join(current, 'bin/clowdy-server'))} auto-update setup`,
         environment('CLOWDY_SYSTEM_SKILLS_DIR', join(current, 'system-skills')),
         environment('CLOWDY_RG', join(current, 'rg')),
         environment('PATH', servicePath(home).join(':')),
@@ -129,6 +137,38 @@ export function renderUnit({
         '',
         '[Install]',
         'WantedBy=default.target',
+    ].join('\n')}\n`;
+}
+
+export function renderAutoUpdateService({ home, serverDir, envFile }: UnitOptions): string {
+    const current = join(serverDir, 'current');
+    return `${[
+        '# Written by clowdy-server. Automatic updates use a service separate from the daemon they restart.',
+        '[Unit]',
+        'Description=Check for a Clowdy server update',
+        `ConditionPathExists=${systemdPath(join(current, 'RELEASE-SOURCE.json'))}`,
+        '',
+        '[Service]',
+        'Type=oneshot',
+        'UMask=0077',
+        `Environment=${systemdWord(`PATH=${servicePath(home).join(':')}`)}`,
+        `ExecStart=${managedServerEnvironment(serverDir, envFile)} ${systemdWord(join(current, 'bin/clowdy-server'))} auto-update check`,
+    ].join('\n')}\n`;
+}
+
+export function renderAutoUpdateTimer(): string {
+    return `${[
+        '# Written by clowdy-server.',
+        '[Unit]',
+        'Description=Check for Clowdy server updates periodically',
+        '',
+        '[Timer]',
+        'OnActiveSec=5min',
+        'OnUnitInactiveSec=1h',
+        'RandomizedDelaySec=10min',
+        '',
+        '[Install]',
+        'WantedBy=timers.target',
     ].join('\n')}\n`;
 }
 

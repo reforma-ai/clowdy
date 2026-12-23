@@ -185,6 +185,8 @@ Clowdy brings the developer tools and the conversation together:
 
 In the remote execution preview, connect to a Linux machine over managed SSH or pair execution machines with your self-hosted collaboration backend. Start a remote chat and use the same Files, Terminal, Changes and project controls from your desktop. Agents can keep working on the server while your laptop is closed. Reconnect to pick up the same chat and worktree. Share Spaces and tasks with your team in the collaboration preview.
 
+Automatic updates for managed Linux devices are awaiting integration. New installations will install verified releases and restart when idle, with a setting for each device in **Cloud & Devices**.
+
 In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.

@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -22,6 +23,7 @@ import {
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { readAutoUpdateSetting, writeAutoUpdateSetting } from '../../server/auto-update-setting';
 import {
     type ActorContext,
     actorKey,
@@ -152,6 +154,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/browser-settings$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
+    /^\/v1\/server-auto-update$/,
     /^\/v1\/pull-request-attribution$/,
     /^\/v1\/shutdown$/,
     /^\/v1\/backend-worker(?:\/|$)/,
@@ -514,6 +517,56 @@ export function createRoutes(context: RouteContext): Route[] {
                     value,
                     chats: services.archiveRetention.preview(value),
                 } satisfies ArchiveRetentionPreview);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/server-auto-update$/,
+            handle: async () => {
+                const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
+                return json(serverDir ? ((await readAutoUpdateSetting(serverDir)) ?? null) : null);
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/server-auto-update$/,
+            handle: async request => {
+                const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
+                if (!serverDir || !(await readAutoUpdateSetting(serverDir))) {
+                    throw unavailable('Automatic updates are unavailable for this device');
+                }
+                const { enabled } = await readJson(request, z.strictObject({ enabled: z.boolean() }));
+                return json(await writeAutoUpdateSetting(serverDir, enabled));
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/server-auto-update\/prepare$/,
+            localOnly: true,
+            handle: async request => {
+                const serverDir = process.env.CLOWDY_SERVER_DIR;
+                const pid = z.number().int().positive().max(2_147_483_647);
+                const { daemonPid, updaterPid, challenge } = await readJson(
+                    request,
+                    z.strictObject({ daemonPid: pid, updaterPid: pid, challenge: z.uuid() })
+                );
+                if (
+                    process.platform !== 'linux' ||
+                    !serverDir ||
+                    daemonPid !== process.pid ||
+                    updaterPid === daemonPid
+                ) {
+                    throw unavailable('This daemon cannot prepare a server update');
+                }
+                // The local helper creates a short-lived proof while it holds the installation lock.
+                const owner = await readFile(join(serverDir, `.update-admission-${challenge}`), 'utf8').catch(() => '');
+                if (owner !== String(updaterPid)) {
+                    throw unavailable('The server installer is not holding its installation lock');
+                }
+                if (!services.runs.reserveForServerUpdate(updaterPid)) {
+                    throw conflict('This device is busy. Automatic updates will try again later');
+                }
+                return new Response(null, { status: 204 });
             },
         },
         {

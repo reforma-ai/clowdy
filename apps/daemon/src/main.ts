@@ -1,3 +1,4 @@
+import { startBackgroundUpdates } from '../server/auto-update-background';
 import { loadConfig } from './config';
 import { startDaemon } from './daemon';
 import { errorMessage } from './errors';
@@ -27,6 +28,7 @@ try {
 console.log(
     `Clowdy daemon ${daemon.info.pid} listening on http://127.0.0.1:${daemon.info.port} (protocol ${daemon.info.protocol})`
 );
+startBackgroundUpdates();
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, () => {

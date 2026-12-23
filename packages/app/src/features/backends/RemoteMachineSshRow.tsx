@@ -42,6 +42,7 @@ import styles from './Backends.module.css';
 import { renameMachine, unpairMachine } from './backendActions';
 import { backends } from './backendsStore';
 import { openRenameMachineDialog } from './RenameMachineDialog';
+import { openServerAutoUpdateDialog, type ServerAutoUpdateRequest } from './ServerAutoUpdateDialog';
 
 import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
@@ -88,6 +89,7 @@ export interface RemoteMachineSshRowProps {
     environment: RemoteEnvironment;
     status: RemoteStatus;
     paired?: PairedSshMachine;
+    cloudAutoUpdate?: ServerAutoUpdateRequest;
     unpairTargets?: readonly PairedMachineRef[];
     onConfirmClient?: (connection: BackendConnection) => void;
     isInstalling?: boolean;
@@ -234,6 +236,7 @@ export function RemoteMachineSshRow({
     environment,
     status,
     paired,
+    cloudAutoUpdate,
     unpairTargets,
     onConfirmClient,
     isInstalling = false,
@@ -543,6 +546,12 @@ export function RemoteMachineSshRow({
         environment.distro ??
         paired?.machine.capabilities?.distro;
     const RowIcon = distro ? linuxDistroIcon(distro) : Server;
+    const autoUpdate =
+        environment.transport !== 'direct' &&
+        status.state === 'connected' &&
+        typeof bridge.serverAutoUpdate === 'function'
+            ? (enabled?: boolean) => bridge.serverAutoUpdate(environment.id, enabled)
+            : cloudAutoUpdate;
 
     return (
         <SettingsLayout.Card divided className={styles.sshItem} aria-label={displayName}>
@@ -618,7 +627,9 @@ export function RemoteMachineSshRow({
                                     else if (key === 'disconnect') {
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
-                                    else if (key === 'rename' && paired) {
+                                    else if (key === 'auto-update' && autoUpdate) {
+                                        openServerAutoUpdateDialog(displayName, autoUpdate);
+                                    } else if (key === 'rename' && paired) {
                                         openRenameMachineDialog(backends, paired.connection, paired.machine, {
                                             maxLength: NAME_MAX_LENGTH,
                                             onRenamed: async nextName => {
@@ -675,6 +686,13 @@ export function RemoteMachineSshRow({
                                         }
                                         icon={<Refresh />}
                                         isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
+                                    />
+                                )}
+                                {autoUpdate && !isInstalling && !isUpdating && !isUninstalling && (
+                                    <MenuItem
+                                        id="auto-update"
+                                        text={m.desktop_connections_automatic_updates()}
+                                        icon={<Refresh />}
                                     />
                                 )}
                                 <MenuItem

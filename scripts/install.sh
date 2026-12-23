@@ -4,7 +4,7 @@
 #   curl -fsSL https://<site>/install.sh | bash
 #
 # On macOS, it downloads the signed app, verifies its SHA-512 checksum against latest-mac.yml, and moves
-# Clowdy.app to /Applications (or ~/Applications). On Linux, it reads ota/manifest.json, downloads the
+# Clowdy.app to /Applications (or ~/Applications). On Linux, it reads the stable release manifests, downloads the
 # matching linux-x64 or linux-arm64 server package, verifies its SHA-256 checksum against
 # server-manifest-<version>.json (or `<tarball>.sha256`), and runs its install.sh for the current account.
 #
@@ -119,9 +119,18 @@ install_macos() {
     if [ -z "${CLOWDY_NO_OPEN:-}" ]; then open "$dest"; fi
 }
 
+server_release_version() {
+    local version
+    version="$(printf '%s' "$1" | grep -o '"version":[0-9][0-9]*' | head -n1 | cut -d: -f2 || true)"
+    if [[ "$version" =~ ^[1-9][0-9]{0,15}$ ]] && [ "$version" -le 9007199254740991 ]; then
+        printf '%s' "$version"
+    fi
+}
+
 install_linux() {
     local repo="$1"
-    local arch base manifest version tarball checksum server_manifest_file expected_sha
+    local arch base version tarball checksum server_manifest_file expected_sha
+    local releases ota latest ota_version shell_version shell_tag
     local -a exec_args
 
     command -v curl >/dev/null 2>&1 || fail "curl is required."
@@ -141,12 +150,21 @@ install_linux() {
         version="${CLOWDY_VERSION#v}"
         base="https://github.com/$repo/releases/download/server-$version"
     else
-        base="https://github.com/$repo/releases/download/ota"
-        manifest="$(curl -fsSL "$base/manifest.json")" ||
-            fail "Could not read $base/manifest.json. Check the connection, and that a server release exists."
-        version="$(printf '%s' "$manifest" | tr -d ' \n\r\t\\' | grep -o '"version":[0-9][0-9]*' | head -n1 | cut -d: -f2 || true)"
-        [ -n "$version" ] || fail "Could not find a server version in $base/manifest.json."
-        base="https://github.com/$repo/releases/download/server-$version"
+        releases="https://github.com/$repo/releases"
+        ota="$(curl -fsSL "$releases/download/ota/manifest.json" 2>/dev/null | tr -d ' \n\r\t\\' || true)"
+        latest="$(curl -fsSL "$releases/latest/download/manifest.json" 2>/dev/null | tr -d ' \n\r\t\\' || true)"
+        ota_version="$(server_release_version "$ota")"
+        shell_version="$(server_release_version "$latest")"
+        shell_tag="$(printf '%s' "$latest" | grep -o '"minShell":"[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"' | head -n1 | cut -d '"' -f4 || true)"
+        if [ -n "$shell_tag" ] && [ "${shell_version:-0}" -gt "${ota_version:-0}" ]; then
+            version="$shell_version"
+            base="$releases/download/v$shell_tag"
+        elif [ -n "$ota_version" ]; then
+            version="$ota_version"
+            base="$releases/download/server-$version"
+        else
+            fail "Could not find a server release. Check the connection, and that a server release exists."
+        fi
     fi
 
     [ -n "$version" ] || fail "Set CLOWDY_VERSION when using CLOWDY_RELEASE_URL on Linux."

@@ -81,6 +81,7 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server start`, `stop`, `restart` | Control the systemd service, or the detached background process on hosts without a systemd user manager. `stop` and `restart` warn when runs are active, because they are interrupted. |
 | `clowdy-server logs [-f] [-n <lines>]` | The daemon's output, from `journalctl --user -u clowdy-daemon`, or `<data>/logs/daemon.log` without systemd. |
 | `clowdy-server run` | The daemon in the foreground, with the environment the unit gives it. Refuses while the service runs. |
+| `clowdy-server auto-update status\|on\|off` | Read or change the installation's automatic update setting. The app's device setting uses the same choice. |
 | `clowdy-server upgrade <tarball> [--force]` | Install a newer package beside this one and switch to it. See below. |
 | `clowdy-server rollback [--restore-backup] [--force]` | Switch to the previous release, putting back the pre-upgrade databases with `--restore-backup`. |
 | `clowdy-server backup [<file>]` | A consistent copy of the database (`VACUUM INTO`), while the daemon runs. |
@@ -96,6 +97,18 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either, 6 required host packages could not be installed.
 
 ## Upgrade and roll back
+
+### Automatic updates
+
+New managed execution devices installed from an official release follow the stable channel by default. Existing installations stay off when they upgrade. The device setting in Cloud & Devices or `clowdy-server auto-update on` or `off` changes the persisted choice. Hosts that also run the collaboration backend, externally supervised daemons started with `clowdy-server run`, and local packages built from source keep their operator-managed update lifecycle.
+
+The Linux package checks for a higher release number shortly after startup and about once an hour after each check. It uses the release public key packaged with the server to verify the announcement, the versioned server manifest, and the archive for its own architecture before unpacking. A systemd user timer runs the check independently of the daemon. On hosts using Clowdy's background-process launcher, checks run while the daemon is running.
+
+Eligible packages come from the stable OTA channel and the latest stable desktop release. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
+
+The updater skips a stopped daemon or one with active runs. It uses the manual upgrade's database backup, restart, and health checks. A failed or manually rolled-back release is skipped until a newer release is published. Manual upgrades can still install any supported package. Review automatic checks in `journalctl --user -u clowdy-server-update.service` or the daemon log when using the background launcher.
+
+### Manual upgrades
 
 ```sh
 clowdy-server upgrade clowdy-server-<version>-linux-<arch>.tar.gz

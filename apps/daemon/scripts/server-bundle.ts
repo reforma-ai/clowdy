@@ -7,6 +7,7 @@
  * writes `<outdir>/clowdy-server-<version>-<target>.tar.gz` and `.sha256` (the `sha256sum -c` format). The package holds:
  *
  *   VERSION, ARCH, PROTOCOL, BUILD.json   what it is, for the installer and `clowdy-server status`
+ *   RELEASE-SOURCE.json                  the repository and public key for automatic updates, in official release packages
  *   install.sh, bin/clowdy-server         the installer and the control script
  *   bun/bun                               the Bun the repository pins (the x64 build is the baseline one, which runs on CPUs without AVX2)
  *   daemon/                               `main.js`, `mcp-stdio.js`, `clowdy.js` (`scripts/bundle.ts`), reporting `version` as `Health.version`;
@@ -29,6 +30,7 @@ import { gzipSync } from 'node:zlib';
 import { PROTOCOL_VERSION } from '@clowdy/protocol';
 import { $ } from 'bun';
 
+import { RELEASE_SOURCE_FILE, validateReleaseSource } from '../server/auto-update-setting';
 import { bundleDaemon } from './bundle';
 import { type TarFile, writeTar } from './server-tar';
 import {
@@ -41,6 +43,8 @@ import {
     tarballName,
     arch as targetArch,
 } from './server-target';
+
+import type { ReleaseSource } from '../server/auto-update-setting';
 
 const daemonRoot = path.resolve(import.meta.dir, '..');
 const repoRoot = path.resolve(daemonRoot, '../..');
@@ -111,7 +115,12 @@ async function buildWeb(outdir: string): Promise<void> {
 }
 
 /** Lays out the package in `folder`. */
-async function layOut(folder: string, version: string, target: ServerTarget): Promise<void> {
+async function layOut(
+    folder: string,
+    version: string,
+    target: ServerTarget,
+    releaseSource?: ReleaseSource
+): Promise<void> {
     const runtime = await fetchRuntime(target);
     const serverSrc = path.join(daemonRoot, 'server');
     const systemSkills = path.join(repoRoot, 'packages/system-skills');
@@ -163,6 +172,7 @@ async function layOut(folder: string, version: string, target: ServerTarget): Pr
     await writeFile(path.join(folder, 'VERSION'), `${version}\n`);
     await writeFile(path.join(folder, 'ARCH'), `${targetArch(target)}\n`);
     await writeFile(path.join(folder, 'PROTOCOL'), `${PROTOCOL_VERSION}\n`);
+    if (releaseSource) await writeFile(path.join(folder, RELEASE_SOURCE_FILE), `${JSON.stringify(releaseSource)}\n`);
     await writeFile(
         path.join(folder, 'BUILD.json'),
         `${JSON.stringify({ version, target, bun: bunVersion, ripgrep: rgVersion, protocol: PROTOCOL_VERSION, ...git }, null, 4)}\n`
@@ -197,7 +207,8 @@ async function collect(folder: string, top: string, below = ''): Promise<TarFile
 export async function buildServerPackage(
     outdir: string,
     version: string,
-    target: ServerTarget
+    target: ServerTarget,
+    releaseSource?: ReleaseSource
 ): Promise<ServerPackage> {
     if (!isValidVersion(version)) {
         throw new Error(
@@ -215,7 +226,7 @@ export async function buildServerPackage(
 
     try {
         await mkdir(folder, { recursive: true });
-        await layOut(folder, version, target);
+        await layOut(folder, version, target, releaseSource && validateReleaseSource(releaseSource));
 
         const archive = gzipSync(writeTar(await collect(folder, top)), { level: 9 });
         const sha256 = createHash('sha256').update(archive).digest('hex');

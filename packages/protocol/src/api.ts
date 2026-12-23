@@ -17,6 +17,10 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
+export interface ServerAutoUpdateSettings {
+    enabled: boolean;
+}
+
 export interface FolderRemovalPreview {
     chatCount: number;
     archiveToken: string;
@@ -236,6 +240,8 @@ export interface RunPromptSuggestion {
 export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
+    serverAutoUpdate: '/v1/server-auto-update',
+    prepareServerAutoUpdate: '/v1/server-auto-update/prepare',
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
     backendWorker: '/v1/backend-worker',

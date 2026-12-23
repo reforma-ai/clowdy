@@ -1,5 +1,6 @@
-import { ROUTES } from '@clowdy/protocol';
+import { PROTOCOL_VERSION, ROUTES, type ServerAutoUpdateSettings } from '@clowdy/protocol';
 
+import { daemonCaller } from '../backends/localBackend';
 import { parseHealth } from '../daemonProbe';
 import {
     type ConnectionDeps,
@@ -31,6 +32,7 @@ export interface RemoteActions {
     install: (id: unknown, operationId?: unknown) => Promise<void>;
     checkInstall: (id: unknown) => Promise<void>;
     checkUpdate: (id: unknown) => Promise<{ version: number; available: boolean }>;
+    serverAutoUpdate: (id: unknown, enabled?: unknown) => Promise<ServerAutoUpdateSettings | null>;
     update: (id: unknown, operationId?: unknown) => Promise<void>;
     uninstall: (id: unknown, purge?: unknown) => Promise<void>;
 }
@@ -363,6 +365,35 @@ export class RemoteService implements RemoteActions {
             );
             return { version, available };
         });
+
+    serverAutoUpdate = async (id: unknown, enabled?: unknown): Promise<ServerAutoUpdateSettings | null> => {
+        const environmentId = parseRemoteId(id);
+        if (enabled !== undefined && typeof enabled !== 'boolean') {
+            throw new RemoteInputError('Invalid automatic update setting');
+        }
+        const address = this.address(environmentId);
+        if (this.#paused || this.#disposed || this.#statuses.get(environmentId)?.state !== 'connected' || !address) {
+            throw new RemoteInputError('Connect to the server to manage automatic updates');
+        }
+        const call = daemonCaller({
+            port: Number(new URL(address.url).port),
+            token: address.token,
+            protocol: PROTOCOL_VERSION,
+        });
+        const response = await call(
+            enabled === undefined ? 'GET' : 'POST',
+            ROUTES.serverAutoUpdate,
+            enabled === undefined ? undefined : { enabled }
+        );
+        if (enabled === undefined && (response.status === 404 || (response.status === 200 && response.body === null))) {
+            return null;
+        }
+        const actual = (response.body as Partial<ServerAutoUpdateSettings> | null)?.enabled;
+        if (response.status !== 200 || typeof actual !== 'boolean') {
+            throw new Error('Could not read or change automatic updates on the server');
+        }
+        return { enabled: actual };
+    };
 
     #runInstall = async (id: unknown, operationId: unknown, mode: 'fresh' | 'update'): Promise<void> => {
         this.#assertEnabled();

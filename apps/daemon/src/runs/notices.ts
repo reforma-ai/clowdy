@@ -245,8 +245,12 @@ export class ThreadNotices {
      * queue by a Stop or a failure; no notice ever steers a running turn.
      */
     private flush(parentChatId: string): void {
-        const { store, queue } = this.deps;
+        const { store, queue, runs } = this.deps;
         this.pending.delete(parentChatId);
+        if (runs.hasServerUpdateReservation()) {
+            this.schedule(parentChatId, 1000);
+            return;
+        }
 
         try {
             store.tx(() => {

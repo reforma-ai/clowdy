@@ -47,13 +47,18 @@ jobs:
             - run: bun install --frozen-lockfile
             - name: Build archives without the signing key
               run: bun apps/desktop/scripts/publish-ota.ts --prepare-bootstrap "$RUNNER_TEMP/ota"
+              env:
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - name: Sign and verify archives
               run: bun apps/desktop/scripts/publish-ota.ts --sign-bootstrap "$RUNNER_TEMP/ota"
               env:
                   CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_OTA_SIGNING_KEY }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - name: Publish verified archives
               run: bun apps/desktop/scripts/publish-ota.ts --publish-prepared "$RUNNER_TEMP/ota"
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}

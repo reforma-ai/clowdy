@@ -25,6 +25,7 @@ import { gunzipSync } from 'node:zlib';
 import { isVersionAheadOf } from '@clowdy/lib/semver';
 import { PROTOCOL_VERSION } from '@clowdy/protocol';
 
+import { validateReleaseSource } from '../../daemon/server/auto-update-setting';
 import {
     type BundleManifest,
     MANIFEST_FILE,
@@ -46,6 +47,7 @@ import {
 import { buildServers, signServers } from './publish-ota-server';
 import { newestShell, shellTag } from './release-shell';
 
+import type { ReleaseSource } from '../../daemon/server/auto-update-setting';
 import type { BundleInfo } from '../src/main/bundle';
 
 const run = promisify(execFile);
@@ -238,17 +240,24 @@ export async function verifyBootstrap(dir: string, publicKey: string, shellVersi
     return manifest.archive.name;
 }
 
-async function prepareBootstrap(outdir: string): Promise<void> {
+function releaseSource(): ReleaseSource {
+    const repo = process.env.CLOWDY_RELEASE_REPO;
+    const publicKey = process.env.CLOWDY_OTA_PUBLIC_KEY;
+    if (!repo || !publicKey) throw new Error('CLOWDY_RELEASE_REPO and CLOWDY_OTA_PUBLIC_KEY are required');
+    return validateReleaseSource({ repo, publicKey });
+}
+
+async function prepareBootstrap(outdir: string, source?: ReleaseSource): Promise<void> {
     if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Build must run without the signing key');
     await mkdir(outdir, { recursive: true });
     const { buildOtaBundle } = await import('./bundle');
     const { manifest } = await buildOtaBundle(outdir);
     await writeFile(path.join(outdir, '.bootstrap-unsigned.json'), JSON.stringify(manifest));
-    await buildServers(outdir, manifest.version, manifest.protocol);
+    await buildServers(outdir, manifest.version, manifest.protocol, source);
 }
 
 async function signBootstrap(outdir: string, testKeys?: { privateKey: string; publicKey: string }): Promise<void> {
-    if (!testKeys && !process.env.CLOWDY_OTA_PUBLIC_KEY) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required');
+    const repo = testKeys ? undefined : releaseSource().repo;
     const keys = testKeys ?? signingKeys();
     if (!keys) throw new Error('CLOWDY_OTA_SIGNING_KEY is required');
     const manifest = parseManifest(await readFile(path.join(outdir, '.bootstrap-unsigned.json'), 'utf8'));
@@ -257,13 +266,12 @@ async function signBootstrap(outdir: string, testKeys?: { privateKey: string; pu
         version: string;
     };
     await verifyBootstrap(outdir, keys.publicKey, version);
-    await signServers(outdir, manifest.version, manifest.protocol, keys.privateKey, keys.publicKey);
+    await signServers(outdir, manifest.version, manifest.protocol, keys.privateKey, keys.publicKey, repo);
     console.log(`Verified bootstrap ${manifest.version}`);
 }
 
 async function publish(outdir: string): Promise<void> {
-    const publicKey = process.env.CLOWDY_OTA_PUBLIC_KEY;
-    if (!publicKey) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required');
+    const { publicKey, repo } = releaseSource();
     if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Publishing must run without the signing key');
 
     const { bundleInfo } = await import('./bundle');
@@ -290,7 +298,7 @@ async function publish(outdir: string): Promise<void> {
     const archive = path.join(outdir, archiveName);
     const manifestFile = path.join(outdir, MANIFEST_FILE);
     const { openServers } = await import('./publish-ota-server');
-    const serverFiles = await openServers(outdir, publicKey, manifest.version, manifest.protocol);
+    const serverFiles = await openServers(outdir, publicKey, manifest.version, manifest.protocol, repo);
     const target = process.env.GITHUB_SHA ?? (await git(['rev-parse', 'HEAD'])).stdout.trim();
 
     if ((await releaseAssets(OTA_TAG)) === undefined) {
@@ -346,7 +354,7 @@ async function dryRun(outdir: string): Promise<void> {
 if (import.meta.main) {
     const [flag, dir] = process.argv.slice(2);
 
-    if (flag === '--prepare-bootstrap' && dir) await prepareBootstrap(path.resolve(dir));
+    if (flag === '--prepare-bootstrap' && dir) await prepareBootstrap(path.resolve(dir), releaseSource());
     else if (flag === '--sign-bootstrap' && dir) await signBootstrap(path.resolve(dir));
     else if (flag === '--dry-run' && dir) await dryRun(path.resolve(dir));
     else if (flag === '--publish-prepared' && dir) await publish(path.resolve(dir));
