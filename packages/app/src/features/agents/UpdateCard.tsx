@@ -12,6 +12,7 @@ export function UpdateCard({ onRestart }: { onRestart: () => void }) {
         <section className={styles.card} aria-label={title}>
             <div className={styles.header}>
                 <Text variant="sm" weight="medium">
+                    <span aria-hidden="true">🎉&nbsp;</span>
                     {title}
                 </Text>
                 <Button
