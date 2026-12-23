@@ -68,6 +68,19 @@
     height: var(--spacing-20);
 }
 
+.checkoutBranch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.checkoutBranch:not(:hover, :has([data-focus-visible])) .checkoutCopyBranch {
+    opacity: 0;
+    pointer-events: none;
+}
+
 .checkoutActions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

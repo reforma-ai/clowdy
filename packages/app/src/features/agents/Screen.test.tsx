@@ -3144,11 +3144,14 @@ it('shows one card under the Chats list, prioritizing updates, invitations, then
 });
 
 describe('worktree cards', () => {
-    async function restart(data = withFixtureWorktrees(createFixtureData())) {
+    async function restart(
+        data = withFixtureWorktrees(createFixtureData()),
+        options: ConstructorParameters<typeof FixtureTransport>[0] = {}
+    ) {
         act(() => reactRoot.unmount());
         store.dispose();
         reactRoot = createRoot(container);
-        store = new RootStore(new FixtureTransport({ data }), {
+        store = new RootStore(new FixtureTransport({ ...options, data }), {
             storage: memoryStorage(),
         });
         await store.load();
@@ -3162,7 +3165,7 @@ describe('worktree cards', () => {
         container.querySelector<HTMLElement>(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
     const overviewActions = () => [...overview().querySelectorAll<HTMLButtonElement>('[role="group"] > button')];
     const overviewAction = (label: string) => overviewActions().find(button => button.textContent === label)!;
-    const overviewPathButton = () => overview().querySelector<HTMLButtonElement>('button[aria-haspopup]')!;
+    const overviewPathButton = () => overview().querySelector('code')!.closest('button')!;
     const openGroupArchive = async (key: string) => {
         await openWorktreeMenu(key);
         await press(menuItem('Archived chats'));
@@ -3509,20 +3512,42 @@ describe('worktree cards', () => {
         expect(start).not.toHaveBeenCalled();
     });
 
-    it('copies the full branch name when the overview branch is pressed', async () => {
+    it('copies the full branch name from the overview copy button without opening the picker', async () => {
         await restart();
         const writeText = vi.fn(async () => undefined);
         vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
         await draw(() => ui().setGroupByWorktree(true));
         await press(rowOf(workspaceKey()));
         await draw();
-        const branch = overview().querySelector<HTMLButtonElement>(
-            `button[aria-label="clowdy/ab12cd34, ${m.desktop_workspace_copy_branch_name()}"]`
-        )!;
-
-        await press(branch);
+        await press(buttonNamed(m.desktop_workspace_copy_branch_name()));
 
         expect(writeText).toHaveBeenCalledExactlyOnceWith('clowdy/ab12cd34');
+        expect(document.querySelector('[role="dialog"][aria-label="Branches"]')).toBeNull();
+    });
+
+    it('switches the selected worktree branch from its overview without switching the main checkout', async () => {
+        await restart(withFixtureWorktrees(createFixtureData()), {
+            branches: ['merged'],
+            gitWrites: { clean: true },
+        });
+        await draw(() => ui().setGroupByWorktree(true));
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        await press(rowOf(workspaceKey()));
+        await draw();
+
+        const branch = (label: string) => buttonNamed(m.desktop_git_current_branch_label({ label }));
+        const initialBranch = 'clowdy/ab12cd34';
+        await vi.waitFor(() => expect(branch(initialBranch)).not.toBeNull());
+        await press(branch(initialBranch));
+        const dev = () => document.querySelector<HTMLElement>('[role="option"][data-key="dev"]')!;
+        await vi.waitFor(() => expect(dev()).not.toBeNull());
+        await press(dev());
+
+        await vi.waitFor(() => expect(branch('dev')).not.toBeNull());
+        expect(branch('dev').getAttribute('aria-expanded')).toBe('false');
+        expect(await store.transport.getGitStatus(FIXTURE_PROJECT_ID, { folderId: workspace.folderId })).toMatchObject({
+            head: { kind: 'branch', name: 'main' },
+        });
     });
 
     it('copies the full worktree path from the overview path menu', async () => {

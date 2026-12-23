@@ -7,14 +7,17 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
-import { Archive, Close, Folder, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, Close, Copy, Folder, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { BranchPicker } from '../changes/BranchPicker';
+import { useGitFacts } from '../changes/useGitFacts';
 import { openInFiles } from '../files/openInFiles';
 import {
     actionIcon,
@@ -61,7 +64,7 @@ function checkoutArchive(project: ProjectState, { folder, workspace }: Place, by
     });
 }
 
-export function CheckoutOverview({
+export const CheckoutOverview = observer(function CheckoutOverview({
     checkout,
     missing,
     worktrees,
@@ -96,6 +99,9 @@ export function CheckoutOverview({
 
     const unavailable = missing || !currentFolder || !!actual?.missing || !!git?.gone;
     const pending = !isPlaceReady(place);
+    const facts = useGitFacts(project.id, unavailable ? undefined : place, transport);
+    const status = facts?.status.value;
+    const gitHead = status?.isRepository ? status.head : undefined;
     const description = unavailable
         ? workspace
             ? m.desktop_conversation_this_worktree_no_longer_exists()
@@ -104,9 +110,12 @@ export function CheckoutOverview({
           ? m.desktop_conversation_worktree_not_prepared_yet()
           : undefined;
     const name = folderNames(currentFolder ? folders : [folder])[Math.max(0, folderIndex)] ?? path;
-    const branch = git?.branch ?? actual?.branch ?? workspace?.branch;
-    const detached = git?.detached ?? (actual && !actual.branch && Boolean(actual.head));
-    const head = git?.detached ? git.branch : actual?.head;
+    const branch =
+        gitHead && gitHead.kind !== 'detached' ? gitHead.name : (git?.branch ?? actual?.branch ?? workspace?.branch);
+    const detached = gitHead
+        ? gitHead.kind === 'detached'
+        : (git?.detached ?? (actual && !actual.branch && Boolean(actual.head)));
+    const head = gitHead?.kind === 'detached' ? gitHead.commit.slice(0, 7) : git?.detached ? git.branch : actual?.head;
     const branchLabel = detached
         ? head
             ? m.desktop_detached_at_name({ name: head })
@@ -163,15 +172,26 @@ export function CheckoutOverview({
                             {name}
                         </Text>
                         {branchLabel && (
-                            <Chip
-                                tone="neutral"
-                                aria-label={
-                                    copyBranch ? `${branchLabel}, ${m.desktop_workspace_copy_branch_name()}` : undefined
-                                }
-                                onPress={copyBranch}
-                            >
-                                {branchLabel}
-                            </Chip>
+                            <div className={styles.checkoutBranch}>
+                                {facts && gitHead && gitHead.kind !== 'unborn' ? (
+                                    <BranchPicker facts={facts} label={branchLabel} triggerStyle="chip" />
+                                ) : (
+                                    <Chip tone="neutral">{branchLabel}</Chip>
+                                )}
+                                {copyBranch && (
+                                    <Button
+                                        className={styles.checkoutCopyBranch}
+                                        variant="filling"
+                                        size="xs"
+                                        iconOnly
+                                        aria-label={m.desktop_workspace_copy_branch_name()}
+                                        tooltip={m.desktop_workspace_copy_branch_name()}
+                                        onPress={copyBranch}
+                                    >
+                                        <Copy aria-hidden="true" />
+                                    </Button>
+                                )}
+                            </div>
                         )}
                     </div>
                     <MenuTrigger>
@@ -292,4 +312,4 @@ export function CheckoutOverview({
             </div>
         </div>
     );
-}
+});

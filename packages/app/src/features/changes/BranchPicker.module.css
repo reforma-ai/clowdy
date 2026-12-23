@@ -4,7 +4,7 @@
     --clowdy-button-opacity: 1;
 }
 
-.trigger[data-hovered='true'] .label {
+.trigger[data-variant='inline'][data-hovered='true'] .label {
     text-decoration: underline;
 }
 
