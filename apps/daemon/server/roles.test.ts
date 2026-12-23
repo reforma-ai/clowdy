@@ -422,6 +422,38 @@ describe('upgrade and rollback with the backend role', () => {
         expect(state('backend_backup')).toBe('');
     });
 
+    test('keeps both services on the old release when systemd cannot reload its units', () => {
+        install('daemon,backend');
+
+        const result = upgrade({
+            prelude: [
+                'write_unit() { return 0; }; write_backend_unit() { return 0; }',
+                'sc() { case "$*" in',
+                '"daemon-reload") return 1 ;;',
+                '"is-active clowdy-backend.service") [ -f "$HOME/backend.up" ] && echo active || echo inactive ;;',
+                '"stop clowdy-backend.service") rm -f "$HOME/backend.up" ;;',
+                '"start clowdy-backend.service") touch "$HOME/backend.up" ;;',
+                'esac; }',
+            ].join('\n'),
+        });
+
+        expect({
+            code: result.code,
+            current: current(),
+            previous: state('previous'),
+            daemonRunning: existsSync(join(home, 'daemon.up')),
+            backendRunning: existsSync(join(home, 'backend.up')),
+            database: readFileSync(database(), 'utf8'),
+        }).toEqual({
+            code: 4,
+            current: '1.0.0',
+            previous: '',
+            daemonRunning: true,
+            backendRunning: true,
+            database: '9:teams',
+        });
+    });
+
     test('a failed backend that left the schema as it was keeps its database, and nothing is put back', () => {
         install();
         // The new release cannot open the database at all, so it changes nothing.

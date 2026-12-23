@@ -9,13 +9,20 @@ import { sha256 } from '../src/main/bundleManifest';
 import { writeTar } from '../src/main/tar';
 import { openServers, signServers } from './publish-ota-server';
 
+import type { ReleaseSource } from '../../daemon/server/auto-update-setting';
+
 let dir: string;
 beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), 'server-release-'));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function packageBytes(arch: 'x64' | 'arm64', protocol = 3, machine = arch === 'x64' ? 62 : 183): Buffer {
+function packageBytes(
+    arch: 'x64' | 'arm64',
+    protocol = 3,
+    machine = arch === 'x64' ? 62 : 183,
+    releaseSource?: ReleaseSource
+): Buffer {
     const binary = Buffer.alloc(20);
     Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1]).copy(binary);
     binary[18] = machine;
@@ -27,6 +34,9 @@ function packageBytes(arch: 'x64' | 'arm64', protocol = 3, machine = arch === 'x
             { path: `${top}/PROTOCOL`, data: Buffer.from(`${protocol}\n`) },
             { path: `${top}/bun/bun`, data: binary },
             { path: `${top}/rg`, data: binary },
+            ...(releaseSource
+                ? [{ path: `${top}/RELEASE-SOURCE.json`, data: Buffer.from(JSON.stringify(releaseSource)) }]
+                : []),
         ])
     );
 }
@@ -35,8 +45,9 @@ test('signs and verifies both release archives and rejects a changed archive', a
     const keys = generateKeyPairSync('ed25519');
     const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
     const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-    const x64 = packageBytes('x64');
-    const arm64 = packageBytes('arm64');
+    const repo = 'fixture/clowdy';
+    const x64 = packageBytes('x64', 3, undefined, { repo, publicKey });
+    const arm64 = packageBytes('arm64', 3, undefined, { repo, publicKey });
     const xname = 'clowdy-server-42-linux-x64.tar.gz';
     const aname = 'clowdy-server-42-linux-arm64.tar.gz';
     writeFileSync(path.join(dir, xname), x64);
@@ -53,9 +64,10 @@ test('signs and verifies both release archives and rejects a changed archive', a
         })
     );
     const expected = [xname, aname, 'server-manifest-42.json'].map(name => path.join(dir, name));
-    expect(await signServers(dir, 42, 3, privateKey, publicKey)).toEqual(expected);
-    expect(await openServers(dir, publicKey, 42, 3)).toEqual(expected);
+    expect(await signServers(dir, 42, 3, privateKey, publicKey, repo)).toEqual(expected);
+    expect(await openServers(dir, publicKey, 42, 3, repo)).toEqual(expected);
     expect(JSON.parse(readFileSync(expected[2], 'utf8')).signature).toBeTruthy();
+    await expect(openServers(dir, publicKey, 42, 3, 'different/clowdy')).rejects.toThrow();
     writeFileSync(path.join(dir, aname), Buffer.from('bad'));
     await expect(openServers(dir, publicKey, 42, 3)).rejects.toThrow();
 });

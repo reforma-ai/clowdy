@@ -273,7 +273,8 @@ export class WorkflowWorkers implements WorkflowHost, WorkerResults {
     }
 
     notify(originChatId: string, notice: RunNotice, hold = false): 'delivered' | 'abandoned' | 'retry' {
-        const { store, queue } = this.deps;
+        const { store, queue, runs } = this.deps;
+        if (runs.hasServerUpdateReservation()) return 'retry';
 
         try {
             return store.tx(() => {

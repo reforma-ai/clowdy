@@ -84,6 +84,7 @@ export interface WorkflowServiceOptions {
     store: Store;
     host: WorkflowHost;
     config: RunConfig;
+    assertStartAdmission?: () => void;
     /** The wait between the attempts of a call and between the tries of a notice; the real one by default. */
     delay?: Delay;
     now?: () => number;
@@ -159,6 +160,7 @@ export class WorkflowService {
     private readonly store: Store;
     private readonly host: WorkflowHost;
     private readonly config: RunConfig;
+    private readonly assertStartAdmission: () => void;
     private readonly delay: Delay;
     private readonly now: () => number;
     private readonly report: (message: string, error: unknown) => void;
@@ -175,6 +177,7 @@ export class WorkflowService {
         this.store = options.store;
         this.host = options.host;
         this.config = options.config;
+        this.assertStartAdmission = options.assertStartAdmission ?? (() => undefined);
         this.delay = options.delay ?? sleep;
         this.now = options.now ?? Date.now;
         this.runner = new CallRunner({ store: this.store, host: this.host, delay: this.delay, now: this.now });
@@ -233,6 +236,7 @@ export class WorkflowService {
         this.assertOpen();
 
         this.assertStartEnabled();
+        this.assertStartAdmission();
         const at = this.now();
         // Read after the awaits above, in the same turn as the insert, so two starts never take one place.
         const place = this.hasPlace();

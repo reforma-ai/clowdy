@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { cpus, homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -514,6 +515,36 @@ export function createRoutes(context: RouteContext): Route[] {
                     value,
                     chats: services.archiveRetention.preview(value),
                 } satisfies ArchiveRetentionPreview);
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/server-auto-update\/prepare$/,
+            localOnly: true,
+            handle: async request => {
+                const serverDir = process.env.CLOWDY_SERVER_DIR;
+                const pid = z.number().int().positive().max(2_147_483_647);
+                const { daemonPid, updaterPid, challenge } = await readJson(
+                    request,
+                    z.strictObject({ daemonPid: pid, updaterPid: pid, challenge: z.uuid() })
+                );
+                if (
+                    process.platform !== 'linux' ||
+                    !serverDir ||
+                    daemonPid !== process.pid ||
+                    updaterPid === daemonPid
+                ) {
+                    throw unavailable('This daemon cannot prepare a server update');
+                }
+                // The local helper creates a short-lived proof while it holds the installation lock.
+                const owner = await readFile(join(serverDir, `.update-admission-${challenge}`), 'utf8').catch(() => '');
+                if (owner !== String(updaterPid)) {
+                    throw unavailable('The server installer is not holding its installation lock');
+                }
+                if (!services.runs.reserveForServerUpdate(updaterPid)) {
+                    throw conflict('This device is busy. Automatic updates will try again later');
+                }
+                return new Response(null, { status: 204 });
             },
         },
         {

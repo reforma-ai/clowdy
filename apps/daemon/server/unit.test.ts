@@ -13,7 +13,7 @@ describe('the unit file', () => {
 
     test('runs the bundled Bun on the daemon through the `current` link, so an upgrade changes no path', () => {
         expect(unit).toContain(
-            'ExecStart=/home/me/.local/share/clowdy/server/current/bun/bun /home/me/.local/share/clowdy/server/current/daemon/main.js\n'
+            'ExecStart=/usr/bin/env -u CLOWDY_SERVER_BACKGROUND CLOWDY_SERVER_DIR=/home/me/.local/share/clowdy/server /home/me/.local/share/clowdy/server/current/bun/bun /home/me/.local/share/clowdy/server/current/daemon/main.js\n'
         );
         expect(unit).toContain(
             'Environment=CLOWDY_SYSTEM_SKILLS_DIR=/home/me/.local/share/clowdy/server/current/system-skills\n'
@@ -91,7 +91,7 @@ describe('systemd words', () => {
         });
 
         expect(unit).toContain(
-            'ExecStart="/home/my name/server/current/bun/bun" "/home/my name/server/current/daemon/main.js"\n'
+            'ExecStart=/usr/bin/env -u CLOWDY_SERVER_BACKGROUND "CLOWDY_SERVER_DIR=/home/my name/server" "/home/my name/server/current/bun/bun" "/home/my name/server/current/daemon/main.js"\n'
         );
         expect(unit).toContain('ExecStartPre="/home/my name/server/current/bin/clowdy-server" prepare-data\n');
         expect(unit).toContain('Environment="CLOWDY_RG=/home/my name/server/current/rg"\n');

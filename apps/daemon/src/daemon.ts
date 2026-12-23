@@ -273,7 +273,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             { store, config, runs, driver, queue, attachments, agents, threads, autopilot },
             { validate: validateValue }
         );
-        const workflows = new WorkflowService({ store, host: workers, config, delay: options.workflowDelay });
+        const workflows = new WorkflowService({
+            store,
+            host: workers,
+            config,
+            assertStartAdmission: () => runs.assertRunAdmission(),
+            delay: options.workflowDelay,
+        });
         const terminals = options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') });
         // What an install runs in: a terminal of the personal space, which the person watches.
         const operationRunner: OperationRunner = (command, signal, onStart) => {

@@ -236,6 +236,7 @@ export interface RunPromptSuggestion {
 export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
+    prepareServerAutoUpdate: '/v1/server-auto-update/prepare',
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
     backendWorker: '/v1/backend-worker',

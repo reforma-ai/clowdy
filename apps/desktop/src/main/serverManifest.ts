@@ -71,8 +71,17 @@ export function openServerManifest(
 
 /** Verify downloaded bytes before transferring or unpacking them. */
 export function verifyServerArchive(manifest: ServerManifest, arch: ServerArchitecture, bytes: Uint8Array): void {
+    verifyServerArchiveDigest(manifest, arch, bytes.length, sha256(bytes));
+}
+
+export function verifyServerArchiveDigest(
+    manifest: ServerManifest,
+    arch: ServerArchitecture,
+    size: number,
+    digest: string
+): void {
     const archive = manifest.archives[arch];
-    if (!archive || bytes.length !== archive.size || sha256(bytes) !== archive.sha256) {
+    if (!archive || size !== archive.size || digest !== archive.sha256) {
         throw new Error('Server archive does not match its manifest');
     }
 }

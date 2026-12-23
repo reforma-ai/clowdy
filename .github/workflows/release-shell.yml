@@ -297,12 +297,17 @@ jobs:
             # The build toolchain never receives the signing key.
             - name: Build bootstrap
               run: bun apps/desktop/scripts/publish-ota.ts --prepare-bootstrap apps/desktop/release
+              env:
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
             - name: Sign and verify bootstrap
               run: bun apps/desktop/scripts/publish-ota.ts --sign-bootstrap apps/desktop/release
               env:
                   CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_OTA_SIGNING_KEY }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - run: bun apps/desktop/scripts/release-shell.ts publish
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
