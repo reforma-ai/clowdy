@@ -1,6 +1,6 @@
 @reference '@clowdy/styles/rulesets';
 
-/* What the cards of other work put in their frame (`StreamCard`): a message another thread wrote, a thread that stopped and a sub-agent, running or over. */
+/* The group of stopped thread notices in the stream, and the link style for `ThreadMessageCard`. */
 .group {
     display: flex;
     flex-direction: column;
@@ -12,38 +12,9 @@
     font-weight: 500;
 }
 
-.report {
-    position: relative;
-    align-self: flex-start;
-    max-width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xs);
-    cursor: auto;
-}
-
-/* A report with a bar under it is as wide as the card, so the bar can run out to its edges. */
-.report:has([data-clipped='true']) {
-    align-self: stretch;
-}
-
 /*
- * What a thread still has open, at the end of the header. A long command stays on one line and truncates: wrapping it
- * grew the header. It sits above the card's press, like the report, so the full command can be read from its tooltip.
- */
-.open {
-    position: relative;
-    max-width: 50%;
-    min-width: 0;
-    overflow: hidden;
-    text-align: end;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/*
- * A stopped subthread notice: one compact tinted row with the provider mark, title, outcome, and an optional
- * disclosure toggle on the right; expanding reveals the full response under a hairline rule.
+ * The compact row for stopped threads and sub-agents (`AgentCard`): one tinted row with the icon, title, live activity
+ * or outcome label, and an optional disclosure toggle on the right for the full response under a hairline rule.
  */
 .notice {
     @ruleset typography-text-md;
@@ -96,16 +67,29 @@
 }
 
 .noticeTitle {
+    flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.noticeTitleText {
+.noticeTitleText,
+.noticeShimmer {
     display: block;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.noticeActivity {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-secondary-muted-text);
+    line-height: var(--spacing-20);
 }
 
 .noticeStatus {
