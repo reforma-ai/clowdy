@@ -101,7 +101,10 @@ export function startKeeper(
 
             onWaitingChange(false);
 
-            BrowserWindow.getAllWindows().forEach(window =>
+            const windows = BrowserWindow.getAllWindows();
+
+            console.info(`Telling ${windows.length} window(s) that the daemon moved to port ${info.port}.`);
+            windows.forEach(window =>
                 window.webContents.send(IPC_CHANNELS.daemonChanged, { ...address, daemonId: LOCAL_DAEMON_ID })
             );
 
@@ -126,4 +129,16 @@ export function startKeeper(
     if (dirs.length === 0) return undefined;
 
     return keepDaemonFresh({ ...common, dirs, isStale: sourcesChangedSince(() => newestSourceTime(dirs)) });
+}
+
+/**
+ * Copies the windows' `[connection]` console lines (the link to the daemon: moves, resyncs, the feed's state) into this process's output, which a
+ * development run keeps in its log, so a window that stayed disconnected leaves a trace beside the daemon's own.
+ */
+export function forwardConnectionLogs(): void {
+    app.on('web-contents-created', (_event, contents) => {
+        contents.on('console-message', ({ message }) => {
+            if (message.startsWith('[connection]')) console.info(`[window ${contents.id}] ${message}`);
+        });
+    });
 }

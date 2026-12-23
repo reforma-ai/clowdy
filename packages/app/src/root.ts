@@ -77,13 +77,14 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     await remote.loaded;
 
     let windowRoot: RootStore | undefined;
+    // A move announced while the window still boots (the awaits below) is kept, per daemon, and applied once the store exists.
+    const earlyMoves = new Map<string, Parameters<RootStore['applyDaemonChange']>[0]>();
     const transport = await createTransport(config.kind === 'daemon' ? { ...config, isLocal: true } : config);
 
     const stopFollowing = window.desktop?.onDaemonChange(address => {
-        if (windowRoot) {
-            if (config.kind === 'none') location.reload();
-            else windowRoot.applyDaemonChange(address);
-        }
+        if (config.kind === 'none') location.reload();
+        else if (windowRoot) windowRoot.applyDaemonChange(address);
+        else earlyMoves.set(address.daemonId ?? '', address);
     });
     const stopResume = window.desktop?.onResume?.(() => {
         windowRoot?.wake('resume');
@@ -116,6 +117,9 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopWatchingLinks = root.watchLinks();
     windowRoot = root;
+    // Nothing has been read yet: the store's first load reads from the new address, so only the address changes here.
+    for (const move of earlyMoves.values()) root.daemons.applyDaemonChange(move);
+    earlyMoves.clear();
 
     let fixtureBackendsBridge: BackendsBridge | undefined;
 
