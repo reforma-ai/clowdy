@@ -8,6 +8,7 @@ import { useProjectState, useRootStore } from '../../stores';
 import { branchMergeOptions, openBranchMergeDialog } from '../changes/BranchMergeDialog';
 import { baseDisplayName } from '../changes/baseName';
 import { changesSummary } from '../changes/changesStage';
+import { comparisonCounts } from '../changes/comparisonRelation';
 import { filesWords } from '../changes/gitSummary';
 import { openRunInChanges, openScopeInChanges } from '../changes/openRunInChanges';
 import { openChat } from './archiveChat';
@@ -149,14 +150,14 @@ export function SummaryChanges({
             );
         if (base.state === 'ready' && !state.status.atDefaultBase) {
             const comparison = `${m.desktop_compared_with()} ${baseDisplayName(base.name)}`;
-            const divergence = `${base.ahead} ahead, ${base.behind} behind`;
+            const divergence = comparisonCounts(base.ahead, base.behind);
             const merge = git.place.workspace && branchMergeOptions(facts, transport);
             rows.push(
                 <SummaryRow
                     key="divergence"
                     icon={<Diff aria-hidden="true" />}
-                    detail={divergence}
-                    pressLabel={`${comparison}, ${divergence}. ${m.desktop_show_commits()}`}
+                    detail={divergence.content}
+                    pressLabel={`${comparison}, ${divergence.text}. ${m.desktop_show_commits()}`}
                     onPress={onCommits}
                     after={
                         merge && (
