@@ -523,3 +523,18 @@ it('ensureWorkspace idempotently reuses an active enrolled proxy per machine and
         off();
     }
 });
+
+it('pauses outgoing enrolled workspaces and opens a fresh proxy after resuming', async () => {
+    const { service, selection } = await fixture();
+    const target = { connectionId: selection.connectionId, machineId: selection.machineId };
+    const first = await service.ensureWorkspace(target);
+
+    service.setRemoteWorkspacesPaused(true);
+    expect(service.workspaceAddress(first.daemonId)).toBeUndefined();
+    await expect(service.ensureWorkspace(target)).rejects.toThrow('paused');
+
+    service.setRemoteWorkspacesPaused(false);
+    const resumed = await service.ensureWorkspace(target);
+    expect(resumed).toMatchObject({ daemonId: first.daemonId, status: 'connected' });
+    expect(resumed.token).not.toBe(first.token);
+});

@@ -71,6 +71,8 @@ export class RemoteService implements RemoteActions {
     #queue: Promise<unknown> = Promise.resolve();
     #pairQueue: Promise<unknown> = Promise.resolve();
     #disposed = false;
+    #paused = false;
+    #connectionOperations = new AbortController();
     #packageSource?: PackageSource;
     #installAbort?: AbortController;
     #installPending = false;
@@ -124,6 +126,7 @@ export class RemoteService implements RemoteActions {
     /** Ends every `ssh` this service started, without waiting, and starts none after: for the app's exit. */
     dispose(): void {
         this.#disposed = true;
+        this.#connectionOperations.abort();
         const targets = [...this.#connections.values()].map(connection => connection.environment);
         for (const id of this.#connections.keys()) this.#bumpGeneration(id);
         for (const pending of this.#pendingChecks.values()) pending.abort.abort();
@@ -204,6 +207,8 @@ export class RemoteService implements RemoteActions {
 
     connect = async (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
+        this.#assertEnabled();
+        const generation = this.#generation(environmentId);
         if (
             this.#installPending &&
             (this.#installingId === environmentId ||
@@ -215,6 +220,8 @@ export class RemoteService implements RemoteActions {
         this.#clearCheck(environmentId);
 
         return this.#serial(async () => {
+            this.#assertEnabled();
+            if (generation !== this.#generation(environmentId)) return;
             const environment = this.#deps.store.get(environmentId);
             if (!environment) throw new RemoteInputError('That environment does not exist');
             if (environment.transport !== 'direct' && environment.autoConnect === false) {
@@ -226,11 +233,55 @@ export class RemoteService implements RemoteActions {
 
     /** Connects all saved SSH environments unless they were explicitly disconnected. */
     async connectAuto(): Promise<void> {
-        if (this.#disposed) return;
-        const targets = this.#deps.store
-            .list()
-            .filter(env => env.transport !== 'direct' && env.autoConnect !== false && !this.#connections.has(env.id));
-        await Promise.all(targets.map(env => this.connect(env.id).catch(() => undefined)));
+        if (this.#disposed || this.#paused) return;
+        const targets = this.#deps.store.list().filter(environment => environment.transport !== 'direct');
+        await Promise.all(
+            targets.map(({ id }) => {
+                const generation = this.#generation(id);
+                return this.#serial(async () => {
+                    if (this.#disposed || this.#paused || generation !== this.#generation(id)) return;
+                    const environment = this.#deps.store.get(id);
+                    if (!environment || environment.autoConnect === false || this.#connections.has(id)) return;
+                    this.#clearCheck(id);
+                    await this.#connect(id);
+                }).catch(() => undefined);
+            })
+        );
+    }
+
+    assertCanPause(): void {
+        if (this.#installPending) throw new RemoteInputError('Wait for the server operation to finish before pausing');
+    }
+
+    setPaused(paused: boolean): void {
+        if (paused === this.#paused) return;
+        this.#paused = paused;
+        if (!paused) {
+            this.#connectionOperations = new AbortController();
+            void this.connectAuto();
+            return;
+        }
+        this.#connectionOperations.abort(new RemoteInputError('Remote device connections are paused'));
+
+        const targets = this.#deps.store.list().filter(environment => environment.transport !== 'direct');
+        const stopping = Promise.allSettled(
+            targets.map(({ id }) => {
+                this.#bumpGeneration(id);
+                this.#clearCheck(id);
+                return this.#end(id);
+            })
+        );
+        // A fast resume waits for the old forwards and control masters to close.
+        void this.#serial(async () => {
+            await stopping;
+            const { runner, paths } = this.#deps;
+            await Promise.allSettled(targets.map(environment => closeControlMaster(runner, environment, paths)));
+        });
+        this.#emit();
+    }
+
+    #assertEnabled(): void {
+        if (this.#paused) throw new RemoteInputError('Remote device connections are paused');
     }
 
     install = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'fresh');
@@ -245,6 +296,7 @@ export class RemoteService implements RemoteActions {
     }
 
     uninstall = async (id: unknown, purge: unknown = false): Promise<void> => {
+        this.#assertEnabled();
         if (purge !== undefined && typeof purge !== 'boolean') throw new RemoteInputError('Invalid uninstall request');
         const environmentId = parseRemoteId(id);
         if (this.#installPending) throw new RemoteInputError('Another server operation is already in progress');
@@ -292,6 +344,7 @@ export class RemoteService implements RemoteActions {
 
     checkUpdate = (id: unknown): Promise<{ version: number; available: boolean }> =>
         this.#serial(async () => {
+            this.#assertEnabled();
             const environmentId = parseRemoteId(id);
             const environment = this.#deps.store.get(environmentId);
             const status = this.#statuses.get(environmentId);
@@ -305,12 +358,14 @@ export class RemoteService implements RemoteActions {
                 this.#deps.runner,
                 this.#deps.paths,
                 this.#deps.known,
-                this.#packageSource.bundleVersion
+                this.#packageSource.bundleVersion,
+                this.#connectionOperations.signal
             );
             return { version, available };
         });
 
     #runInstall = async (id: unknown, operationId: unknown, mode: 'fresh' | 'update'): Promise<void> => {
+        this.#assertEnabled();
         if (operationId !== undefined && (typeof operationId !== 'string' || !/^[a-f0-9-]{36}$/i.test(operationId)))
             throw new RemoteInputError('Invalid installation request');
         const environmentId = parseRemoteId(id);
@@ -438,6 +493,7 @@ export class RemoteService implements RemoteActions {
     };
 
     checkInstall = async (id: unknown): Promise<void> => {
+        this.#assertEnabled();
         const environmentId = parseRemoteId(id);
         const generation = this.#generation(environmentId);
         const existing = this.#pendingChecks.get(environmentId);
@@ -480,10 +536,14 @@ export class RemoteService implements RemoteActions {
 
     trust = async (id: unknown, fingerprint: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
+        this.#assertEnabled();
+        const generation = this.#generation(environmentId);
         const confirmed = parseFingerprint(fingerprint);
         this.#clearCheck(environmentId);
 
         return this.#serial(async () => {
+            this.#assertEnabled();
+            if (generation !== this.#generation(environmentId)) return;
             const { store, runner, paths, known } = this.#deps;
             const environment = store.get(environmentId);
 
@@ -499,8 +559,10 @@ export class RemoteService implements RemoteActions {
                 throw new RemoteInputError('That is not the host key that was shown');
             }
 
+            const signal = this.#connectionOperations.signal;
             try {
-                const host = await resolveHost(runner, paths, environment, 25_000);
+                const host = await resolveHost(runner, paths, environment, 25_000, signal);
+                signal.throwIfAborted();
 
                 await confirmHostKey(
                     runner,
@@ -512,17 +574,19 @@ export class RemoteService implements RemoteActions {
                         environmentId,
                         label: environment.host,
                     },
-                    confirmed
+                    confirmed,
+                    signal
                 );
             } catch (error) {
                 // The host shows another key than the one confirmed: show the person the one it shows now.
-                if (error instanceof RemoteError && error.failure === 'host-key-changed') {
+                if (!signal.aborted && error instanceof RemoteError && error.failure === 'host-key-changed') {
                     await this.#connect(environmentId);
                 }
 
                 throw error;
             }
 
+            signal.throwIfAborted();
             await this.#connect(environmentId);
         });
     };
@@ -678,6 +742,7 @@ export class RemoteService implements RemoteActions {
 
     /** Connects `id` without touching any other connection or the window's primary daemon. */
     async #connect(id: string, { timeoutMs }: { timeoutMs?: number } = {}): Promise<RemoteStatus> {
+        if (this.#paused) return { state: 'idle' };
         const environment = this.#deps.store.get(id);
 
         if (!environment) throw new RemoteInputError('That environment does not exist');
@@ -686,12 +751,13 @@ export class RemoteService implements RemoteActions {
 
         await this.#end(id);
 
-        if (this.#disposed) return { state: 'idle' };
+        if (this.#disposed || this.#paused || generation !== this.#generation(id)) return { state: 'idle' };
 
         let connection: RemoteConnection;
         try {
             connection = await this.#create(environment);
         } catch (error) {
+            if (this.#paused || generation !== this.#generation(id)) return { state: 'idle' };
             const failed: RemoteStatus = {
                 state: 'failed',
                 failure: 'auth',
@@ -701,7 +767,7 @@ export class RemoteService implements RemoteActions {
             this.#emit();
             return failed;
         }
-        if (this.#disposed || generation !== this.#generation(id)) {
+        if (this.#disposed || this.#paused || generation !== this.#generation(id)) {
             connection.dispose();
             return { state: 'idle' };
         }

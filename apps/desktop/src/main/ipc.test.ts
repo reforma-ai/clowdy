@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
+import { BACKEND_CHANNELS } from '../shared/backends';
 import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { SPACE_FOLDER_REMOVAL_DIALOG } from '../shared/spaceFolders';
 import { registerIpc } from './ipc';
@@ -97,6 +98,28 @@ test('the app page cannot apply an isolated folder removal confirmation', async 
     const event = callFrom({ url: `${TRUSTED}/` });
     const apply = handlers.get(SPACE_FOLDER_REMOVAL_DIALOG.apply)!;
     await expect(apply(event, true)).rejects.toThrow('Untrusted space folder confirmation');
+});
+
+test('only the trusted main frame can change the boolean remote device preference', () => {
+    let paused = false;
+    const { handlers } = register({
+        remoteDeviceConnections: {
+            paused: () => paused,
+            setPaused: next => {
+                paused = next;
+            },
+        },
+    });
+    const set = handlers.get(BACKEND_CHANNELS.setRemoteDevicesPaused)!;
+    const get = handlers.get(BACKEND_CHANNELS.remoteDevicesPaused)!;
+    const frame = { url: `${TRUSTED}/` };
+    const event = callFrom(frame);
+
+    expect(() => set(callFrom(frame, { ...frame }), true)).toThrow('Untrusted sender');
+    expect(() => set(event, 'true')).toThrow('Invalid remote device setting');
+    expect(get(event)).toBe(false);
+    set(event, true);
+    expect(get(event)).toBe(true);
 });
 
 describe('daemon communication diagnostics', () => {

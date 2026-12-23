@@ -487,7 +487,9 @@ export function AgentList({
     const openRun = selection.draft ? undefined : selection.run;
     const grouped = ui.groupByFolder;
     const groupedByWorktree = ui.groupByWorktree;
-    const draftItems = ui.newChatDrafts.drafts;
+    const draftItems = root.remoteDevicesPaused
+        ? ui.newChatDrafts.drafts.filter(draft => !draft.daemonId || draft.daemonId === root.daemons.primaryId)
+        : ui.newChatDrafts.drafts;
     const latestBindingsRef = useRef({ loadedBindings, defaultBinding });
     latestBindingsRef.current = { loadedBindings, defaultBinding };
     const bindingKey = loadedBindings.map(b => b.daemonId).join(',');
@@ -1045,7 +1047,9 @@ export function AgentList({
         syncItems.sort(compareDevices);
     }
     const isSyncing =
-        Boolean(devicesLoading) || Boolean(ensuringMachine) || syncItems.some(item => item.state === 'loading');
+        Boolean(devicesLoading) ||
+        (!root.remoteDevicesPaused && Boolean(ensuringMachine)) ||
+        syncItems.some(item => item.state === 'loading');
     const remoteSyncItems = syncItems.filter(item => !item.isLocal);
     // A device that is only reconnecting shows the card once that lasts: a flaky link flaps between states every few seconds.
     const reconnectingLasts = useLasting(
@@ -1053,10 +1057,11 @@ export function AgentList({
         RECONNECTING_CARD_DELAY_MS
     );
     const showsSyncCard =
-        Boolean(devicesLoading) ||
-        Boolean(ensuringMachine) ||
-        remoteSyncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
-        reconnectingLasts;
+        !root.remoteDevicesPaused &&
+        (Boolean(devicesLoading) ||
+            Boolean(ensuringMachine) ||
+            remoteSyncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
+            reconnectingLasts);
 
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
     const entries: ListEntry[] = [
@@ -1905,6 +1910,7 @@ export function AgentList({
                     fullWidth
                     aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
+                    isDisabled={root.remoteDevicesPaused && project.backendOnly}
                     onPress={() => {
                         const candidateState = activeBinding ? activeBinding.state : defaultBinding.state;
                         const targetState =

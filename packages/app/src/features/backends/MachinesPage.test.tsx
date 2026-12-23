@@ -1026,6 +1026,45 @@ describe('Machines page', () => {
         expect(container.querySelector('[role="listitem"] [aria-label="Docker 2"]')).not.toBeNull();
     });
 
+    it('pauses and resumes outgoing connections through the remote devices switch', async () => {
+        await draw([LOCAL, CLOUD_IN], [machine({ id: 'machine_remote', name: 'Build Mac' })]);
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        const rootStore = new RootStore(daemon.transport);
+        const setRemoteDevicesPaused = vi.fn(async (paused: boolean) => rootStore.applyRemoteDevicesPaused(paused));
+        Object.assign(window, { desktop: { backends: { setRemoteDevicesPaused } } });
+        try {
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            await settle();
+            const label = m.desktop_connections_connect_to_remote_devices();
+            const toggle = [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find(input => {
+                const labelId = input.getAttribute('aria-labelledby');
+                return labelId && text(document.getElementById(labelId)) === label;
+            })!;
+            expect(toggle.checked).toBe(true);
+            expect(container.querySelector('[aria-label="Build Mac"]')).not.toBeNull();
+
+            await press(toggle);
+            await settle();
+            expect(setRemoteDevicesPaused).toHaveBeenLastCalledWith(true);
+            expect(toggle.checked).toBe(false);
+            expect(container.querySelector('[aria-label="Build Mac"]')).toBeNull();
+
+            await press(toggle);
+            await settle();
+            expect(setRemoteDevicesPaused).toHaveBeenLastCalledWith(false);
+            expect(toggle.checked).toBe(true);
+            expect(container.querySelector('[aria-label="Build Mac"]')).not.toBeNull();
+        } finally {
+            rootStore.dispose();
+        }
+    });
+
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
         const enrolledMine = machine({
             id: 'machine_me',

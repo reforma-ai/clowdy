@@ -572,7 +572,17 @@ export function Screen() {
                 }
                 data-covered={expanded || undefined}
             >
-                {loadingRequestedChat ? (
+                {root.remoteDevicesPaused && (unavailableBinding || spaceProject.backendOnly) ? (
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={m.desktop_connections_remote_devices_paused()}
+                        action={
+                            <Button variant="bordered" onPress={() => root.ui.showSettingsPage('machines')}>
+                                {m.desktop_settings_command_open_settings()}
+                            </Button>
+                        }
+                    />
+                ) : loadingRequestedChat ? (
                     <ScreenLoader label={m.desktop_loading_chat()} />
                 ) : unavailableBinding && !unavailableConnecting ? (
                     <Unreachable

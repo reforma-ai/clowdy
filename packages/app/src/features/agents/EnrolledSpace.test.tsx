@@ -1332,6 +1332,32 @@ describe('Enrolled machines in one Space', () => {
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
 
+        await act(async () => {
+            root.applyRemoteDevicesPaused(true);
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Screen />
+                </RootStoreProvider>
+            );
+        });
+        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+        expect(root.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(choice => choice.daemonId)).toEqual(['local']);
+        await expect(root.openEnrolledDaemon({ connectionId: 'team', machineId: 'machine_build' })).rejects.toThrow(
+            m.desktop_connections_remote_devices_paused()
+        );
+        await act(async () => {
+            ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Screen />
+                </RootStoreProvider>
+            );
+        });
+        expect(container.textContent).toContain(m.desktop_connections_remote_devices_paused());
+        expect(container.textContent).toContain(m.desktop_settings_command_open_settings());
+
         releaseRemoteProject();
         root.dispose();
     });

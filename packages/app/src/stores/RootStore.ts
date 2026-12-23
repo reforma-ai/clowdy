@@ -318,6 +318,7 @@ export interface RootStoreOptions {
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
     wrapEnrolledTransport?: (transport: Transport) => Transport;
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
+    remoteDevicesPaused?: boolean;
     /** Runs without a local daemon (e.g. the hosted web app), using only cloud backends and enrolled machines. */
     cloudOnly?: boolean;
     /** Browser session bridge (`/auth/*`) used by Settings > Account, Organization, and People in the web app. */
@@ -326,6 +327,8 @@ export interface RootStoreOptions {
 
 /** The app's state: the daemon connection, the project list, and the loaded projects. */
 export class RootStore {
+    remoteDevicesPaused: boolean;
+    #remoteDevicesRevision = 0;
     /** `unreachable` when the first snapshot could not be fetched. */
     phase: RootPhase = 'loading';
     loadErrorData: unknown = '';
@@ -883,11 +886,13 @@ export class RootStore {
             ensureWorkspace,
             wrapEnrolledTransport,
             createEnrolledTransport,
+            remoteDevicesPaused = false,
             cloudOnly = false,
             webAuth,
         }: RootStoreOptions = {}
     ) {
         this.cloudOnly = cloudOnly;
+        this.remoteDevicesPaused = !cloudOnly && remoteDevicesPaused;
         this.#explicitWebAuth = webAuth;
         this.#backends = backends;
         this.#hasEnrolledFactory = Boolean(createEnrolledTransport);
@@ -900,6 +905,7 @@ export class RootStore {
             wrapTransport: wrapEnrolledTransport,
             createEnrolledTransport,
         });
+        this.daemons.setEnrolledPaused(this.remoteDevicesPaused);
         this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
         this.memory = new MemorySettingsStore(backends);
         this.ui = new UiStore(
@@ -1560,6 +1566,7 @@ export class RootStore {
 
     /** Retries connecting to a remembered remote/enrolled selection. */
     async retryPendingSelection(): Promise<void> {
+        if (this.remoteDevicesPaused) return;
         const pending = this.#pendingSelection;
         if (!pending) return;
         this.daemons.applyWorkspaceStatus({ daemonId: pending.daemonId, status: 'connecting' });
@@ -1672,7 +1679,7 @@ export class RootStore {
     }
 
     #onProjectSnapshot(daemonId: string, snapshot: ProjectSnapshot): void {
-        if (this.disposed) return;
+        if (this.disposed || (this.remoteDevicesPaused && !this.#isLocalDaemon(daemonId))) return;
         const projectId = snapshot.project.id;
         const isLocal = this.#isLocalDaemon(daemonId);
         if (snapshot.composerDrafts !== undefined || snapshot.newChatDrafts !== undefined) {
@@ -2236,7 +2243,7 @@ export class RootStore {
             machineId?: string;
             backendId?: string;
         }> = this.cloudOnly ? [] : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
-        if (!this.#backends) return choices;
+        if (!this.#backends || this.remoteDevicesPaused) return choices;
         const seenMachineIds = new Set<string>();
         const ordered = [
             ...this.#backends.connected.filter(c => c.kind === 'local'),
@@ -2291,6 +2298,7 @@ export class RootStore {
                 binding: localBinding,
             });
         }
+        if (this.remoteDevicesPaused) return choices;
         const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
         const isRemoteSpace = Boolean(space && (!localBackendId || space.backendId !== localBackendId));
         const spaceConn = space && isRemoteSpace ? this.#backends?.connectionOfBackend(space.backendId) : undefined;
@@ -2518,7 +2526,12 @@ export class RootStore {
             void this.refreshAgents();
 
             const stored = readSelectedProject(this.#storage);
-            if (stored && stored.daemonId !== LOCAL_DAEMON_ID && stored.daemonId !== this.daemons.primaryId) {
+            if (
+                !this.remoteDevicesPaused &&
+                stored &&
+                stored.daemonId !== LOCAL_DAEMON_ID &&
+                stored.daemonId !== this.daemons.primaryId
+            ) {
                 // Fail closed on remembered remote/enrolled projects: never fall back silently to a local project.
                 runInAction(() => {
                     this.#pendingSelection = stored;
@@ -2615,7 +2628,7 @@ export class RootStore {
     }
 
     #connectSpaceEnrolledPeers(projectId: ProjectId | null | undefined): void {
-        if (!projectId) return;
+        if (!projectId || this.remoteDevicesPaused) return;
         const space = this.spaceForUiProject(projectId);
         if (!space) return;
         for (const peer of this.enrolled.values()) {
@@ -3302,6 +3315,8 @@ export class RootStore {
         spaceId: string;
         folderIds?: readonly string[];
     }): Promise<{ peer: EnrolledDaemonSession; project: Project; state: ProjectState }> {
+        if (this.remoteDevicesPaused) return Promise.reject(new Error(m.desktop_connections_remote_devices_paused()));
+        const revision = this.#remoteDevicesRevision;
         const daemonId = enrolledDaemonId(connectionId, machineId);
         const normalizedFolderIds = folderIds?.length ? [...new Set(folderIds)].sort() : undefined;
         const key = `${daemonId}:${spaceId}:${normalizedFolderIds?.join(',') ?? 'all'}`;
@@ -3322,6 +3337,8 @@ export class RootStore {
                     `/v1/machines/${machineId}/spaces/${spaceId}/ensure`,
                     normalizedFolderIds ? { folderIds: normalizedFolderIds } : {}
                 );
+                if (revision !== this.#remoteDevicesRevision)
+                    throw new Error(m.desktop_connections_remote_devices_paused());
                 ensureSucceeded = true;
                 const peer = await this.openEnrolledDaemon({ connectionId, machineId, backendId });
                 if (peer.phase !== 'ready') throw new Error(peer.loadError || 'This remote machine is unavailable');
@@ -3331,8 +3348,11 @@ export class RootStore {
                 const project = peer.projects.find(candidate => candidate.id === ensured.projectId);
                 if (!project) throw new Error('The provisioned Space project was not reported by the machine');
                 const state = await this.#ensurePeerProjectLoaded(peer, project);
+                if (revision !== this.#remoteDevicesRevision)
+                    throw new Error(m.desktop_connections_remote_devices_paused());
                 return { peer, project, state };
             } catch (error) {
+                if (revision !== this.#remoteDevicesRevision) throw error;
                 const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
                 if (ensureSucceeded || isMachineConnectivityError(error)) {
                     if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
@@ -3353,6 +3373,8 @@ export class RootStore {
 
     /** Retries opening (and ensuring, when a Space needs provisioning) an enrolled daemon, including after a cold offline start. */
     async retryEnrolledDaemon(daemonId: string, uiProjectId?: ProjectId, folderIds?: readonly string[]): Promise<void> {
+        if (this.remoteDevicesPaused) return;
+        const revision = this.#remoteDevicesRevision;
         const session = this.enrolled.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
         const connectionId = session?.connectionId ?? parsed?.connectionId;
@@ -3381,6 +3403,7 @@ export class RootStore {
         this.daemons.applyWorkspaceStatus({ daemonId, status: 'connecting' });
         try {
             const peer = await this.openEnrolledDaemon({ connectionId, machineId, backendId: backendId ?? undefined });
+            if (revision !== this.#remoteDevicesRevision) return;
             if (peer.phase !== 'ready') {
                 const status = this.daemons.entryOf(daemonId)?.status;
                 if (status !== 'revoked' && status !== 'connecting') {
@@ -3394,6 +3417,7 @@ export class RootStore {
             }
             await this.#flushPendingSpaceEnsure(peer);
         } catch (error) {
+            if (revision !== this.#remoteDevicesRevision) return;
             const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
             if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
                 this.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
@@ -3432,6 +3456,8 @@ export class RootStore {
         machineId: string;
         backendId?: string;
     }): Promise<EnrolledDaemonSession> {
+        if (this.remoteDevicesPaused) throw new Error(m.desktop_connections_remote_devices_paused());
+        const revision = this.#remoteDevicesRevision;
         const targetDaemonId = enrolledDaemonId(connectionId, machineId);
         const existingEarly = this.enrolled.get(targetDaemonId);
         const existingEntry = this.daemons.entryOf(targetDaemonId);
@@ -3449,6 +3475,8 @@ export class RootStore {
         });
         try {
             const entry = await this.daemons.openEnrolled({ connectionId, machineId, backendId });
+            if (revision !== this.#remoteDevicesRevision)
+                throw new Error(m.desktop_connections_remote_devices_paused());
             const existing = this.enrolled.get(entry.daemonId);
             if (existing && existing.phase === 'ready' && existing.transport === entry.transport) return existing;
             const inflight = this.#enrolledConnecting.get(entry.daemonId);
@@ -3479,27 +3507,7 @@ export class RootStore {
                 await resyncing.promise;
                 return existing;
             }
-            if (existing && replaced) {
-                this.#peerResyncSeq.set(existing.daemonId, (this.#peerResyncSeq.get(existing.daemonId) ?? 0) + 1);
-                existing.unsubscribe?.();
-                clearTimeout(existing.resyncTimer);
-                clearTimeout(existing.offlineStaleTimer);
-                existing.offlineStaleTimer = undefined;
-                existing.streams.dispose();
-                existing.transport.close?.();
-                this.activity.dropPeer(existing.daemonId);
-                for (const state of existing.states.values()) {
-                    this.#clearProjectIndexes(state.id, existing.daemonId, state);
-                    if (this.#enrolledUiStates.get(state.id) === state) this.#enrolledUiStates.delete(state.id);
-                    state.source?.dispose();
-                }
-                for (const project of existing.projects) {
-                    if (this.#projectDaemons.get(project.id) === existing.daemonId) {
-                        this.#projectDaemons.delete(project.id);
-                    }
-                    this.#uiOrderSync.delete(`${existing.daemonId}\0${project.id}`);
-                }
-            }
+            if (existing && replaced) this.#disposePeer(existing);
             const makePeer = (): EnrolledDaemonSession => {
                 const gatedTransport = this.#gatedTransport(entry.daemonId);
                 const session: EnrolledDaemonSession = {
@@ -3615,7 +3623,10 @@ export class RootStore {
             });
 
             this.#enrolledConnecting.set(peer.daemonId, connect);
-            return await connect;
+            const ready = await connect;
+            if (revision !== this.#remoteDevicesRevision)
+                throw new Error(m.desktop_connections_remote_devices_paused());
+            return ready;
         } finally {
             runInAction(() => {
                 if (this.#openingEnrolledTokens.get(targetDaemonId) === openingToken) {
@@ -3797,6 +3808,7 @@ export class RootStore {
     }
 
     #indexPeerState(peer: EnrolledDaemonSession, state: ProjectState): void {
+        if (this.enrolled.get(peer.daemonId) !== peer) return;
         for (const chat of state.chats.values()) {
             this.#chatDaemons.set(chat.id, peer.daemonId);
             if (chat.workspace?.id) this.#workspaceDaemons.set(chat.workspace.id, peer.daemonId);
@@ -4135,7 +4147,7 @@ export class RootStore {
 
     /** Retries offline/unreachable enrolled daemons when backend directory says they are online or on an explicit wake. */
     retryOfflineEnrolledDaemons(force = false): void {
-        if (this.disposed || !this.#backends) return;
+        if (this.disposed || this.remoteDevicesPaused || !this.#backends) return;
         const now = Date.now();
         const uiProjectId = this.selectedProjectId ?? undefined;
         for (const entry of this.daemons.entries.values()) {
@@ -4156,6 +4168,59 @@ export class RootStore {
         }
     }
 
+    applyRemoteDevicesPaused(paused: boolean): void {
+        if (this.disposed || this.cloudOnly || this.remoteDevicesPaused === paused) return;
+        this.remoteDevicesPaused = paused;
+        this.#remoteDevicesRevision++;
+        this.daemons.setEnrolledPaused(paused);
+        if (!paused) {
+            this.#connectSpaceEnrolledPeers(this.selectedProjectId);
+            return;
+        }
+
+        const selected = this.selectedProjectId;
+        if (selected && this.projects.some(project => project.id === selected)) {
+            const ui = this.ui.forProject(selected);
+            const target =
+                ui.checkout?.daemonId ??
+                ui.draftDaemonId ??
+                (ui.chatId ? this.#chatDaemons.get(ui.chatId) : undefined) ??
+                (ui.runId ? this.#runDaemons.get(ui.runId) : undefined);
+            if (target && !this.#isLocalDaemon(target)) ui.openChat(null);
+        } else if (selected) {
+            this.clearPendingSelection();
+        }
+
+        for (const peer of this.enrolled.values()) this.#disposePeer(peer);
+        this.enrolled.clear();
+        this.#openingEnrolledTokens.clear();
+        this.#restoringPendingTokens.clear();
+        this.#enrolledConnecting.clear();
+        this.#enrolledEnsuring.clear();
+        this.#enrolledRetryAt.clear();
+        this.#pendingSpaceEnsure.clear();
+    }
+
+    #disposePeer(peer: EnrolledDaemonSession): void {
+        this.#peerResyncSeq.set(peer.daemonId, (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1);
+        peer.unsubscribe?.();
+        clearTimeout(peer.resyncTimer);
+        clearTimeout(peer.offlineStaleTimer);
+        peer.offlineStaleTimer = undefined;
+        peer.streams.dispose();
+        peer.transport.close?.();
+        this.activity.dropPeer(peer.daemonId);
+        for (const state of peer.states.values()) {
+            this.#clearProjectIndexes(state.id, peer.daemonId, state);
+            if (this.#enrolledUiStates.get(state.id) === state) this.#enrolledUiStates.delete(state.id);
+            state.source?.dispose();
+        }
+        for (const project of peer.projects) {
+            if (this.#projectDaemons.get(project.id) === peer.daemonId) this.#projectDaemons.delete(project.id);
+            this.#uiOrderSync.delete(`${peer.daemonId}\0${project.id}`);
+        }
+    }
+
     #expireOfflinePeer(peer: EnrolledDaemonSession): void {
         runInAction(() => {
             peer.offlineStale = true;
@@ -4171,6 +4236,7 @@ export class RootStore {
 
     /** Updates an enrolled workspace connection status (`open` | `connecting` | `revoked` | `closed`) without falling back to local. */
     applyWorkspaceStatus(payload: { daemonId: string; status: BackendWorkspaceStatus; error?: string }): void {
+        if (this.remoteDevicesPaused) return;
         this.daemons.applyWorkspaceStatus(payload);
         if (payload.status === 'revoked') {
             this.#pendingSpaceEnsure.delete(payload.daemonId);

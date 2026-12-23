@@ -59,6 +59,8 @@ export class DaemonRegistry {
     readonly #unavailable = new Map<string, { message: string; transport: Transport }>();
     readonly #unavailableOwners = new WeakMap<Transport, string>();
     #disposed = false;
+    #enrolledPaused = false;
+    #enrolledRevision = 0;
 
     constructor(primary: Transport, options: DaemonRegistryOptions = {}) {
         const primaryId = options.primaryId ?? LOCAL_DAEMON_ID;
@@ -131,6 +133,7 @@ export class DaemonRegistry {
         machineId: string;
         backendId?: string;
     }): Promise<DaemonEntry> {
+        if (this.#enrolledPaused) return Promise.reject(new Error('Remote device connections are paused'));
         const daemonId = enrolledDaemonId(connectionId, machineId);
         const existing = this.entries.get(daemonId);
         if (existing && existing.status === 'connected') {
@@ -155,8 +158,10 @@ export class DaemonRegistry {
         if (!this.#ensureWorkspace) {
             throw new Error('Enrolled daemon transport bridge is unavailable');
         }
+        const revision = this.#enrolledRevision;
         const binding = await this.#ensureWorkspace({ connectionId, machineId });
         if (this.#disposed) throw new Error('DaemonRegistry is disposed');
+        if (revision !== this.#enrolledRevision) throw new Error('The remote device connection changed');
         const status: DaemonEntryStatus =
             binding.status === 'connected'
                 ? 'connected'
@@ -188,6 +193,20 @@ export class DaemonRegistry {
             this.entries.set(entry.daemonId, entry);
         });
         return entry;
+    }
+
+    setEnrolledPaused(paused: boolean): void {
+        if (paused === this.#enrolledPaused) return;
+        this.#enrolledPaused = paused;
+        this.#enrolledRevision++;
+        if (!paused) return;
+        this.#pending.clear();
+        for (const [id, entry] of this.entries) {
+            if (entry.kind !== 'enrolled') continue;
+            entry.transport.close?.();
+            this.entries.delete(id);
+            this.#unavailable.delete(id);
+        }
     }
 
     /** Updates an existing daemon's loopback address (e.g., daemon replacement or reconnect) without reloading the window. */
@@ -225,6 +244,7 @@ export class DaemonRegistry {
         status: BackendWorkspaceStatus;
         error?: string;
     }): void {
+        if (this.#enrolledPaused) return;
         const entry = this.entries.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
         const mapped: DaemonEntryStatus =

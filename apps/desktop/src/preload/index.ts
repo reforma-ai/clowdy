@@ -82,6 +82,15 @@ const backends: BackendsBridge = {
         return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.signInChanged, handler);
     },
     ensureWorkspace: input => invokePlain(BACKEND_CHANNELS.ensureWorkspace, input),
+    remoteDevicesPaused: () => invokePlain(BACKEND_CHANNELS.remoteDevicesPaused),
+    setRemoteDevicesPaused: paused => invokePlain(BACKEND_CHANNELS.setRemoteDevicesPaused, paused),
+    onRemoteDevicesPausedChange: listener => {
+        const handler = (_event: unknown, paused: unknown) => {
+            if (typeof paused === 'boolean') listener(paused);
+        };
+        ipcRenderer.on(BACKEND_CHANNELS.remoteDevicesPausedChanged, handler);
+        return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.remoteDevicesPausedChanged, handler);
+    },
     onWorkspaceStatus: listener => {
         const handler = (_event: unknown, value: unknown) => {
             if (
