@@ -159,6 +159,53 @@ describe('ConversationView, the states of the stream', () => {
         expect(reload).toHaveBeenCalledOnce();
     });
 
+    it('reconnects an enrolled daemon before reloading a failed stream from Retry', async () => {
+        const stream = await streamOf('r-orch-1');
+        runInAction(() => {
+            stream.status = 'failed';
+            stream.error = "Couldn't reach the daemon";
+        });
+
+        const wake = vi.spyOn(store, 'wake');
+        vi.spyOn(store, 'resolveDaemonId').mockReturnValue('enrolled:cloud:mach_mac');
+        const retryDaemon = vi.spyOn(store, 'retryEnrolledDaemon').mockResolvedValue();
+        const reload = vi.spyOn(stream, 'reload').mockResolvedValue();
+
+        await draw({ run: runOf('r-orch-1'), stream });
+        await act(async () => {
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry')!.click();
+        });
+
+        expect(wake).toHaveBeenCalledOnce();
+        expect(retryDaemon).toHaveBeenCalledWith('enrolled:cloud:mach_mac', runOf('r-orch-1').projectId);
+        expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it('skips reloading the disposed old stream when Retry replaces the enrolled peer transport', async () => {
+        const stream = await streamOf('r-orch-1');
+        runInAction(() => {
+            stream.status = 'failed';
+            stream.error = "Couldn't reach the daemon";
+        });
+
+        let currentTransport = store.transportFor({ runId: 'r-orch-1' });
+        const freshTransport = new FixtureTransport();
+        vi.spyOn(store, 'resolveDaemonId').mockReturnValue('enrolled:cloud:mach_mac');
+        vi.spyOn(store, 'transportFor').mockImplementation(() => currentTransport);
+        const retryDaemon = vi.spyOn(store, 'retryEnrolledDaemon').mockImplementation(async () => {
+            currentTransport = freshTransport;
+        });
+        const reload = vi.spyOn(stream, 'reload').mockResolvedValue();
+
+        await draw({ run: runOf('r-orch-1'), stream });
+        await act(async () => {
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry')!.click();
+        });
+
+        expect(retryDaemon).toHaveBeenCalledOnce();
+        expect(reload).not.toHaveBeenCalled();
+    });
+
     it('shows the empty state of a run that has written nothing', async () => {
         const stream = await streamOf('r-na-02');
 

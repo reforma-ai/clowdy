@@ -1434,4 +1434,75 @@ describe('HttpTransport over backend tunnel', () => {
             transport.close();
         }
     });
+
+    it('reconnects a dropped feed subscription immediately when wake() is called', async () => {
+        vi.useFakeTimers();
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: FeedStatus[] = [];
+
+        try {
+            const stop = transport.subscribe(
+                0,
+                () => undefined,
+                status => statuses.push(status)
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            sockets[0]!.reply({ type: 'subscribed', id: sockets[0]!.sent[0]!.id, cursor: 0 });
+            sockets[0]!.drop(1006);
+            expect(statuses).toEqual(['connected', 'reconnecting']);
+
+            transport.wake();
+            expect(sockets).toHaveLength(2);
+            sockets[1]!.ready();
+            sockets[1]!.reply({ type: 'subscribed', id: sockets[1]!.sent[0]!.id, cursor: 0 });
+            expect(statuses).toEqual(['connected', 'reconnecting', 'connected']);
+            stop();
+        } finally {
+            transport.close();
+            vi.useRealTimers();
+        }
+    });
+
+    it('wakes on window online and visibilitychange events until close() detaches listeners', () => {
+        const fakeWindow = new EventTarget();
+        const fakeDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+        vi.stubGlobal('window', fakeWindow);
+        vi.stubGlobal('document', fakeDocument);
+
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: FeedStatus[] = [];
+
+        try {
+            const stop = transport.subscribe(
+                0,
+                () => undefined,
+                status => statuses.push(status)
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            sockets[0]!.reply({ type: 'subscribed', id: sockets[0]!.sent[0]!.id, cursor: 0 });
+            sockets[0]!.drop(1006);
+            expect(statuses).toEqual(['connected', 'reconnecting']);
+
+            fakeWindow.dispatchEvent(new Event('online'));
+            expect(sockets).toHaveLength(2);
+            sockets[1]!.drop(1006);
+
+            fakeDocument.dispatchEvent(new Event('visibilitychange'));
+            expect(sockets).toHaveLength(3);
+            sockets[2]!.drop(1006);
+
+            transport.close();
+            fakeWindow.dispatchEvent(new Event('online'));
+            fakeDocument.dispatchEvent(new Event('visibilitychange'));
+            expect(sockets).toHaveLength(3);
+            stop();
+        } finally {
+            transport.close();
+            vi.unstubAllGlobals();
+        }
+    });
 });

@@ -109,6 +109,12 @@ export class RemoteService implements RemoteActions {
         return this.#connections.get(id)?.address;
     }
 
+    /** Nudges any reconnecting SSH environments to try again at once after wake. */
+    reconnectNow(): void {
+        if (this.#disposed) return;
+        for (const connection of this.#connections.values()) connection.reconnectNow();
+    }
+
     onChange(listener: (state: RemoteState) => void): () => void {
         this.#listeners.add(listener);
 

@@ -3,6 +3,7 @@ import { BACKEND_PROTOCOL_VERSION, sanitizeLinuxDistro } from '@clowdy/protocol'
 
 import { detectLinuxDistro } from '../../osRelease';
 import { EphemeralGitReceiver } from '../githubChannel';
+import { startSocketHeartbeat } from './heartbeat';
 import { defaultWorkerOps, refusal } from './ops';
 import { connectWorkspace, type WorkspaceLocalFetch, type WorkspaceSpaceEnsure } from './workspace';
 
@@ -78,6 +79,7 @@ class BackendConnection {
     private socket: WebSocket | null = null;
     private github: EphemeralGitReceiver | null = null;
     private timer: ReturnType<typeof setTimeout> | null = null;
+    private stopHeartbeat?: () => void;
     private delay: number;
     private stopped = false;
     private stopWorkspace?: () => void;
@@ -111,6 +113,9 @@ class BackendConnection {
             ...(ca && { tls: { ca } }),
         } as unknown as string[]);
         this.socket = socket;
+        this.stopHeartbeat?.();
+        const heartbeat = startSocketHeartbeat(socket as unknown as Parameters<typeof startSocketHeartbeat>[0]);
+        this.stopHeartbeat = heartbeat.stop;
         this.github?.disconnect();
         this.github = new EphemeralGitReceiver(
             this.membership,
@@ -124,6 +129,7 @@ class BackendConnection {
             }
         );
         socket.onopen = () => {
+            heartbeat.activity();
             this.send({
                 type: 'hello',
                 platform: this.worker.platform,
@@ -137,6 +143,7 @@ class BackendConnection {
         };
         socket.onmessage = event => {
             if (this.socket !== socket) return;
+            heartbeat.activity();
             try {
                 if (typeof event.data !== 'string' || Buffer.byteLength(event.data) > MAX_WORKER_MESSAGE_BYTES) {
                     socket.close(1009, 'Message too large or unsupported');
@@ -151,6 +158,8 @@ class BackendConnection {
         };
         socket.onclose = () => {
             if (this.socket !== socket) return;
+            this.stopHeartbeat?.();
+            this.stopHeartbeat = undefined;
             this.github?.disconnect();
             this.socket = null;
             this.connected = false;
@@ -260,6 +269,8 @@ class BackendConnection {
 
     stop(): void {
         this.stopped = true;
+        this.stopHeartbeat?.();
+        this.stopHeartbeat = undefined;
         this.stopWorkspace?.();
         this.github?.disconnect();
         if (this.timer) clearTimeout(this.timer);

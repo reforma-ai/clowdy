@@ -239,6 +239,13 @@ export class RemoteConnection {
         return this.#daemonRestarted;
     }
 
+    /** Cuts short any pending reconnect backoff after OS sleep or a network change. */
+    reconnectNow(): void {
+        if (this.#stopped || !this.#reconnecting) return;
+        this.#attempts = 0;
+        for (const wake of [...this.#sleepers]) wake();
+    }
+
     /** Makes the first connection. Resolves with the status it settled on: connected, needs-trust or failed. Never rejects. */
     async start(): Promise<RemoteStatus> {
         if (this.#started) return this.#status;

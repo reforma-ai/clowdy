@@ -69,6 +69,8 @@ export const IPC_CHANNELS = {
     resolveDaemon: 'desktop:resolve-daemon',
     /** Main to renderer: a daemon's loopback address or token changed (local restart or tunnel reconnect). */
     daemonChanged: 'desktop:daemon-changed',
+    /** Main to renderer: the computer resumed from sleep. */
+    resume: 'desktop:resume',
     ready: 'desktop:ready',
     restartToUpdate: 'desktop:restart-to-update',
     checkForUpdates: 'desktop:check-for-updates',
@@ -412,6 +414,8 @@ export interface DesktopBridge {
     resolveDaemon?: (daemonId?: string) => Promise<{ daemonId: string; url: string; token: string } | undefined>;
     /** Called when a daemon's loopback address or token changes (dev/OTA restart or tunnel reconnect). Returns unsubscribe. */
     onDaemonChange: (listener: (daemon: { daemonId?: string; url: string; token: string }) => void) => () => void;
+    /** Called when the operating system wakes from sleep. Returns unsubscribe. */
+    onResume?: (listener: () => void) => () => void;
     /** Remote environments: a Clowdy daemon on a Linux host, reached through SSH. Absent where the app cannot connect to one. */
     remote?: RemoteBridge;
     /** The collaboration backends this app is connected to, the one on this computer included. Main keeps every credential. */
