@@ -1,7 +1,7 @@
 import { createPrivateKey, sign } from 'node:crypto';
 
 import { GITHUB_API_ORIGIN } from '../github/api';
-import { BackendError } from './store';
+import { BackendError } from './errors';
 
 import type { BackendTransaction } from './database';
 import type { TeamGitHubIssuer } from './github';

@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 
+import { digest } from './crypto';
 import { databaseNumber } from './database';
+import { BackendError } from './errors';
 import { BackendMachines } from './machines';
-import { BackendError, digest } from './store';
 
 import type { BackendGitHubGrant, BackendGitHubOperation, BackendPrincipal } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';

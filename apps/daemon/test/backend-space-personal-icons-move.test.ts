@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { BackendAuth } from '../src/backend/auth';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
-import { BackendStore, MAX_SPACE_ICON_BYTES } from '../src/backend/store';
+import { BackendStore } from '../src/backend/store';
+import { MAX_SPACE_ICON_BYTES } from '../src/backend/store/spaceIcons';
 import { BackendTasks } from '../src/backend/tasks';
 
 const cleanup: (() => unknown)[] = [];

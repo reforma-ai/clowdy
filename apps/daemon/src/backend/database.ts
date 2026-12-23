@@ -22,6 +22,33 @@ export function databaseNumber(value: number | bigint): number {
     return number;
 }
 
+/** Storage retains int64 exactly; application rows convert bigint columns to checked safe numbers. */
+function databaseRow<Row>(row: Row): Row {
+    if (row === null) return row;
+    return Object.fromEntries(
+        Object.entries(row as Record<string, unknown>).map(([key, value]) => [
+            key,
+            typeof value === 'bigint' ? databaseNumber(value) : value,
+        ])
+    ) as Row;
+}
+
+export async function queryOne<Row = Record<string, unknown>>(
+    tx: BackendTransaction,
+    query: string,
+    bindings?: readonly DatabaseBinding[]
+): Promise<Row | null> {
+    return databaseRow(await tx.one<Row>(query, bindings));
+}
+
+export async function queryAll<Row = Record<string, unknown>>(
+    tx: BackendTransaction,
+    query: string,
+    bindings?: readonly DatabaseBinding[]
+): Promise<Row[]> {
+    return (await tx.all<Row>(query, bindings)).map(databaseRow);
+}
+
 const scope = new AsyncLocalStorage<object>();
 
 /** SQL is trusted application text using $1, $2, ...; values are always separate bindings.

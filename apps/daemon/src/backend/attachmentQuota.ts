@@ -2,7 +2,7 @@ import { rmSync, statfsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { databaseNumber } from './database';
-import { BackendError } from './store';
+import { BackendError } from './errors';
 
 import type { BackendTransaction } from './database';
 

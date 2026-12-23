@@ -7,9 +7,10 @@ import { INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol
 
 import { BackendAuth } from '../src/backend/auth';
 import { BackendClientTrust } from '../src/backend/clientTrust';
+import { digest } from '../src/backend/crypto';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
-import { BackendStore, digest } from '../src/backend/store';
+import { BackendStore } from '../src/backend/store';
 import { loadBackendWeb } from '../src/backend/web';
 import { WorkerStore } from '../src/backend/worker/store';
 import { startHarness, waitFor } from './helpers';

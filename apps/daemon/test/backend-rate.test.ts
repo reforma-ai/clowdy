@@ -8,7 +8,7 @@ import {
     AUTH_RATE_PEER_LIMIT,
     AUTH_RATE_WINDOW_MS,
     BackendAuthRateLimiter,
-} from '../src/backend/authHttp';
+} from '../src/backend/http/rateLimit';
 import { isLocalPeer, startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 

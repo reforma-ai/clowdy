@@ -152,7 +152,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const http = new BackendAuthHttp(auth);
             const origin = 'http://localhost';
             const session = await store.db.write(tx => auth.openSession(tx, boot.user.id, origin));
-            const cookieName = `clowdy_${(await import('../src/backend/store')).digest(store.backendId + origin).slice(0, 24)}`;
+            const cookieName = `clowdy_${(await import('../src/backend/crypto')).digest(store.backendId + origin).slice(0, 24)}`;
             const started = await store.db.write(tx => auth.start(tx, 'a'.repeat(32)));
             for (let i = 0; i < 5; i++) {
                 await expect(

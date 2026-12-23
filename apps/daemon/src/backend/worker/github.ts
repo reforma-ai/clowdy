@@ -10,8 +10,8 @@ import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
 import { GitHubGitTransport } from '../../github/gitTransport';
 import { inheritedEnv } from '../../process/env';
 import { WorkspaceProvisioner } from '../../workspace-provisioning';
+import { BackendError } from '../errors';
 import { checkTeamPush, runTeamGit } from '../githubOperations';
-import { BackendError } from '../store';
 import { withSpaceProvisionLock } from './spaceEnsure';
 
 import type { Services } from '../../commands';
