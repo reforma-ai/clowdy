@@ -11,7 +11,10 @@ export interface Loaded<V> {
 export class TtlCache<V> {
     readonly #kept = new Map<string, { value: V; until: number }>();
     readonly #pending = new Map<string, Promise<V>>();
-    readonly #isolated = new Map<string, Set<object>>();
+    readonly #isolated = new Map<
+        string,
+        { controller: AbortController; promise: Promise<V>; waiters: number; settled: boolean }
+    >();
     readonly #limit: number;
     readonly #now: () => number;
 
@@ -45,27 +48,55 @@ export class TtlCache<V> {
         return pending;
     }
 
-    /** A cancelable load belongs to its caller, while completed values and invalidation remain shared. */
-    async getIsolated(key: string, load: () => Promise<Loaded<V>>, signal: AbortSignal): Promise<V> {
+    /** Shares a cancelable load until its last caller leaves; invalidated loads cannot refill the cache. */
+    async getIsolated(key: string, load: (signal: AbortSignal) => Promise<Loaded<V>>, signal: AbortSignal): Promise<V> {
         signal.throwIfAborted();
         const kept = this.#fresh(key);
         if (kept) return kept.value;
-        const marker = {};
-        let loads = this.#isolated.get(key);
-        if (!loads) {
-            loads = new Set();
-            this.#isolated.set(key, loads);
+        let shared = this.#isolated.get(key);
+        if (!shared) {
+            const controller = new AbortController();
+            const entry = { controller, promise: undefined as unknown as Promise<V>, waiters: 0, settled: false };
+            entry.promise = Promise.resolve()
+                .then(() => {
+                    controller.signal.throwIfAborted();
+                    return load(controller.signal);
+                })
+                .then(({ value, keepMs }) => {
+                    controller.signal.throwIfAborted();
+                    if (keepMs > 0 && this.#isolated.get(key) === entry) this.set(key, value, keepMs);
+                    return value;
+                })
+                .finally(() => {
+                    entry.settled = true;
+                    if (this.#isolated.get(key) === entry) this.#isolated.delete(key);
+                });
+            this.#isolated.set(key, entry);
+            shared = entry;
         }
-        loads.add(marker);
-        try {
-            const { value, keepMs } = await load();
-            signal.throwIfAborted();
-            if (keepMs > 0 && this.#isolated.get(key)?.has(marker)) this.set(key, value, keepMs);
-            return value;
-        } finally {
-            loads.delete(marker);
-            if (loads.size === 0 && this.#isolated.get(key) === loads) this.#isolated.delete(key);
-        }
+        const entry = shared;
+        entry.waiters++;
+        return new Promise<V>((resolve, reject) => {
+            let done = false;
+            const finish = (answer: () => void) => {
+                if (done) return;
+                done = true;
+                signal.removeEventListener('abort', abort);
+                entry.waiters--;
+                if (entry.waiters === 0 && !entry.settled) {
+                    if (this.#isolated.get(key) === entry) this.#isolated.delete(key);
+                    entry.controller.abort();
+                }
+                answer();
+            };
+            const abort = () => finish(() => reject(signal.reason));
+            signal.addEventListener('abort', abort, { once: true });
+            entry.promise.then(
+                value => finish(() => resolve(value)),
+                error => finish(() => reject(error))
+            );
+            if (signal.aborted) abort();
+        });
     }
 
     /** The value kept for `key`, if it is still good. */

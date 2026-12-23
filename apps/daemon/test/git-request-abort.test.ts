@@ -33,31 +33,53 @@ test('request cancellation kills a nested git child after an await', async () =>
     }, 'git child exits');
 });
 
-test('concurrent request caches isolate canceled loads and keep completed answers', async () => {
+test('concurrent request cache callers share a load and one cancellation leaves the other alive', async () => {
     const cache = new TtlCache<number>();
     const gate = latch();
     const controller = new AbortController();
-    const first = withGitReadSignal(controller.signal, () =>
-        cachedGitRead(cache, 'same', async () => {
-            await gate.wait();
-            return { value: 1, keepMs: 10000 };
-        })
-    );
-    const second = withGitReadSignal(new AbortController().signal, () =>
-        cachedGitRead(cache, 'same', async () => ({ value: 2, keepMs: 10000 }))
-    );
-    expect(await second).toBe(2);
+    let loads = 0;
+    const load = async () => {
+        loads++;
+        await gate.wait();
+        return { value: 1, keepMs: 10000 };
+    };
+    const first = withGitReadSignal(controller.signal, () => cachedGitRead(cache, 'same', load));
+    const second = withGitReadSignal(new AbortController().signal, () => cachedGitRead(cache, 'same', load));
+    await Promise.resolve();
     controller.abort();
-    gate.release();
     await expect(first).rejects.toThrow();
-    expect(cache.peek('same')).toBe(2);
-    expect(
-        await withGitReadSignal(new AbortController().signal, () =>
-            cachedGitRead(cache, 'same', async () => {
-                throw new Error('must reuse answer');
-            })
-        )
-    ).toBe(2);
+    gate.release();
+    expect(await second).toBe(1);
+    expect(loads).toBe(1);
+    expect(cache.peek('same')).toBe(1);
+});
+
+test('the shared load aborts when all callers leave and cannot cache its late answer', async () => {
+    const cache = new TtlCache<number>();
+    const gate = latch();
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    let sharedSignal: AbortSignal | undefined;
+    let loads = 0;
+    const load = async (signal: AbortSignal) => {
+        sharedSignal = signal;
+        loads++;
+        await gate.wait();
+        return { value: 1, keepMs: 10000 };
+    };
+    const first = cache.getIsolated('same', load, firstController.signal);
+    const second = cache.getIsolated('same', load, secondController.signal);
+    await Promise.resolve();
+    firstController.abort();
+    await expect(first).rejects.toThrow();
+    expect(sharedSignal?.aborted).toBe(false);
+    secondController.abort();
+    await expect(second).rejects.toThrow();
+    expect(sharedSignal?.aborted).toBe(true);
+    gate.release();
+    await Bun.sleep(0);
+    expect(loads).toBe(1);
+    expect(cache.peek('same')).toBeUndefined();
 });
 
 for (const invalidation of ['clear', 'delete'] as const) {

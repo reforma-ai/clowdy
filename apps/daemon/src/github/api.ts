@@ -103,7 +103,15 @@ export class GitHubApi {
                         call =>
                             run(async (method, path, body) => {
                                 const response = await call(method, path, body);
-                                if ([401, 403, 404].includes(response.status) && !response.rateLimited)
+                                if (
+                                    !response.rateLimited &&
+                                    (response.status === 401 ||
+                                        response.status === 403 ||
+                                        (response.status === 404 &&
+                                            new URL(path, GITHUB_API_ORIGIN).pathname
+                                                .replace(/\/$/, '')
+                                                .toLowerCase() === `/repos/${owner}/${name}`.toLowerCase()))
+                                )
                                     this.#tokens.invalidateRepositoryGrant?.(owner, name);
                                 return response;
                             }),

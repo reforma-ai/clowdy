@@ -15,10 +15,12 @@ export function withGitReadSignal<T>(signal: AbortSignal, read: () => T): T {
     return readSignal.run(signal, read);
 }
 
-/** Reuses completed answers, but never shares a cancelable git load with another request. */
+/** Shares git loads with a lifetime independent of any one request. */
 export async function cachedGitRead<V>(cache: TtlCache<V>, key: string, load: () => Promise<Loaded<V>>): Promise<V> {
     const signal = readSignal.getStore();
-    return signal ? cache.getIsolated(key, load, signal) : cache.get(key, load);
+    return signal
+        ? cache.getIsolated(key, sharedSignal => withGitReadSignal(sharedSignal, load), signal)
+        : cache.get(key, load);
 }
 
 /** A read on a person's folder that takes longer than this is given up: the folder may be on a disk that does not answer. */
