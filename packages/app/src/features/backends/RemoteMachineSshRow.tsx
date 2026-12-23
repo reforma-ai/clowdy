@@ -565,9 +565,8 @@ export function RemoteMachineSshRow({
                                 {displayName}
                             </Text>
                             <Chip size="xs" tone={sshConnected ? 'success' : undefined}>
-                                SSH
+                                {paired && !paired.needsCode ? 'SSH/Cloud' : 'SSH'}
                             </Chip>
-                            {paired && !paired.needsCode && <Chip size="xs">{m.desktop_connections_paired()}</Chip>}
                         </div>
                         <Text variant="xs" color="secondary" truncate>
                             {subtitle}

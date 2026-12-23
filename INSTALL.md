@@ -29,13 +29,15 @@ Once Clowdy opens on macOS or Windows, install or sign in to a supported coding 
 
 ## Linux
 
-On Linux, Clowdy runs `clowdy-daemon` as a per-user `systemd` service under your own account (no root required).
+On Linux, Clowdy runs `clowdy-daemon` as a per-user `systemd` service under your own account.
 
 ### Requirements
 
 - Ubuntu 22.04+ or Debian 12+ (`x64` or `arm64`, glibc and a `systemd` user manager)
-- `curl`, `tar`, and `git`
+- `tar`, coreutils, and `flock` from `util-linux` on the host. The direct download also needs `curl` and a working HTTPS trust store.
 - User lingering so the service keeps running after SSH logout (`install.sh` runs `loginctl enable-linger` automatically)
+
+On Ubuntu and Debian, the installer uses APT to add missing runtime packages when run as root or when passwordless `sudo` permits it. If this step fails, have an administrator run the package command shown by the installer, then retry under your own account.
 
 ### Option 1: Install over SSH from Clowdy
 

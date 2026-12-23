@@ -2,6 +2,7 @@ import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/
 import { autorun } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createUnavailableTransport } from '../daemon/config';
 import {
     createFixtureData,
     FIXTURE_EMPTY_PROJECT_ID,
@@ -10,11 +11,13 @@ import {
 } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
+import { TransportError } from '../daemon/transport';
 import { Backends } from '../features/backends/backendsStore';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource } from '../features/backends/taskSource';
 import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { ProjectState } from './ProjectState';
-import { BANNER_DELAY_MS, RootStore } from './RootStore';
+import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, RootStore } from './RootStore';
 
 import type { ClowdyEvent } from '@clowdy/protocol';
 import type { CommunicationStatus, FeedStatus } from '../daemon/transport';
@@ -707,6 +710,37 @@ describe('RootStore resync', () => {
         root.dispose();
     });
 
+    it('re-subscribes and clears the sync banner after resync even when a held stream fails recovery', async () => {
+        const transport = new FixtureTransport();
+        const feeds: Array<(status: FeedStatus) => void> = [];
+        const broken = overrideTransport(transport, {
+            getHistoryChanges: () => Promise.reject(new Error('stream unavailable')),
+            subscribe: (cursor, onEvent, onStatus) => {
+                feeds.push(onStatus);
+
+                return transport.subscribe(cursor, onEvent, onStatus);
+            },
+        });
+        const root = new RootStore(broken, { storage: memoryStorage() });
+
+        await root.load();
+        await settle();
+        const stream = root.streams.of('r-1');
+        const release = root.streams.hold(stream);
+        await stream.load();
+
+        feeds[0]('resync');
+        await vi.advanceTimersByTimeAsync(BANNER_DELAY_MS);
+        await settle();
+
+        expect(feeds).toHaveLength(2);
+        expect(root.syncStatus).toBe('connected');
+        expect(root.bannerVisible).toBe(false);
+        expect(stream.status).toBe('failed');
+        release();
+        root.dispose();
+    });
+
     it('boots in cloudOnly mode without querying local daemon APIs or advertising a local machine', async () => {
         const getRootSnapshot = vi.fn(() => Promise.reject(new Error('should not call getRootSnapshot')));
         const getAgents = vi.fn(() => Promise.reject(new Error('should not call getAgents')));
@@ -1058,6 +1092,218 @@ describe('RootStore resync', () => {
             expect(root.autopilotProfiles.off?.permissions).toBe('full');
             expect(spy).toHaveBeenCalledTimes(2);
             spy.mockImplementation(origCommand);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('clears stale enrolled peer chat states after 30s offline, keeps short drops intact, and reloads on reconnect', async () => {
+        const localTransport = new FixtureTransport();
+        const remoteTransport = new FixtureTransport();
+        const remoteRootSnap = await remoteTransport.getRootSnapshot();
+        vi.spyOn(remoteTransport, 'getRootSnapshot').mockResolvedValue({
+            ...remoteRootSnap,
+            spaceLinks: [{ projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' }],
+        });
+
+        const backends = new Backends();
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces': ok([{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1, folders: [] }]),
+            'GET /v1/organizations': ok([{ id: 'team_1', name: 'Personal', shortId: 'personal', personal: true }]),
+            'GET /v1/invitations/mine': ok([]),
+            'GET /v1/machines': ok([
+                {
+                    id: 'mach_remote',
+                    name: 'Macbook Pro',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+            ]),
+            'GET /v1/teams': ok([]),
+        });
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+
+        const root = new RootStore(localTransport, {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: true,
+            ensureWorkspace: async () => ({
+                daemonId: 'enrolled:team:mach_remote',
+                url: 'https://team.clowdy.app/v1/machines/mach_remote/daemon',
+                token: 'tkn',
+                status: 'connected',
+                backendTunnel: true,
+            }),
+            createEnrolledTransport: () => remoteTransport,
+        });
+
+        try {
+            await root.load();
+            await root.refreshSharedSpaces(true);
+            await settle();
+
+            const uiId = keyOf({
+                connection: backends.connected[0]!,
+                space: { id: 'spc_1', teamId: 'team_1', name: 'clowdy' },
+            });
+            root.selectProject(uiId, { instant: true });
+            const peer = await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            await settle();
+
+            const firstChat = [...peer.states.get(FIXTURE_PROJECT_ID)!.chats.values()][0]!;
+            root.ui.forProject(uiId).openChat(firstChat.id);
+            expect(root.projectBindings(uiId)[0]?.state?.chats.has(firstChat.id)).toBe(true);
+
+            // Brief outage (< 30s): keep cached chats visible.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            await vi.advanceTimersByTimeAsync(ENROLLED_OFFLINE_STALE_MS - 1000);
+            expect(peer.offlineStale).toBe(false);
+            expect(root.projectBindings(uiId)[0]?.state?.chats.has(firstChat.id)).toBe(true);
+
+            // Crossing 30s offline: drop frozen cached states so the chat list recomputes cleanly.
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(peer.offlineStale).toBe(true);
+            expect(peer.states.size).toBe(0);
+            expect(root.projectBindings(uiId)[0]?.state).toBeUndefined();
+            // Active place resolution still knows which offline daemon owns the selected chat.
+            expect(root.activePlaceBinding(uiId)?.daemonId).toBe(peer.daemonId);
+
+            // Recovering clears offlineStale and reloads the peer's Space state.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect(peer.offlineStale).toBe(false);
+            expect(root.projectBindings(uiId)[0]?.state?.chats.has(firstChat.id)).toBe(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('marks a failing cloudOnly enrolled peer offline on resync failure and auto-recovers via directory or wake', async () => {
+        const remoteBase = new FixtureTransport();
+        const remoteRootSnap = await remoteBase.getRootSnapshot();
+        const peerFeeds: Array<(status: FeedStatus) => void> = [];
+        let tunnelDown = false;
+        let machineOnline = true;
+        const ensureCalls: string[] = [];
+
+        const createRemoteTransport = () =>
+            overrideTransport(remoteBase, {
+                getRootSnapshot: async () => {
+                    if (tunnelDown) throw new TransportError("Couldn't reach the daemon", 503);
+                    return {
+                        ...remoteRootSnap,
+                        spaceLinks: [
+                            { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
+                        ],
+                    };
+                },
+                subscribe: (cursor, onEvent, onStatus) => {
+                    peerFeeds.push(onStatus);
+                    return remoteBase.subscribe(cursor, onEvent, onStatus);
+                },
+            });
+
+        const backends = new Backends();
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces': ok([{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1, folders: [] }]),
+            'GET /v1/organizations': ok([{ id: 'team_1', name: 'Personal', shortId: 'personal', personal: true }]),
+            'GET /v1/invitations/mine': ok([]),
+            'GET /v1/machines': () =>
+                ok([
+                    {
+                        id: 'mach_remote',
+                        name: 'Macbook Pro',
+                        platform: 'darwin',
+                        ownerUserId: 'usr_1',
+                        online: machineOnline,
+                        createdAt: 1,
+                        workspace: { access: 'owner' },
+                    },
+                ]),
+            'GET /v1/teams': ok([]),
+        });
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+
+        const root = new RootStore(createUnavailableTransport('Local unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: true,
+            ensureWorkspace: async ({ machineId }) => {
+                ensureCalls.push(machineId);
+                return {
+                    daemonId: `enrolled:team:${machineId}`,
+                    url: `https://team.clowdy.app/v1/machines/${machineId}/daemon`,
+                    token: 'tkn',
+                    status: tunnelDown ? 'offline' : 'connected',
+                    backendTunnel: true,
+                };
+            },
+            createEnrolledTransport: createRemoteTransport,
+        });
+
+        try {
+            await root.load();
+            await root.refreshSharedSpaces(true);
+            await settle();
+
+            const uiId = keyOf({
+                connection: backends.connected[0]!,
+                space: { id: 'spc_1', teamId: 'team_1', name: 'clowdy' },
+            });
+            root.selectProject(uiId, { instant: true });
+            const peer = await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            await settle();
+            expect(peer.phase).toBe('ready');
+            expect(root.projectBindings(uiId)[0]?.state?.chats.size).toBeGreaterThan(0);
+
+            // When the tunnel fails on resync in cloudOnly, RootStore marks the enrolled machine offline immediately.
+            tunnelDown = true;
+            peerFeeds[0]!('resync');
+            await settle();
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('offline');
+            expect(peer.phase).toBe('unreachable');
+
+            // Failed retries within the 30s grace window preserve cached states and projects even when ensureWorkspace runs.
+            await root.retryEnrolledDaemon(peer.daemonId, uiId);
+            await settle();
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('offline');
+            expect(root.projectBindings(uiId)[0]?.state?.chats.size).toBeGreaterThan(0);
+
+            // Even while directory reports online (Settings = Online), periodic refresh recovers automatically after cooldown.
+            tunnelDown = false;
+            machineOnline = true;
+            await vi.advanceTimersByTimeAsync(10_500);
+            const callsBeforeRefresh = ensureCalls.length;
+            await root.refreshSharedSpaces(true);
+            await settle();
+            expect(ensureCalls.length).toBeGreaterThan(callsBeforeRefresh);
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+            expect(root.enrolled.get(peer.daemonId)?.phase).toBe('ready');
+
+            // Explicit wake() bypasses cooldown and immediately recovers an offline peer too.
+            tunnelDown = true;
+            peerFeeds[peerFeeds.length - 1]!('resync');
+            await settle();
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('offline');
+
+            tunnelDown = false;
+            root.wake();
+            await settle();
+            expect(root.daemons.entryOf(peer.daemonId)?.status).toBe('connected');
+            expect(root.enrolled.get(peer.daemonId)?.phase).toBe('ready');
         } finally {
             root.dispose();
         }

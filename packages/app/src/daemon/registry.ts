@@ -157,7 +157,6 @@ export class DaemonRegistry {
         }
         const binding = await this.#ensureWorkspace({ connectionId, machineId });
         if (this.#disposed) throw new Error('DaemonRegistry is disposed');
-        const transport = this.#wrap(this.#createEnrolledTransport(binding));
         const status: DaemonEntryStatus =
             binding.status === 'connected'
                 ? 'connected'
@@ -166,8 +165,15 @@ export class DaemonRegistry {
                   : binding.status === 'offline'
                     ? 'offline'
                     : 'connecting';
+        const resolvedDaemonId = binding.daemonId || daemonId;
+        const previous = this.entries.get(resolvedDaemonId);
+        // Reuse the existing enrolled transport while non-connected so failed probes neither leak HttpTransport listeners nor replace live peer sessions.
+        const transport =
+            status !== 'connected' && previous?.kind === 'enrolled' && !this.#unavailableOwners.has(previous.transport)
+                ? previous.transport
+                : this.#wrap(this.#createEnrolledTransport(binding));
         const entry: DaemonEntry = {
-            daemonId: binding.daemonId || daemonId,
+            daemonId: resolvedDaemonId,
             kind: 'enrolled',
             connectionId,
             machineId,
@@ -175,6 +181,9 @@ export class DaemonRegistry {
             transport,
             status,
         };
+        if (previous && previous.kind === 'enrolled' && previous.transport !== transport) {
+            previous.transport.close?.();
+        }
         runInAction(() => {
             this.entries.set(entry.daemonId, entry);
         });
@@ -257,6 +266,9 @@ export class DaemonRegistry {
 
     dispose(): void {
         this.#disposed = true;
+        for (const entry of this.entries.values()) {
+            entry.transport.close?.();
+        }
         this.#pending.clear();
         this.#unavailable.clear();
     }

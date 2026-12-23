@@ -77,11 +77,13 @@ export interface InteractiveSocketOptions {
 export const SOCKET_RECONNECT_MIN_MS = 500;
 export const SOCKET_RECONNECT_MAX_MS = 10_000;
 /** Silence on a socket with open work for this long sends a probe; the daemon sends no heartbeat of its own. */
-export const SOCKET_IDLE_MS = 30_000;
+export const SOCKET_IDLE_MS = 10_000;
 /** A probe without any frame back for this long means the link or the daemon hangs: the socket is dropped and opened again. */
 export const SOCKET_PROBE_TIMEOUT_MS = 10_000;
 /** A socket that has not sent `ready` this long after it began opening is given up on, as an open that failed. */
 export const SOCKET_OPEN_TIMEOUT_MS = 10_000;
+/** A single liveness tick spanning at least this long means the event loop slept across wall-clock time. */
+export const SLEEP_GAP_MS = SOCKET_PROBE_TIMEOUT_MS * 2;
 const LIVENESS_TICK_MS = 5_000;
 /** Requests the client keeps waiting for a free slot of the session's `maxPending`; one more is refused at once. */
 export const MAX_QUEUED_REQUESTS = 256;
@@ -191,7 +193,9 @@ export class InteractiveSocket {
     #liveness: ReturnType<typeof setInterval> | undefined;
     #opening: ReturnType<typeof setTimeout> | undefined;
     #lastFrameAt = 0;
+    #lastTickAt = 0;
     #probe: { id: string; sentAt: number } | undefined;
+    #wakePending = false;
 
     constructor(options: InteractiveSocketOptions) {
         this.#options = options;
@@ -322,10 +326,33 @@ export class InteractiveSocket {
         if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
     }
 
+    /** Reconnects at once when disconnected, or probes an open socket right after wake or a network change. */
+    wake(): void {
+        if (this.#closed || this.#fatal) return;
+        if (!this.#socket) {
+            this.#wakePending = false;
+            if (this.#queue.length > 0 || this.#subscriptions.size > 0) {
+                this.#backoff = SOCKET_RECONNECT_MIN_MS;
+                this.#connect(true);
+            }
+            return;
+        }
+        if (!this.#ready) {
+            this.#wakePending = true;
+            return;
+        }
+        const now = this.#now();
+        const gap = now - this.#lastTickAt;
+        this.#lastTickAt = now;
+        if (this.#probe && gap < SLEEP_GAP_MS) return;
+        this.#sendProbe(now);
+    }
+
     /** Ends the session for good: every request fails, subscriptions stop without a status. */
     close(): void {
         if (this.#closed) return;
         this.#closed = true;
+        this.#wakePending = false;
         for (const subscription of this.#subscriptions.values()) clearTimeout(subscription.retry);
         this.#subscriptions.clear();
         this.#rejectQueue(failure('The connection to the daemon is closed', closedFailure));
@@ -457,7 +484,10 @@ export class InteractiveSocket {
             }
             case 'subscribed': {
                 const subscription = this.#subscriptions.get(frame.id);
-                if (!subscription) return;
+                if (!subscription) {
+                    this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'unsubscribe', id: frame.id }));
+                    return;
+                }
                 subscription.live = true;
                 this.#backoff = SOCKET_RECONNECT_MIN_MS;
                 return subscription.onStatus('connected');
@@ -494,6 +524,7 @@ export class InteractiveSocket {
             return;
         }
         this.#ready = true;
+        this.#wakePending = false;
         clearTimeout(this.#opening);
         this.#opening = undefined;
         this.#limits = limits;
@@ -663,7 +694,16 @@ export class InteractiveSocket {
 
     #scheduleReconnect(): void {
         if (this.#closed || this.#fatal || this.#reconnect !== undefined) return;
-        if (this.#queue.length === 0 && this.#subscriptions.size === 0) return;
+        if (this.#queue.length === 0 && this.#subscriptions.size === 0) {
+            this.#wakePending = false;
+            return;
+        }
+        if (this.#wakePending) {
+            this.#wakePending = false;
+            this.#backoff = SOCKET_RECONNECT_MIN_MS;
+            this.#connect(true);
+            return;
+        }
         const delay = this.#backoff;
         this.#backoff = Math.min(this.#backoff * 2, SOCKET_RECONNECT_MAX_MS);
         this.#reconnect = setTimeout(() => {
@@ -735,8 +775,20 @@ export class InteractiveSocket {
 
     #startLiveness(): void {
         clearInterval(this.#liveness);
-        this.#lastFrameAt = this.#now();
+        const now = this.#now();
+        this.#lastFrameAt = now;
+        this.#lastTickAt = now;
         this.#liveness = setInterval(() => this.#checkLiveness(), LIVENESS_TICK_MS);
+    }
+
+    #sendProbe(now = this.#now()): void {
+        const previous = this.#probe;
+        const id = this.#nextId('probe');
+        this.#probe = { id, sentAt: now };
+        if (previous && !this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'unsubscribe', id: previous.id }))) {
+            return;
+        }
+        this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribe', id }));
     }
 
     /**
@@ -747,7 +799,14 @@ export class InteractiveSocket {
     #checkLiveness(): void {
         if (!this.#ready) return;
         const now = this.#now();
+        const gap = now - this.#lastTickAt;
+        this.#lastTickAt = now;
         if (this.#probe) {
+            if (gap >= SLEEP_GAP_MS) {
+                // The event loop jumped across OS sleep: re-arm the probe from wake instead of dropping a live daemon at once.
+                this.#sendProbe(now);
+                return;
+            }
             if (
                 now - this.#probe.sentAt >= SOCKET_PROBE_TIMEOUT_MS &&
                 now - this.#lastFrameAt >= SOCKET_PROBE_TIMEOUT_MS
@@ -757,9 +816,7 @@ export class InteractiveSocket {
         }
         if (this.#inFlight.size === 0 && this.#subscriptions.size === 0) return;
         if (now - this.#lastFrameAt < SOCKET_IDLE_MS) return;
-        const id = this.#nextId('probe');
-        this.#probe = { id, sentAt: now };
-        this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribe', id }));
+        this.#sendProbe(now);
     }
 
     /** Nothing waits and nothing follows: no reconnect is pending for this session. */

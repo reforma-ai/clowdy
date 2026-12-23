@@ -8,6 +8,7 @@ import {
     MAX_QUEUED_REQUESTS,
     SEND_HIGH_WATER_BYTES,
     SENT_GRACE_MS,
+    SLEEP_GAP_MS,
     SOCKET_IDLE_MS,
     SOCKET_OPEN_TIMEOUT_MS,
     SOCKET_PROBE_TIMEOUT_MS,
@@ -482,6 +483,133 @@ describe('InteractiveSocket liveness', () => {
         await vi.advanceTimersByTimeAsync(SOCKET_IDLE_MS * 3);
 
         expect(at(0).sent).toHaveLength(1);
+    });
+
+    it('probes an idle open socket on wake, keeps it when answered, and drops it if unanswered', async () => {
+        const { socket, sockets, at } = session();
+        const first = socket.request(read());
+        at(0).ready();
+        at(0).reply({ type: 'response', id: at(0).sent[0]!.id, status: 200, body: {} });
+        await expect(first).resolves.toEqual({ status: 200, body: {} });
+
+        socket.wake();
+        const answeredProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(answeredProbe.id).toContain('probe');
+        at(0).reply({ type: 'subscribed', id: answeredProbe.id, cursor: 0 });
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS);
+        expect(at(0).closedWith).toBeUndefined();
+
+        socket.wake();
+        const missedProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(missedProbe.id).not.toBe(answeredProbe.id);
+
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS);
+        expect(at(0).closedWith?.code).toBe(4000);
+        expect(sockets).toHaveLength(1);
+
+        // Next request opens a fresh socket rather than hanging on the dead one.
+        const next = socket.request(read());
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        at(1).reply({ type: 'response', id: at(1).sent[0]!.id, status: 200, body: { ok: true } });
+        await expect(next).resolves.toEqual({ status: 200, body: { ok: true } });
+    });
+
+    it('re-arms an in-flight probe across a sleep clock jump instead of dropping a live socket', async () => {
+        let now = 0;
+        const { socket, sockets, at } = session({
+            lanes: ['background'],
+            name: 'bg',
+            now: () => now,
+        });
+        const statuses: FeedStatus[] = [];
+        socket.subscribe(
+            0,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).ready();
+        const subId = at(0).sent[0]!.id;
+        at(0).reply({ type: 'subscribed', id: subId, cursor: 0 });
+
+        now += SOCKET_IDLE_MS;
+        await vi.advanceTimersByTimeAsync(5_000);
+        const firstProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(firstProbe.id).toContain('probe');
+
+        // Laptop sleeps across the probe deadline without ticking the interval.
+        now += SLEEP_GAP_MS + 60_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(at(0).closedWith).toBeUndefined();
+        expect(sockets).toHaveLength(1);
+        const rearmedProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(rearmedProbe.id).not.toBe(firstProbe.id);
+
+        at(0).reply({ type: 'subscribed', id: rearmedProbe.id, cursor: 0 });
+        expect(statuses).toEqual(['connected']);
+    });
+
+    it('reconnects a waiting subscription at once and probes an active socket on wake', async () => {
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        const statuses: FeedStatus[] = [];
+        socket.subscribe(
+            2,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).drop(1006);
+        at(0).drop(1006);
+        expect(sockets).toHaveLength(1);
+
+        // Wake skips the remaining reconnect backoff.
+        socket.wake();
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        at(1).reply({ type: 'subscribed', id: at(1).sent[0]!.id, cursor: 2 });
+
+        // A second wake on a ready socket sends a liveness probe without waiting for idle timeout.
+        socket.wake();
+        const firstProbe = at(1)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(firstProbe.id).toContain('probe');
+
+        // Superseding an in-flight probe unsubscribes the old probe and handles a late ack cleanly.
+        vi.setSystemTime(Date.now() + 60_000);
+        socket.wake();
+        const secondProbe = at(1)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(secondProbe.id).not.toBe(firstProbe.id);
+        expect(at(1).sent).toContainEqual({ v: 1, type: 'unsubscribe', id: firstProbe.id });
+
+        at(1).reply({ type: 'subscribed', id: firstProbe.id, cursor: 2 });
+        expect(at(1).sent.at(-1)).toEqual({ v: 1, type: 'unsubscribe', id: firstProbe.id });
+
+        at(1).reply({ type: 'subscribed', id: secondProbe.id, cursor: 2 });
+        expect(at(1).sent.at(-1)).toEqual({ v: 1, type: 'unsubscribe', id: secondProbe.id });
+        expect(statuses).toEqual(['reconnecting', 'connected']);
+    });
+
+    it('reconnects immediately without backoff when wake() was requested during handshake', () => {
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        expect(sockets).toHaveLength(1);
+        socket.wake();
+        at(0).drop(1006);
+        expect(sockets).toHaveLength(2);
     });
 });
 

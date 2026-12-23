@@ -727,11 +727,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 <Text variant="sm" weight="medium" truncate>
                                                                     {item.name}
                                                                 </Text>
-                                                                {!needsCode && (
-                                                                    <Chip size="xs">
-                                                                        {m.desktop_connections_paired()}
-                                                                    </Chip>
-                                                                )}
+                                                                {!needsCode && <Chip size="xs">Cloud</Chip>}
                                                             </div>
                                                             <Text variant="xs" color="secondary" truncate>
                                                                 {details}

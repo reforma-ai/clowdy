@@ -27,6 +27,20 @@ export function showNotice({ level, text }: Notice): void {
 }
 
 /** Boots the desktop app's single `RootStore` against `window.desktop` or `?fixtures`. */
+function attachRootWakeListeners(onWake: () => void): () => void {
+    const onBrowserWake = () => {
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') onWake();
+    };
+    const onOnline = () => onWake();
+    window.addEventListener('online', onOnline);
+    const doc = typeof document === 'undefined' ? undefined : document;
+    doc?.addEventListener('visibilitychange', onBrowserWake);
+    return () => {
+        window.removeEventListener('online', onOnline);
+        doc?.removeEventListener('visibilitychange', onBrowserWake);
+    };
+}
+
 export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: () => void }> {
     const config = resolveDaemonConfig(location.search, window.desktop?.daemon);
 
@@ -53,6 +67,12 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
             if (config.kind === 'none') location.reload();
             else windowRoot.applyDaemonChange(address);
         }
+    });
+    const stopResume = window.desktop?.onResume?.(() => {
+        windowRoot?.wake();
+    });
+    const stopBrowserWake = attachRootWakeListeners(() => {
+        windowRoot?.wake();
     });
 
     const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
@@ -132,6 +152,8 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         disposed = true;
         stopNativeActivity();
         stopFollowing?.();
+        stopResume?.();
+        stopBrowserWake();
         stopWorkspaceStatus?.();
         stopNotificationClicks?.();
         stopNotificationFailures?.();
@@ -187,6 +209,9 @@ export function createWebRoot({
     const stopWatchingLinks = root.watchLinks();
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
+    const stopBrowserWake = attachRootWakeListeners(() => {
+        if (!disposed) root.wake();
+    });
 
     void backendsStarted.loaded.then(() => {
         if (!disposed) void backends.refresh();
@@ -200,6 +225,7 @@ export function createWebRoot({
 
     const dispose = () => {
         disposed = true;
+        stopBrowserWake();
         stopWorkspaceStatus?.();
         stopTokenWatch?.();
         backendsStarted.stop();

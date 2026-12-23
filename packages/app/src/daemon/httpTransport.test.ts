@@ -80,11 +80,21 @@ describe('HttpTransport requests', () => {
             const socket = sockets[0];
             socket.ready();
             const request = socket.sent.find(frame => frame.type === 'request')!;
+            const ackedProbes = new Set<string>();
+            const ackProbes = () => {
+                for (const probe of socket.sent.filter(frame => frame.type === 'subscribe')) {
+                    if (ackedProbes.has(probe.id)) continue;
+                    ackedProbes.add(probe.id);
+                    socket.reply({ type: 'subscribed', id: probe.id, cursor: 0 });
+                }
+            };
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)?.requests[0]?.phase).toBe('admission');
+            ackProbes();
             socket.reply({ type: 'request-state', id: request.id, state: 'queued' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)?.requests[0]?.phase).toBe('server-queue');
+            ackProbes();
             socket.reply({ type: 'request-state', id: request.id, state: 'started' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 1);
             expect(statuses.at(-1)?.requests).toEqual([]);
@@ -1432,6 +1442,77 @@ describe('HttpTransport over backend tunnel', () => {
             await expect(missing).rejects.toMatchObject({ status: 404, message: 'Project not found' });
         } finally {
             transport.close();
+        }
+    });
+
+    it('reconnects a dropped feed subscription immediately when wake() is called', async () => {
+        vi.useFakeTimers();
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: FeedStatus[] = [];
+
+        try {
+            const stop = transport.subscribe(
+                0,
+                () => undefined,
+                status => statuses.push(status)
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            sockets[0]!.reply({ type: 'subscribed', id: sockets[0]!.sent[0]!.id, cursor: 0 });
+            sockets[0]!.drop(1006);
+            expect(statuses).toEqual(['connected', 'reconnecting']);
+
+            transport.wake();
+            expect(sockets).toHaveLength(2);
+            sockets[1]!.ready();
+            sockets[1]!.reply({ type: 'subscribed', id: sockets[1]!.sent[0]!.id, cursor: 0 });
+            expect(statuses).toEqual(['connected', 'reconnecting', 'connected']);
+            stop();
+        } finally {
+            transport.close();
+            vi.useRealTimers();
+        }
+    });
+
+    it('wakes on window online and visibilitychange events until close() detaches listeners', () => {
+        const fakeWindow = new EventTarget();
+        const fakeDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+        vi.stubGlobal('window', fakeWindow);
+        vi.stubGlobal('document', fakeDocument);
+
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: FeedStatus[] = [];
+
+        try {
+            const stop = transport.subscribe(
+                0,
+                () => undefined,
+                status => statuses.push(status)
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            sockets[0]!.reply({ type: 'subscribed', id: sockets[0]!.sent[0]!.id, cursor: 0 });
+            sockets[0]!.drop(1006);
+            expect(statuses).toEqual(['connected', 'reconnecting']);
+
+            fakeWindow.dispatchEvent(new Event('online'));
+            expect(sockets).toHaveLength(2);
+            sockets[1]!.drop(1006);
+
+            fakeDocument.dispatchEvent(new Event('visibilitychange'));
+            expect(sockets).toHaveLength(3);
+            sockets[2]!.drop(1006);
+
+            transport.close();
+            fakeWindow.dispatchEvent(new Event('online'));
+            fakeDocument.dispatchEvent(new Event('visibilitychange'));
+            expect(sockets).toHaveLength(3);
+            stop();
+        } finally {
+            transport.close();
+            vi.unstubAllGlobals();
         }
     });
 });

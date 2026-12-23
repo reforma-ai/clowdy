@@ -25,6 +25,7 @@ import {
     RESPONSE_HEADERS,
     readCapped,
 } from '../workspace/wire';
+import { startSocketHeartbeat } from './heartbeat';
 
 import type { SpaceEnsurePayload } from './spaceEnsure';
 import type { WorkerMembership } from './store';
@@ -81,6 +82,7 @@ export function connectWorkspace(
     let stopped = false;
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let stopHeartbeat: (() => void) | undefined;
     const active = new Map<string, Active>();
     const cancelAll = () => {
         for (const a of active.values()) {
@@ -97,6 +99,9 @@ export function connectWorkspace(
         } as unknown as string[]);
         socket.binaryType = 'arraybuffer';
         const current = socket;
+        stopHeartbeat?.();
+        const heartbeat = startSocketHeartbeat(current as unknown as Parameters<typeof startSocketHeartbeat>[0]);
+        stopHeartbeat = heartbeat.stop;
         let bound = false;
         let operations: readonly BackendWorkspaceLiveOperation[] = [];
         const send = (frame: string | Uint8Array<ArrayBuffer>) => {
@@ -288,7 +293,11 @@ export function connectWorkspace(
             active.set(id, next);
             void serve(id, route, pickHeaders(msg.headers, REQUEST_HEADERS), actor);
         };
+        socket.onopen = () => {
+            heartbeat.activity();
+        };
         socket.onmessage = event => {
+            heartbeat.activity();
             try {
                 if (typeof event.data === 'string') {
                     if (event.data.length > (bound ? MAX_ENSURE_CONTROL : MAX_CONTROL)) throw new Error();
@@ -307,6 +316,8 @@ export function connectWorkspace(
             }
         };
         socket.onclose = () => {
+            if (stopHeartbeat === heartbeat.stop) stopHeartbeat = undefined;
+            heartbeat.stop();
             cancelAll();
             if (!stopped) {
                 retry = setTimeout(open, delay);
@@ -317,6 +328,8 @@ export function connectWorkspace(
     open();
     return () => {
         stopped = true;
+        stopHeartbeat?.();
+        stopHeartbeat = undefined;
         clearTimeout(retry);
         cancelAll();
         socket.close(1001);

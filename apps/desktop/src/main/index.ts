@@ -17,6 +17,7 @@ import {
     nativeImage,
     nativeTheme,
     net,
+    powerMonitor,
     protocol,
     safeStorage,
     session,
@@ -1116,6 +1117,16 @@ function start(): void {
         } else {
             void daemonUp(ours).catch((error: unknown) => console.warn('After the daemon came up:', error));
         }
+
+        const onResume = () => {
+            backends.wake();
+            remote.reconnectNow();
+            void refreshControl();
+            void keeper?.checkNow();
+            toAppWindows(IPC_CHANNELS.resume, undefined);
+        };
+        powerMonitor.on('resume', onResume);
+        app.on('will-quit', () => powerMonitor.off('resume', onResume));
 
         // Pair the local backend after the initial daemon startup or replacement, without delaying the window.
         void backends.start();

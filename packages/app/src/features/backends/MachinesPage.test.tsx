@@ -500,7 +500,7 @@ describe('Machines page', () => {
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
         expect(text(remoteRow)).toContain('Linux');
-        expect(text(remoteRow)).toContain('Paired');
+        expect(text(remoteRow)).toContain('Cloud');
     });
 
     it('requires Cloud sign-in before adding a direct SSH connection and opens the form after sign-in', async () => {
@@ -1477,8 +1477,7 @@ describe('Machines page', () => {
         )!;
         const rows = section.querySelectorAll('li[aria-label="Docker 2"]');
         expect(rows).toHaveLength(1);
-        expect(text(rows[0])).toContain('SSH');
-        expect(text(rows[0])).toContain('Paired');
+        expect(text(rows[0])).toContain('SSH/Cloud');
         expect(text(rows[0])).toContain('Online');
         expect(text(container)).not.toContain('Scoped sharing');
 
@@ -1564,7 +1563,8 @@ describe('Machines page', () => {
         const row = container.querySelector<HTMLElement>('li[aria-label="Docker 2"]')!;
         expect(row).not.toBeNull();
         expect(text(row)).toContain('SSH');
-        expect(text(row)).not.toContain('Paired');
+        expect(text(row)).not.toContain('SSH/Cloud');
+        expect(text(row)).not.toContain('Cloud');
         expect(buttonNamed(row, m.web_enter_confirmation_code())).toBeDefined();
 
         await press(buttonNamed(row, 'Docker 2 actions'));
@@ -1624,7 +1624,8 @@ describe('Machines page', () => {
         );
 
         const row = container.querySelector<HTMLElement>('li[aria-label="Docker Locked"]')!;
-        expect(text(row)).not.toContain('Paired');
+        expect(text(row)).not.toContain('SSH/Cloud');
+        expect(text(row)).not.toContain('Cloud');
         await press(buttonNamed(row, 'Docker Locked actions'));
         await settle();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));

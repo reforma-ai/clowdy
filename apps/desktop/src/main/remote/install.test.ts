@@ -5,7 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { sha256 } from '../bundleManifest';
-import { installCommand } from './install';
+import { installCommand, installServer } from './install';
+import { INSTALL_PROBE_COMMAND } from './installProbe';
 
 let dir: string;
 beforeEach(() => {
@@ -88,6 +89,55 @@ it
 
 it('rejects a hash that could alter the remote shell command', () => {
     expect(() => installCommand('bad; touch /tmp/unexpected')).toThrow('Invalid server package hash');
+});
+
+it.each([
+    {
+        packages: 'git openssh-client',
+        message:
+            'Required Linux packages could not be installed. On the server, run sudo apt-get update && sudo apt-get install git openssh-client, then try again.',
+    },
+    {
+        packages: 'git; other-command',
+        message:
+            'Server installation failed or the package does not support safe first installation. Check the server and try again',
+    },
+])('reports only recognized package guidance from the installer ($packages)', async ({ packages, message }) => {
+    await expect(
+        installServer(
+            { id: 'env_12345678', name: 'host', host: 'host' },
+            {
+                run: async (_program, args) => {
+                    if (args.includes('-G'))
+                        return { code: 0, signal: null, stderr: '', stdout: 'hostname host\nport 22\n' };
+                    if (args.includes(INSTALL_PROBE_COMMAND))
+                        return { code: 0, signal: null, stderr: '', stdout: 'x64' };
+                    return {
+                        code: 6,
+                        signal: null,
+                        stdout: '',
+                        stderr: `clowdy-server: install required packages with: sudo apt-get update && sudo apt-get install ${packages}\n`,
+                    };
+                },
+                start: () => {
+                    throw new Error('unexpected tunnel');
+                },
+            },
+            { knownHosts: '/tmp/known-hosts', nullDevice: '/dev/null' },
+            { has: async () => true } as never,
+            {
+                repo: 'example/repo',
+                shellVersion: '1.0.0',
+                bundleVersion: 42,
+                protocol: 7,
+                publicKey: '',
+                fetch: async () => {
+                    throw new Error('unexpected download');
+                },
+                buildLocalPackage: async () => Buffer.from('local package'),
+            }
+        )
+    ).rejects.toThrow(message);
 });
 
 it('does not start the installer when cancellation arrives during a download', async () => {

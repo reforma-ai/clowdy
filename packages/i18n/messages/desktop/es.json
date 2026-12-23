@@ -4209,6 +4209,8 @@
     "desktop_loading_app": "Cargando la aplicación…",
     "desktop_loading_spaces": "Cargando espacios…",
     "desktop_connecting_to_devices": "Conectando con tus dispositivos…",
+    "desktop_syncing_with_devices": "Sincronizando con dispositivos",
+    "desktop_loading_chat": "Cargando chat…",
     "desktop_loading_chats_from_device": "Cargando chats de {machine}…",
     "desktop_loading_chats": "Cargando chats…",
     "desktop_loading_details": "Cargando detalles…",

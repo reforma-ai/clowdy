@@ -18,6 +18,7 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import {
     Archive,
+    AttentionCircle,
     Check,
     Close,
     CornerBottomLeft,
@@ -131,7 +132,6 @@ const NO_MISSING: ReadonlySet<FolderId> = new Set();
 /** The ids of the rows a grouped list adds: the heading of a folder's group, and the row of a group with no chat. Chat ids never look like them. */
 const GROUP_PREFIX = '@folder:';
 const EMPTY_PREFIX = '@empty:';
-const LOADING_PREFIX = '@loading:';
 const LINKED_THREAD_PREFIX = '@linked-thread:';
 const ARCHIVE_PREFIX = '@archive:';
 const DRAFT_PREFIX = '@draft:';
@@ -176,13 +176,21 @@ interface DeviceSection {
     daemonId: string;
     machineName: string;
     status: DaemonMachineChoice['status'];
-    loading?: boolean;
     error?: string;
     showHeader: boolean;
     entries: ListEntry[];
     archived: (Chat & { archivedAt: number })[];
     state?: ProjectState;
     transport?: Transport;
+}
+
+type SyncDeviceState = 'loading' | 'done' | 'failed';
+
+interface SyncDeviceItem {
+    daemonId: string;
+    isLocal: boolean;
+    name: string;
+    state: SyncDeviceState;
 }
 
 /** The key of a line's row in the grid list: a chat's id, a sub-agent's run id, or the id of a heading or a note. */
@@ -235,6 +243,7 @@ export function AgentList({
     missingByDaemon,
     activeBinding,
     ensuringMachine,
+    devicesLoading = false,
     preview = false,
 }: {
     selection: AgentSelection;
@@ -253,6 +262,7 @@ export function AgentList({
     missingByDaemon?: ReadonlyMap<string, ReadonlySet<FolderId>>;
     activeBinding?: DaemonProjectBinding;
     ensuringMachine?: string | null;
+    devicesLoading?: boolean;
     preview?: boolean;
 }) {
     const root = useRootStore();
@@ -289,16 +299,31 @@ export function AgentList({
         status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
     const isDaemonConnecting = (daemonId: string) =>
         typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
+    const choiceRank = new Map((machineChoices ?? []).map((choice, index) => [choice.daemonId, index]));
+    const compareDevices = (
+        a: { daemonId: string; isLocal: boolean; name: string },
+        b: { daemonId: string; isLocal: boolean; name: string }
+    ) => {
+        if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+        const ra = choiceRank.get(a.daemonId);
+        const rb = choiceRank.get(b.daemonId);
+        if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
+        if (ra !== undefined && rb === undefined) return -1;
+        if (ra === undefined && rb !== undefined) return 1;
+        return a.name.localeCompare(b.name) || a.daemonId.localeCompare(b.daemonId);
+    };
     const rawBindings = (bindings ?? [fallbackBinding]).filter(
         (binding): binding is DaemonProjectBinding & { state: ProjectState } =>
             Boolean(
                 binding.state && !binding.state.backendOnly && (binding.isLocal || binding.state.status === 'ready')
             )
     );
-    const loadedBindings = [
-        ...rawBindings.filter(binding => binding.isLocal),
-        ...rawBindings.filter(binding => !binding.isLocal),
-    ];
+    const loadedBindings = [...rawBindings].sort((a, b) =>
+        compareDevices(
+            { daemonId: a.daemonId, isLocal: a.isLocal, name: root.daemonLabel(a.daemonId) },
+            { daemonId: b.daemonId, isLocal: b.isLocal, name: root.daemonLabel(b.daemonId) }
+        )
+    );
     const defaultBinding = loadedBindings[0] ?? fallbackBinding;
     const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
     const allChats = new Map<ChatId, Chat>();
@@ -923,46 +948,50 @@ export function AgentList({
     }
 
     const devices = loadedDevices.filter(device => device.entries.length > 0);
-    const seenDeviceIds = new Set(devices.map(device => device.daemonId));
-    for (const binding of bindings ?? []) {
-        if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
-        const loading =
-            ensuringMachine === binding.daemonId ||
-            binding.status === 'connecting' ||
-            (!isTerminalStatus(binding.status) &&
-                (!binding.state || binding.state.status === 'loading' || isDaemonConnecting(binding.daemonId)));
-        if (!loading) continue;
-        seenDeviceIds.add(binding.daemonId);
-        devices.push({
-            daemonId: binding.daemonId,
-            machineName: root.daemonLabel(binding.daemonId),
-            status: binding.status,
-            loading,
-            ...(binding.error && { error: binding.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
+    const syncItems: SyncDeviceItem[] = [];
+    if (
+        bindings !== undefined ||
+        (machineChoices && machineChoices.length > 0) ||
+        devicesLoading ||
+        Boolean(ensuringMachine)
+    ) {
+        const seenSyncIds = new Set<string>();
+        const bindingById = new Map((bindings ?? []).map(binding => [binding.daemonId, binding]));
+        for (const binding of bindings ?? []) {
+            seenSyncIds.add(binding.daemonId);
+            const loading =
+                ensuringMachine === binding.daemonId ||
+                binding.status === 'connecting' ||
+                (!isTerminalStatus(binding.status) &&
+                    (!binding.state || binding.state.status === 'loading' || isDaemonConnecting(binding.daemonId)));
+            const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
+            syncItems.push({
+                daemonId: binding.daemonId,
+                isLocal: binding.isLocal,
+                name: root.daemonLabel(binding.daemonId),
+                state: loading ? 'loading' : failed ? 'failed' : 'done',
+            });
+        }
+        for (const choice of machineChoices ?? []) {
+            if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
+            const loading =
+                ensuringMachine === choice.daemonId ||
+                choice.status === 'connecting' ||
+                (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
+            const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
+            if (!loading && !choice.online && !failed) continue;
+            seenSyncIds.add(choice.daemonId);
+            syncItems.push({
+                daemonId: choice.daemonId,
+                isLocal: choice.isLocal,
+                name: choice.name || root.daemonLabel(choice.daemonId),
+                state: loading ? 'loading' : failed ? 'failed' : 'done',
+            });
+        }
+        syncItems.sort(compareDevices);
     }
-    for (const choice of machineChoices ?? []) {
-        if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
-        const loading =
-            ensuringMachine === choice.daemonId ||
-            choice.status === 'connecting' ||
-            (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
-        if (!loading) continue;
-        seenDeviceIds.add(choice.daemonId);
-        devices.push({
-            daemonId: choice.daemonId,
-            machineName: choice.name || root.daemonLabel(choice.daemonId),
-            status: choice.status,
-            loading,
-            ...(choice.error && { error: choice.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
-    }
+    const isSyncing =
+        Boolean(devicesLoading) || Boolean(ensuringMachine) || syncItems.some(item => item.state === 'loading');
 
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
     const entries: ListEntry[] = [
@@ -1766,13 +1795,15 @@ export function AgentList({
                         selectionMode="single"
                         disallowEmptySelection
                         selectedKeys={selectedId}
-                        renderEmptyState={() => (
-                            <PanelEmptyRow>
-                                {hasReadyDevice
-                                    ? m.desktop_workspace_no_chats_yet()
-                                    : m.desktop_conversation_chats_unavailable()}
-                            </PanelEmptyRow>
-                        )}
+                        renderEmptyState={() =>
+                            isSyncing ? null : (
+                                <PanelEmptyRow>
+                                    {hasReadyDevice
+                                        ? m.desktop_workspace_no_chats_yet()
+                                        : m.desktop_conversation_chats_unavailable()}
+                                </PanelEmptyRow>
+                            )
+                        }
                         onSelectionChange={keys => {
                             const [id] = keys === 'all' ? [] : keys;
 
@@ -1790,7 +1821,7 @@ export function AgentList({
                                         device.status === 'failed' ||
                                         device.status === 'unavailable'
                                       ? 'offline'
-                                      : device.status === 'connecting' && !device.loading
+                                      : device.status === 'connecting'
                                         ? 'connecting'
                                         : undefined;
                             const statusLabel =
@@ -1815,7 +1846,6 @@ export function AgentList({
                                     className={styles.deviceSection}
                                     data-device-section={device.daemonId}
                                     data-device-status={device.status}
-                                    data-device-loading={device.loading || undefined}
                                 >
                                     <GridListHeader
                                         className={styles.deviceHeader}
@@ -1838,22 +1868,7 @@ export function AgentList({
                                             )}
                                         </span>
                                     </GridListHeader>
-                                    {device.loading ? (
-                                        <GridListItem
-                                            key={`${LOADING_PREFIX}${device.daemonId}`}
-                                            id={`${LOADING_PREFIX}${device.daemonId}`}
-                                            text={m.desktop_loading_chats()}
-                                            className={styles.deviceLoading}
-                                            isDisabled
-                                        >
-                                            <Text as="div" slot="label" className={styles.deviceLoadingLabel}>
-                                                <Spinner size="xs" />
-                                                <span className={styles.title}>{m.desktop_loading_chats()}</span>
-                                            </Text>
-                                        </GridListItem>
-                                    ) : (
-                                        device.entries.map(renderEntry)
-                                    )}
+                                    {device.entries.map(renderEntry)}
                                 </GridListSection>,
                             ];
                         })}
@@ -1862,6 +1877,41 @@ export function AgentList({
             </PanelContent>
 
             <ChatListCard />
+
+            {isSyncing && (
+                <div className={styles.syncCard} role="status" data-syncing-devices>
+                    <div className={styles.syncHeader}>
+                        <Text variant="xs" weight="medium">
+                            {m.desktop_syncing_with_devices()}
+                        </Text>
+                    </div>
+                    {syncItems.length > 0 && (
+                        <ul className={styles.syncList}>
+                            {syncItems.map(item => (
+                                <li
+                                    key={item.daemonId}
+                                    className={styles.syncItem}
+                                    data-sync-device={item.daemonId}
+                                    data-sync-state={item.state}
+                                >
+                                    <span className={styles.syncIcon} aria-hidden="true">
+                                        {item.state === 'done' ? (
+                                            <Check size={12} />
+                                        ) : item.state === 'failed' ? (
+                                            <AttentionCircle size={12} />
+                                        ) : (
+                                            <Spinner size="unset" className={styles.syncSpinner} />
+                                        )}
+                                    </span>
+                                    <Text variant="xs" color={item.state === 'done' ? 'secondary' : 'default'} truncate>
+                                        {item.name}
+                                    </Text>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
 
             <Show when={contextMenu.isOpen ? menuChat : null}>
                 {chat => (

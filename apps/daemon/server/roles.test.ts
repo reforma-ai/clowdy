@@ -35,7 +35,8 @@ afterEach(() => {
 
 /** Sources the control script (nothing runs) in a `sh` with a throwaway home, runs `body`, and answers what it printed. */
 function sh(body: string, env: Record<string, string> = {}): { out: string; err: string; code: number } {
-    const result = Bun.spawnSync(['sh', '-c', `. "${script}"; ${body}`], {
+    const hostPackages = 'apt_package_installed() { :; }; git() { :; }; ssh() { :; }; curl() { :; }';
+    const result = Bun.spawnSync(['sh', '-c', `. "${script}"; ${hostPackages}; ${body}`], {
         env: { PATH: process.env.PATH ?? '', HOME: home, CLOWDY_SERVER_SOURCE_ONLY: '1', ...env },
     });
 

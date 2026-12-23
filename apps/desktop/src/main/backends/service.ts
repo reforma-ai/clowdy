@@ -1219,6 +1219,20 @@ export class BackendService implements BackendsBridge {
         return this.#concurrent(() => this.#retry(id));
     }
 
+    /** Revalidates open workspace tunnels and retries unreachable backends immediately after wake. */
+    wake(): void {
+        if (this.#closed) return;
+        for (const workspace of this.#workspaces.values()) workspace.refreshDirect();
+        for (const id of [...this.#retryTimers.keys()]) {
+            this.#clearRetryTimer(id);
+            const task =
+                id === LOCAL_BACKEND_CONNECTION_ID
+                    ? this.#concurrent(() => this.#runLocal())
+                    : this.#concurrent(() => this.#check(id));
+            void task.catch(() => undefined);
+        }
+    }
+
     async #retry(id: string): Promise<BackendConnection> {
         if (id === LOCAL_BACKEND_CONNECTION_ID) {
             this.#local = { ...this.#local, status: 'starting', detail: undefined };

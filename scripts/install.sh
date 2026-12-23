@@ -6,7 +6,7 @@
 # On macOS, it downloads the signed app, verifies its SHA-512 checksum against latest-mac.yml, and moves
 # Clowdy.app to /Applications (or ~/Applications). On Linux, it reads ota/manifest.json, downloads the
 # matching linux-x64 or linux-arm64 server package, verifies its SHA-256 checksum against
-# server-manifest-<version>.json (or `<tarball>.sha256`), and runs its install.sh. Needs no sudo.
+# server-manifest-<version>.json (or `<tarball>.sha256`), and runs its install.sh for the current account.
 #
 # Settings, all optional, as environment variables:
 #   CLOWDY_VERSION       install this version instead of the latest

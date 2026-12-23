@@ -249,6 +249,7 @@ async function harness(
         environment?: RemoteEnvironment;
         host?: FakeHost;
         reverseTarget?: () => number | undefined;
+        timings?: Partial<ConnectionDeps['timings']>;
     } = {}
 ) {
     const dir = mkdtempSync(path.join(tmpdir(), 'clowdy-connection-'));
@@ -287,6 +288,7 @@ async function harness(
             backoffMinMs: 20,
             backoffMaxMs: 80,
             stableMs: 60_000,
+            ...options.timings,
         },
     };
 
@@ -1113,5 +1115,21 @@ describe('ending the connection', () => {
             protocol: PROTOCOL_VERSION,
             distro: 'debian',
         });
+    });
+
+    test('reconnectNow() wakes a reconnecting connection from backoff at once', async () => {
+        const { connection, host } = await harness({
+            timings: { backoffMinMs: 60_000, backoffMaxMs: 60_000 },
+        });
+
+        await connection.start();
+        host.discoveryFailure = { code: 255, signal: null, stdout: '', stderr: 'Connection refused' };
+        host.tunnels[0].end('Connection reset');
+        await until(() => connection.status.state === 'reconnecting', 'reconnecting');
+
+        host.discoveryFailure = undefined;
+        connection.reconnectNow();
+        await until(() => connection.status.state === 'connected', 'reconnected immediately', 1000);
+        expect(host.liveTunnels).toHaveLength(1);
     });
 });

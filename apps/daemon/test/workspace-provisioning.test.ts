@@ -90,6 +90,55 @@ test('a failed clone can be retried without exposing raw Git errors', async () =
     expect((await service.prepare(request()))[0]!.source).toBe('managed');
 });
 
+test('a machine without Git reports the missing executable', async () => {
+    const path = process.env.PATH;
+    process.env.PATH = temp;
+    try {
+        await expect(new WorkspaceProvisioner(join(temp, 'machine')).prepare(request())).rejects.toMatchObject({
+            code: 'git_failed',
+            message: 'Install Git on this machine and try again',
+        });
+    } finally {
+        process.env.PATH = path;
+    }
+});
+
+test.skipIf(process.platform === 'win32').each([
+    {
+        failure: 'missing credentials',
+        stderr: "fatal: could not read Username for 'https://example.test': terminal prompts disabled",
+        guidance:
+            'Git authentication failed on this machine. Configure Git credentials for the account running Clowdy and try again.',
+    },
+    {
+        failure: 'an unverified SSH host',
+        stderr: 'Host key verification failed.',
+        guidance:
+            'SSH could not verify the Git server on this machine. Verify its host key for the account running Clowdy and try again.',
+    },
+])('a noninteractive clone explains $failure', async ({ stderr, guidance }) => {
+    await writeFile(
+        join(temp, 'git'),
+        `#!/bin/sh
+cat >&2 <<'ERROR'
+${stderr}
+ERROR
+exit 128
+`,
+        { mode: 0o755 }
+    );
+    const path = process.env.PATH;
+    process.env.PATH = `${temp}:${path}`;
+    try {
+        await expect(new WorkspaceProvisioner(join(temp, 'machine')).prepare(request())).rejects.toMatchObject({
+            code: 'git_failed',
+            message: guidance,
+        });
+    } finally {
+        process.env.PATH = path;
+    }
+});
+
 test('concurrent service instances cannot race a clone and retry reuses the winner', async () => {
     const root = join(temp, 'machine');
     const results = await Promise.allSettled([

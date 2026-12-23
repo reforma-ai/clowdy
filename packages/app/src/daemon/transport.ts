@@ -195,6 +195,10 @@ export interface Transport {
     readonly isLocal?: boolean;
     /** Optional diagnostics for a live HTTP connection. */
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
+    /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
+    wake?: () => void;
+    /** Closes underlying sockets and releases global wake listeners. */
+    close?: () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;
     getProjectSnapshot: (projectId: ProjectId, query?: ProjectSnapshotQuery) => Promise<ProjectSnapshot>;
     /**
