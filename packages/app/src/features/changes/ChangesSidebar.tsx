@@ -27,8 +27,9 @@ import { CommitBox } from './CommitBox';
 import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
 import { changeComparisonBase } from './changeComparisonBase';
-import { commitsWords, createRepositoryButton } from './changesActions';
+import { createRepositoryButton } from './changesActions';
 import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
+import { comparisonRelation } from './comparisonRelation';
 import { resolveRemoteRepository } from './forgeWords';
 import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubSetup } from './GitHubSetup';
@@ -84,23 +85,19 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
     const label = `${m.desktop_workspace_comparison_base()}: ${baseLabel}`;
     const ahead = base?.state === 'ready' ? base.ahead : 0;
     const behind = base?.state === 'ready' ? base.behind : 0;
-    const relation =
-        ahead > 0 && behind > 0
-            ? m.desktop_workspace_comparison_relation_diverged({ ahead, behind })
-            : behind > 0
-              ? m.desktop_workspace_comparison_relation_behind({ commits: commitsWords(behind) })
-              : ahead > 0
-                ? m.desktop_workspace_comparison_relation_ahead({ commits: commitsWords(ahead) })
-                : base?.state === 'ready' && !facts.status.stale
-                  ? m.desktop_workspace_comparison_relation_up_to_date()
-                  : undefined;
-    const comparison = !compact && relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
+    const relation = comparisonRelation(ahead, behind);
+    const upToDate =
+        base?.state === 'ready' && !facts.status.stale
+            ? m.desktop_workspace_comparison_relation_up_to_date()
+            : undefined;
+    const relationText = relation?.text ?? upToDate;
+    const comparison = !compact && relationText !== undefined ? `${current} ${relationText} ${baseLabel}` : undefined;
 
     return (
         <div className={styles.baseControl}>
-            {!compact && relation && (
+            {!compact && relationText && (
                 <Text color="secondary" truncate className={styles.baseRelation}>
-                    {relation}
+                    {relation?.content ?? upToDate}
                 </Text>
             )}
             <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
