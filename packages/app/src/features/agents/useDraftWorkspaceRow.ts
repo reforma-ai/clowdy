@@ -22,7 +22,9 @@ export function useDraftWorkspaceRow(
     const root = useOptionalRootStore();
     const transport = usePlaceTransport({ projectId });
     const ui = useProjectUi();
-    const { chats } = useProjectState();
+    const project = useProjectState();
+    const { chats } = project;
+    const placeReady = Boolean(folderId) && !project.backendOnly && project.status !== 'loading';
     const path = choice?.mode === 'existing' ? choice.path : undefined;
     const { draftWorkspaceRow: row } = ui;
     const asked = row !== null && path !== undefined && row.folderId === folderId && samePath(row.path, path);
@@ -42,6 +44,7 @@ export function useDraftWorkspaceRow(
     }, [row, shared, ui]);
 
     useEffect(() => {
+        if (!placeReady) return;
         if (path === undefined) {
             if (ui.draftWorkspaceRow) ui.setDraftWorkspaceRow(null);
 
@@ -69,5 +72,5 @@ export function useDraftWorkspaceRow(
         return () => {
             stale = true;
         };
-    }, [root, transport, ui, projectId, folderId, path, asked]);
+    }, [root, transport, ui, projectId, folderId, path, asked, placeReady]);
 }

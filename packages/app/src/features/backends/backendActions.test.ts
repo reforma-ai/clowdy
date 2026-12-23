@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
     disableRemoteControl,
@@ -33,6 +33,10 @@ let store: Backends;
 let bridge: MockBackends;
 let daemon: MockDaemon;
 
+afterEach(() => {
+    vi.unstubAllGlobals();
+});
+
 async function start(routes: Record<string, Answer> = {}, state: WorkerBackendState = { memberships: [], links: [] }) {
     bridge = mockBackends([TEAM_BACKEND], {
         'POST /v1/pairings': ok({ code: 'CODE', expiresAt: 1 }),
@@ -58,6 +62,69 @@ describe('pairing this computer', () => {
             ca: '-----BEGIN CERTIFICATE-----',
         });
         expect(store.worker.memberships).toHaveLength(1);
+    });
+
+    it('seeds a friendly hardware model title on first pairing and ignores raw identifiers or bridge failures', async () => {
+        const computerInfo = vi
+            .fn()
+            .mockResolvedValueOnce({ model: 'MacBook Pro (16-inch, 2023)' })
+            .mockResolvedValueOnce({ model: 'Mac14,6' })
+            .mockRejectedValueOnce(new Error('IPC unavailable'));
+        vi.stubGlobal('window', { desktop: { computerInfo } });
+
+        await start();
+        await pairThisComputer(store, TEAM_BACKEND);
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({
+            url: 'https://backend.example:8443',
+            code: 'CODE',
+            name: 'MacBook Pro',
+            ca: '-----BEGIN CERTIFICATE-----',
+        });
+
+        await start();
+        await pairThisComputer(store, TEAM_BACKEND);
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({
+            url: 'https://backend.example:8443',
+            code: 'CODE',
+            ca: '-----BEGIN CERTIFICATE-----',
+        });
+
+        await start();
+        await pairThisComputer(store, TEAM_BACKEND);
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({
+            url: 'https://backend.example:8443',
+            code: 'CODE',
+            ca: '-----BEGIN CERTIFICATE-----',
+        });
+    });
+
+    it('preserves an existing custom machine name from another connected backend instead of computerInfo', async () => {
+        const computerInfo = vi.fn(async () => ({ model: 'MacBook Pro (16-inch, 2023)' }));
+        vi.stubGlobal('window', { desktop: { computerInfo } });
+
+        bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+            'POST /v1/pairings': ok({ code: 'CODE', expiresAt: 1 }),
+            'GET /v1/machines': req =>
+                req.connectionId === LOCAL.id ? ok([machine({ id: 'machine_local', name: 'Studio Mac' })]) : ok([]),
+            'GET /v1/teams': ok([]),
+        });
+        daemon = mockDaemon({
+            memberships: [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'machine_local', pinnedCa: false }],
+            links: [],
+        });
+        store = new Backends();
+        await store.start(bridge, daemon.transport).loaded;
+        await store.refresh();
+
+        await pairThisComputer(store, TEAM_BACKEND);
+
+        expect(daemon.pairBackendWorker).toHaveBeenCalledWith({
+            url: 'https://backend.example:8443',
+            code: 'CODE',
+            name: 'Studio Mac',
+            ca: '-----BEGIN CERTIFICATE-----',
+        });
+        expect(computerInfo).not.toHaveBeenCalled();
     });
 
     it('does not redeem a code after the connected account changed while it was being created', async () => {

@@ -131,6 +131,7 @@ const NO_MISSING: ReadonlySet<FolderId> = new Set();
 /** The ids of the rows a grouped list adds: the heading of a folder's group, and the row of a group with no chat. Chat ids never look like them. */
 const GROUP_PREFIX = '@folder:';
 const EMPTY_PREFIX = '@empty:';
+const LOADING_PREFIX = '@loading:';
 const LINKED_THREAD_PREFIX = '@linked-thread:';
 const ARCHIVE_PREFIX = '@archive:';
 const DRAFT_PREFIX = '@draft:';
@@ -175,6 +176,7 @@ interface DeviceSection {
     daemonId: string;
     machineName: string;
     status: DaemonMachineChoice['status'];
+    loading?: boolean;
     error?: string;
     showHeader: boolean;
     entries: ListEntry[];
@@ -232,6 +234,7 @@ export function AgentList({
     infoByDaemon,
     missingByDaemon,
     activeBinding,
+    ensuringMachine,
     preview = false,
 }: {
     selection: AgentSelection;
@@ -249,6 +252,7 @@ export function AgentList({
     infoByDaemon?: ReadonlyMap<string, ProjectInfo>;
     missingByDaemon?: ReadonlyMap<string, ReadonlySet<FolderId>>;
     activeBinding?: DaemonProjectBinding;
+    ensuringMachine?: string | null;
     preview?: boolean;
 }) {
     const root = useRootStore();
@@ -281,9 +285,15 @@ export function AgentList({
         project: project.project,
         state: project,
     };
+    const isTerminalStatus = (status: DaemonMachineChoice['status']) =>
+        status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
+    const isDaemonConnecting = (daemonId: string) =>
+        typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
     const rawBindings = (bindings ?? [fallbackBinding]).filter(
         (binding): binding is DaemonProjectBinding & { state: ProjectState } =>
-            Boolean(binding.state && !binding.state.backendOnly)
+            Boolean(
+                binding.state && !binding.state.backendOnly && (binding.isLocal || binding.state.status === 'ready')
+            )
     );
     const loadedBindings = [
         ...rawBindings.filter(binding => binding.isLocal),
@@ -897,42 +907,49 @@ export function AgentList({
         });
     }
 
-    if (root.cloudOnly) {
-        const seenDeviceIds = new Set(devices.map(device => device.daemonId));
-        for (const binding of bindings ?? []) {
-            if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
-            seenDeviceIds.add(binding.daemonId);
-            devices.push({
-                daemonId: binding.daemonId,
-                machineName: root.daemonLabel(binding.daemonId),
-                status: binding.status,
-                ...(binding.error && { error: binding.error }),
-                showHeader: true,
-                entries: [],
-                archived: [],
-            });
+    const seenDeviceIds = new Set(devices.map(device => device.daemonId));
+    for (const binding of bindings ?? []) {
+        if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
+        if (binding.state && !binding.state.backendOnly && binding.state.status === 'ready') continue;
+        const loading =
+            ensuringMachine === binding.daemonId ||
+            binding.status === 'connecting' ||
+            (!isTerminalStatus(binding.status) &&
+                (!binding.state || binding.state.status === 'loading' || isDaemonConnecting(binding.daemonId)));
+        if (!root.cloudOnly && !loading) continue;
+        seenDeviceIds.add(binding.daemonId);
+        devices.push({
+            daemonId: binding.daemonId,
+            machineName: root.daemonLabel(binding.daemonId),
+            status: binding.status,
+            loading,
+            ...(binding.error && { error: binding.error }),
+            showHeader: true,
+            entries: [],
+            archived: [],
+        });
+    }
+    for (const choice of machineChoices ?? []) {
+        if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
+        if (choice.binding?.state && !choice.binding.state.backendOnly && choice.binding.state.status === 'ready') {
+            continue;
         }
-        for (const choice of machineChoices ?? []) {
-            if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
-            const showUnloadedDevice =
-                !choice.online ||
-                choice.status === 'connecting' ||
-                choice.status === 'offline' ||
-                choice.status === 'revoked' ||
-                choice.status === 'failed' ||
-                choice.status === 'unavailable';
-            if (!showUnloadedDevice) continue;
-            seenDeviceIds.add(choice.daemonId);
-            devices.push({
-                daemonId: choice.daemonId,
-                machineName: choice.name || root.daemonLabel(choice.daemonId),
-                status: choice.status,
-                ...(choice.error && { error: choice.error }),
-                showHeader: true,
-                entries: [],
-                archived: [],
-            });
-        }
+        const loading =
+            ensuringMachine === choice.daemonId ||
+            choice.status === 'connecting' ||
+            (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
+        if (!root.cloudOnly && !loading) continue;
+        seenDeviceIds.add(choice.daemonId);
+        devices.push({
+            daemonId: choice.daemonId,
+            machineName: choice.name || root.daemonLabel(choice.daemonId),
+            status: choice.status,
+            loading,
+            ...(choice.error && { error: choice.error }),
+            showHeader: true,
+            entries: [],
+            archived: [],
+        });
     }
 
     if (!groupedByWorktree && !grouped && allArchived.length && !draftItems.length && totalSimpleRows === 0) {
@@ -1719,14 +1736,19 @@ export function AgentList({
                     fullWidth
                     aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
-                    onPress={() =>
+                    onPress={() => {
+                        const candidateState = activeBinding ? activeBinding.state : defaultBinding.state;
+                        const targetState =
+                            candidateState && !candidateState.backendOnly && candidateState.project.folders.length > 0
+                                ? candidateState
+                                : undefined;
                         openNewChat(
-                            activeBinding?.state ?? defaultBinding.state,
+                            targetState,
                             ui,
                             undefined,
                             activeBinding && !activeBinding.isLocal ? activeBinding.daemonId : null
-                        )
-                    }
+                        );
+                    }}
                 >
                     <Plus aria-hidden="true" /> {m.desktop_conversation_new_chat()}
                 </Button>
@@ -1752,18 +1774,18 @@ export function AgentList({
                     >
                         {orphanDrafts.map(renderDraft)}
                         {devices.flatMap(device => {
-                            if (device.entries.length === 0 && !root.cloudOnly) return [];
+                            if (device.entries.length === 0 && !device.loading && !root.cloudOnly) return [];
                             if (!device.showHeader) return device.entries.map(renderEntry);
                             const sectionId = `@device:${device.daemonId}`;
                             const badgeStatus =
                                 device.status === 'revoked'
                                     ? 'revoked'
-                                    : device.status === 'connecting'
-                                      ? 'connecting'
-                                      : device.status === 'offline' ||
-                                          device.status === 'failed' ||
-                                          device.status === 'unavailable'
-                                        ? 'offline'
+                                    : device.status === 'offline' ||
+                                        device.status === 'failed' ||
+                                        device.status === 'unavailable'
+                                      ? 'offline'
+                                      : device.status === 'connecting' && !device.loading
+                                        ? 'connecting'
                                         : undefined;
                             const statusLabel =
                                 badgeStatus === 'revoked'
@@ -1787,6 +1809,7 @@ export function AgentList({
                                     className={styles.deviceSection}
                                     data-device-section={device.daemonId}
                                     data-device-status={device.status}
+                                    data-device-loading={device.loading || undefined}
                                 >
                                     <GridListHeader
                                         className={styles.deviceHeader}
@@ -1809,7 +1832,20 @@ export function AgentList({
                                             )}
                                         </span>
                                     </GridListHeader>
-                                    {device.entries.map(renderEntry)}
+                                    {device.loading ? (
+                                        <GridListItem
+                                            key={`${LOADING_PREFIX}${device.daemonId}`}
+                                            id={`${LOADING_PREFIX}${device.daemonId}`}
+                                            text={m.desktop_loading_chats()}
+                                            icon={<Spinner size="xs" />}
+                                            className={styles.deviceLoading}
+                                            isDisabled
+                                        >
+                                            <span className={styles.title}>{m.desktop_loading_chats()}</span>
+                                        </GridListItem>
+                                    ) : (
+                                        device.entries.map(renderEntry)
+                                    )}
                                 </GridListSection>,
                             ];
                         })}

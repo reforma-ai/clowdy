@@ -23,9 +23,22 @@ import { remoteEnvironments } from '../remote/remoteStore';
 import { thisComputerInSentence, thisComputerName } from '../remote/remoteView';
 import styles from './Backends.module.css';
 import { CloudSection } from './BackendsPage';
-import { disableRemoteControl, enableRemoteControl, unpairMachine } from './backendActions';
+import {
+    disableRemoteControl,
+    enableRemoteControl,
+    friendlyDeviceName,
+    renameMachine,
+    unpairMachine,
+} from './backendActions';
 import { BackendRequestError, backends } from './backendsStore';
-import { isConnected, isThisComputer, localPlatform, machineDescription, platformLabel } from './backendsView';
+import {
+    isConnected,
+    isThisComputer,
+    localPlatform,
+    machineDescription,
+    membershipOn,
+    platformLabel,
+} from './backendsView';
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import {
@@ -84,14 +97,14 @@ function findMachineOn(connection: BackendConnection | undefined): BackendMachin
     return machines.find(machine => isThisComputer(machine, connection.backendId, backends.worker.memberships));
 }
 
-function findFallbackLocalMachine(): BackendMachineView | undefined {
+function findFallbackLocalTarget(): { connection: BackendConnection; machine: BackendMachineView } | undefined {
     const ordered = [
         ...backends.connected.filter(connection => connection.kind === 'local'),
         ...backends.connected.filter(connection => connection.kind !== 'local'),
     ];
     for (const connection of ordered) {
         const match = findMachineOn(connection);
-        if (match) return match;
+        if (match) return { connection, machine: match };
     }
     return undefined;
 }
@@ -99,10 +112,10 @@ function findFallbackLocalMachine(): BackendMachineView | undefined {
 function splitModel(model: string | undefined): { title?: string; detail?: string } {
     if (!model) return {};
     const trimmed = model.trim();
+    const title = friendlyDeviceName(trimmed);
     const match = /^(.+?)\s*\(([^)]+)\)$/.exec(trimmed);
-    if (!match) return { title: trimmed };
-    const detail = match[2]?.split(',')[0]?.trim();
-    return { title: match[1]?.trim(), ...(detail && { detail }) };
+    const detail = match?.[2]?.split(',')[0]?.trim();
+    return { ...(title && { title }), ...(detail && { detail }) };
 }
 
 function firstPendingConfirmation(requests: BackendClientTrustRequest[] | undefined, now: number) {
@@ -327,16 +340,24 @@ export const MachinesPage = observer(function MachinesPage() {
 
     const cloud = backends.activeRemote;
     const cloudMachine = findMachineOn(cloud);
-    const machine = cloudMachine ?? findFallbackLocalMachine();
+    const thisDeviceTarget =
+        cloud && isConnected(cloud) && cloudMachine
+            ? { connection: cloud, machine: cloudMachine }
+            : findFallbackLocalTarget();
+    const machine = thisDeviceTarget?.machine;
+    const canRenameThisDevice = Boolean(
+        thisDeviceTarget &&
+            (!thisDeviceTarget.connection.user ||
+                thisDeviceTarget.machine.ownerUserId === thisDeviceTarget.connection.user.id)
+    );
     const computerTitle = thisComputerName();
     const computerPhrase = thisComputerInSentence();
-    const name = machine?.name ?? computerTitle;
     const platform = machine?.platform ?? localPlatform();
     const localDistro = computerInfo?.distro ?? cloudMachine?.capabilities?.distro ?? machine?.capabilities?.distro;
     const PlatformIcon = platform === 'linux' ? linuxDistroIcon(localDistro) : PLATFORM_ICONS[platform];
     const osSummary = machine?.arch ? `${platformLabel(platform)} (${machine.arch})` : platformLabel(platform);
     const { title: modelTitle, detail: modelDetail } = splitModel(computerInfo?.model);
-    const headline = modelTitle ?? name;
+    const headline = machine?.name ?? modelTitle ?? computerTitle;
     const subtitle = machineSubtitle(osSummary, computerInfo, modelDetail);
     const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
     const remoteConnections = [
@@ -458,6 +479,33 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
+    const renameThisDevice = (target: { connection: BackendConnection; machine: BackendMachineView }) => {
+        openRenameMachineDialog(backends, target.connection, target.machine, {
+            onRenamed: async nextName => {
+                const seenBackendIds = new Set<string>(
+                    target.connection.backendId ? [target.connection.backendId] : []
+                );
+                const syncs: Promise<unknown>[] = [];
+                for (const other of backends.connected) {
+                    if (other.id === target.connection.id) continue;
+                    if (!other.backendId || seenBackendIds.has(other.backendId)) continue;
+                    const membership = membershipOn(backends.worker.memberships, other.backendId);
+                    if (!membership) continue;
+                    const existing = backends.directories
+                        .get(other.id)
+                        ?.machines.find(item => item.id === membership.machineId);
+                    if (existing?.name === nextName) continue;
+                    if (existing && other.user && existing.ownerUserId !== other.user.id) continue;
+                    seenBackendIds.add(other.backendId);
+                    syncs.push(
+                        renameMachine(backends, other, { id: membership.machineId }, nextName).catch(() => undefined)
+                    );
+                }
+                await Promise.all(syncs);
+            },
+        });
+    };
+
     const onToggleKeepAwake = async (next: boolean) => {
         if (!root?.transport || savingSleep) return;
         setSavingSleep(true);
@@ -476,16 +524,32 @@ export const MachinesPage = observer(function MachinesPage() {
             <CloudSection />
             {!root?.cloudOnly && (
                 <SettingsLayout.Section title={m.desktop_connections_this_device()}>
-                    <SettingsLayout.Card as="section" divided={false} aria-label={name}>
+                    <SettingsLayout.Card as="section" divided={false} aria-label={headline}>
                         <SettingsLayout.Block className={styles.deviceCard}>
                             <div className={styles.computerHeader}>
                                 <div className={styles.pairedBadge} aria-hidden>
                                     <PlatformIcon size={16} />
                                 </div>
                                 <div className={styles.computerIdentity}>
-                                    <Text variant="heading-4" truncate>
-                                        {headline}
-                                    </Text>
+                                    <div className={styles.computerNameRow}>
+                                        <Text variant="heading-4" truncate>
+                                            {headline}
+                                        </Text>
+                                        {canRenameThisDevice && thisDeviceTarget && (
+                                            <Button
+                                                variant="filling"
+                                                color="secondary"
+                                                size="xs"
+                                                iconOnly
+                                                className={styles.renameDeviceButton}
+                                                aria-label={m.common_rename()}
+                                                tooltip={m.common_rename()}
+                                                onPress={() => renameThisDevice(thisDeviceTarget)}
+                                            >
+                                                <EditPen size={14} aria-hidden />
+                                            </Button>
+                                        )}
+                                    </div>
                                     <Text variant="xs" color="secondary">
                                         {subtitle}
                                     </Text>

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { GridList } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -22,6 +23,7 @@ import { AgentList } from './AgentList';
 import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
+import { Screen } from './Screen';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 
 import type { BackendMachineView, Project, RootSnapshot } from '@clowdy/protocol';
@@ -1241,6 +1243,53 @@ describe('Enrolled machines in one Space', () => {
                 }),
             ])
         );
+        root.dispose();
+    });
+
+    it('keeps local sidebar and DraftChat visible when targeting a loading remote device on a synced Space', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        let releaseRemoteProject!: () => void;
+        const remoteProjectGate = new Promise<void>(resolve => {
+            releaseRemoteProject = resolve;
+        });
+        const baseRemoteSnap = await remoteWrapped.getProjectSnapshot('prj_remote');
+        vi.spyOn(remoteWrapped, 'getProjectSnapshot').mockImplementation(async () => {
+            await remoteProjectGate;
+            return baseRemoteSnap;
+        });
+
+        await backends.start(bridge).loaded;
+        await backends.refreshDirectory(backends.connectionOf('team')!);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+        });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        act(() => {
+            ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+        });
+
+        await act(async () => {
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Screen />
+                </RootStoreProvider>
+            );
+            await new Promise(resolve => setTimeout(resolve, 25));
+        });
+
+        expect(container.querySelector('[data-key="@loading:enrolled:team:machine_build"]')).not.toBeNull();
+        expect(
+            container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
+        ).not.toBeNull();
+
+        releaseRemoteProject();
         root.dispose();
     });
 });

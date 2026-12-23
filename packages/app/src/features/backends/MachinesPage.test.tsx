@@ -212,7 +212,7 @@ describe('Machines page', () => {
         });
         await draw([LOCAL, CLOUD_IN]);
 
-        expect(text(container)).toContain('MacBook Pro');
+        expect(text(container)).toContain('Studio Mac');
         expect(text(container)).toContain('This device');
         expect(text(container)).toContain('16-inch, 32 GB, M2 Max, macOS 27.3');
         expect(text(container)).toContain('Remote access');
@@ -222,10 +222,148 @@ describe('Machines page', () => {
         expect(text(container)).not.toContain('Paired devices');
         expect(buttonNamed(container, 'Get pairing code')).toBeUndefined();
         const thisMacCard = container.querySelector('section[aria-label="Studio Mac"]');
+        expect(text(thisMacCard)).toContain('Studio Mac');
+        expect(text(thisMacCard)).not.toContain('MacBook Pro');
         expect(text(thisMacCard)).not.toContain('Local only');
-        expect(text(thisMacCard)).not.toContain('Studio Mac');
         expect(text(thisMacCard)).not.toContain('This device');
+        expect(buttonNamed(thisMacCard as HTMLElement, m.common_rename())).toBeDefined();
         expect(container.querySelector('section[aria-label="Clowdy Cloud"]')).not.toBeNull();
+    });
+
+    it('falls back to friendly hardware model title when unpaired and ignores raw Apple identifiers', async () => {
+        Object.assign(window, {
+            desktop: {
+                platform: 'darwin',
+                computerInfo: vi.fn(async () => ({
+                    model: 'MacBook Pro (16-inch, 2023)',
+                    chip: 'Apple M2 Max',
+                    memory: '32 GB',
+                    osVersion: 'macOS 27.3',
+                })),
+            },
+        });
+        await draw([LOCAL, CLOUD_OUT], [], []);
+
+        const card = container.querySelector('section[aria-label="MacBook Pro"]');
+        expect(card).not.toBeNull();
+        expect(text(card)).toContain('MacBook Pro');
+        expect(buttonNamed(card as HTMLElement, m.common_rename())).toBeUndefined();
+
+        stop?.();
+        Object.assign(window, {
+            desktop: {
+                platform: 'darwin',
+                computerInfo: vi.fn(async () => ({
+                    model: 'Mac14,6',
+                    osVersion: 'macOS 27.3',
+                })),
+            },
+        });
+        act(() => {
+            root.unmount();
+            root = createRoot(container);
+        });
+        await draw([LOCAL, CLOUD_OUT], [], []);
+
+        const fallbackCard = container.querySelector('section[aria-label="This Mac"]');
+        expect(fallbackCard).not.toBeNull();
+        expect(text(fallbackCard)).not.toContain('Mac14,6');
+    });
+
+    it('renames This device inline via the edit button and syncs other connected backends best-effort', async () => {
+        const cloudMine = machine({ id: 'machine_cloud', name: 'Studio Mac', arch: 'arm64' });
+        const localMine = machine({ id: 'machine_local', name: 'Studio Mac', arch: 'arm64' });
+        let localSyncFails = false;
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [],
+            [
+                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: localMine.id, pinnedCa: false },
+                { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: cloudMine.id, pinnedCa: false },
+            ],
+            {
+                'GET /v1/machines': req =>
+                    req.connectionId === LOCAL.id ? ok([{ ...localMine }]) : ok([{ ...cloudMine }]),
+                [`PATCH /v1/machines/${cloudMine.id}`]: req => {
+                    const nextName = String((req.body as { name?: unknown }).name ?? '');
+                    cloudMine.name = nextName;
+                    return ok({ ...cloudMine });
+                },
+                [`PATCH /v1/machines/${localMine.id}`]: req => {
+                    if (localSyncFails) {
+                        return { ok: false, status: 503, error: 'unavailable', message: 'Local unavailable' };
+                    }
+                    const nextName = String((req.body as { name?: unknown }).name ?? '');
+                    localMine.name = nextName;
+                    return ok({ ...localMine });
+                },
+            }
+        );
+
+        const card = container.querySelector<HTMLElement>('section[aria-label="Studio Mac"]')!;
+        await press(buttonNamed(card, m.common_rename()));
+        await settle();
+
+        let dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        let input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        expect(input.value).toBe('Studio Mac');
+        type(input, 'Work Mac');
+        await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+        await settle();
+
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(cloudMine.name).toBe('Work Mac');
+        expect(localMine.name).toBe('Work Mac');
+        expect(container.querySelector('section[aria-label="Work Mac"]')).not.toBeNull();
+
+        // A failing secondary backend sync still completes the primary rename cleanly.
+        localSyncFails = true;
+        const renamedCard = container.querySelector<HTMLElement>('section[aria-label="Work Mac"]')!;
+        await press(buttonNamed(renamedCard, m.common_rename()));
+        await settle();
+
+        dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        type(input, 'Travel Mac');
+        await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+        await settle();
+
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(cloudMine.name).toBe('Travel Mac');
+        expect(localMine.name).toBe('Work Mac');
+        expect(container.querySelector('section[aria-label="Travel Mac"]')).not.toBeNull();
+    });
+
+    it('renames the local fallback machine inline when Cloud is signed out', async () => {
+        const localMine = machine({ id: 'machine_local', name: 'Studio Mac', arch: 'arm64' });
+        await draw(
+            [LOCAL, CLOUD_OUT],
+            [localMine],
+            [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: localMine.id, pinnedCa: false }],
+            {
+                'GET /v1/machines': () => ok([{ ...localMine }]),
+                [`PATCH /v1/machines/${localMine.id}`]: req => {
+                    const nextName = String((req.body as { name?: unknown }).name ?? '');
+                    localMine.name = nextName;
+                    return ok({ ...localMine });
+                },
+            }
+        );
+
+        const card = container.querySelector<HTMLElement>('section[aria-label="Studio Mac"]')!;
+        await press(buttonNamed(card, m.common_rename()));
+        await settle();
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        const input = dialog.querySelector<HTMLInputElement>('input[type="text"]')!;
+        type(input, 'Desk Mac');
+        await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+        await settle();
+
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(localMine.name).toBe('Desk Mac');
+        expect(container.querySelector('section[aria-label="Desk Mac"]')).not.toBeNull();
     });
 
     it('enables remote access after cloud sign-in without opening a pairing dialog', async () => {

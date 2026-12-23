@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DEFAULT_CLOUD_BACKEND_URL } from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_NAME } from '../../shared/backends';
+import { friendlyDeviceName, readComputerInfo } from '../computerInfo';
 import { type DaemonContext, type DaemonRuntime, findRunning } from '../daemon';
 import { KnownHosts } from '../remote/trust';
 import { callBackend } from './client';
@@ -94,6 +95,7 @@ export async function createBackendService({
         // The task tools need the worker's current address. Keep this retryable until the daemon has paired.
         if (!running) return { kind: 'failed', detail: 'The daemon is not ready to connect to the local backend' };
 
+        const computerInfo = await readComputerInfo().catch(() => undefined);
         const backendCall = (call: Parameters<typeof callBackend>[1]) =>
             callBackend({ url: result.endpoint.url, token: result.credentials.token }, call);
         const daemonApi = daemonCaller(running.info);
@@ -101,7 +103,7 @@ export async function createBackendService({
             endpoint: result.endpoint,
             backend: backendCall,
             daemon: daemonApi,
-            name: hostname(),
+            name: friendlyDeviceName(computerInfo?.model) ?? hostname(),
         });
 
         if (outcome.kind === 'failed') {
