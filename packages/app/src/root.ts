@@ -26,9 +26,13 @@ export function showNotice({ level, text }: Notice): void {
     toast[TOAST_KIND[level]]({ message: text });
 }
 
-/** Follows the browser's wake signals: the network coming back wakes the store, the window becoming visible only refreshes cheap state. */
-function attachRootWakeListeners(onWake: (reason: WakeReason) => void): () => void {
+/**
+ * Follows the browser's wake signals: the network coming back, and in a browser tab (`visible`) the tab showing again, which may be the
+ * only sign of a wake from sleep there. Electron has its own resume signal, so its window passes `visible: false`.
+ */
+function attachRootWakeListeners(onWake: (reason: WakeReason) => void, { visible }: { visible: boolean }): () => void {
     const onVisibility = () => {
+        if (!visible) return;
         if (typeof document === 'undefined' || document.visibilityState === 'visible') onWake('visible');
     };
     const onOnline = () => onWake('online');
@@ -72,9 +76,12 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     const stopResume = window.desktop?.onResume?.(() => {
         windowRoot?.wake('resume');
     });
-    const stopBrowserWake = attachRootWakeListeners(reason => {
-        windowRoot?.wake(reason);
-    });
+    const stopBrowserWake = attachRootWakeListeners(
+        reason => {
+            windowRoot?.wake(reason);
+        },
+        { visible: !window.desktop }
+    );
 
     const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
 
@@ -210,9 +217,12 @@ export function createWebRoot({
     const stopWatchingLinks = root.watchLinks();
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
-    const stopBrowserWake = attachRootWakeListeners(reason => {
-        if (!disposed) root.wake(reason);
-    });
+    const stopBrowserWake = attachRootWakeListeners(
+        reason => {
+            if (!disposed) root.wake(reason);
+        },
+        { visible: true }
+    );
 
     void backendsStarted.loaded.then(() => {
         if (!disposed) void backends.refresh();

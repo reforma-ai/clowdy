@@ -106,10 +106,10 @@ export const BANNER_DELAY_MS = 3000;
 export const ENROLLED_OFFLINE_STALE_MS = 30_000;
 const RESYNC_RETRY_MS = 2000;
 const ENROLLED_RETRY_COOLDOWN_MS = 10_000;
-/** Wakes (resume, `online`) closer together than this run once more at the end of the window instead of each at once. */
+/** Wakes closer together than this run once more at the end of the window instead of each at once. */
 export const WAKE_DEBOUNCE_MS = 5000;
 
-/** What woke the window: the computer resumed from sleep, the network came back, or the window became visible again. */
+/** What woke the window: the computer resumed from sleep, the network came back, or a browser tab became visible again. */
 export type WakeReason = 'resume' | 'online' | 'visible';
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
 const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
@@ -603,7 +603,13 @@ export class RootStore {
             (a, b) => Number(Boolean(b.space.personal)) - Number(Boolean(a.space.personal))
         );
         const spacesChanged = !sameSharedSpaces(this.allSharedSpaces, sorted);
-        if (spacesChanged) this.allSharedSpaces = sorted;
+        if (spacesChanged) {
+            this.allSharedSpaces = sorted;
+            const kept = new Set(sorted.map(keyOf));
+            for (const key of this.#sharedProjects.keys()) {
+                if (!kept.has(key)) this.#sharedProjects.delete(key);
+            }
+        }
         let backendSpacesChanged = false;
         for (const key of [...this.allBackendSpaces.keys()]) {
             if (allSpaces.has(key)) continue;
@@ -811,7 +817,7 @@ export class RootStore {
     readonly #enrolledRetryAt = new Map<string, number>();
     #cloudDirectoryProbeAt = 0;
     #wakeTimer: ReturnType<typeof setTimeout> | undefined;
-    #wakeQueued = false;
+    #wakeQueued: 'probe' | 'full' | undefined;
     #forcedRetryAt = Number.NEGATIVE_INFINITY;
     readonly #syncedSpaceFolders = new Map<string, string>();
     readonly #syncedSpaceIcons = new Set<string>();
@@ -3895,7 +3901,19 @@ export class RootStore {
         }
         const connecting = this.#enrolledConnecting.get(peer.daemonId);
         if (!supersede && connecting && this.enrolled.get(peer.daemonId) === peer) {
-            return connecting.then(() => undefined);
+            return connecting.then(() => {
+                // The open this joined failed while the device still reports connected: retry as a failed resync would.
+                if (
+                    this.disposed ||
+                    this.enrolled.get(peer.daemonId) !== peer ||
+                    peer.phase === 'ready' ||
+                    this.daemons.entryOf(peer.daemonId)?.status !== 'connected'
+                ) {
+                    return;
+                }
+                clearTimeout(peer.resyncTimer);
+                peer.resyncTimer = setTimeout(() => void this.#resyncPeer(peer), RESYNC_RETRY_MS);
+            });
         }
         const seq = (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1;
         const promise = this.#runPeerResync(peer, seq).finally(() => {
@@ -3998,39 +4016,38 @@ export class RootStore {
     }
 
     /**
-     * Nudges the daemon transports to reconnect or probe after the computer wakes (`resume`) or the network comes back (`online`), and
-     * retries offline devices. Wakes are coalesced: the first runs at once, the ones that follow within `WAKE_DEBOUNCE_MS` run once at its
-     * end. Only the first wake after a quiet spell skips the device retry cooldown; a wake that follows soon after respects it.
-     * The window becoming visible (`visible`) is not a wake: it only refreshes the shared Spaces of a browser window.
+     * The one recovery path after the computer wakes (`resume`), the network comes back (`online`) or a browser tab shows again
+     * (`visible`). A full wake probes or reconnects every transport and retries offline devices; a `visible` wake only probes the
+     * transports (a tab back from sleep may get no `online` event), never retries devices. Wakes are coalesced: the first runs at once, the
+     * ones that follow within `WAKE_DEBOUNCE_MS` run once at the end of the window, as full when any of them was. Only one device retry per
+     * `ENROLLED_RETRY_COOLDOWN_MS` skips the per-device cooldown, so repeated wakes cause no burst of forced retries.
      */
     wake(reason: WakeReason = 'resume'): void {
         if (this.disposed) return;
-        if (reason === 'visible') {
-            if (this.cloudOnly) void this.refreshSharedSpaces();
-            return;
-        }
+        const full = reason !== 'visible';
         if (this.#wakeTimer !== undefined) {
-            this.#wakeQueued = true;
+            this.#wakeQueued = this.#wakeQueued === 'full' || full ? 'full' : 'probe';
             return;
         }
-        this.#runWake();
+        this.#runWake(full);
         this.#wakeTimer = setTimeout(() => this.#endWakeWindow(), WAKE_DEBOUNCE_MS);
     }
 
     #endWakeWindow(): void {
         this.#wakeTimer = undefined;
-        if (!this.#wakeQueued || this.disposed) return;
-        this.#wakeQueued = false;
-        this.#runWake();
+        const queued = this.#wakeQueued;
+        this.#wakeQueued = undefined;
+        if (!queued || this.disposed) return;
+        this.#runWake(queued === 'full');
         this.#wakeTimer = setTimeout(() => this.#endWakeWindow(), WAKE_DEBOUNCE_MS);
     }
 
-    #runWake(): void {
+    #runWake(full: boolean): void {
         this.transport.wake?.();
         for (const entry of this.daemons.entries.values()) {
             if (entry.transport !== this.transport) entry.transport.wake?.();
         }
-        if (this.#hasOfflineEnrolledPeers()) {
+        if (full && this.#hasOfflineEnrolledPeers()) {
             const now = Date.now();
             const force = now - this.#forcedRetryAt >= ENROLLED_RETRY_COOLDOWN_MS;
             if (force) this.#forcedRetryAt = now;

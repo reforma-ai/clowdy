@@ -74,6 +74,9 @@ describe('RootStore shared Spaces on a flaky network', () => {
                 spaces = ok(SPACES);
                 orgs = ok(ORGS);
             },
+            answerSpaces: (list: typeof SPACES) => {
+                spaces = ok(list);
+            },
         };
     }
 
@@ -115,6 +118,28 @@ describe('RootStore shared Spaces on a flaky network', () => {
         }
     });
 
+    it('forgets the Project of a shared Space that is gone', async () => {
+        const { root, answerSpaces } = await setup();
+        try {
+            root.setActiveOrganization('team_2');
+            const docs = keyOf({ connection: TEAM_BACKEND, space: SPACES[1]! });
+            const before = root.navigationProjects.find(project => project.id === docs);
+            expect(before).toBeDefined();
+
+            answerSpaces([SPACES[0]!]);
+            await root.refreshSharedSpaces();
+            expect(root.allSharedSpaces.map(choice => choice.space.id)).toEqual(['spc_1']);
+
+            answerSpaces(SPACES);
+            await root.refreshSharedSpaces();
+            const after = root.navigationProjects.find(project => project.id === docs);
+            expect(after).toEqual(before);
+            expect(after).not.toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('changes nothing observable when a poll answers the same', async () => {
         const { root, recover, fail } = await setup();
         try {
@@ -149,11 +174,13 @@ describe('RootStore device recovery', () => {
         const feeds: Array<(status: FeedStatus) => void> = [];
         let snapshots = 0;
         let gate: Promise<void> | undefined;
+        let failing = false;
         const wakes = vi.fn();
         const remote: Transport = overrideTransport(remoteBase, {
             getRootSnapshot: async () => {
                 snapshots++;
                 await gate;
+                if (failing) throw new Error('The tunnel dropped');
                 return {
                     ...remoteRootSnap,
                     spaceLinks: [
@@ -218,6 +245,9 @@ describe('RootStore device recovery', () => {
             wakes,
             ensures,
             snapshots: () => snapshots,
+            failSnapshots: (value: boolean) => {
+                failing = value;
+            },
             hold: () => {
                 let release = () => undefined as void;
                 gate = new Promise(resolve => {
@@ -299,7 +329,7 @@ describe('RootStore device recovery', () => {
         }
     });
 
-    it('does not treat the window becoming visible as a wake', async () => {
+    it('lets a visible tab probe the sockets once per window without retrying devices', async () => {
         const { root, peer, wakes } = await setup();
         try {
             root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
@@ -307,9 +337,51 @@ describe('RootStore device recovery', () => {
             root.wake('visible');
             root.wake('visible');
             await settle();
-            expect(wakes).not.toHaveBeenCalled();
+            expect(wakes).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(WAKE_DEBOUNCE_MS);
+            expect(wakes).toHaveBeenCalledTimes(2);
             // Only the cheap shared-Space refresh runs, whose own cooldown-bound retry is the periodic one.
             expect(retry).not.toHaveBeenCalledWith(true);
+
+            // A full wake queued behind a visible one still retries the devices at the end of the window.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
+            root.wake('visible');
+            root.wake('online');
+            await vi.advanceTimersByTimeAsync(WAKE_DEBOUNCE_MS);
+            expect(retry).toHaveBeenCalledWith(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('retries a resync that joined an open which then failed', async () => {
+        const { root, peer, snapshots, hold, failSnapshots } = await setup();
+        try {
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
+            expect(peer.phase).toBe('unreachable');
+            const release = hold();
+            failSnapshots(true);
+            const opening = root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            await settle();
+            const before = snapshots();
+            // The device reports connected while the open still reads: the resync joins the open.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect(snapshots()).toBe(before);
+
+            release();
+            await opening;
+            await settle();
+            expect(peer.phase).toBe('unreachable');
+
+            failSnapshots(false);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(snapshots()).toBe(before + 1);
+            expect(peer.phase).toBe('ready');
         } finally {
             root.dispose();
         }
