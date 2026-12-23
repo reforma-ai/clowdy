@@ -13,7 +13,7 @@ import { ChevronDown } from '@clowdy/icons/8';
 import { Edit } from '@clowdy/icons/12';
 import { CircleCheck, ChevronDown as StepChevronDown, ChevronUp as StepChevronUp } from '@clowdy/icons/14';
 import { SendBold } from '@clowdy/icons/16';
-import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Focusable } from 'react-aria-components';
 
 import { isPicture } from '../shared/pictures';
@@ -465,6 +465,7 @@ export function QuestionPanel({
     const isPending = useSyncExternalStore(subscribeQuestionPending, () => isQuestionPending(question.questionId));
     const [noteOpen, setNoteOpen] = useState(false);
     const noteField = useRef<HTMLDivElement>(null);
+    const footer = useRef<HTMLDivElement>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
     const [timeoutCancelled, setTimeoutCancelled] = useState(false);
@@ -523,9 +524,32 @@ export function QuestionPanel({
         }
     }, [activeAutoAnswerAt, onCancelTimeout, contextOwn?.cancelTimeout]);
 
-    useEffect(() => {
-        if (focusNote) scrollQuestionIntoContainer(flowRef.current, noteField.current, 'center');
-    }, [focusNote]);
+    useLayoutEffect(() => {
+        const field = noteField.current;
+        const actions = footer.current;
+        const scroller = findScrollContainer(flowRef.current);
+        if (!field || !actions || !scroller) return;
+
+        const reveal = () => {
+            if (scroller.clientHeight === 0) return;
+            const visibleTop = scroller.getBoundingClientRect().top + scroller.clientTop;
+            const visibleBottom = visibleTop + scroller.clientHeight - actions.offsetHeight;
+            const bounds = field.getBoundingClientRect();
+            if (bounds.bottom > visibleBottom) {
+                scroller.scrollTop += Math.ceil(bounds.bottom - visibleBottom);
+            } else if (bounds.top < visibleTop) {
+                scroller.scrollTop -= Math.ceil(visibleTop - bounds.top);
+            }
+        };
+
+        if (focusNote) reveal();
+        // The editor may mount after the note opens, and grows while the user types.
+        const observer = new ResizeObserver(() => {
+            if (field.contains(field.ownerDocument.activeElement)) reveal();
+        });
+        observer.observe(field);
+        return () => observer.disconnect();
+    }, [showNote, focusNote]);
 
     useEffect(() => {
         setActiveIndex(current => Math.min(current, Math.max(0, questions.length - 1)));
@@ -838,7 +862,7 @@ export function QuestionPanel({
                 )}
             </Show>
 
-            <div className={styles.footer}>
+            <div ref={footer} className={styles.footer}>
                 <Show when={questions.length > 1 || (note && !showNote) || activeAutoAnswerAt !== undefined}>
                     <div className={styles.footerNav}>
                         <Show when={questions.length > 1}>

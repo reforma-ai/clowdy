@@ -2436,7 +2436,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(messageBox()).not.toBeNull();
     });
 
-    it('answers the run with the option that was picked, and gives the message box back', async () => {
+    it('answers the run with the option that was picked and returns focus to the message box', async () => {
         await start(undefined, data => data.chatTaskLinks.push({ chatId: 'c-3', taskId: 't-20' }));
         ui().openSidePanelTab('changes');
         await draw('c-3');
@@ -2450,7 +2450,10 @@ describe('a chat whose orchestrator waits for an answer', () => {
                 .find(r => r.textContent?.includes('SQLite'))!
                 .click()
         );
-        await act(async () => send()!.click());
+        await act(async () => {
+            send()!.focus();
+            send()!.click();
+        });
 
         expect(command).toHaveBeenCalledWith({
             type: 'run.answer',
@@ -2463,9 +2466,36 @@ describe('a chat whose orchestrator waits for an answer', () => {
 
         expect(form()).toBeNull();
         expect(messageBox()).toBeNull();
+        await vi.waitFor(() => expect(document.activeElement).toBe(field()));
         expect(container.querySelector('[aria-label="Chat tasks"]')).toBe(banner);
         expect(banner.closest('[hidden]')).toBeNull();
         expect(container.textContent).toContain('SQLite');
+    });
+
+    it('preserves focus elsewhere when an answer finishes submitting', async () => {
+        await start();
+        await draw('c-3');
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const submit = store.command.bind(store);
+        vi.spyOn(store, 'command').mockImplementationOnce(async command => {
+            await promise;
+            return submit(command);
+        });
+        const elsewhere = document.body.appendChild(document.createElement('button'));
+        try {
+            await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+            await act(async () => send()!.click());
+            elsewhere.focus();
+            await act(async () => resolve());
+            await draw('c-3');
+            await act(async () => new Promise(requestAnimationFrame));
+
+            expect(form()).toBeNull();
+            expect(document.activeElement).toBe(elsewhere);
+        } finally {
+            resolve();
+            elsewhere.remove();
+        }
     });
 
     it('returns the unsent note to the message box when the question is cancelled', async () => {

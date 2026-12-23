@@ -447,6 +447,18 @@ export function Composer({
     const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
     const discarding = Boolean(start?.journal?.get()?.deleting);
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
+    const hiddenDraftKey = useRef<string | undefined>(undefined);
+    useLayoutEffect(() => {
+        const returningFromQuestion = !hidden && hiddenDraftKey.current === key;
+        hiddenDraftKey.current = hidden ? key : undefined;
+        if (!returningFromQuestion || draftLocked) return;
+
+        const active = box.current?.ownerDocument.activeElement;
+        if (active && active !== active.ownerDocument.body && !active.closest('[inert], :disabled')) return;
+
+        // Move focus now, before another control can take it while an editor command waits for the next frame.
+        fieldBox.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true });
+    }, [key, hidden, draftLocked]);
     // The mode a new chat starts in: what was picked on this page for this project, else the initial level/mode or the last pick.
     const [rememberedPolicy, setRememberedPolicy] = useState(readRememberedAutopilotPolicy);
     const [rememberedProfiles, setRememberedProfiles] = useState(readAutopilotProfiles);

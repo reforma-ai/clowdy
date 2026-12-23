@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { OwnAnswerContext } from './ownAnswerContext';
 import { AnsweredQuestion, QuestionPanel } from './QuestionPanel';
 import { dropQuestionDraft } from './questionDrafts';
 
@@ -68,6 +70,56 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
     });
 
 describe('QuestionPanel', () => {
+    it('reveals the entire note above the sticky footer when Add a note is pressed', async () => {
+        container.style.overflowY = 'auto';
+        Object.defineProperties(container, {
+            clientHeight: { value: 200 },
+            scrollHeight: { value: 700 },
+        });
+        container.getBoundingClientRect = () => new DOMRect(0, 0, 500, 200);
+        container.scrollTop = 100;
+        container.scrollTo = options => {
+            if (typeof options === 'object' && options.top !== undefined) container.scrollTop = options.top;
+        };
+        const note = {
+            empty: true,
+            focus: vi.fn(),
+            take: () => undefined,
+            clear: vi.fn(),
+            render: () => (
+                <textarea
+                    aria-label={m.desktop_conversation_additional_note()}
+                    ref={input => {
+                        if (input?.parentElement) {
+                            input.parentElement.getBoundingClientRect = () =>
+                                new DOMRect(0, 240 - container.scrollTop, 500, 120);
+                        }
+                    }}
+                />
+            ),
+        };
+        await act(async () => {
+            root.render(
+                <OwnAnswerContext value={{ questionId: 'q1', own: note, note }}>
+                    <QuestionPanel question={question({ acceptsNote: true })} onAnswer={vi.fn()} />
+                </OwnAnswerContext>
+            );
+        });
+        const footer = container.querySelector('[class*="footer"]')!;
+        Object.defineProperty(footer, 'offsetHeight', { value: 50 });
+        const addNote = [...container.querySelectorAll('button')].find(
+            button => button.textContent === m.desktop_conversation_add_a_note()
+        );
+
+        await act(async () => addNote!.click());
+
+        const noteBounds = container
+            .querySelector(`textarea[aria-label="${m.desktop_conversation_additional_note()}"]`)!
+            .parentElement!.getBoundingClientRect();
+        expect(noteBounds.top).toBeGreaterThanOrEqual(0);
+        expect(noteBounds.bottom).toBeLessThanOrEqual(150);
+    });
+
     it('lists the options as numbered rows with their consequence, marks the recommended one, and starts unselected', async () => {
         await draw(undefined, vi.fn());
 
