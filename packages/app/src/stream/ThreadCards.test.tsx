@@ -299,6 +299,24 @@ describe('threads that stopped', () => {
         expect(cards('agent-card')[1].textContent).toContain('Migrate the payments table failed');
     });
 
+    it("marks a thread that stopped with its provider icon instead of the subagent outcome mark, falling back when the thread's provider is unknown", async () => {
+        await draw([notice], {
+            chatOfId: id => {
+                if (id === 'c-a') return { id, title: 'Write the refund tests', engine: 'antigravity' };
+                if (id === 'c-b') return { id, title: 'Migrate the payments table', engine: 'codex' };
+                return undefined;
+            },
+        });
+
+        const [finished, failed, interrupted] = cards('agent-card');
+
+        expect(finished.querySelector('[data-provider="antigravity"]')).not.toBeNull();
+        expect(finished.querySelector('[data-outcome]')).toBeNull();
+        expect(failed.querySelector('[data-provider="codex"]')).not.toBeNull();
+        expect(interrupted.querySelector('[data-provider]')).toBeNull();
+        expect(interrupted.querySelector('[data-outcome="interrupted"]')).not.toBeNull();
+    });
+
     it('has nothing to press where nothing opens chats', async () => {
         await draw([notice]);
 

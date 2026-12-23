@@ -4,8 +4,9 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Robot2 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
-import { use, useId } from 'react';
+import { type ReactNode, use, useId } from 'react';
 
+import { AgentMark } from '../features/agents/AgentMark';
 import { i18nDaemon } from '../shared/i18nDaemon';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
@@ -15,7 +16,7 @@ import { StreamLinksContext } from './StreamLinks';
 import styles from './ThreadCards.module.css';
 import { OUTCOME_WORDS } from './threadMessages';
 
-import type { ChatId, ThreadNotice, ThreadOutcome } from '@clowdy/protocol';
+import type { ChatId, EngineId, ThreadNotice, ThreadOutcome } from '@clowdy/protocol';
 
 /** The lines of a report that show until the person opens the rest. */
 const REPORT_LINES = 4;
@@ -43,6 +44,13 @@ function useChatTitle(chatId: ChatId, kept: string): string {
     return now !== undefined && now.trim() !== '' ? now : kept;
 }
 
+/** The started provider of a thread for its notice card when the project still has the chat. */
+function useChatEngine(chatId: ChatId): EngineId | undefined {
+    const { chatOfId } = use(StreamLinksContext);
+
+    return chatOfId?.(chatId)?.engine;
+}
+
 /** A thread's name in a card: a link that opens the thread, or plain words when the project no longer has it (or nothing opens chats here). */
 function ChatName({ chatId, title }: { chatId: ChatId; title: string }) {
     const open = useOpenChat(chatId);
@@ -62,6 +70,8 @@ export interface AgentCardProps {
     name: string;
     /** How it ended, said after its name (`finished`, `failed`, `was interrupted`). None while it works. */
     outcome?: ThreadOutcome;
+    /** Header mark when the work has its own icon (such as a thread's provider) instead of the outcome mark. */
+    icon?: ReactNode;
     /** While it works: what it does now, under its name. */
     activity?: string;
     /** Its last words, or why it failed: Markdown, clamped when long. */
@@ -76,7 +86,7 @@ export interface AgentCardProps {
  * The card of other work in a stream, for a sub-agent and for a thread alike: a loader and the name shimmering while it works, with what it does now; once it has
  * stopped an icon for how it ended, the name and how it ended (`Fix login finished`), its report clamped under them, and what it still has open in the background.
  */
-export function AgentCard({ name, outcome, activity, report, open = [], onOpen }: AgentCardProps) {
+export function AgentCard({ name, outcome, icon, activity, report, open = [], onOpen }: AgentCardProps) {
     const running = outcome === undefined;
     const activityId = useId();
     const text = report?.trim() ?? '';
@@ -86,7 +96,7 @@ export function AgentCard({ name, outcome, activity, report, open = [], onOpen }
     return (
         <StreamCard
             slot="agent-card"
-            icon={running ? <ProgressLoader size={14} /> : <OutcomeMark outcome={outcome} />}
+            icon={icon ?? (running ? <ProgressLoader size={14} /> : <OutcomeMark outcome={outcome} />)}
             title={title}
             trailing={
                 stillRunning !== undefined && (
@@ -159,11 +169,13 @@ export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCa
 function NoticeCard({ notice }: { notice: ThreadNotice }) {
     const open = useOpenChat(notice.chatId);
     const title = useChatTitle(notice.chatId, notice.title);
+    const engine = useChatEngine(notice.chatId);
 
     return (
         <AgentCard
             name={title}
             outcome={notice.outcome}
+            icon={engine !== undefined ? <AgentMark engine={engine} /> : undefined}
             report={notice.text === undefined ? undefined : i18nDaemon(notice.text, notice.textMessage)}
             open={notice.background}
             onOpen={open}
