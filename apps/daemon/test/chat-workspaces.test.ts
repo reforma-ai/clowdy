@@ -2539,6 +2539,198 @@ describe('moving a chat', () => {
         expect(engine.turns[1]?.prompt).toContain('Read this brief');
         expect(engine.turns[1]?.files?.map(file => file.id)).toEqual([attachmentId]);
     });
+
+    test('worktree_move creates and prepares a worktree mid-turn, updates the chat immediately, and switches cwd on the next turn', async () => {
+        const gate = latch();
+        const { h, engine, configure, make, runOf, chatOf, items, store } = await setup({
+            script: holding(gate),
+            canFork: true,
+        });
+        engine.sendAnswer = () => true;
+        configure({ setup: { command: 'touch .prepared' } });
+        const chat = await make();
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold the line in main checkout' });
+        await waitFor(() => engine.turns.length === 1, 'the first turn to start');
+
+        let movedPath = '';
+        try {
+            const moveTool = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'default').find(
+                tool => tool.name === 'worktree_move'
+            )!;
+            const outcome = (await moveTool.execute({ name: 'Fix login redirect' }, new AbortController().signal)) as {
+                path: string;
+                branch: string;
+                moved: boolean;
+            };
+            movedPath = outcome.path;
+
+            expect(outcome).toMatchObject({ branch: 'clowdy/fix-login-redirect', moved: true });
+            expect(chatOf(chat.id).workspace).toMatchObject({
+                path: movedPath,
+                branch: 'clowdy/fix-login-redirect',
+                managed: true,
+                ready: true,
+            });
+            expect(existsSync(join(movedPath, '.prepared'))).toBe(true);
+            expect(runOf(chat.id).sessionId).toBe('clowdy-moved:');
+            expect(() => h.ok('chat.compact', { chatId: chat.id })).toThrow('Send a message before compacting');
+            expect(items(chat).some(item => item.body.kind === 'tool' && item.body.name === WORKSPACE_TOOL)).toBe(true);
+            expect(
+                h
+                    .events()
+                    .some(
+                        event =>
+                            event.data.type === 'chat.upserted' &&
+                            event.data.chat.id === chat.id &&
+                            event.data.chat.workspace?.path === movedPath
+                    )
+            ).toBe(true);
+        } finally {
+            gate.release();
+        }
+
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'the first turn to finish');
+        expect(engine.closed).toBe(1);
+        expect(listItems(store.db, runOf(chat.id).id, 0, true).some(item => item.canFork)).toBe(false);
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Continue in the worktree' });
+        await waitFor(() => engine.turns.length === 2, 'the second turn to start');
+        expect(engine.turns[1]).toMatchObject({
+            cwd: realpathSync(movedPath),
+            reconstruct: true,
+            resumeSessionId: undefined,
+        });
+        expect(engine.turns[1]!.history!()).toContain('Hold the line in main checkout');
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'the second turn to finish');
+    });
+
+    test('worktree_move attaches an existing worktree mid-turn, refuses invalid calls or active threads, and cleans up failed setup', async () => {
+        const gate = latch();
+        const { h, engine, project, repo, root, configure, make, runOf, chatOf } = await setup({
+            script: holding(gate),
+        });
+        const existing = join(root, 'existing-wt');
+        git(repo, 'worktree', 'add', '-q', '-b', 'feature/existing', existing);
+        const chat = await make();
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold the line and investigate' });
+        await waitFor(() => engine.turns.length === 1, 'the turn to start');
+
+        try {
+            const tools = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'default');
+            const moveTool = tools.find(tool => tool.name === 'worktree_move')!;
+            const spawnTool = tools.find(tool => tool.name === 'thread_spawn')!;
+
+            await expect(moveTool.execute({}, new AbortController().signal)).rejects.toThrow('Pass either name');
+            await expect(moveTool.execute({ name: 'a', path: existing }, new AbortController().signal)).rejects.toThrow(
+                'Pass either name'
+            );
+            await expect(
+                moveTool.execute({ path: existing, base: 'main' }, new AbortController().signal)
+            ).rejects.toThrow('--base can only be used');
+
+            const { threadId } = (await spawnTool.execute({ prompt: 'Subtask' }, new AbortController().signal)) as {
+                threadId: string;
+            };
+            expect(toolsFor(toolDeps(h.daemon.services), runOf(threadId), 'default').map(t => t.name)).not.toContain(
+                'worktree_move'
+            );
+            await expect(moveTool.execute({ path: existing }, new AbortController().signal)).rejects.toThrow(
+                'still working'
+            );
+            h.ok('run.cancel', { runId: runOf(threadId).id });
+            await waitFor(() => runOf(threadId).status === 'cancelled', 'the thread to stop');
+
+            configure({ setup: { command: 'exit 1' } });
+            await expect(moveTool.execute({ name: 'broken-setup' }, new AbortController().signal)).rejects.toThrow();
+            expect(chatOf(chat.id).workspace).toBeUndefined();
+            expect(listWorkspacesOfProject(h.store.db, project.id)).toHaveLength(0);
+
+            const moved = (await moveTool.execute({ path: existing }, new AbortController().signal)) as {
+                path: string;
+                branch: string;
+                moved: boolean;
+            };
+            expect(moved).toMatchObject({ path: realpathSync(existing), branch: 'feature/existing', moved: true });
+            expect(chatOf(chat.id).workspace).toMatchObject({
+                path: realpathSync(existing),
+                branch: 'feature/existing',
+                managed: false,
+                ready: true,
+            });
+        } finally {
+            gate.release();
+        }
+
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'the first turn to finish');
+        h.ok('chat.send', { chatId: chat.id, text: 'Follow up' });
+        await waitFor(() => engine.turns.length === 3, 'the second turn to start');
+        expect(engine.turns[2]).toMatchObject({
+            cwd: realpathSync(existing),
+            reconstruct: true,
+        });
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'the second turn to finish');
+    });
+
+    test('worktree_move supports another folder in a multi-folder space without --base and closes a lingering session', async () => {
+        const gate = latch();
+        const holdingBg: Script = async function* (turn) {
+            if (turn.options.prompt.includes('Hold lingering')) {
+                yield { type: 'session', sessionId: `s${turn.number}` };
+                yield {
+                    type: 'background',
+                    items: [{ kind: 'command', id: 'cmd-1', title: 'npm run watch' }],
+                };
+                await gate.wait(turn.signal);
+                yield { type: 'text', delta: 'Moved', done: true };
+                yield { type: 'done', result: 'Moved' };
+                return;
+            }
+            yield* finishing(turn);
+        };
+        const { h, engine, project, root, make, runOf, chatOf } = await setup({ script: holdingBg });
+        engine.sendAnswer = () => true;
+        const api = makeRepo(root, 'shop-api');
+        const updated = (
+            h.ok('project.update', {
+                projectId: project.id,
+                folders: [{ id: project.folders[0].id }, { path: api }],
+            }) as { project: Project }
+        ).project;
+        const apiFolder = updated.folders[1]!;
+
+        const chat = await make();
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold lingering' });
+        await waitFor(() => engine.turns.length === 1, 'the lingering turn to start');
+
+        let movedPath = '';
+        try {
+            const moveTool = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'default').find(
+                tool => tool.name === 'worktree_move'
+            )!;
+            const moved = (await moveTool.execute(
+                { name: 'api-endpoint', folder: apiFolder.id },
+                new AbortController().signal
+            )) as { path: string; branch: string; moved: boolean };
+            movedPath = moved.path;
+            expect(moved).toMatchObject({ branch: 'clowdy/api-endpoint', moved: true });
+            expect(chatOf(chat.id).folderId).toBe(apiFolder.id);
+            expect(chatOf(chat.id).workspace?.folderId).toBe(apiFolder.id);
+        } finally {
+            gate.release();
+        }
+
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'the moved turn to settle instead of lingering');
+        expect(engine.closed).toBe(1);
+        expect(runOf(chat.id).sessionId).toBe('clowdy-moved:');
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Continue in api worktree' });
+        await waitFor(() => engine.turns.length === 2, 'the second turn to start');
+        expect(engine.turns[1]).toMatchObject({
+            cwd: realpathSync(movedPath),
+            reconstruct: true,
+        });
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'the second turn to finish');
+    });
 });
 
 describe('what a turn works in', () => {

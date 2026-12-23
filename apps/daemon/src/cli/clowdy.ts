@@ -161,6 +161,10 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     worktree_name: [
         'clowdy worktree name fix-login-redirect   # once, before your first commit: the branch of your worktree is renamed where it stands',
     ],
+    worktree_move: [
+        'clowdy worktree move fix-login-redirect   # creates and prepares a new worktree and moves this chat there; the UI switches right away and your next turn starts in it',
+        'clowdy worktree move --path /abs/path/to/worktree   # moves this chat to an existing worktree of this repository',
+    ],
 };
 
 /** The commands, grouped, one line each, with the common flow, for `clowdy` and `clowdy <group>`. */

@@ -12,6 +12,7 @@ import { newId } from '../ids';
 import { requireEnabled } from './messages';
 import { mergeNotices, noticeContent, noticeSummary } from './notices';
 import { STOPPED_TURN_MESSAGE } from './prompts';
+import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
 import type {
@@ -526,7 +527,7 @@ export class ChatQueue {
      * be a turn of its own.
      */
     private canCompact(run: Run): boolean {
-        return isTerminalRunStatus(run.status);
+        return isTerminalRunStatus(run.status) && !sessionReconstructionPrefix(run.sessionId);
     }
 
     /* -------------------------------- Steering -------------------------------- */

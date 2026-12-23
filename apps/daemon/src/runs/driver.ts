@@ -26,7 +26,7 @@ import { getRun, getRunWork, listActiveRuns, listRunsWithProcess, setRunWork } f
 import { getWorkflowCall, getWorkflowRun } from '../db/workflowRuns';
 import { getWorkspace } from '../db/workspaces';
 import { gitLine } from '../domain/git';
-import { appendItem, markRewindPoint, updateItem } from '../domain/items';
+import { appendItem, forgetRewindPoints, markRewindPoint, updateItem } from '../domain/items';
 import { workingFolder } from '../domain/places';
 import { isBeingRemoved } from '../domain/workspaceRemoval';
 import {
@@ -1319,6 +1319,7 @@ export class RunDriver {
             live.writer = undefined;
             live.pausedUntil = undefined;
             live.lingering = false;
+            const moved = this.didMoveWorkspace(runId, live);
             this.forgetBackground(runId, live);
             let closed = false;
             try {
@@ -1335,8 +1336,19 @@ export class RunDriver {
 
                 // Keep a process reference after failed cleanup so recovery can still find it.
                 if (closed && getRun(store.db, runId)) runs.setProcess(runId, null);
+                if (moved) {
+                    const current = getRun(store.db, runId);
+                    if (current) {
+                        store.tx(() => {
+                            forgetRewindPoints(store, current);
+                            if (sessionReconstructionPrefix(current.sessionId) !== MOVED_SESSION_PREFIX) {
+                                runs.setSessionId(runId, MOVED_SESSION_PREFIX);
+                            }
+                        });
+                    }
+                }
                 // A turn that ended with no `done` is measured once its agent is gone.
-                if (!this.stopping.signal.aborted) await live.trees?.end();
+                if (!moved && !this.stopping.signal.aborted) await live.trees?.end();
             }
         }
     }
@@ -1367,6 +1379,16 @@ export class RunDriver {
         }
     }
 
+    private didMoveWorkspace(runId: string, live: LiveRun): boolean {
+        if (live.cwd === undefined) return false;
+        const run = getRun(this.deps.store.db, runId);
+        if (!run?.chatId) return false;
+        const chat = getChat(this.deps.store.db, run.chatId);
+        if (!chat) return false;
+        const current = workingFolder(this.deps.runs.projectOf(run), chat, getRunWork(this.deps.store.db, runId).cwd);
+        return !samePlace(live.cwd, current);
+    }
+
     /**
      * Starts taking the tree of the folder the turn works in, which the tree at the turn's end is compared with (`Chat.lastRun`). Only the orchestrator of a chat is measured
      * (`TurnSnapshots.begin`). Nothing is awaited, here or before the session is read: the order in which runs count their sessions and start, and the moment the session is first
@@ -1375,17 +1397,16 @@ export class RunDriver {
     private measureStart(runId: string, live: LiveRun): void {
         const { store, runs } = this.deps;
         const run = runs.require(runId);
+        const cwd = workingFolder(
+            runs.projectOf(run),
+            run.chatId ? getChat(store.db, run.chatId) : undefined,
+            getRunWork(store.db, runId).cwd
+        );
 
+        live.cwd = cwd;
         live.trees = undefined;
 
         try {
-            const cwd = workingFolder(
-                runs.projectOf(run),
-                run.chatId ? getChat(store.db, run.chatId) : undefined,
-                getRunWork(store.db, runId).cwd
-            );
-
-            live.cwd = cwd;
             live.trees = this.snapshots.begin(runId, cwd);
         } catch {
             // A turn is never held up or failed by what it changed in the place: without a snapshot it has no last run, and the turn goes on.
@@ -1635,7 +1656,12 @@ export class RunDriver {
                 }
                 switch (event.type) {
                     case 'session':
-                        runs.setSessionId(run.id, (sessionReconstructionPrefix(run.sessionId) ?? '') + event.sessionId);
+                        if (!this.didMoveWorkspace(run.id, live)) {
+                            runs.setSessionId(
+                                run.id,
+                                (sessionReconstructionPrefix(run.sessionId) ?? '') + event.sessionId
+                            );
+                        }
                         writer.heard();
                         break;
                     case 'process':
@@ -1727,7 +1753,12 @@ export class RunDriver {
                     case 'done': {
                         const sessionId = runs.require(run.id).sessionId;
                         const prefix = sessionReconstructionPrefix(sessionId);
-                        if (prefix && sessionId && sessionId.length > prefix.length) {
+                        if (
+                            !this.didMoveWorkspace(run.id, live) &&
+                            prefix &&
+                            sessionId &&
+                            sessionId.length > prefix.length
+                        ) {
                             runs.setSessionId(run.id, sessionId.slice(prefix.length));
                         }
                         live.promptSuggestion = event.promptSuggestion ?? event.latePromptSuggestion;
@@ -1908,13 +1939,16 @@ export class RunDriver {
         native: NativeAgents,
         { result, awaitingBackgroundReport }: Extract<EngineEvent, { type: 'done' }>
     ): Promise<boolean> {
+        const moved = this.didMoveWorkspace(run.id, live);
         this.deps.runs.withdrawQuestion(run.id);
         writer.end();
-        this.markPoint(run, live, writer);
+        if (!moved) {
+            this.markPoint(run, live, writer);
+        }
         // Before the run's status changes, so the chat has what the turn changed by the time the app sees the run at rest.
-        if (!this.stopping.signal.aborted) await live.trees?.end();
+        if (!moved && !this.stopping.signal.aborted) await live.trees?.end();
 
-        if (live.lingering && !live.sent) {
+        if (!moved && live.lingering && !live.sent) {
             writer.finish(undefined, this.openTasks(live));
             native.finish(undefined, true);
 
@@ -1936,6 +1970,7 @@ export class RunDriver {
 
         // Only a chat's orchestrator waits; a run with no chat ends its session here, as does an agent that cannot take another prompt.
         const waits =
+            !moved &&
             run.role === 'orchestrator' &&
             run.chatId !== undefined &&
             !live.ended?.aborted &&
@@ -1945,6 +1980,7 @@ export class RunDriver {
         if (!waits) {
             const chat = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
             const canRetain =
+                !moved &&
                 run.engine === 'claude' &&
                 run.role === 'orchestrator' &&
                 chat &&
@@ -2116,6 +2152,13 @@ export class RunDriver {
             }
 
             const { told } = live;
+            if (this.didMoveWorkspace(runId, live)) {
+                const current = runs.require(runId);
+                forgetRewindPoints(store, current);
+                if (sessionReconstructionPrefix(current.sessionId) !== MOVED_SESSION_PREFIX) {
+                    runs.setSessionId(runId, MOVED_SESSION_PREFIX);
+                }
+            }
             const run = runs.setStatus(runId, 'succeeded', { result });
             if (
                 live.promptSuggestion &&
