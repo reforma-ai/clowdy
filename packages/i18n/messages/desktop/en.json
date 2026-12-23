@@ -4236,5 +4236,9 @@
                 "category=*": "Archived {count} completed tasks"
             }
         }
-    ]
+    ],
+    "desktop_conversation_notice_finished": "Finished",
+    "desktop_conversation_notice_moved": "Moved to root chats",
+    "desktop_conversation_show_message": "Show message",
+    "desktop_conversation_hide_message": "Hide message"
 }

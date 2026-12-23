@@ -4365,5 +4365,9 @@
                 "category=*": "Архивировано {count} завершённых задач"
             }
         }
-    ]
+    ],
+    "desktop_conversation_notice_finished": "Завершено",
+    "desktop_conversation_notice_moved": "Перенесено в корневые чаты",
+    "desktop_conversation_show_message": "Показать сообщение",
+    "desktop_conversation_hide_message": "Скрыть сообщение"
 }

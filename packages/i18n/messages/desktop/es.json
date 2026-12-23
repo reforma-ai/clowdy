@@ -4237,5 +4237,9 @@
                 "category=*": "Se archivaron {count} tareas completadas"
             }
         }
-    ]
+    ],
+    "desktop_conversation_notice_finished": "Finalizado",
+    "desktop_conversation_notice_moved": "Movido a los chats principales",
+    "desktop_conversation_show_message": "Mostrar mensaje",
+    "desktop_conversation_hide_message": "Ocultar mensaje"
 }

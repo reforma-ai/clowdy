@@ -459,6 +459,8 @@ describe("the card of an agent's own sub-agent", () => {
     });
 });
 
+const threadNotices = () => [...container.querySelectorAll<HTMLElement>('[data-slot="thread-notice"]')];
+
 describe('the card family', () => {
     const notices: ThreadNotice[] = [
         { chatId: 'c-6b', title: 'Write the refund tests', outcome: 'finished', text: '14 cases, all passing.' },
@@ -476,13 +478,15 @@ describe('the card family', () => {
         fixtureCall('tc-agent-2'),
     ];
 
-    it('draws a sub-agent and a thread that stopped as the same card, with the same words for how they ended', async () => {
+    it('draws compact rows for stopped threads and full cards for native sub-agents', async () => {
         await draw(mixed());
 
+        expect(threadNotices().map(found => text(found))).toEqual([
+            'Write the refund testsFinishedShow message',
+            'Migrate the payments tableFailedShow message',
+            'Fix loginInterrupted',
+        ]);
         expect(cards().map(found => text(found))).toEqual([
-            'Write the refund tests finished14 cases, all passing.',
-            'Migrate the payments table failedThe column already exists',
-            'Fix login was interrupted',
             'Map the booking flow finishedThree step components in src/booking/steps.tsx share one context; the price is computed only on the last step.',
             'Weekend pricing rules failedTypecheck failed in 3 files and the run could not repair them.',
             'Update the booking form was interrupted',
@@ -492,12 +496,9 @@ describe('the card family', () => {
             'finished',
             'failed',
             'interrupted',
-            'finished',
-            'failed',
-            'interrupted',
             null,
         ]);
-        // One frame: a title line that holds the icon, in a thread's card and a sub-agent's alike; the rest of the card is under it, not beside it.
+        // One frame for sub-agent cards: a title line that holds the icon; the rest of the card is under it, not beside it.
         const head = (found: HTMLElement) => found.firstElementChild as HTMLElement;
 
         expect(
@@ -513,37 +514,47 @@ describe('the card family', () => {
 
         await draw(mixed(), true, { onOpenChat, hasChat: () => true });
 
-        await act(async () => opener(cards()[1])!.click());
+        const migrateButton = [...threadNotices()[1].querySelectorAll('button')].find(
+            button => button.textContent === 'Migrate the payments table'
+        )!;
+        await act(async () => migrateButton.click());
 
         expect(onOpenChat).toHaveBeenCalledWith('c-6c');
 
-        await act(async () => opener(cards()[3])!.click());
+        await act(async () => opener(cards()[0])!.click());
 
         expect(ui().runId).toBe('r-na-01');
     });
 
-    it('has nothing to press on a thread the project no longer has', async () => {
+    it('has no title button on a thread the project no longer has', async () => {
         await draw(mixed(), true, { onOpenChat: vi.fn(), hasChat: chatId => chatId !== 'c-6b' });
 
-        expect(opener(cards()[0])).toBeNull();
-        expect(cards()[0].getAttribute('data-pressable')).toBeNull();
-        expect(opener(cards()[1])).not.toBeNull();
+        expect(
+            [...threadNotices()[0].querySelectorAll('button')].find(
+                button => button.textContent === 'Write the refund tests'
+            )
+        ).toBeUndefined();
+        expect(
+            [...threadNotices()[1].querySelectorAll('button')].find(
+                button => button.textContent === 'Migrate the payments table'
+            )
+        ).toBeDefined();
     });
 
-    it('clamps a long report of a sub-agent as it does the words of a thread, with the toggle that opens the rest', async () => {
+    it('clamps a long report of a sub-agent, while a thread notice starts collapsed and expands in full on Show message', async () => {
         const runs = store.selectedProject!.runs;
         const long = Array.from({ length: 30 }, (_, line) => `Line ${line + 1} of the report`).join('\n\n');
 
         runInAction(() => runs.set('r-na-01', { ...runs.get('r-na-01')!, result: long }));
         layout = { scrollHeight: 900, clientHeight: 90 };
-        await draw([fixtureCall('tc-agent-1'), notice]);
+        await draw([notice, fixtureCall('tc-agent-1')]);
 
-        const [subagent, refunds] = [cards()[0], cards()[1]];
+        const subagent = cards()[0];
+        const refunds = threadNotices()[0];
 
-        for (const found of [subagent, refunds]) {
-            expect(toggle(found)?.textContent).toBe('Show full message');
-            expect(toggle(found)?.getAttribute('aria-expanded')).toBe('false');
-        }
+        expect(toggle(subagent)?.textContent).toBe('Show full message');
+        expect(toggle(subagent)?.getAttribute('aria-expanded')).toBe('false');
+        expect(refunds.textContent).not.toContain('14 cases, all passing.');
 
         await act(async () => toggle(subagent)!.click());
 
@@ -551,6 +562,13 @@ describe('the card family', () => {
         expect(toggle(subagent)?.getAttribute('aria-expanded')).toBe('true');
         // The toggle belongs to the report: it does not open the sub-agent.
         expect(ui().runId).not.toBe('r-na-01');
+
+        const showNotice = [...refunds.querySelectorAll('button')].find(
+            button => button.textContent === 'Show message'
+        )!;
+        await act(async () => showNotice.click());
+
+        expect(refunds.textContent).toContain('14 cases, all passing.');
     });
 
     it('has no toggle for a report that fits', async () => {

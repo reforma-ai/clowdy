@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 /* What the cards of other work put in their frame (`StreamCard`): a message another thread wrote, a thread that stopped and a sub-agent, running or over. */
 .group {
     display: flex;
@@ -37,4 +39,124 @@
     text-align: end;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/*
+ * A stopped subthread notice: one compact tinted row with the provider mark, title, outcome, and an optional
+ * disclosure toggle on the right; expanding reveals the full response under a hairline rule.
+ */
+.notice {
+    @ruleset typography-text-md;
+
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.noticeHead {
+    @ruleset typography-text-sm;
+
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    min-width: 0;
+    min-height: var(--spacing-36);
+    padding: var(--spacing-sm) var(--spacing-lg);
+}
+
+.noticeIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: var(--spacing-20);
+    color: var(--color-secondary-muted-text);
+}
+
+.noticeMain {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-md);
+    flex: 1;
+    min-width: 0;
+}
+
+.noticeTitle,
+.noticeTitleButton {
+    min-width: 0;
+    color: var(--color-text);
+    font-weight: 500;
+    line-height: var(--spacing-20);
+}
+
+.noticeTitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.noticeTitleText {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.noticeStatus {
+    flex-shrink: 0;
+    white-space: nowrap;
+    color: var(--color-secondary-muted-text);
+    line-height: var(--spacing-20);
+}
+
+.noticeStatus[data-outcome='failed'] {
+    color: var(--color-danger-text);
+}
+
+.noticeToggle {
+    flex-shrink: 0;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.noticeToggleContent {
+    gap: var(--spacing-xs);
+}
+
+.noticeCollapse {
+    width: 100%;
+    min-width: 0;
+}
+
+.noticeBody {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md) var(--spacing-lg) var(--spacing-lg);
+    user-select: text;
+}
+
+.noticeBody::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: var(--spacing-md);
+    right: var(--spacing-md);
+    height: 1px;
+    background-color: var(--color-secondary-muted-border);
+}
+
+.noticeMeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-xs) var(--spacing-md);
 }

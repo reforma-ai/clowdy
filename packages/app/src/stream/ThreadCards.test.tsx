@@ -120,23 +120,28 @@ describe('a message from another thread', () => {
 
         expect(mark).not.toBeNull();
         expect(cards('thread-message')[0].querySelector('[data-provider]')).toBeNull();
-        // The notice cards of the threads that stopped have the marks of how they ended, not this one.
+        // The notice cards of the threads that stopped have their own header marks, not this one.
         await draw([message, notice]);
         expect(cards('thread-message')[0].querySelector('svg')?.outerHTML).toBe(mark?.outerHTML);
-        expect(cards('agent-card')[0].querySelector('svg')?.outerHTML).not.toBe(mark?.outerHTML);
+        expect(cards('thread-notice')[0].querySelector('svg')?.outerHTML).not.toBe(mark?.outerHTML);
     });
 
     it('holds the icon in the title line, so the words under it start at the edge of the card and not after the icon', async () => {
         await draw([message, notice]);
 
         expect(cards('thread-message')).toHaveLength(1);
-        expect(cards('agent-card')).toHaveLength(notices.length);
+        expect(cards('thread-notice')).toHaveLength(notices.length);
 
-        for (const card of [...cards('thread-message'), ...cards('agent-card')]) {
-            const head = card.firstElementChild as HTMLElement;
+        const head = cards('thread-message')[0].firstElementChild as HTMLElement;
 
-            expect(head.querySelector('svg')).not.toBeNull();
-            expect(head.textContent).toMatch(/Message from|finished|failed|interrupted/);
+        expect(head.querySelector('svg')).not.toBeNull();
+        expect(head.textContent).toContain('Message from');
+
+        for (const card of cards('thread-notice')) {
+            const noticeHead = card.firstElementChild as HTMLElement;
+
+            expect(noticeHead.querySelector('svg')).not.toBeNull();
+            expect(noticeHead.textContent).toMatch(/Finished|Failed|Interrupted/);
         }
     });
 
@@ -162,29 +167,18 @@ describe('a message from another thread', () => {
         expect(linkNamed(cards('thread-message')[0], 'Show less')?.getAttribute('aria-expanded')).toBe('true');
     });
 
-    it("puts the toggle across the foot of a card, centred, so the card's whole width presses it, in a message and in a report", async () => {
+    it('draws the words of a thread message in a body under the header, and keeps thread notices collapsed until opened', async () => {
         layout = { scrollHeight: 900, clientHeight: 300 };
         await draw([message, notice]);
 
-        for (const card of [...cards('thread-message'), ...cards('agent-card')]) {
-            const toggle = linkNamed(card, 'Show full message');
-
-            if (toggle) expect(toggle.getAttribute('data-align')).toBe('full');
-        }
-
-        expect(linkNamed(cards('thread-message')[0], 'Show full message')).toBeDefined();
-        expect(linkNamed(cards('agent-card')[0], 'Show full message')).toBeDefined();
-    });
-
-    it('draws the words of a card in a body under the header, and no body for a card with nothing to say', async () => {
-        await draw([message, notice]);
-
-        const [refunds, , login] = cards('agent-card');
+        const [refunds, , login] = cards('thread-notice');
 
         expect(cards('thread-message')[0].children).toHaveLength(2);
-        expect(refunds.children).toHaveLength(2);
-        expect(refunds.children[1].textContent).toContain('14 cases, all passing.');
+        expect(linkNamed(cards('thread-message')[0], 'Show full message')?.getAttribute('data-align')).toBe('full');
+        // Collapsed notices render only their single header line until expanded.
+        expect(refunds.children).toHaveLength(1);
         expect(login.children).toHaveLength(1);
+        expect(linkNamed(login, 'Show message')).toBeUndefined();
     });
 
     it('has no toggle for a message that fits', async () => {
@@ -219,75 +213,72 @@ describe('a message from another thread', () => {
 });
 
 describe('threads that stopped', () => {
-    it('is one card per thread in one group, titled by how each ended', async () => {
+    it('is one compact row per thread in one group, titled with name and outcome status', async () => {
         await draw([notice]);
 
         const group = container.querySelector('[role="group"][aria-label="Threads that stopped"]')!;
 
         expect(group.getAttribute('data-turn')).toBe('i-1');
-        expect(cards('agent-card').map(card => card.querySelector('span[class*="title"]')?.textContent)).toEqual([
-            'Write the refund tests finished',
-            'Migrate the payments table failed',
-            'Fix login was interrupted',
-            'Load test finished',
+        expect(
+            cards('thread-notice').map(card => ({
+                title: card.querySelector('[class*="noticeTitle"]')?.textContent,
+                status: card.querySelector('[class*="noticeStatus"]')?.textContent,
+                outcome: card.getAttribute('data-outcome'),
+            }))
+        ).toEqual([
+            { title: 'Write the refund tests', status: 'Finished', outcome: 'finished' },
+            { title: 'Migrate the payments table', status: 'Failed', outcome: 'failed' },
+            { title: 'Fix login', status: 'Interrupted', outcome: 'interrupted' },
+            { title: 'Load test', status: 'Finished', outcome: 'finished' },
         ]);
-        expect(cards('agent-card').map(card => card.getAttribute('data-outcome'))).toEqual([
-            'finished',
-            'failed',
-            'interrupted',
-            'finished',
-        ]);
-        expect(cards('agent-card').every(card => card.querySelector('svg'))).toBe(true);
-        expect(group.textContent).not.toMatch(/(finished|failed|interrupted)\./);
+        expect(cards('thread-notice').every(card => card.querySelector('svg'))).toBe(true);
+        expect(group.textContent).not.toContain('·');
     });
 
-    it("shows the thread's words, and nothing for a thread that said nothing", async () => {
+    it('keeps each notice collapsed to one header line by default, and omits the toggle when there is no message', async () => {
         await draw([notice]);
 
-        const [refunds, , login] = cards('agent-card');
+        const [refunds, failed, login, load] = cards('thread-notice');
+
+        expect(refunds.textContent).not.toContain('14 cases, all passing.');
+        expect(failed.textContent).not.toContain('The column already exists');
+        expect(load.textContent).not.toContain('Still running');
+        expect(load.textContent).not.toContain('Not the final result');
+        expect(linkNamed(refunds, 'Show message')).toBeDefined();
+        expect(linkNamed(failed, 'Show message')).toBeDefined();
+        expect(linkNamed(login, 'Show message')).toBeUndefined();
+    });
+
+    it('expands the full message and background status when Show message is pressed, and collapses on Hide message', async () => {
+        await draw([notice]);
+
+        const [refunds, , , load] = cards('thread-notice');
+
+        await act(async () => linkNamed(refunds, 'Show message')!.click());
 
         expect(refunds.textContent).toContain('14 cases, all passing.');
-        expect(login.textContent).toBe('Fix login was interrupted');
-    });
+        expect(linkNamed(refunds, 'Hide message')?.getAttribute('aria-expanded')).toBe('true');
 
-    it('says what a thread still runs, and that its words are not its final result', async () => {
-        await draw([notice]);
+        await act(async () => linkNamed(load, 'Show message')!.click());
 
-        const [refunds, , , load] = cards('agent-card');
-
-        const status = load.firstElementChild?.querySelector('[class*="open"]');
-
-        expect(status?.textContent).toBe('Still running: k6 run long.js, bun run report');
-        expect(status?.getAttribute('title')).toBe('Still running: k6 run long.js, bun run report');
-        expect(load.children[1].textContent).not.toContain('Still running');
         expect(load.textContent).toContain('Not the final result');
-        expect(refunds.textContent).not.toContain('Still running');
-        expect(refunds.textContent).not.toContain('Not the final result');
+        expect(load.textContent).toContain('Still running: k6 run long.js, bun run report');
+        expect(load.textContent).toContain('The short run held.');
+
+        await act(async () => linkNamed(refunds, 'Hide message')!.click());
+
+        expect(refunds.textContent).not.toContain('14 cases, all passing.');
     });
 
-    it("clamps long words to a few lines with a toggle that opens the rest, as a thread's message and a person's long message have", async () => {
-        layout = { scrollHeight: 400, clientHeight: 80 };
-        await draw([notice]);
-
-        const toggle = linkNamed(cards('agent-card')[0], 'Show full message')!;
-
-        expect(toggle.getAttribute('aria-expanded')).toBe('false');
-
-        await act(async () => toggle.click());
-
-        expect(linkNamed(cards('agent-card')[0], 'Show less')?.getAttribute('aria-expanded')).toBe('true');
-    });
-
-    it('opens the thread from a press on its title, and from nowhere in the card when the project no longer has it', async () => {
+    it('opens the thread from a press on its title, and keeps the title plain text when the project no longer has it', async () => {
         const onOpenChat = vi.fn();
 
         await draw([notice], { onOpenChat, hasChat: chatId => chatId !== 'c-a' });
-        await act(async () => linkNamed(cards('agent-card')[1], 'Migrate the payments table failed')!.click());
+        await act(async () => linkNamed(cards('thread-notice')[1], 'Migrate the payments table')!.click());
 
         expect(onOpenChat).toHaveBeenCalledWith('c-b');
-        expect(cards('agent-card')[0].querySelector('button')).toBeNull();
-        expect(cards('agent-card')[0].getAttribute('data-pressable')).toBeNull();
-        expect(cards('agent-card')[1].getAttribute('data-pressable')).toBe('');
+        expect(linkNamed(cards('thread-notice')[0], 'Write the refund tests')).toBeUndefined();
+        expect(linkNamed(cards('thread-notice')[0], 'Show message')).toBeDefined();
     });
 
     it('names a thread that stopped by what it is called now', async () => {
@@ -295,8 +286,8 @@ describe('threads that stopped', () => {
             chatOfId: id => (id === 'c-a' ? { id, title: 'Refund tests' } : undefined),
         });
 
-        expect(cards('agent-card')[0].textContent).toContain('Refund tests finished');
-        expect(cards('agent-card')[1].textContent).toContain('Migrate the payments table failed');
+        expect(cards('thread-notice')[0].textContent).toContain('Refund tests');
+        expect(cards('thread-notice')[1].textContent).toContain('Migrate the payments table');
     });
 
     it("marks a thread that stopped with its provider icon instead of the subagent outcome mark, falling back when the thread's provider is unknown", async () => {
@@ -304,23 +295,54 @@ describe('threads that stopped', () => {
             chatOfId: id => {
                 if (id === 'c-a') return { id, title: 'Write the refund tests', engine: 'antigravity' };
                 if (id === 'c-b') return { id, title: 'Migrate the payments table', engine: 'codex' };
+                if (id === 'c-d') return { id, title: 'Load test', engine: undefined };
                 return undefined;
             },
         });
 
-        const [finished, failed, interrupted] = cards('agent-card');
+        const [finished, failed, interrupted, unstarted] = cards('thread-notice');
 
         expect(finished.querySelector('[data-provider="antigravity"]')).not.toBeNull();
-        expect(finished.querySelector('[data-outcome]')).toBeNull();
+        expect(finished.querySelector('svg[data-outcome]')).toBeNull();
         expect(failed.querySelector('[data-provider="codex"]')).not.toBeNull();
         expect(interrupted.querySelector('[data-provider]')).toBeNull();
-        expect(interrupted.querySelector('[data-outcome="interrupted"]')).not.toBeNull();
+        expect(interrupted.querySelector('svg[data-outcome="interrupted"]')).not.toBeNull();
+        expect(unstarted.querySelector('[data-provider]')).toBeNull();
+        expect(unstarted.querySelector('svg[data-outcome="finished"]')).not.toBeNull();
     });
 
-    it('has nothing to press where nothing opens chats', async () => {
+    it('shows Moved to root chats for moved threads and reveals background-only notices without text', async () => {
+        const extraNotice = item(2, {
+            kind: 'user',
+            text: '',
+            from: {
+                kind: 'threadNotice',
+                threads: [
+                    { chatId: 'c-m', title: 'Independent work', outcome: 'moved' },
+                    { chatId: 'c-bg', title: 'Long watcher', outcome: 'finished', background: ['bun run watch'] },
+                ],
+            },
+        });
+
+        await draw([extraNotice]);
+
+        const [moved, bgOnly] = cards('thread-notice');
+
+        expect(moved.querySelector('[class*="noticeStatus"]')?.textContent).toBe('Moved to root chats');
+        expect(linkNamed(moved, 'Show message')).toBeUndefined();
+        expect(linkNamed(bgOnly, 'Show message')).toBeDefined();
+        expect(bgOnly.textContent).not.toContain('Still running');
+
+        await act(async () => linkNamed(bgOnly, 'Show message')!.click());
+
+        expect(bgOnly.textContent).toContain('Not the final result');
+        expect(bgOnly.textContent).toContain('Still running: bun run watch');
+    });
+
+    it('has no title button where nothing opens chats', async () => {
         await draw([notice]);
 
-        expect(cards('agent-card').some(card => card.querySelector('button[class*="press"]'))).toBe(false);
+        expect(linkNamed(cards('thread-notice')[0], 'Write the refund tests')).toBeUndefined();
     });
 
     it('is a turn of the rail, named by the threads that stopped', () => {

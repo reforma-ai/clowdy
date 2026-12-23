@@ -1,7 +1,9 @@
 import { Button } from '@clowdy/components/Button';
+import { Collapsible, CollapsibleMotionContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { ChevronDown } from '@clowdy/icons/8';
 import { Robot2 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
 import { type ReactNode, use, useId } from 'react';
@@ -165,21 +167,120 @@ export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCa
     );
 }
 
-/** One thread that stopped, as an agent's card: its name, how it ended, its last words. */
+const NOTICE_OUTCOME_LABELS: Record<ThreadOutcome, () => string> = {
+    finished: m.desktop_conversation_notice_finished,
+    failed: m.desktop_status_failed,
+    interrupted: m.desktop_status_interrupted,
+    moved: m.desktop_conversation_notice_moved,
+};
+
+function NoticeHeader({
+    icon,
+    title,
+    outcome,
+    onOpen,
+    hasBody,
+    expanded = false,
+}: {
+    icon: ReactNode;
+    title: string;
+    outcome: ThreadOutcome;
+    onOpen?: () => void;
+    hasBody: boolean;
+    expanded?: boolean;
+}) {
+    return (
+        <div className={styles.noticeHead}>
+            <span className={styles.noticeIcon} aria-hidden>
+                {icon}
+            </span>
+            <span className={styles.noticeMain}>
+                {onOpen ? (
+                    <Button variant="inline" className={styles.noticeTitleButton} onPress={onOpen} truncate>
+                        <span className={styles.noticeTitleText} title={title}>
+                            {title}
+                        </span>
+                    </Button>
+                ) : (
+                    <span className={styles.noticeTitle} title={title}>
+                        {title}
+                    </span>
+                )}
+                <span className={styles.noticeStatus} data-outcome={outcome}>
+                    {NOTICE_OUTCOME_LABELS[outcome]()}
+                </span>
+            </span>
+            {hasBody && (
+                <CollapsibleTrigger asChild>
+                    <Button
+                        type="button"
+                        variant="inline"
+                        color="secondary"
+                        className={styles.noticeToggle}
+                        contentClassName={styles.noticeToggleContent}
+                    >
+                        {expanded ? m.desktop_conversation_hide_message() : m.desktop_conversation_show_message()}
+                        <ChevronDown className="chevron" aria-expanded={expanded} aria-hidden />
+                    </Button>
+                </CollapsibleTrigger>
+            )}
+        </div>
+    );
+}
+
+/** One thread that stopped: a single header line with provider mark, title, status, and an optional disclosure for its full response. */
 function NoticeCard({ notice }: { notice: ThreadNotice }) {
     const open = useOpenChat(notice.chatId);
     const title = useChatTitle(notice.chatId, notice.title);
     const engine = useChatEngine(notice.chatId);
+    const text = notice.text === undefined ? '' : i18nDaemon(notice.text, notice.textMessage).trim();
+    const background = notice.background ?? [];
+    const hasBody = text !== '' || background.length > 0;
+    const icon = engine !== undefined ? <AgentMark engine={engine} /> : <OutcomeMark outcome={notice.outcome} />;
+
+    if (!hasBody) {
+        return (
+            <div className={styles.notice} data-slot="thread-notice" data-outcome={notice.outcome}>
+                <NoticeHeader icon={icon} title={title} outcome={notice.outcome} onOpen={open} hasBody={false} />
+            </div>
+        );
+    }
 
     return (
-        <AgentCard
-            name={title}
-            outcome={notice.outcome}
-            icon={engine !== undefined ? <AgentMark engine={engine} /> : undefined}
-            report={notice.text === undefined ? undefined : i18nDaemon(notice.text, notice.textMessage)}
-            open={notice.background}
-            onOpen={open}
-        />
+        <Collapsible
+            className={styles.notice}
+            defaultOpen={false}
+            data-slot="thread-notice"
+            data-outcome={notice.outcome}
+        >
+            {({ state }) => (
+                <>
+                    <NoticeHeader
+                        icon={icon}
+                        title={title}
+                        outcome={notice.outcome}
+                        onOpen={open}
+                        hasBody
+                        expanded={state.isExpanded}
+                    />
+                    <CollapsibleMotionContent className={styles.noticeCollapse}>
+                        <div className={styles.noticeBody}>
+                            {background.length > 0 && (
+                                <div className={styles.noticeMeta}>
+                                    <Text variant="xs" color="secondary">
+                                        {m.desktop_not_final_result()}
+                                    </Text>
+                                    <Text variant="xs" color="secondary">
+                                        {`Still running: ${background.join(', ')}`}
+                                    </Text>
+                                </div>
+                            )}
+                            {text !== '' && <Markdown text={text} allowRecap />}
+                        </div>
+                    </CollapsibleMotionContent>
+                </>
+            )}
+        </Collapsible>
     );
 }
 
