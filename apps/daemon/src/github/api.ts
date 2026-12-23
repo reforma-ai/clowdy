@@ -11,7 +11,7 @@ export const GITHUB_API_ORIGIN = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
 
 /** How long one request may take, and the most of its answer that is read (about 20 pull requests with 100 checks each is 600 KB). */
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_ANSWER_CHARS = 2 * 1024 * 1024;
 
 /** What the app shows when GitHub cannot be read, in our own words: GitHub's own text is never passed on. */
@@ -96,7 +96,20 @@ export class GitHubApi {
             return Promise.reject(gitHubAccessError(new GitHubAppError('denied'), owner, name));
 
         return this.#guard(
-            () => this.#tokens.withRepositoryToken(owner, name, token => this.#scoped(token, run, signal)),
+            () =>
+                this.#tokens.withRepositoryToken(owner, name, token =>
+                    this.#scoped(
+                        token,
+                        call =>
+                            run(async (method, path, body) => {
+                                const response = await call(method, path, body);
+                                if ([401, 403, 404].includes(response.status) && !response.rateLimited)
+                                    this.#tokens.invalidateRepositoryGrant?.(owner, name);
+                                return response;
+                            }),
+                        signal
+                    )
+                ),
             owner,
             name
         );

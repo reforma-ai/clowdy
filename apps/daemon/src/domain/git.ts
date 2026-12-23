@@ -1,10 +1,25 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { CommandError, unavailable } from '../errors';
 import { inheritedEnv } from '../process/env';
 
+import type { Loaded, TtlCache } from '../lib/cache';
+
 const run = promisify(execFile);
+const readSignal = new AsyncLocalStorage<AbortSignal>();
+
+/** Binds nested git reads to the lifetime of a read-only request, including reads after awaits. */
+export function withGitReadSignal<T>(signal: AbortSignal, read: () => T): T {
+    return readSignal.run(signal, read);
+}
+
+/** Reuses completed answers, but never shares a cancelable git load with another request. */
+export async function cachedGitRead<V>(cache: TtlCache<V>, key: string, load: () => Promise<Loaded<V>>): Promise<V> {
+    const signal = readSignal.getStore();
+    return signal ? cache.getIsolated(key, load, signal) : cache.get(key, load);
+}
 
 /** A read on a person's folder that takes longer than this is given up: the folder may be on a disk that does not answer. */
 const READ_TIMEOUT_MS = 5000;
@@ -80,13 +95,13 @@ const PARSED_OUTPUT_CONFIG = [
 export interface GitOptions {
     /** How long git may run before it is killed and the read is `unavailable`; `READ_TIMEOUT_MS` (5 s) when absent. */
     timeoutMs?: number;
+    /** Stop a read when its request ends. Explicit signals override the request scope. */
+    signal?: AbortSignal;
     /** The output is parsed: git is run with `PARSED_OUTPUT_CONFIG`, so the person's configuration cannot change what it prints. */
     parsed?: boolean;
 }
 
 export interface GitReadOptions extends GitOptions {
-    /** Stop a long-running read when the caller cancels. */
-    signal?: AbortSignal;
     /** The most bytes git may print before it is killed and the read is `unavailable`; `MAX_OUTPUT_BYTES` (8 MiB) when absent. */
     maxBytes?: number;
     /** Treat warnings on standard error as an unverifiable read, even if Git reports success. */
@@ -124,7 +139,7 @@ export async function gitRead(cwd: string, args: string[], options: GitReadOptio
             killSignal: 'SIGKILL',
             windowsHide: true,
             maxBuffer: options.maxBytes ?? MAX_OUTPUT_BYTES,
-            signal: options.signal,
+            signal: options.signal ?? readSignal.getStore(),
             env,
         });
 
@@ -171,7 +186,7 @@ export interface GitRecordsOptions extends GitOptions {
 export function gitRecords(
     cwd: string,
     args: string[],
-    { maxRecords, timeoutMs = READ_TIMEOUT_MS, parsed }: GitRecordsOptions
+    { maxRecords, timeoutMs = READ_TIMEOUT_MS, parsed, signal = readSignal.getStore() }: GitRecordsOptions
 ): Promise<GitRecords> {
     return new Promise(resolve => {
         const records: string[] = [];
@@ -193,6 +208,8 @@ export function gitRecords(
                 env: readEnvironment(),
                 windowsHide: true,
                 stdio: ['ignore', 'pipe', 'ignore'],
+                signal,
+                killSignal: 'SIGKILL',
             });
         } catch {
             resolve({ ok: false, reason: 'unavailable' });

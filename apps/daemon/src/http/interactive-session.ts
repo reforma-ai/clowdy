@@ -134,12 +134,16 @@ export class InteractiveSession {
     private readonly executing = new Set<Pending>();
     private readonly drained = new Set<() => void>();
     private backpressured = false;
+    private backpressuredAt = 0;
+    private lastBackpressureLogAt = -Infinity;
+    private backpressureLogged = false;
     private closed = false;
 
     constructor(
         private readonly socket: InteractiveSocket,
         private readonly host: InteractiveHost,
-        readonly id: string = crypto.randomUUID()
+        readonly id: string = crypto.randomUUID(),
+        private readonly transport: 'local-loopback' | 'backend-tunnel' | 'backend-socket' | 'unknown' = 'unknown'
     ) {
         this.limits = { ...INTERACTIVE_LIMITS, ...host.limits };
         this.origin = host.origin ?? 'http://127.0.0.1';
@@ -205,6 +209,8 @@ export class InteractiveSession {
     /** The socket can take more: start what waits and let subscriptions go on. */
     drain(): void {
         if (this.closed) return;
+        if (this.backpressured && this.backpressureLogged) this.logBackpressure('drained');
+        this.backpressureLogged = false;
         this.backpressured = false;
         for (const wake of [...this.drained]) wake();
         this.pump();
@@ -252,12 +258,39 @@ export class InteractiveSession {
             else this.close(INTERACTIVE_CLOSE.goingAway, 'The connection dropped a frame');
             return false;
         }
-        if (sent < 0) this.backpressured = true;
+        if (sent < 0 && !this.backpressured) {
+            this.backpressured = true;
+            this.backpressuredAt = performance.now();
+            // Log transition pairs at most once per five seconds; repeated writes while stuck log nothing.
+            if (this.backpressuredAt - this.lastBackpressureLogAt >= 5000 && this.host.diagnostics) {
+                this.lastBackpressureLogAt = this.backpressuredAt;
+                this.backpressureLogged = true;
+                this.logBackpressure('backpressured');
+            }
+        }
         if (this.socket.bufferedAmount() > MAX_INTERACTIVE_BUFFERED_BYTES) {
             this.close(INTERACTIVE_CLOSE.slowConsumer, 'The client does not read');
             return false;
         }
         return true;
+    }
+
+    private logBackpressure(event: 'backpressured' | 'drained'): void {
+        try {
+            console.warn(
+                '[clowdy] interactive socket ' +
+                    JSON.stringify({
+                        at: new Date().toISOString(),
+                        sessionId: this.id,
+                        transport: this.transport,
+                        event,
+                        bufferedBytes: this.socket.bufferedAmount(),
+                        backpressuredMs: Math.round(performance.now() - this.backpressuredAt),
+                    })
+            );
+        } catch {
+            // Logging must not affect socket scheduling.
+        }
     }
 
     private error(
@@ -378,6 +411,8 @@ export class InteractiveSession {
                     JSON.stringify({
                         at: new Date().toISOString(),
                         event,
+                        sessionId: this.id,
+                        transport: this.transport,
                         ...describe(pending),
                         phase: pending.startedAt === undefined ? 'queued' : 'executing',
                         ...(blockers && {

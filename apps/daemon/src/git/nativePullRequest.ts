@@ -11,7 +11,7 @@ import {
     withPullRequestArchives,
     writePullRequestHistory,
 } from '../db/pullRequests';
-import { gitAnswer, gitLine, gitRead } from '../domain/git';
+import { cachedGitRead, gitAnswer, gitLine, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
 import { Slots } from '../lib/slots';
@@ -616,23 +616,27 @@ export class PullRequests {
 
         if (access.kind !== 'ready') return answer(cwd, { isRepository: true, access: access.kind, repo, ...browser });
 
-        const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
-            const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
+        const info = await cachedGitRead<GitPullRequestInfo>(
+            this.#answers,
+            answerKey(repo, branch, commit),
+            async () => {
+                const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
 
-            // The login is no good any more, whatever was believed a moment ago: ask again next time.
-            if (!found.signedIn) {
-                this.#logins.delete(repo.host);
+                // The login is no good any more, whatever was believed a moment ago: ask again next time.
+                if (!found.signedIn) {
+                    this.#logins.delete(repo.host);
 
-                return { value: { isRepository: true, access: 'not_signed_in', repo }, keepMs: 0 };
+                    return { value: { isRepository: true, access: 'not_signed_in', repo }, keepMs: 0 };
+                }
+
+                const pullRequest = await this.#choose(cwd, repo, branch, found);
+
+                return {
+                    value: { isRepository: true, access: 'ready', repo, ...(pullRequest && { pullRequest }) },
+                    keepMs: ANSWER_TTL_MS,
+                };
             }
-
-            const pullRequest = await this.#choose(cwd, repo, branch, found);
-
-            return {
-                value: { isRepository: true, access: 'ready', repo, ...(pullRequest && { pullRequest }) },
-                keepMs: ANSWER_TTL_MS,
-            };
-        });
+        );
 
         // An enterprise host is only identified as GitHub after a successful gh read.
         // Require exact effective addresses: parsed repository identities discard SSH ports,
@@ -677,18 +681,22 @@ export class PullRequests {
 
         if (access !== 'ready') return { ...base, access };
 
-        const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
-            const found = await this.#findSlots.run(() => gitlab.find(repo, branch));
+        const info = await cachedGitRead<GitPullRequestInfo>(
+            this.#answers,
+            answerKey(repo, branch, commit),
+            async () => {
+                const found = await this.#findSlots.run(() => gitlab.find(repo, branch));
 
-            if (!found.signedIn) return { value: { ...base, access: 'not_signed_in' as const }, keepMs: 0 };
+                if (!found.signedIn) return { value: { ...base, access: 'not_signed_in' as const }, keepMs: 0 };
 
-            const pullRequest = await this.#choose(cwd, repo, branch, found);
+                const pullRequest = await this.#choose(cwd, repo, branch, found);
 
-            return {
-                value: { ...base, access: 'ready' as const, ...(pullRequest && { pullRequest }) },
-                keepMs: ANSWER_TTL_MS,
-            };
-        });
+                return {
+                    value: { ...base, access: 'ready' as const, ...(pullRequest && { pullRequest }) },
+                    keepMs: ANSWER_TTL_MS,
+                };
+            }
+        );
 
         // The push flag follows the addresses as they are now, not as they were when the answer was kept.
         if (!info.isRepository) return info;

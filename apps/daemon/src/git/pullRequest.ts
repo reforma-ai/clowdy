@@ -9,7 +9,7 @@ import {
     withPullRequestArchives,
     writePullRequestHistory,
 } from '../db/pullRequests';
-import { gitAnswer, gitLine, gitRead } from '../domain/git';
+import { cachedGitRead, gitAnswer, gitLine, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { accessProblemOf, GitHubApi, graphql, NO_ANSWER, NOT_VISIBLE, RATE_LIMIT, UNREADABLE } from '../github/api';
 import { TtlCache } from '../lib/cache';
@@ -491,24 +491,28 @@ export class PullRequests {
             return answer(cwd, { isRepository: true, access, repo, ...(access === 'ready' && browser) });
         }
 
-        const info = await this.#answers.get(answerKey(repo, branch, commit), async () => {
-            let found: Found;
-            try {
-                found = await this.#findSlots.run(() => this.#find(repo, branch));
-            } catch (error) {
-                const access = accessOfFailure(error);
-                // No account or no grant is an answer, never kept: connecting or granting shows at the next read.
-                if (access) return { value: { isRepository: true, access, repo }, keepMs: 0 };
-                throw error;
+        const info = await cachedGitRead<GitPullRequestInfo>(
+            this.#answers,
+            answerKey(repo, branch, commit),
+            async () => {
+                let found: Found;
+                try {
+                    found = await this.#findSlots.run(() => this.#find(repo, branch));
+                } catch (error) {
+                    const access = accessOfFailure(error);
+                    // No account or no grant is an answer, never kept: connecting or granting shows at the next read.
+                    if (access) return { value: { isRepository: true, access, repo }, keepMs: 0 };
+                    throw error;
+                }
+
+                const pullRequest = await this.#choose(cwd, repo, branch, found);
+
+                return {
+                    value: { isRepository: true, access: 'ready', repo, ...(pullRequest && { pullRequest }) },
+                    keepMs: ANSWER_TTL_MS,
+                };
             }
-
-            const pullRequest = await this.#choose(cwd, repo, branch, found);
-
-            return {
-                value: { isRepository: true, access: 'ready', repo, ...(pullRequest && { pullRequest }) },
-                keepMs: ANSWER_TTL_MS,
-            };
-        });
+        );
 
         return answer(cwd, { ...info, ...(info.isRepository && info.access === 'ready' && browser) }, branch);
     }

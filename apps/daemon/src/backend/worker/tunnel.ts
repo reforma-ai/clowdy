@@ -174,7 +174,9 @@ function openInteractiveTunnel(
                 );
             },
             actor
-        )
+        ),
+        undefined,
+        'backend-tunnel'
     );
 
     const onAbort = () => {

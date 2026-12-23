@@ -7,10 +7,11 @@ import type { GitHubAppAuth } from './appAuth';
 /**
  * What the daemon's GitHub consumers (source control API calls and the Git transport) may ask of the GitHub App connection. The token
  * only ever reaches the callback: it is never returned from a route, written to a log, put in a URL, a config file or an environment.
- * `withRepositoryToken` re-checks the grant of that repository on each call and throws `GitHubAppError('denied')` when it is not granted,
+ * `withRepositoryToken` checks a short-lived cached grant of that repository and throws `GitHubAppError('denied')` when it is not granted,
  * `'login_required'` when no account is connected and `'unavailable'` when GitHub cannot be asked.
  */
-export type GitHubTokens = Pick<GitHubAppAuth, 'withRepositoryToken' | 'withAccountToken' | 'checkRepository'>;
+export type GitHubTokens = Pick<GitHubAppAuth, 'withRepositoryToken' | 'withAccountToken' | 'checkRepository'> &
+    Partial<Pick<GitHubAppAuth, 'invalidateRepositoryGrant'>>;
 
 const WORDS: Record<GitHubAccessDetails['github'], (repo: string) => string> = {
     login_required: () => 'Connect GitHub to use this repository',

@@ -11,6 +11,7 @@ export interface Loaded<V> {
 export class TtlCache<V> {
     readonly #kept = new Map<string, { value: V; until: number }>();
     readonly #pending = new Map<string, Promise<V>>();
+    readonly #isolated = new Map<string, Set<object>>();
     readonly #limit: number;
     readonly #now: () => number;
 
@@ -44,6 +45,29 @@ export class TtlCache<V> {
         return pending;
     }
 
+    /** A cancelable load belongs to its caller, while completed values and invalidation remain shared. */
+    async getIsolated(key: string, load: () => Promise<Loaded<V>>, signal: AbortSignal): Promise<V> {
+        signal.throwIfAborted();
+        const kept = this.#fresh(key);
+        if (kept) return kept.value;
+        const marker = {};
+        let loads = this.#isolated.get(key);
+        if (!loads) {
+            loads = new Set();
+            this.#isolated.set(key, loads);
+        }
+        loads.add(marker);
+        try {
+            const { value, keepMs } = await load();
+            signal.throwIfAborted();
+            if (keepMs > 0 && this.#isolated.get(key)?.has(marker)) this.set(key, value, keepMs);
+            return value;
+        } finally {
+            loads.delete(marker);
+            if (loads.size === 0 && this.#isolated.get(key) === loads) this.#isolated.delete(key);
+        }
+    }
+
     /** The value kept for `key`, if it is still good. */
     peek(key: string): V | undefined {
         return this.#fresh(key)?.value;
@@ -60,12 +84,14 @@ export class TtlCache<V> {
     delete(key: string): void {
         this.#kept.delete(key);
         this.#pending.delete(key);
+        this.#isolated.delete(key);
     }
 
     /** Forgets every value and every load in flight: a load that was started before is not kept when it ends, so the next ask loads again. */
     clear(): void {
         this.#kept.clear();
         this.#pending.clear();
+        this.#isolated.clear();
     }
 
     /** The entry kept for `key` while it is good; one that has run out is dropped. */

@@ -2,7 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isBusyRunStatus, MAX_GIT_BRANCHES } from '@clowdy/protocol';
 
-import { gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
+import { cachedGitRead, gitAnswer, gitLine, gitOutput, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
 
@@ -302,7 +302,7 @@ export function treeReadsAfterRest(events: readonly ClowdyEvent[], atRest: Set<s
  * `TREE_KEEP_MS` (a count git could not give is not kept), so it is for a list of worktrees: a caller that acts on the answer asks `countChanges`.
  */
 export function changedFiles(path: string): Promise<number> {
-    return changeReads.get(path, async () => {
+    return cachedGitRead(changeReads, path, async () => {
         const count = await countChanges(path);
 
         return { value: count ?? 1, keepMs: count === undefined ? 0 : TREE_KEEP_MS };
@@ -333,7 +333,7 @@ export async function hasCheckedOutSubmodules(path: string): Promise<boolean | u
  * worktree (about 100 ms each, a list of a hundred worktrees spent most of its processes on it).
  */
 export function keptCheckedOutSubmodules(path: string): Promise<boolean | undefined> {
-    return submoduleReads.get(path, async () => {
+    return cachedGitRead(submoduleReads, path, async () => {
         const value = (await isOnDisk(join(path, '.gitmodules'))) ? await hasCheckedOutSubmodules(path) : false;
 
         return { value, keepMs: value === undefined ? 0 : TREE_KEEP_MS };
@@ -350,7 +350,7 @@ const mergedReads = new TtlCache<boolean>({ limit: 4096 });
  * asked again does not ask git again for every worktree whose branch and base have not moved. An answer git did not give is not kept.
  */
 export function keptIsMerged(cwd: string, commit: string, base: string): Promise<boolean> {
-    return mergedReads.get(`${cwd}\0${commit}\0${base}`, async () => {
+    return cachedGitRead(mergedReads, `${cwd}\0${commit}\0${base}`, async () => {
         const read = await gitRead(cwd, ['merge-base', '--is-ancestor', commit, base]);
 
         return { value: read.ok, keepMs: read.ok || read.reason === 'failed' ? MERGED_KEEP_MS : 0 };
