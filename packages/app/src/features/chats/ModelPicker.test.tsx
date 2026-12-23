@@ -90,22 +90,18 @@ const press = (element: Element | null | undefined) =>
 
 const trigger = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Model:"]')!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Model and reasoning effort"]');
-const selectModel = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')!;
-const faceLayer = () => selectModel().parentElement!.parentElement!;
-const listLayer = () => faceLayer().nextElementSibling as HTMLElement;
+const list = () => dialog()!.querySelector<HTMLElement>('[class*="models"]')!;
 const slider = () => dialog()!.querySelector<HTMLElement>('[role="slider"]');
-const options = () => [...listLayer().querySelectorAll<HTMLElement>('[role="option"]')];
+const options = () => [...list().querySelectorAll<HTMLElement>('[role="option"]')];
 const optionNamed = (name: string) => options().find(option => option.textContent === name)!;
 const texts = (elements: Element[]) => elements.map(element => element.textContent);
-const tabs = () => [...listLayer().querySelectorAll<HTMLElement>('[role="tab"]')];
+const tabs = () => [...list().querySelectorAll<HTMLElement>('[role="tab"]')];
 const tabNamed = (name: string) => tabs().find(tab => tab.getAttribute('aria-label') === name)!;
 const selectedTab = () =>
     tabs()
         .filter(tab => tab.getAttribute('aria-selected') === 'true')
         .map(tab => tab.getAttribute('aria-label'));
-const reveal = () => listLayer().querySelector<HTMLElement>('[data-model-reveal]') ?? undefined;
-const onList = () => !listLayer().hasAttribute('inert');
-const onFace = () => !faceLayer().hasAttribute('inert');
+const reveal = () => list().querySelector<HTMLElement>('[data-model-reveal]') ?? undefined;
 const key = (target: Element, name: string) =>
     act(async () => {
         target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
@@ -116,11 +112,6 @@ async function open() {
     await settle();
 }
 
-async function openList() {
-    await open();
-    await press(selectModel());
-}
-
 /** A key as a person presses it: down, then up. */
 const tap = async (target: Element, name: string) => {
     await key(target, name);
@@ -128,17 +119,6 @@ const tap = async (target: Element, name: string) => {
         target.dispatchEvent(new KeyboardEvent('keyup', { key: name, bubbles: true, cancelable: true }));
     });
 };
-
-/** Presses Enter on `target` and says whether the key's own action was left to run: that action is a click on whatever holds the focus once the pick has moved it. */
-async function enterIsCancelled(target: Element) {
-    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-
-    await act(async () => {
-        target.dispatchEvent(enter);
-    });
-
-    return enter.defaultPrevented;
-}
 
 /** A model list of a provider, with the levels each model is given. */
 const models = (...entries: [id: string, efforts?: string[], rest?: Partial<AgentModel>][]): AgentModels => ({
@@ -225,10 +205,16 @@ describe('the picker without providers', () => {
         await press(inherit);
         expect(choices).toEqual(['inherit']);
     });
+
+    it('shows the empty-provider message without crashing when no alternatives are offered', async () => {
+        await setup({ engine: '' }, {}, []);
+        await open();
+        expect(dialog()?.textContent).toContain('No available provider');
+    });
 });
 
 describe('the popover', () => {
-    it('opens on a press with the model button and the reasoning slider, and closes on Escape', async () => {
+    it('opens on a press directly with the model list and the reasoning slider, and closes on Escape', async () => {
         await setup(opus);
 
         expect(dialog()).toBeNull();
@@ -241,51 +227,18 @@ describe('the popover', () => {
         expect(trigger().hasAttribute('aria-pressed')).toBe(false);
         expect(trigger().hasAttribute('data-pressed')).toBe(true);
         expect(dialog()!.getAttribute('aria-label')).toBe('Model and reasoning effort');
-        expect(selectModel().textContent).toBe('Opus 5.5High');
+        expect(dialog()!.querySelector('button[aria-label="Select model"]')).toBeNull();
+        expect(dialog()!.textContent).toContain('Select model');
+        expect(options().length).toBeGreaterThan(0);
+        expect(selectedTab()).toEqual(['Claude Code']);
         expect(slider()!.getAttribute('aria-valuetext')).toBe('High');
         expect(slider()!.getAttribute('aria-valuenow')).toBe('2');
         expect(dialog()!.textContent).toContain('Reasoning effort');
 
-        await key(selectModel(), 'Escape');
+        await key(document.activeElement!, 'Escape');
         await settle();
 
         expect(dialog()).toBeNull();
-    });
-
-    it('keeps both panes and lets only the one in view be reached', async () => {
-        await setup(opus);
-        await open();
-
-        expect(onFace()).toBe(true);
-        expect(onList()).toBe(false);
-        expect(options().length).toBeGreaterThan(0);
-        // The swap itself is CSS: these are what it reads.
-        expect(faceLayer().hasAttribute('data-hidden')).toBe(false);
-        expect(listLayer().hasAttribute('data-open')).toBe(false);
-
-        await press(selectModel());
-
-        expect(onFace()).toBe(false);
-        expect(onList()).toBe(true);
-        expect(faceLayer().hasAttribute('data-hidden')).toBe(true);
-        expect(listLayer().hasAttribute('data-open')).toBe(true);
-
-        await key(listLayer(), 'Escape');
-
-        expect(faceLayer().hasAttribute('data-hidden')).toBe(false);
-        expect(listLayer().hasAttribute('data-open')).toBe(false);
-    });
-
-    it('starts on the face every time it opens', async () => {
-        await setup(opus);
-        await openList();
-        await key(document.activeElement!, 'Escape');
-        await key(selectModel(), 'Escape');
-        await settle();
-        await open();
-
-        expect(onFace()).toBe(true);
-        expect(onList()).toBe(false);
     });
 
     it("takes the pill's rectangle once for as long as it is open, and again at the next opening", async () => {
@@ -321,7 +274,7 @@ describe('the popover', () => {
 
         expect(taken).toBe(1);
 
-        await key(selectModel(), 'Escape');
+        await key(document.activeElement!, 'Escape');
         await settle();
         await open();
         await act(async () => {
@@ -330,101 +283,12 @@ describe('the popover', () => {
 
         expect(taken).toBe(2);
     });
-
-    it('does not size the stage while the pane has no height to measure', async () => {
-        await setup(opus);
-        await open();
-
-        // The test build has no layout: every pane is 0 tall.
-        const stage = faceLayer().parentElement!;
-
-        expect(stage.hasAttribute('data-measured')).toBe(false);
-        expect(stage.style.height).toBe('');
-    });
-
-    it('watches the pane in view only, and lets go of each when it is not, and when the popover goes', async () => {
-        const watching = new Set<Element>();
-        const seen: Element[] = [];
-
-        vi.stubGlobal(
-            'ResizeObserver',
-            class {
-                #targets = new Set<Element>();
-
-                // The popover and the list's scroll chrome have their own observers: only the stage's panes are of interest here.
-                observe(target: Element) {
-                    if (!target.matches('[class*="layer"]')) return;
-
-                    this.#targets.add(target);
-                    watching.add(target);
-                    seen.push(target);
-                }
-
-                disconnect() {
-                    for (const target of this.#targets) watching.delete(target);
-
-                    this.#targets.clear();
-                }
-
-                unobserve() {}
-            }
-        );
-
-        await setup(opus);
-        await open();
-
-        const face = faceLayer();
-        const list = listLayer();
-
-        expect([...watching]).toEqual([face]);
-
-        await press(selectModel());
-
-        expect([...watching]).toEqual([list]);
-
-        await key(list, 'Escape');
-
-        expect([...watching]).toEqual([face]);
-
-        await key(selectModel(), 'Escape');
-        await settle();
-
-        expect(dialog()).toBeNull();
-        expect([...watching]).toEqual([]);
-        expect(seen).toEqual([face, list, face]);
-    });
-
-    it('sizes the stage to the pane in view, and follows it to the list', async () => {
-        const heights: Record<string, number> = { face: 130, list: 300 };
-
-        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-            return this.querySelector('[role="listbox"]')
-                ? heights.list!
-                : this.querySelector('button[aria-label="Select model"]')
-                  ? heights.face!
-                  : 0;
-        });
-
-        await setup(opus);
-        await open();
-
-        const stage = faceLayer().parentElement!;
-
-        expect(stage.style.height).toBe('130px');
-        expect(stage.hasAttribute('data-measured')).toBe(true);
-        // Only what changes after the first measure is animated.
-        expect(stage.hasAttribute('data-animate')).toBe(true);
-
-        await press(selectModel());
-
-        expect(stage.style.height).toBe('300px');
-    });
 });
 
 describe('the list', () => {
     it('shows the main models of the provider in force, each with its mark, and the row that opens the rest', async () => {
         await setup(opus);
-        await openList();
+        await open();
 
         // The "Default (recommended)" row is Opus once, as the default, and the daemon marks Claude's four aliases as the main ones.
         expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5']);
@@ -434,13 +298,13 @@ describe('the list', () => {
                 .every(option => option.querySelector('svg') !== null)
         ).toBe(true);
         expect(options().map(option => option.getAttribute('data-engine'))).toEqual(Array(4).fill('claude'));
-        expect(listLayer().querySelector('header')).toBeNull();
-        expect(listLayer().querySelector('[role="listbox"]')!.getAttribute('aria-label')).toBe('Model');
+        expect(list().querySelector('header')).toBeNull();
+        expect(list().querySelector('[role="listbox"]')!.getAttribute('aria-label')).toBe('Model');
     });
 
     it('marks the model in force with a check, and only that one', async () => {
         await setup(opus);
-        await openList();
+        await open();
 
         const selected = options().filter(option => option.getAttribute('aria-selected') === 'true');
 
@@ -467,7 +331,7 @@ describe('the list', () => {
                 },
             }
         );
-        await openList();
+        await open();
 
         expect(texts(options().filter(option => option.getAttribute('data-model-id') === 'default'))).toEqual(['Auto']);
         expect(texts(options().filter(option => option.getAttribute('aria-selected') === 'true'))).toEqual(['Auto']);
@@ -482,9 +346,9 @@ describe('the list', () => {
 
     it('has no strip when it offers one provider', async () => {
         await setup(opus, {}, ['claude']);
-        await openList();
+        await open();
 
-        expect(listLayer().querySelector('[role="tablist"]')).toBeNull();
+        expect(list().querySelector('[role="tablist"]')).toBeNull();
         expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5']);
         expect(
             options()
@@ -493,31 +357,30 @@ describe('the list', () => {
         ).toBe(true);
     });
 
-    it('goes back to the face with Escape, and writes nothing', async () => {
+    it('closes the popover with Escape, and writes nothing', async () => {
         await setup(opus);
-        await openList();
-        await key(listLayer(), 'Escape');
+        await open();
+        await key(list(), 'Escape');
+        await settle();
 
-        expect(onFace()).toBe(true);
+        expect(dialog()).toBeNull();
         expect(picks).toEqual([]);
     });
 
-    it('picks a row once, with the level it takes there, and returns to the face', async () => {
+    it('picks a row once, with the level it takes there, and keeps the popover open', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(optionNamed('Fable 5.2'));
 
         expect(picks).toEqual([{ engine: 'claude', model: 'fable', effort: 'high' }]);
-        expect(onFace()).toBe(true);
-        expect(onList()).toBe(false);
-        // Still open: the person sees the result.
+        // Still open: the person can adjust reasoning effort or fast mode without reopening.
         expect(dialog()).not.toBeNull();
     });
 
     it('takes a model of another provider, and the level it was last used at there', async () => {
         writeRemembered({ models: {}, efforts: { 'codex/gpt-6-sol': 'ultra' } });
         await setup(opus);
-        await openList();
+        await open();
         await press(tabNamed('Codex'));
         await press(optionNamed('GPT-6 Sol'));
 
@@ -526,109 +389,65 @@ describe('the list', () => {
 
     it('gives a model with no levels none', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(tabNamed('Cursor'));
         await press(optionNamed('Composer 2.5'));
 
         expect(picks).toEqual([{ engine: 'cursor', model: 'composer-2.5' }]);
     });
 
-    it('just goes back when the model in force is picked again', async () => {
+    it('writes nothing when the model in force is picked again', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(optionNamed('Opus 5.5'));
 
         expect(picks).toEqual([]);
-        expect(onFace()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
     it('picks with the keyboard: arrows to a row, Enter', async () => {
         await setup(opus);
-        await openList();
+        await open();
 
         expect(document.activeElement).toBe(optionNamed('Opus 5.5'));
 
         await key(document.activeElement!, 'ArrowDown');
-        await key(document.activeElement!, 'Enter');
-        await act(async () => {
-            document.activeElement!.dispatchEvent(
-                new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true })
-            );
-        });
+        await tap(document.activeElement!, 'Enter');
 
         expect(picks).toEqual([{ engine: 'claude', model: 'fable', effort: 'high' }]);
-        expect(onFace()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
-    it('cancels what Enter would do on its own on a row, since the pick moves the focus to the model button and a Mac would click it', async () => {
-        await setup(opus);
-        await openList();
-
-        expect(await enterIsCancelled(optionNamed('Fable 5.2'))).toBe(true);
-        expect(picks).toEqual([{ engine: 'claude', model: 'fable', effort: 'high' }]);
-        expect(onFace()).toBe(true);
-    });
-
-    it('goes back to the face on Enter or Space on the model in force, as a press on it does, and writes nothing', async () => {
+    it('does nothing and keeps the popover open on Enter or Space on the model in force', async () => {
         await setup(opus);
         await open();
 
         for (const name of ['Enter', ' ']) {
-            await press(selectModel());
-
             expect(document.activeElement).toBe(optionNamed('Opus 5.5'));
 
-            await key(document.activeElement!, name);
-            await act(async () => {
-                document.activeElement!.dispatchEvent(
-                    new KeyboardEvent('keyup', { key: name, bubbles: true, cancelable: true })
-                );
-            });
+            await tap(document.activeElement!, name);
 
-            expect(onFace()).toBe(true);
             expect(dialog()).not.toBeNull();
         }
 
         expect(picks).toEqual([]);
     });
 
-    it('goes back to the face on Escape, and only then closes the popover', async () => {
-        await setup(opus);
-        await openList();
-        await key(document.activeElement!, 'Escape');
-
-        expect(onFace()).toBe(true);
-        expect(dialog()).not.toBeNull();
-        expect(picks).toEqual([]);
-
-        await key(document.activeElement!, 'Escape');
-        await settle();
-
-        expect(dialog()).toBeNull();
-    });
-
-    it('puts the focus on the model in force when the list opens, and on the model button when it closes', async () => {
+    it('puts the focus on the model in force when it opens, and on the list when it is not in it', async () => {
         await setup(opus);
         await open();
-        await press(selectModel());
 
         expect(document.activeElement).toBe(optionNamed('Opus 5.5'));
 
-        await key(listLayer(), 'Escape');
+        await key(list(), 'Escape');
+        await settle();
 
-        expect(document.activeElement).toBe(selectModel());
+        expect(dialog()).toBeNull();
 
-        await press(selectModel());
-        await press(optionNamed('Fable 5.2'));
-
-        expect(document.activeElement).toBe(selectModel());
-    });
-
-    it('puts the focus on the list when the model in force is not in it', async () => {
         await setup({ engine: 'claude', model: 'retired-model', effort: 'high' });
-        await openList();
+        await open();
 
-        expect(listLayer().contains(document.activeElement)).toBe(true);
+        expect(list().contains(document.activeElement)).toBe(true);
     });
 });
 
@@ -686,7 +505,9 @@ describe('the reasoning levels', () => {
         await setup({ engine: 'claude', model: 'none' }, { change: withLevels });
         await open();
 
-        expect(faceLayer().textContent).toBe('NONE');
+        expect(slider()).toBeNull();
+        expect(dialog()!.querySelector('[class*="reasoning"]')).toBeNull();
+        expect(dialog()!.textContent).not.toContain('Small and quick, with no reasoning control');
     });
 
     it('lists the levels of the model it is moved to, not of the one it left', async () => {
@@ -718,7 +539,7 @@ describe('when the models are not there', () => {
             },
             ['cursor']
         );
-        await openList();
+        await open();
 
         await press(optionNamed('Use provider default'));
 
@@ -731,7 +552,7 @@ describe('when the models are not there', () => {
             { read: () => new Promise<AgentModels>(() => undefined), preload: false },
             ['cursor']
         );
-        await openList();
+        await open();
 
         await press(optionNamed('Use provider default'));
 
@@ -740,7 +561,7 @@ describe('when the models are not there', () => {
 
     it('offers the default beside the rows of the provider whose model is not listed, and on no other provider', async () => {
         await setup({ engine: 'claude', model: 'retired', effort: 'high' });
-        await openList();
+        await open();
 
         expect(texts(options())).toContain('Use provider default');
         expect(options().length).toBeGreaterThan(2);
@@ -765,7 +586,7 @@ describe('when the models are not there', () => {
             });
 
         await setup(opus, { read, preload: false });
-        await openList();
+        await open();
 
         expect(texts(options())).toEqual(['Use provider default']);
 
@@ -785,9 +606,9 @@ describe('when the models are not there', () => {
         };
 
         await setup({ engine: 'codex', model: 'retired', effort: 'high' }, { read });
-        await openList();
+        await open();
 
-        const note = () => listLayer().querySelector<HTMLElement>('[data-provider="codex"]')!;
+        const note = () => list().querySelector<HTMLElement>('[data-provider="codex"]')!;
 
         expect(note().textContent).toContain('The daemon is away');
         expect(texts(options())).toEqual(['Use provider default']);
@@ -796,7 +617,7 @@ describe('when the models are not there', () => {
         await press(note().querySelector('button'));
         await draw();
 
-        expect(listLayer().querySelector('[class*="note"]')).toBeNull();
+        expect(list().querySelector('[class*="note"]')).toBeNull();
         expect(texts(options())).toContain('GPT-6 Sol');
         expect(texts(options())).toContain('Use provider default');
 
@@ -846,7 +667,7 @@ describe('when the models are not there', () => {
         await draw();
 
         expect(texts(options())).not.toContain('Use provider default');
-        expect(listLayer().textContent).toContain('Cursor is not signed in');
+        expect(list().textContent).toContain('Cursor is not signed in');
     });
 
     it('checks the default once it is the choice of a provider that lists nothing', async () => {
@@ -859,7 +680,7 @@ describe('when the models are not there', () => {
             },
             ['cursor']
         );
-        await openList();
+        await open();
 
         const row = optionNamed('Use provider default');
 
@@ -882,12 +703,10 @@ describe('when the models are not there', () => {
         expect(read).toHaveBeenCalledTimes(3);
         expect(trigger().querySelector('[role="status"]')).not.toBeNull();
 
-        await press(selectModel());
-
         // The strip is there, and the provider it shows is the one being read.
         expect(tabs()).toHaveLength(3);
-        expect(listLayer().querySelectorAll('[role="status"]')).toHaveLength(1);
-        expect(listLayer().textContent).toContain('Reading the models…');
+        expect(list().querySelectorAll('[role="status"]')).toHaveLength(1);
+        expect(list().textContent).toContain('Reading the models…');
         expect(texts(options())).toEqual(['Use provider default']);
 
         await setup({ engine: 'claude' }, { read, preload: false });
@@ -916,7 +735,7 @@ describe('when the models are not there', () => {
 
     it('shows a Hermes list that comes late: its timeout and Retry, then readable names that pick the exact ids', async () => {
         // What the daemon answers for Hermes: the names are made readable there, the ids are Hermes's own.
-        const list: AgentModels = {
+        const hermesModels: AgentModels = {
             state: 'ok',
             models: [
                 ['anthropic:claude-opus-5-5', 'Anthropic: Claude Opus 5.5'],
@@ -931,18 +750,18 @@ describe('when the models are not there', () => {
                 : Promise.resolve(fixture);
 
         await setup(opus, { read, preload: false }, ['claude', 'hermes']);
-        await openList();
+        await open();
         await press(tabNamed('Hermes Agent'));
 
         // Nothing has come yet: the list says so, and shows no row.
-        expect(listLayer().textContent).toContain('Reading the models…');
+        expect(list().textContent).toContain('Reading the models…');
         expect(options()).toEqual([]);
 
         // The first read ended at the daemon's deadline.
         await act(async () => arrivals[0]!({ state: 'error', models: [], detail: 'Hermes did not answer in time' }));
         await draw();
 
-        const note = listLayer().querySelector<HTMLElement>('[data-provider="hermes"]')!;
+        const note = list().querySelector<HTMLElement>('[data-provider="hermes"]')!;
 
         expect(note.textContent).toContain('Hermes did not answer in time');
         expect(texts(options())).toEqual(['Use provider default']);
@@ -951,13 +770,13 @@ describe('when the models are not there', () => {
         await draw();
 
         expect(arrivals).toHaveLength(2);
-        expect(listLayer().textContent).toContain('Reading the models…');
+        expect(list().textContent).toContain('Reading the models…');
 
-        await act(async () => arrivals[1]!(list));
+        await act(async () => arrivals[1]!(hermesModels));
         await draw();
 
-        expect(listLayer().querySelector('[class*="note"]')).toBeNull();
-        expect(texts(options())).toEqual(list.models.map(model => model.name));
+        expect(list().querySelector('[class*="note"]')).toBeNull();
+        expect(texts(options())).toEqual(hermesModels.models.map(model => model.name));
 
         // The pick carries Hermes's own id, and the pill reads the readable name once the chat holds it.
         await press(optionNamed('Anthropic: Claude Opus 4 (2025-05-14)'));
@@ -979,15 +798,15 @@ describe('when the models are not there', () => {
         });
 
         await setup(opus, { read });
-        await openList();
+        await open();
 
         // The provider in force has its models; the one that failed says so when the strip turns to it, and only then.
-        expect(listLayer().querySelector('.note, [class*="note"]')).toBeNull();
+        expect(list().querySelector('.note, [class*="note"]')).toBeNull();
         expect(options().length).toBeGreaterThan(0);
 
         await press(tabNamed('Codex'));
 
-        const note = listLayer().querySelector<HTMLElement>('[data-provider="codex"]')!;
+        const note = list().querySelector<HTMLElement>('[data-provider="codex"]')!;
 
         expect(note.textContent).toContain('The models could not be read. The daemon is away');
         expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['codex']);
@@ -996,7 +815,7 @@ describe('when the models are not there', () => {
         await press(note.querySelector('button'));
         await draw();
 
-        expect(listLayer().querySelector('[class*="note"]')).toBeNull();
+        expect(list().querySelector('[class*="note"]')).toBeNull();
         expect(options().filter(option => option.getAttribute('data-engine') === 'codex').length).toBeGreaterThan(0);
     });
 
@@ -1006,10 +825,10 @@ describe('when the models are not there', () => {
                 data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
             },
         });
-        await openList();
+        await open();
         await press(tabNamed('Cursor'));
 
-        const note = listLayer().querySelector<HTMLElement>('[data-provider="cursor"]')!;
+        const note = list().querySelector<HTMLElement>('[data-provider="cursor"]')!;
 
         expect(note.textContent).toContain('Cursor is not signed in');
         expect(note.querySelector('button')!.textContent).toBe('Retry');
@@ -1036,11 +855,11 @@ describe('when the models are not there', () => {
         // The lists that have models are left alone, and an open picker reads the other one once, not in a loop.
         expect(read.mock.calls.map(call => call[0])).toEqual(['cursor']);
 
-        await key(selectModel(), 'Escape');
+        await key(list(), 'Escape');
+        await settle();
         signedIn = true;
         await open();
         await draw();
-        await press(selectModel());
         await press(tabNamed('Cursor'));
 
         expect(read.mock.calls.map(call => call[0])).toEqual(['cursor', 'cursor']);
@@ -1048,18 +867,15 @@ describe('when the models are not there', () => {
         expect(options().filter(option => option.getAttribute('data-engine') === 'cursor').length).toBeGreaterThan(0);
     });
 
-    it('shows a held model that is not in the list by its id, with nothing under it, and selects no row', async () => {
+    it('shows a held model that is not in the list by its id on the pill, with nothing in the footer, and selects no row', async () => {
         await setup({ engine: 'claude', model: 'claude-sonnet-3-7', effort: 'high' });
 
         expect(trigger().textContent).toBe('claude-sonnet-3-7');
 
         await open();
 
-        expect(faceLayer().textContent).toBe('claude-sonnet-3-7');
         expect(slider()).toBeNull();
-
-        await press(selectModel());
-
+        expect(dialog()!.querySelector('[class*="reasoning"]')).toBeNull();
         expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
 
         await press(optionNamed('Sonnet 5.5'));
@@ -1086,10 +902,10 @@ describe('when the models are not there', () => {
         fail = true;
         await act(async () => store.models.of('codex').reload());
         await draw();
-        await openList();
+        await open();
         await press(tabNamed('Codex'));
 
-        const note = listLayer().querySelector<HTMLElement>('[data-provider="codex"]')!;
+        const note = list().querySelector<HTMLElement>('[data-provider="codex"]')!;
 
         expect(note.textContent).toContain('The daemon is away');
         expect(options().filter(option => option.getAttribute('data-engine') === 'codex')).toHaveLength(5);
@@ -1115,7 +931,7 @@ describe('the pill in a narrow card', () => {
 describe('the remembered choice', () => {
     it('is read at a pick, so a model picked a moment ago gives its level back', async () => {
         await setup(opus);
-        await openList();
+        await open();
         writeRemembered({ ...readRemembered(), efforts: { 'claude/fable': 'max' } });
         await press(optionNamed('Fable 5.2'));
 
@@ -1126,48 +942,39 @@ describe('the remembered choice', () => {
 describe('a chat with no model', () => {
     const bare = { engine: 'claude' } satisfies ModelChoice;
 
-    it('reads "Default model" on the face, with the provider\'s mark and nothing under it, and the provider on the pill', async () => {
+    it('reads the provider on the pill, opens the list with nothing checked, and picks out of it', async () => {
         await setup(bare, {}, ['claude']);
 
         expect(trigger().textContent).toBe('Claude Code');
 
         await open();
 
-        expect(faceLayer().textContent).toBe('Default model');
-        expect(selectModel().querySelectorAll('svg')).toHaveLength(2);
-    });
-
-    it('checks no row of the list', async () => {
-        await setup(bare, {}, ['claude']);
-        await openList();
-
         expect(options().length).toBeGreaterThan(0);
         expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
-        expect(listLayer().contains(document.activeElement)).toBe(true);
-    });
+        expect(list().contains(document.activeElement)).toBe(true);
+        expect(slider()).toBeNull();
 
-    it('reads "Model", not "Default model", while the models are still being read', async () => {
-        await setup(bare, { read: () => new Promise<AgentModels>(() => undefined), preload: false }, ['claude']);
-        await open();
-
-        expect(faceLayer().textContent).toBe('Model');
-    });
-
-    it('is picked out of by a pick like any other model', async () => {
-        await setup(bare, {}, ['claude']);
-        await openList();
         await press(optionNamed('Fable 5.2'));
 
         expect(picks).toEqual([{ engine: 'claude', model: 'fable', effort: 'high' }]);
     });
+
+    it('shows the loading state in the list while models are still being read', async () => {
+        await setup(bare, { read: () => new Promise<AgentModels>(() => undefined), preload: false }, ['claude']);
+
+        expect(trigger().textContent).toBe('Model');
+
+        await open();
+
+        expect(list().textContent).toContain('Reading the models…');
+    });
 });
 
-describe("the face's spacing", () => {
-    /** The block under the model button: the reasoning slider or a model's only level. */
+describe("the footer's spacing", () => {
+    /** The block under the list: the reasoning slider, a model's only level, or fast mode. */
     const reasoning = () => dialog()!.querySelector('[class*="reasoning"]');
 
-    it('reserves no block under the model button when there is nothing to put in it', async () => {
-        // A model with no levels and no description: the face is the button alone.
+    it('reserves no footer block when there is nothing to put in it', async () => {
         await setup(
             { engine: 'claude', model: 'bare' },
             {
@@ -1178,9 +985,8 @@ describe("the face's spacing", () => {
         );
         await open();
 
-        expect(faceLayer().textContent).toBe('BARE');
         expect(reasoning()).toBeNull();
-        expect([...faceLayer().firstElementChild!.children]).toHaveLength(1);
+        expect(dialog()!.querySelectorAll('[class*="models"], [class*="reasoning"]')).toHaveLength(1);
     });
 
     it('has the block for a slider', async () => {
@@ -1190,7 +996,7 @@ describe("the face's spacing", () => {
         expect(reasoning()).not.toBeNull();
     });
 
-    it('has no reasoning block for a model without levels or a description', async () => {
+    it('has no reasoning block for a model without levels or fast mode', async () => {
         await setup(
             { engine: 'claude', model: 'bare' },
             {
@@ -1209,9 +1015,9 @@ describe("the face's spacing", () => {
 describe('the provider strip', () => {
     it("is a tablist of the providers' marks with their names, the one in force selected", async () => {
         await setup({ engine: 'codex', model: 'gpt-6-sol', effort: 'high' });
-        await openList();
+        await open();
 
-        expect(listLayer().querySelector('[role="tablist"]')!.getAttribute('aria-label')).toBe('Provider');
+        expect(list().querySelector('[role="tablist"]')!.getAttribute('aria-label')).toBe('Provider');
         expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex', 'Cursor']);
         expect(tabs().every(tab => tab.querySelector('svg') !== null && tab.textContent === '')).toBe(true);
         expect(selectedTab()).toEqual(['Codex']);
@@ -1225,9 +1031,9 @@ describe('the provider strip', () => {
 
     it('sits at the end of the head row, after the title, above the list', async () => {
         await setup(opus);
-        await openList();
+        await open();
 
-        const strip = listLayer().querySelector('[role="tablist"]')!;
+        const strip = list().querySelector('[role="tablist"]')!;
 
         const head = strip.closest('[class*="listHead"]')!;
 
@@ -1238,15 +1044,15 @@ describe('the provider strip', () => {
 
     it('turns the list to another provider and picks nothing', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(tabNamed('Cursor'));
 
         expect(selectedTab()).toEqual(['Cursor']);
         expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Composer 2.5', 'Claude Opus 5.5']);
         expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
         expect(picks).toEqual([]);
-        expect(onList()).toBe(true);
-        // The pill and the face still say what is held.
+        expect(dialog()).not.toBeNull();
+        // The pill still says what is held.
         expect(trigger().getAttribute('aria-label')).toBe('Model: Opus 5.5, High');
 
         await press(tabNamed('Claude Code'));
@@ -1258,7 +1064,7 @@ describe('the provider strip', () => {
 
     it('moves between the tabs with the arrows, Home and End, and wraps', async () => {
         await setup(opus);
-        await openList();
+        await open();
         tabNamed('Claude Code').focus();
 
         await key(document.activeElement!, 'ArrowRight');
@@ -1284,40 +1090,42 @@ describe('the provider strip', () => {
 
         expect(selectedTab()).toEqual(['Cursor']);
         expect(picks).toEqual([]);
-        // The strip keeps the keys it uses: the list pane has not gone back to the face.
-        expect(onList()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
     it('has the list of the provider it turned to take the focus on its first row, as when it was opened', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(tabNamed('Codex'));
 
         // Where Tab goes from the strip: the one stop of the list.
-        listLayer().querySelector<HTMLElement>('[role="listbox"], [role="option"][tabindex="0"]')!.focus();
+        list().querySelector<HTMLElement>('[role="listbox"], [role="option"][tabindex="0"]')!.focus();
 
         expect(document.activeElement).toBe(optionNamed('GPT-6.2 Sol'));
     });
 
-    it('starts on the provider in force every time the list opens', async () => {
+    it('starts on the provider in force every time the popover opens', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(tabNamed('Codex'));
-        await key(listLayer(), 'Escape');
-        await press(selectModel());
+        await key(list(), 'Escape');
+        await settle();
+        await open();
 
         expect(selectedTab()).toEqual(['Claude Code']);
     });
 
     it('follows the model in force to another provider', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(tabNamed('Codex'));
         await press(optionNamed('GPT-6 Sol'));
 
         props = { ...props, choice: picks[0]! };
         await draw();
-        await press(selectModel());
+        await key(list(), 'Escape');
+        await settle();
+        await open();
 
         expect(selectedTab()).toEqual(['Codex']);
         expect(texts(options().filter(option => option.getAttribute('aria-selected') === 'true'))).toEqual([
@@ -1327,7 +1135,7 @@ describe('the provider strip', () => {
 
     it("is not there for one provider, and the list shows the held model's provider when the held one is not offered", async () => {
         await setup(opus, {}, ['codex', 'cursor']);
-        await openList();
+        await open();
 
         // Claude is not offered: the strip starts on the first that is.
         expect(selectedTab()).toEqual(['Codex']);
@@ -1336,7 +1144,7 @@ describe('the provider strip', () => {
 
     it("shows the provider's name as a tooltip when a tab is reached with the keyboard", async () => {
         await setup(opus);
-        await openList();
+        await open();
         tabNamed('Claude Code').focus();
         await key(document.activeElement!, 'ArrowRight');
         await settle();
@@ -1354,7 +1162,7 @@ const checked = () => texts(options().filter(option => option.getAttribute('aria
 describe('the recent models tab', () => {
     it('is not there before anything was picked', async () => {
         await setup(opus);
-        await openList();
+        await open();
 
         expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex', 'Cursor']);
     });
@@ -1362,7 +1170,7 @@ describe('the recent models tab', () => {
     it('is the first tab, and lists the last picks of every provider with their marks, the latest first, on the model in force', async () => {
         rememberRecent(['codex', 'gpt-6-sol'], ['claude', 'opus'], ['cursor', 'composer-2.5']);
         await setup(opus);
-        await openList();
+        await open();
 
         expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual([
             'Recent models',
@@ -1388,7 +1196,7 @@ describe('the recent models tab', () => {
             ],
         });
         await setup(opus);
-        await openList();
+        await open();
         await press(dialog()!.querySelector('button[aria-label="Remove GPT-6 Sol from recent models"]'));
 
         expect(texts(options())).toEqual(['Opus 5.5']);
@@ -1403,7 +1211,7 @@ describe('the recent models tab', () => {
     it('opens on the provider in force when the model in force is not one of the recent ones, and is one press away', async () => {
         rememberRecent(['codex', 'gpt-6-sol']);
         await setup(opus);
-        await openList();
+        await open();
 
         expect(selectedTab()).toEqual(['Claude Code']);
 
@@ -1413,10 +1221,10 @@ describe('the recent models tab', () => {
         expect(texts(options())).toEqual(['GPT-6 Sol']);
         expect(checked()).toEqual([]);
         expect(picks).toEqual([]);
-        expect(onList()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
-    it('picks a model of any provider from it, at the level it was last used at there, and returns to the face', async () => {
+    it('picks a model of any provider from it, at the level it was last used at there', async () => {
         writeRemembered({
             models: {},
             efforts: { 'codex/gpt-6-sol': 'ultra' },
@@ -1426,27 +1234,27 @@ describe('the recent models tab', () => {
             ],
         });
         await setup(opus);
-        await openList();
+        await open();
         await press(optionNamed('GPT-6 Sol'));
 
         expect(picks).toEqual([{ engine: 'codex', model: 'gpt-6-sol', effort: 'ultra' }]);
-        expect(onFace()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
-    it('just goes back when the model in force is picked from it', async () => {
+    it('writes nothing when the model in force is picked from it', async () => {
         rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
         await setup(opus);
-        await openList();
+        await open();
         await press(optionNamed('Opus 5.5'));
 
         expect(picks).toEqual([]);
-        expect(onFace()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
     it('has no "More models" row, and is reached with the keys of the strip', async () => {
         rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
         await setup(opus);
-        await openList();
+        await open();
 
         expect(reveal()).toBeUndefined();
 
@@ -1474,7 +1282,7 @@ describe('the recent models tab', () => {
             ['codex', 'gpt-6-sol']
         );
         await setup(opus, {}, ['claude', 'codex']);
-        await openList();
+        await open();
 
         expect(selectedTab()).toEqual(['Recent models']);
         expect(texts(options())).toEqual(['Opus 5.5', 'GPT-6 Sol']);
@@ -1484,7 +1292,7 @@ describe('the recent models tab', () => {
     it('is not there for one provider, which has no strip', async () => {
         rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
         await setup(opus, {}, ['claude']);
-        await openList();
+        await open();
 
         expect(tabs()).toEqual([]);
         expect(options().some(option => option.textContent === 'Opus 5.5')).toBe(true);
@@ -1493,16 +1301,16 @@ describe('the recent models tab', () => {
     it('is not there for a provider-less list of recent picks of providers that are not offered', async () => {
         rememberRecent(['cursor', 'composer-2.5']);
         await setup(opus, {}, ['claude', 'codex']);
-        await openList();
+        await open();
 
         expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex']);
         expect(selectedTab()).toEqual(['Claude Code']);
     });
 
-    it('reads the memory each time the list opens, so a model picked a moment ago is its first row', async () => {
+    it('reads the memory each time the popover opens, so a model picked a moment ago is its first row next time', async () => {
         rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
         await setup(opus);
-        await openList();
+        await open();
 
         expect(texts(options())).toEqual(['Opus 5.5', 'GPT-6 Sol']);
 
@@ -1514,7 +1322,13 @@ describe('the recent models tab', () => {
         writeRemembered(remember(readRemembered(), next));
         props = { ...props, choice: next };
         await draw();
-        await press(selectModel());
+
+        // While still open, the rows stay put so they do not move under the pointer.
+        expect(texts(options())).toEqual(['Opus 5.5', 'GPT-6 Sol']);
+
+        await key(list(), 'Escape');
+        await settle();
+        await open();
 
         expect(selectedTab()).toEqual(['Recent models']);
         expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5']);
@@ -1526,21 +1340,21 @@ describe('the recent models tab', () => {
 
         rememberRecent(['claude', 'opus'], ['codex', 'gpt-6-sol']);
         await setup(opus, { read, preload: false });
-        await openList();
+        await open();
 
         expect(selectedTab()).toEqual(['Recent models']);
         expect(texts(options())).toEqual(['Use provider default']);
-        expect(listLayer().textContent).toContain('Reading the models…');
+        expect(list().textContent).toContain('Reading the models…');
     });
 
     it('says so when none of the recent models is listed anymore', async () => {
         rememberRecent(['claude', 'retired']);
         await setup({ engine: 'claude', model: 'retired' });
-        await openList();
+        await open();
 
         expect(selectedTab()).toEqual(['Recent models']);
         expect(texts(options())).toEqual(['Use provider default']);
-        expect(listLayer().textContent).toContain('Recent models are not available');
+        expect(list().textContent).toContain('Recent models are not available');
         await press(optionNamed('Use provider default'));
         expect(picks).toEqual([{ engine: 'claude' }]);
     });
@@ -1548,7 +1362,7 @@ describe('the recent models tab', () => {
     it('offers the default under the recent models that are listed when the model in force is not', async () => {
         rememberRecent(['claude', 'retired'], ['codex', 'gpt-6-sol'], ['claude', 'opus']);
         await setup({ engine: 'claude', model: 'retired', effort: 'high' });
-        await openList();
+        await open();
 
         expect(selectedTab()).toEqual(['Recent models']);
         expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5', 'Use provider default']);
@@ -1565,7 +1379,7 @@ describe('the recent models tab', () => {
     it('still picks a recent model while the default is offered', async () => {
         rememberRecent(['claude', 'retired'], ['codex', 'gpt-6-sol']);
         await setup({ engine: 'claude', model: 'retired', effort: 'high' });
-        await openList();
+        await open();
         await press(optionNamed('GPT-6 Sol'));
 
         expect(picks).toHaveLength(1);
@@ -1575,7 +1389,7 @@ describe('the recent models tab', () => {
     it('shows its name as a tooltip when it is reached with the keyboard', async () => {
         rememberRecent(['claude', 'opus']);
         await setup(opus);
-        await openList();
+        await open();
         tabNamed('Recent models').focus();
         await key(document.activeElement!, 'ArrowRight');
         await key(document.activeElement!, 'ArrowLeft');
@@ -1620,9 +1434,10 @@ describe('a picker with choices of its own', () => {
         await withChoices('default');
         await open();
 
-        expect(onList()).toBe(true);
+        expect(list()).not.toBeNull();
 
-        await key(listLayer(), 'Escape');
+        await key(list(), 'Escape');
+        await settle();
 
         expect(dialog()).toBeNull();
         expect(choices).toEqual([]);
@@ -1634,6 +1449,19 @@ describe('a picker with choices of its own', () => {
         await withChoices('inherit');
         await open();
         await tap(optionNamed('Inherit orchestrator'), 'Enter');
+        await settle();
+
+        expect(choices).toEqual(['inherit']);
+        expect(dialog()).toBeNull();
+    });
+
+    it('picks another alternative from the keyboard and closes', async () => {
+        await setup({ engine: 'claude' });
+        await withChoices('default');
+        await open();
+        await key(optionNamed('Use default'), 'ArrowDown');
+        await tap(document.activeElement!, 'Enter');
+        await settle();
 
         expect(choices).toEqual(['inherit']);
         expect(dialog()).toBeNull();
@@ -1651,7 +1479,7 @@ describe('a picker with choices of its own', () => {
         props = { ...props, choice: picks[0] };
         await withChoices();
 
-        expect(onList()).toBe(true);
+        expect(dialog()).not.toBeNull();
         expect(selectedTab()).toEqual(['Claude Code']);
     });
 });
@@ -1659,7 +1487,7 @@ describe('a picker with choices of its own', () => {
 describe('the main models', () => {
     it("are the first five in the agent's own order when it marks none as featured", async () => {
         await setup({ engine: 'cursor', model: 'default' });
-        await openList();
+        await open();
 
         expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Composer 2.5', 'Claude Opus 5.5']);
 
@@ -1678,7 +1506,7 @@ describe('the main models', () => {
                 },
             }
         );
-        await openList();
+        await open();
 
         // Two featured rows, and the model in force (Sonnet, which is not one of them) after them.
         expect(texts(options())).toEqual(['Fable 5.2', 'Opus 4.6', 'Sonnet 5.5']);
@@ -1691,7 +1519,7 @@ describe('the main models', () => {
 
     it('show the model in force as an extra row after them when it is not one of them, and the rest are behind "More models"', async () => {
         await setup({ engine: 'cursor', model: 'gpt-5.5', effort: 'medium' });
-        await openList();
+        await open();
 
         expect(texts(options())).toEqual([
             'Auto',
@@ -1716,7 +1544,7 @@ describe('the main models', () => {
 
     it('show a model in force that the agent has not featured after the featured rows', async () => {
         await setup({ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' });
-        await openList();
+        await open();
 
         expect(texts(options())).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 4.6']);
 
@@ -1735,7 +1563,7 @@ describe('the main models', () => {
                 },
             }
         );
-        await openList();
+        await open();
 
         expect(texts(options())).toEqual(['A', 'B', 'C']);
         expect(reveal()).toBeUndefined();
@@ -1747,7 +1575,7 @@ describe('the main models', () => {
 
         expect(trigger().textContent).toBe('Opus 5.5High');
 
-        await openList();
+        await open();
 
         expect(texts(options().filter(option => option.getAttribute('aria-selected') === 'true'))).toEqual([
             'Opus 5.5',
@@ -1764,7 +1592,7 @@ describe('the main models', () => {
 describe('the expanded models', () => {
     it('reveals and collapses models in the same list without picking one', async () => {
         await setup(opus);
-        await openList();
+        await open();
         const before = texts(options());
         expect(reveal()!.tagName).toBe('BUTTON');
         expect(reveal()!.getAttribute('aria-expanded')).toBe('false');
@@ -1776,30 +1604,30 @@ describe('the expanded models', () => {
         expect(texts(options())).toEqual(before);
     });
 
-    it('picks an expanded model and returns to the face', async () => {
+    it('picks an expanded model and keeps the popover open', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(reveal());
         await press(optionNamed('Opus 4.6'));
         expect(picks).toEqual([{ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' }]);
-        expect(onFace()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
     it('expands with the keyboard and selects an extra model with Enter', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await act(async () => reveal()!.focus());
         await tap(reveal()!, 'Enter');
         expect(reveal()!.getAttribute('aria-expanded')).toBe('true');
         await act(async () => optionNamed('Opus 4.6').focus());
         await tap(optionNamed('Opus 4.6'), 'Enter');
         expect(picks).toEqual([{ engine: 'claude', model: 'claude-opus-4-6', effort: 'high' }]);
-        expect(onFace()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 
     it('resets the expansion when switching providers', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await press(reveal());
         await press(tabNamed('Codex'));
         expect(reveal()!.getAttribute('aria-expanded')).toBe('false');
@@ -1817,7 +1645,7 @@ describe('a press on a row', () => {
 
     it('picks the model as the pointer lets go with the primary button', async () => {
         await setup(opus);
-        await openList();
+        await open();
         await up(optionNamed('Fable 5.2'), 0);
 
         expect(picks).toEqual([{ engine: 'claude', model: 'fable', effort: 'high' }]);
@@ -1825,17 +1653,26 @@ describe('a press on a row', () => {
 
     it("is not a pick with any other button: a secondary press is the system's", async () => {
         await setup(opus);
-        await openList();
+        await open();
         await up(optionNamed('Fable 5.2'), 2);
         await up(optionNamed('Fable 5.2'), 1);
 
         expect(picks).toEqual([]);
-        expect(onList()).toBe(true);
+        expect(dialog()).not.toBeNull();
     });
 });
 
-it('keeps the picker working for model choices in a child document', async () => {
+it('keeps the picker working for alternatives in a child document', async () => {
+    const choices: string[] = [];
     await setup(opus);
+    props = {
+        ...props,
+        alternatives: {
+            selected: 'inherit',
+            options: [{ id: 'inherit', label: 'Inherit orchestrator' }],
+            onPick: id => choices.push(id),
+        },
+    };
     const child = new Window();
     const childBody = child.document.body as unknown as HTMLElement;
     await act(async () => {
@@ -1851,7 +1688,6 @@ it('keeps the picker working for model choices in a child document', async () =>
     const childDocument = child.document as unknown as Document;
     await press(childDocument.querySelector('button[aria-label^="Model:"]'));
     await settle();
-    await press(childDocument.querySelector('button[aria-label="Select model"]'));
     const selected = childDocument.querySelector('[role="option"][aria-selected="true"]');
     expect(selected).not.toBeNull();
     // happy-dom shares constructors between windows; emulate the browser's separate Element realm.
@@ -1866,8 +1702,7 @@ it('keeps the picker working for model choices in a child document', async () =>
         const enter = new child.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
         await act(async () => selected!.dispatchEvent(enter as unknown as Event));
         expect(enter.defaultPrevented).toBe(true);
-        expect(childDocument.querySelector('button[aria-label="Select model"]')!.closest('[inert]')).toBeNull();
-        expect(picks).toEqual([]);
+        expect(choices).toEqual(['inherit']);
     } finally {
         delete (Element as unknown as Record<symbol, unknown>)[Symbol.hasInstance];
         await act(async () => root.render(null));
@@ -1887,6 +1722,7 @@ describe('fast mode', () => {
         await draw();
         await open();
         const toggle = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Fast mode"]');
+        expect(dialog()!.textContent).toContain('Reasoning effort');
         expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
         await press(toggle());
         expect(picks).toEqual([{ ...opus, fast: true }]);
@@ -1898,5 +1734,71 @@ describe('fast mode', () => {
         props.choice = { engine: 'claude', model: 'unsupported' };
         await draw();
         expect(toggle()).toBeNull();
+    });
+
+    it('shows fast mode in the footer even for a model with no reasoning levels', async () => {
+        await setup(
+            { engine: 'cursor', model: 'composer-2.5' },
+            {
+                change: data => {
+                    const row = data.agentModels.cursor!.models.find(model => model.id === 'composer-2.5')!;
+                    row.supportsFast = true;
+                },
+            },
+            ['cursor']
+        );
+        props.allowFast = true;
+        await draw();
+        await open();
+        const toggle = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Fast mode"]');
+        expect(slider()).toBeNull();
+        expect(dialog()!.textContent).toContain('Fast mode');
+        expect(dialog()!.textContent).not.toContain('Reasoning effort');
+        expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+        await press(toggle());
+        expect(picks).toEqual([{ engine: 'cursor', model: 'composer-2.5', fast: true }]);
+    });
+
+    it('shows fast mode next to a single reasoning level and toggles fast after picking a model in the same open popover', async () => {
+        await setup(
+            { engine: 'claude', model: 'opus', effort: 'high' },
+            {
+                change: data => {
+                    data.agentModels.claude.models.push({
+                        id: 'solo',
+                        name: 'Solo Fast',
+                        efforts: ['max'],
+                        supportsFast: true,
+                    });
+                },
+            },
+            ['claude']
+        );
+        props.allowFast = true;
+        await draw();
+        await open();
+
+        await press(reveal());
+        await settle();
+        await press(optionNamed('Solo Fast'));
+
+        expect(picks).toEqual([{ engine: 'claude', model: 'solo', effort: 'max' }]);
+
+        props = { ...props, choice: picks[0] };
+        await draw();
+
+        const toggle = dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Fast mode"]')!;
+
+        expect(dialog()).not.toBeNull();
+        expect(slider()).toBeNull();
+        expect(dialog()!.textContent).toContain('Reasoning effortMax');
+        expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+        await press(toggle);
+
+        expect(picks).toEqual([
+            { engine: 'claude', model: 'solo', effort: 'max' },
+            { engine: 'claude', model: 'solo', effort: 'max', fast: true },
+        ]);
     });
 });

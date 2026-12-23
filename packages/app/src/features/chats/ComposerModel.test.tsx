@@ -148,7 +148,6 @@ const button = (label: string) =>
     );
 const submit = (method: 'Enter' | 'Send') => (method === 'Enter' ? pressEnter() : press(button('Send')));
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
-const selectModel = () => dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')!;
 const slider = () => dialog()!.querySelector<HTMLElement>('[role="slider"]')!;
 const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
 const optionNamed = (name: string) => options().find(option => option.textContent === name)!;
@@ -218,10 +217,8 @@ const setAutopilot = (on: boolean) =>
         }
     });
 
-/** Picks a model by its name in the open popover's list (on the tab of its provider, when it is not the one the list starts on), and leaves the popover open on its face. */
+/** Picks a model by its name in the open popover's list (on the tab of its provider, when it is not the one the list starts on), and leaves the popover open. */
 async function pickModel(name: string, provider?: string) {
-    await press(selectModel());
-
     if (provider) await press(tabs().find(tab => tab.getAttribute('aria-label') === provider));
 
     await press(optionNamed(name));
@@ -229,7 +226,6 @@ async function pickModel(name: string, provider?: string) {
 
 /** Picks a model that is behind "More models", from the expanded list. */
 async function pickMoreModel(name: string) {
-    await press(selectModel());
     await press(reveal());
     await settle();
     await press(optionNamed(name));
@@ -619,7 +615,6 @@ describe('on the new-chat page', () => {
     it('has a strip with a tab for each provider that is on, in the order Claude Code, Codex, Cursor, on the provider that is held', async () => {
         await mount();
         await openPicker();
-        await press(selectModel());
 
         expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
         expect(
@@ -639,7 +634,6 @@ describe('on the new-chat page', () => {
     it('turns the list to another provider with a tab and picks nothing, and sends the provider with the first message only when a model of it is picked', async () => {
         await mount();
         await openPicker();
-        await press(selectModel());
         await press(tabs()[1]);
 
         expect(options().map(option => option.textContent)).toEqual([
@@ -669,7 +663,6 @@ describe('on the new-chat page', () => {
     it('picks a model from the expanded list of the provider the strip shows', async () => {
         await mount();
         await openPicker();
-        await press(selectModel());
         await press(tabs()[2]);
         await press(reveal());
         await settle();
@@ -709,7 +702,6 @@ describe('on the new-chat page', () => {
         expect(trigger()!.getAttribute('aria-label')).toBe('Model: GPT-6.2 Sol, Low');
 
         await openPicker();
-        await press(selectModel());
 
         expect(tabs()).toEqual([]);
         expect(options().length).toBeGreaterThan(0);
@@ -730,7 +722,6 @@ describe('on the new-chat page', () => {
             }
         );
         await openPicker();
-        await press(selectModel());
 
         expect(tabNames()).toEqual(['Claude Code', 'Codex']);
     });
@@ -853,9 +844,11 @@ describe('on the new-chat page', () => {
             });
             expect(trigger()!.getAttribute('aria-label')).toBe('Model: GPT-6 Sol, High');
 
-            // No orchestrator has started, so the provider may still change; the pick is the first of the recent models.
-            await press(selectModel());
+            await key(dialog()!, 'Escape');
+            await settle();
+            await openPicker();
 
+            // No orchestrator has started, so the provider may still change; the pick is the first of the recent models.
             expect(tabNames()).toEqual(['Recent models', 'Claude Code', 'Codex', 'Cursor']);
         });
 
@@ -995,7 +988,7 @@ describe('in a chat', () => {
         await pickModel('Fable 5.2');
 
         expect(trigger()!.getAttribute('aria-label')).toBe('Model: Fable 5.2, High');
-        expect(selectModel().textContent).toBe('Fable 5.2High');
+        expect(optionNamed('Fable 5.2').getAttribute('aria-selected')).toBe('true');
 
         // The record comes, and the store is what the pill reads again.
         await update({ chat: { ...chat, model: 'fable' } });
@@ -1034,7 +1027,6 @@ describe('in a chat', () => {
         expect(trigger()!.getAttribute('aria-label')).toBe('Model: Opus 5.5, High');
 
         await openPicker();
-        await press(selectModel());
 
         expect(
             options()
@@ -1076,7 +1068,6 @@ describe('in a chat', () => {
         const chat = chatOn();
         await mount({ chat, run: runOf() });
         await openPicker();
-        await press(selectModel());
 
         expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
         await press(tabs()[1]);
@@ -1105,7 +1096,6 @@ describe('in a chat', () => {
         const chat = chatOn({ workflowRunId: 'workflow-1' });
         await mount({ chat, run: runOf() });
         await openPicker();
-        await press(selectModel());
 
         expect(tabNames()).toEqual([]);
         await press(optionNamed('Fable 5.2'));
@@ -1215,7 +1205,6 @@ describe('in a chat', () => {
 
         await mount({ chat });
         await openPicker();
-        await press(selectModel());
 
         expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
 
@@ -1239,7 +1228,6 @@ describe('in a chat', () => {
             }
         );
         await openPicker();
-        await press(selectModel());
         await press(options().find(option => option.getAttribute('data-engine') === 'claude'));
 
         expect(sent).toEqual([{ type: 'chat.setModel', chatId: chat.id, model: null, effort: null }]);
@@ -1267,14 +1255,13 @@ describe('in a chat', () => {
         // A chat from before models were stored: it ran on the agent's own default.
         const bare = (rest: Partial<Chat> = {}) => chatOn({ model: undefined, effort: undefined, ...rest });
 
-        it('reads the provider on the pill and the default model on the face', async () => {
+        it('reads the provider on the pill and opens the list with no model checked', async () => {
             await mount({ chat: bare(), run: runOf({ model: undefined, effort: undefined }) });
 
             expect(trigger()!.getAttribute('aria-label')).toBe('Model: Claude Code');
 
             await openPicker();
 
-            expect(selectModel().textContent).toBe('Default model');
             expect(dialog()!.querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(0);
             expect(slider()).toBeNull();
             expect(dialog()!.textContent).not.toContain('Reasoning effort');
@@ -1285,7 +1272,6 @@ describe('in a chat', () => {
 
             await mount({ chat, run: runOf({ model: undefined, effort: undefined }) });
             await openPicker();
-            await press(selectModel());
 
             expect(
                 tabs()
@@ -1357,8 +1343,6 @@ describe('pressing the card', () => {
 
         expect(event.defaultPrevented).toBe(false);
         expect(document.activeElement).not.toBe(field());
-
-        await press(selectModel());
 
         expect((await mouseDown(optionNamed('Fable 5.2'))).defaultPrevented).toBe(false);
     });

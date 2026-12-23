@@ -12,12 +12,10 @@ import { ChevronDown } from '@clowdy/icons/10';
 import { Close } from '@clowdy/icons/12';
 import { BoltBordered, BoltFilled, Check, Completed, Plus } from '@clowdy/icons/14';
 import { History } from '@clowdy/icons/16';
-import { cn } from '@clowdy/lib';
 import {
     type KeyboardEvent,
     type PointerEvent,
     type ReactNode,
-    type RefObject,
     use,
     useEffect,
     useLayoutEffect,
@@ -46,7 +44,7 @@ import { ReasoningSlider } from './ReasoningSlider';
 import type { AgentModel } from '@clowdy/protocol';
 import type { AgentModelList } from '../../stores';
 
-/** One provider the list offers: its id, its name (for the strip's tooltip and the face's words), and the models it lists (read when the popover first opens). */
+/** One provider the list offers: its id, its name (for the strip's tooltip and fallback label), and the models it lists (read when the popover first opens). */
 export interface PickerProvider {
     id: string;
     name: string;
@@ -250,98 +248,70 @@ function FrozenPopover({ children }: { children: ReactNode }) {
     );
 }
 
-interface FaceProps {
-    choice: ModelChoice;
-    held: Held;
-    buttonRef: RefObject<HTMLButtonElement | HTMLAnchorElement | null>;
-    onOpenList: () => void;
-    onFast?: () => void;
-}
-
-/** The initial composer pane: a model button that opens the list. */
-function Face({ choice, held, buttonRef, onOpenList, onFast }: FaceProps) {
-    return (
-        <div className={styles.face}>
-            <Button
-                ref={buttonRef}
-                variant="filling"
-                color="secondary"
-                size="md"
-                className={styles.modelButton}
-                aria-label={m.desktop_conversation_select_model()}
-                onPress={onOpenList}
-            >
-                {held.defaulted ? (
-                    <Completed size={16} aria-hidden="true" />
-                ) : (
-                    <ProviderIcon agentId={choice.engine} size={16} aria-hidden="true" />
-                )}
-                <span className={styles.modelLabel}>
-                    <span className={styles.modelTitle}>
-                        {held.defaulted ? m.desktop_conversation_default_model() : held.title}
-                    </span>
-                    <Show when={held.level}>{level => <span className={styles.level}>{levelLabel(level)}</span>}</Show>
-                </span>
-                <ChevronDown aria-hidden="true" />
-            </Button>
-            {onFast && held.model?.supportsFast && (
-                <Button
-                    size="md"
-                    variant="filling"
-                    color="secondary"
-                    className={styles.fastButton}
-                    aria-label={m.desktop_conversation_fast_mode()}
-                    iconOnly
-                    isPressed={choice.fast === true}
-                    tooltip={m.desktop_conversation_fast_mode_faster_responses_increased_usage()}
-                    onPress={onFast}
-                >
-                    {choice.fast ? (
-                        <BoltFilled aria-hidden="true" size={16} />
-                    ) : (
-                        <BoltBordered aria-hidden="true" size={16} />
-                    )}
-                </Button>
-            )}
-        </div>
-    );
-}
-
 function EffortFooter({
+    choice,
     held,
     onLevel,
+    onFast,
     disabled = false,
 }: {
+    choice: ModelChoice;
     held: Held;
     onLevel: (level: string) => void;
+    onFast?: () => void;
     disabled?: boolean;
 }) {
+    const showFast = Boolean(!disabled && onFast && held.model?.supportsFast);
+    const hasLevel = disabled || held.level !== undefined;
+    const fastButton = showFast ? (
+        <Button
+            size="xs"
+            variant="filling"
+            color="secondary"
+            className={styles.fastButton}
+            aria-label={m.desktop_conversation_fast_mode()}
+            iconOnly
+            isPressed={choice.fast === true}
+            tooltip={m.desktop_conversation_fast_mode_faster_responses_increased_usage()}
+            onPress={onFast}
+        >
+            {choice.fast ? <BoltFilled aria-hidden="true" size={14} /> : <BoltBordered aria-hidden="true" size={14} />}
+        </Button>
+    ) : null;
+
     return (
-        <Show when={disabled || held.level !== undefined}>
+        <Show when={hasLevel || showFast}>
             <div className={styles.reasoning} data-disabled={disabled || undefined}>
                 {/* The level is there for a model with levels: a slider to move along them, or its only one as text. */}
-                {disabled ? (
+                {hasLevel ? (
                     <>
-                        <Text variant="label" color="secondary">
-                            {m.desktop_conversation_reasoning_effort()}
-                        </Text>
-                        <ReasoningSlider levels={['1', '2', '3', '4', '5']} value="3" onChange={onLevel} disabled />
+                        <div className={styles.reasoningHead}>
+                            <Text variant="label" color="secondary">
+                                {m.desktop_conversation_reasoning_effort()}
+                            </Text>
+                            {fastButton}
+                        </div>
+                        {disabled ? (
+                            <ReasoningSlider levels={['1', '2', '3', '4', '5']} value="3" onChange={onLevel} disabled />
+                        ) : (
+                            <Show when={held.level}>
+                                {level =>
+                                    held.levels.length > 1 ? (
+                                        <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
+                                    ) : (
+                                        <Text className={styles.effortText}>{levelLabel(level)}</Text>
+                                    )
+                                }
+                            </Show>
+                        )}
                     </>
                 ) : (
-                    <Show when={held.level}>
-                        {level => (
-                            <>
-                                <Text variant="label" color="secondary">
-                                    {m.desktop_conversation_reasoning_effort()}
-                                </Text>
-                                {held.levels.length > 1 ? (
-                                    <ReasoningSlider levels={held.levels} value={level} onChange={onLevel} />
-                                ) : (
-                                    <Text className={styles.faceText}>{levelLabel(level)}</Text>
-                                )}
-                            </>
-                        )}
-                    </Show>
+                    <div className={styles.reasoningHead}>
+                        <Text variant="label" color="secondary">
+                            {m.desktop_conversation_fast_mode()}
+                        </Text>
+                        {fastButton}
+                    </div>
                 )}
             </div>
         </Show>
@@ -359,8 +329,6 @@ interface StripProps {
     tabs: readonly StripTab[];
     /** The tab whose models the list shows. */
     value: string;
-    /** The list is in view. Its tabs have a tooltip only then: React Aria's tooltip wants a trigger that can be focused, and a pane out of view is `inert`. */
-    active: boolean;
     onChange: (id: string) => void;
 }
 
@@ -369,7 +337,7 @@ interface StripProps {
  * the list to another provider. The arrows, Home and End move between the tabs (and select the one they land on: a tab shows a list, which
  * is cheap to show), and only the selected tab is in the tab order.
  */
-function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
+function ProviderStrip({ tabs, value, onChange }: StripProps) {
     const strip = useRef<HTMLDivElement>(null);
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -408,10 +376,9 @@ function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
                 onKeyDown={onKeyDown}
             >
                 <For each={tabs}>
-                    {item => {
-                        const tab = (
+                    {item => (
+                        <Tooltip key={item.id} content={item.name} placement="bottom">
                             <button
-                                key={item.id}
                                 type="button"
                                 role="tab"
                                 className={styles.tab}
@@ -423,16 +390,8 @@ function ProviderStrip({ tabs, value, active, onChange }: StripProps) {
                             >
                                 {item.icon}
                             </button>
-                        );
-
-                        return active ? (
-                            <Tooltip key={item.id} content={item.name} placement="bottom">
-                                {tab}
-                            </Tooltip>
-                        ) : (
-                            tab
-                        );
-                    }}
+                        </Tooltip>
+                    )}
                 </For>
             </div>
         </Scrollable>
@@ -455,21 +414,18 @@ interface ListProps {
     choice: ModelChoice;
     held: Held;
     providers: readonly PickerProvider[];
-    scrollRef: RefObject<HTMLDivElement | null>;
-    contentRef: RefObject<HTMLDivElement | null>;
     /** The models the person picked last, the latest first: the strip's first tab, when there are several providers to turn between. */
     recent: readonly RecentModel[];
-    /** The list is the pane in view. When it is not, what the person did in it (the provider they turned to, the expanded models) is let go. */
-    active: boolean;
     explicitModelsOnly?: boolean;
     alternatives?: ModelPickerProps['alternatives'];
+    onKeyDownCapture?: (event: KeyboardEvent) => void;
     onRemoveRecent: (provider: PickerProvider, model: AgentModel) => void;
     onPickModel: (provider: PickerProvider, model: AgentModel) => void;
     onPickDefault: (provider: PickerProvider) => void;
 }
 
 /**
- * The second pane: a head row (the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "More models"
+ * The list pane: a head row (the title and, when there are several providers, their strip at its end), then the main models of the one the strip shows and a "Show all models"
  * button that reveals the rest, or what that provider says instead (it is being read, or why it gives no models). The strip's first
  * tab is the models picked last, across the providers; it opens first when the model in force is one of them.
  */
@@ -477,10 +433,8 @@ function ModelList({
     choice,
     held,
     providers,
-    scrollRef,
-    contentRef,
     recent,
-    active,
+    onKeyDownCapture,
     onPickModel,
     onRemoveRecent,
     onPickDefault,
@@ -488,19 +442,9 @@ function ModelList({
     explicitModelsOnly,
 }: ListProps) {
     const [viewed, setViewed] = useState<string>();
+    const [initialMount, setInitialMount] = useState(true);
     const [expandedFor, setExpandedFor] = useState<string>();
     const revealRef = useRef<HTMLButtonElement>(null);
-    const [wasActive, setWasActive] = useState(active);
-
-    // Out of view the list forgets its tab and expanded models, so the next opening starts on the provider in force.
-    if (active !== wasActive) {
-        setWasActive(active);
-
-        if (!active) {
-            setViewed(undefined);
-            setExpandedFor(undefined);
-        }
-    }
 
     const offered = recent.filter(item => providers.some(provider => provider.id === item.engine));
     const hasRecent = providers.length > 1 && offered.length > 0;
@@ -635,7 +579,7 @@ function ModelList({
     };
 
     return (
-        <div className={styles.models}>
+        <div className={styles.models} onKeyDownCapture={onKeyDownCapture}>
             <div className={styles.listHead}>
                 <Text className={styles.listTitle}>{m.desktop_conversation_select_model()}</Text>
 
@@ -644,8 +588,8 @@ function ModelList({
                         <ProviderStrip
                             tabs={tabs}
                             value={current}
-                            active={active}
                             onChange={id => {
+                                setInitialMount(false);
                                 setExpandedFor(undefined);
                                 setViewed(id);
                             }}
@@ -654,7 +598,7 @@ function ModelList({
                 </Show>
             </div>
 
-            <Scrollable className={styles.modelScroll} ref={scrollRef} contentRef={contentRef}>
+            <Scrollable className={styles.modelScroll}>
                 {!shown && !recentView && (
                     <div className={styles.note}>
                         <Text className={styles.noteText}>{m.desktop_conversation_no_available_provider()}</Text>
@@ -665,6 +609,7 @@ function ModelList({
                     <ListGroup className={styles.modelList}>
                         <ListBox
                             key={shown?.id ?? RECENT_TAB}
+                            autoFocus={initialMount}
                             interactive={false}
                             aria-label={m.desktop_conversation_model()}
                             size="sm"
@@ -774,21 +719,12 @@ interface PanelProps {
     allowFast?: boolean;
 }
 
-/** The two panes share a stage; delegation opens the list directly and the composer opens the face. */
+/** The popover body: the model list (with provider tabs) over the reasoning and fast mode footer. */
 function ModelPanel({ choice, providers, onPick, alternatives, direct: directList, allowFast }: PanelProps) {
     const overlay = use(OverlayTriggerStateContext)!;
-    const direct = directList || alternatives !== undefined;
-    const [picking, setPicking] = useState(direct);
-    const [height, setHeight] = useState<number | null>(null);
-    const [animate, setAnimate] = useState(false);
-    const faceLayer = useRef<HTMLDivElement>(null);
-    const listLayer = useRef<HTMLDivElement>(null);
-    const listScroll = useRef<HTMLDivElement>(null);
-    const listContent = useRef<HTMLDivElement>(null);
-    const modelButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+    const explicitModelsOnly = directList || alternatives !== undefined;
     // A pick can arrive twice, from the press and from the selection it makes: the second is the same gesture.
     const settled = useRef(false);
-    const wasPicking = useRef(false);
     const held = holdOf(choice, providers);
     // The recent models as they were when the list was opened: a pick does not reshuffle them under the pointer.
     const [recent, setRecent] = useState(() => readRemembered().recent ?? []);
@@ -799,93 +735,26 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
         for (const provider of providers) void provider.list.load();
     }, [providers]);
 
-    // The stage is as tall as the active pane, and follows it as it changes.
-    useLayoutEffect(() => {
-        const target = picking ? listLayer.current : faceLayer.current;
-        const scroll = picking ? listScroll.current : null;
-        const content = picking ? listContent.current : null;
-
-        if (!target) return;
-
-        const measure = () => {
-            let next = target.offsetHeight;
-            if (scroll && content) {
-                // Measure the list's preferred height even if the popover has shrunk its scrollport.
-                const cap = Number.parseFloat(getComputedStyle(scroll).maxHeight);
-                next += Math.min(content.offsetHeight, Number.isNaN(cap) ? Infinity : cap) - scroll.offsetHeight;
-            }
-
-            if (next > 0) setHeight(current => (current === next ? current : next));
-        };
-
-        measure();
-
-        if (typeof ResizeObserver === 'undefined') return;
-
-        const observer = new ResizeObserver(measure);
-
-        observer.observe(target);
-        if (content) observer.observe(content);
-
-        return () => observer.disconnect();
-    }, [picking]);
-
-    // Only changes after the first measurement are animated.
-    useEffect(() => {
-        if (height !== null) setAnimate(true);
-    }, [height]);
-
-    // The list takes the focus when it opens, on the model in force; the face takes it back (on the model button) when the list closes.
-    useEffect(() => {
-        if (picking === wasPicking.current) return;
-
-        wasPicking.current = picking;
-
-        if (picking) {
-            const pane = listLayer.current;
-
-            (
-                pane?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]') ??
-                pane?.querySelector<HTMLElement>('[role="listbox"]') ??
-                pane?.querySelector<HTMLElement>('button')
-            )?.focus();
-        } else {
-            modelButton.current?.focus();
-        }
-    }, [picking]);
-
-    const openList = () => {
-        settled.current = false;
-        setRecent(readRemembered().recent ?? []);
-        setPicking(true);
-    };
-
     const pickModel = (provider: PickerProvider, model: AgentModel) => {
         if (settled.current) return;
 
         settled.current = true;
-        if (direct)
-            queueMicrotask(() => {
-                settled.current = false;
-            });
+        queueMicrotask(() => {
+            settled.current = false;
+        });
 
-        // The model in force (Claude's `default` and `opus` are one) just goes back to the face; any other is a pick, with the level it takes there.
         if (provider.id !== choice.engine || model.id !== held.model?.id)
             onPick(choiceForModel(provider.id, model, choice.effort, readRemembered()));
-
-        if (!direct) setPicking(false);
     };
 
     const pickDefault = (provider: PickerProvider) => {
         if (settled.current) return;
 
         settled.current = true;
-        if (direct)
-            queueMicrotask(() => {
-                settled.current = false;
-            });
+        queueMicrotask(() => {
+            settled.current = false;
+        });
         if (provider.id !== choice.engine || choice.model) onPick({ engine: provider.id });
-        if (!direct) setPicking(false);
     };
 
     const pickAlternative = (id: string) => {
@@ -896,15 +765,9 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
         overlay.close();
     };
 
-    // Escape in the list goes back to the face first; on the face it closes the popover, as ever. Enter or Space on the model in force
-    // does the same: the listbox reports no change when its selected row is chosen again, so nothing else would answer the key. It is
-    // read in the capture phase because a row's press handling stops its own Enter and Space before they bubble.
     const onListKeyDown = (event: KeyboardEvent) => {
         const target = event.target;
         const element = target && typeof (target as Element).closest === 'function' ? (target as Element) : null;
-        // A pick moves the focus to the model button while Enter is still down, and on a Mac the list does not cancel Enter's own
-        // action, which is a click on whatever has the focus by then: it would press that button and open the list again.
-        if (!direct && event.key === 'Enter' && element?.closest('[role="option"]')) event.preventDefault();
 
         if (!event.currentTarget.contains(event.target as Node)) return;
 
@@ -916,87 +779,46 @@ function ModelPanel({ choice, providers, onPick, alternatives, direct: directLis
             event.preventDefault();
             event.stopPropagation();
             pickAlternative(chosen.dataset.alternative);
-
-            return;
         }
-
-        if (direct || (event.key !== 'Escape' && !inForce)) return;
-
-        event.preventDefault();
-        event.stopPropagation();
-        setPicking(false);
     };
-
-    const effort = (
-        <EffortFooter
-            held={held}
-            disabled={alternatives?.selected !== undefined || (direct && !choice.model)}
-            onLevel={level => onPick({ ...choice, effort: level })}
-        />
-    );
 
     return (
         <>
-            <div
-                className={styles.stage}
-                data-measured={height === null ? undefined : true}
-                data-animate={animate ? true : undefined}
-                style={height === null ? undefined : { height }}
-            >
-                <div
-                    ref={faceLayer}
-                    className={cn(styles.layer, styles.faceLayer)}
-                    data-hidden={picking || undefined}
-                    inert={picking || undefined}
-                >
-                    <Face
-                        choice={choice}
-                        held={held}
-                        buttonRef={modelButton}
-                        onOpenList={openList}
-                        onFast={allowFast ? () => onPick({ ...choice, fast: !choice.fast }) : undefined}
-                    />
-                </div>
-                <div
-                    ref={listLayer}
-                    className={cn(styles.layer, styles.listLayer)}
-                    data-open={picking || undefined}
-                    inert={!picking || undefined}
-                    onKeyDownCapture={onListKeyDown}
-                >
-                    <ModelList
-                        choice={choice}
-                        held={held}
-                        providers={providers}
-                        scrollRef={listScroll}
-                        contentRef={listContent}
-                        recent={recent}
-                        active={picking}
-                        explicitModelsOnly={directList}
-                        alternatives={alternatives && { ...alternatives, onPick: pickAlternative }}
-                        onRemoveRecent={(provider, model) => {
-                            const remembered = readRemembered();
-                            const keep = (item: RecentModel) =>
-                                item.engine !== provider.id ||
-                                modelRow(provider.list.models?.models ?? [], item.model)?.id !== model.id;
+            <ModelList
+                choice={choice}
+                held={held}
+                providers={providers}
+                recent={recent}
+                explicitModelsOnly={explicitModelsOnly}
+                alternatives={alternatives && { ...alternatives, onPick: pickAlternative }}
+                onKeyDownCapture={onListKeyDown}
+                onRemoveRecent={(provider, model) => {
+                    const remembered = readRemembered();
+                    const keep = (item: RecentModel) =>
+                        item.engine !== provider.id ||
+                        modelRow(provider.list.models?.models ?? [], item.model)?.id !== model.id;
 
-                            writeRemembered({ ...remembered, recent: (remembered.recent ?? []).filter(keep) });
-                            setRecent(current => current.filter(keep));
-                        }}
-                        onPickModel={pickModel}
-                        onPickDefault={pickDefault}
-                    />
-                </div>
-            </div>
-            {effort}
+                    writeRemembered({ ...remembered, recent: (remembered.recent ?? []).filter(keep) });
+                    setRecent(current => current.filter(keep));
+                }}
+                onPickModel={pickModel}
+                onPickDefault={pickDefault}
+            />
+            <EffortFooter
+                choice={choice}
+                held={held}
+                disabled={alternatives?.selected !== undefined || (explicitModelsOnly && !choice.model)}
+                onLevel={level => onPick({ ...choice, effort: level })}
+                onFast={allowFast ? () => onPick({ ...choice, fast: !choice.fast }) : undefined}
+            />
         </>
     );
 }
 
 /**
  * The model and reasoning picker of the composer: a pill with the provider's mark, the model and its level, that opens a popover with
- * the model as a big button over the reasoning slider, and the list of models in its place when that button is pressed. Picking a
- * row, or moving the slider, calls `onPick`; the pill shows what `choice` says, so the caller decides what a pick does.
+ * the list of models (and provider strip) over the reasoning slider and fast mode toggle. Picking a row, or moving the slider, calls `onPick`;
+ * the pill shows what `choice` says, so the caller decides what a pick does.
  */
 export function ModelPicker({
     choice,
