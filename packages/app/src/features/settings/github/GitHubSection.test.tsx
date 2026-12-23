@@ -139,7 +139,11 @@ describe('a machine that is set up', () => {
         ).toEqual(['GitHub CLI']);
         expect(gitHub().textContent).toContain('v2.98.0');
         expect(gitHub().textContent).toContain(`Signed in as @${FIXTURE_GITHUB_LOGIN}`);
-        expect(button(gitHub(), 'Sign in again')).toBeDefined();
+        const signInAgain = button(gitHub(), 'Sign in again');
+        expect(signInAgain).toBeDefined();
+        expect(signInAgain?.getAttribute('data-variant')).toBe('bordered');
+        expect(signInAgain?.getAttribute('data-color')).toBe('secondary');
+        expect(signInAgain?.closest('[class*="rowActions"]')).toBeNull();
         expect(button(gitHub(), 'Install')).toBeUndefined();
         expect(button(gitHub(), 'Sign in')).toBeUndefined();
     });
@@ -276,7 +280,11 @@ describe('gh that is installed and not signed in', () => {
 
         expect(gitHub().textContent).toContain('Not signed in');
         expect(gitHub().textContent).toContain('v2.98.0');
-        expect(button(gitHub(), 'Sign in')).toBeDefined();
+        const signIn = button(gitHub(), 'Sign in');
+        expect(signIn).toBeDefined();
+        expect(signIn?.getAttribute('data-variant')).toBe('bordered');
+        expect(signIn?.getAttribute('data-color')).toBe('secondary');
+        expect(signIn?.closest('[class*="rowActions"]')).toBeNull();
         expect(button(gitHub(), 'Install')).toBeUndefined();
         expect(button(gitHub(), 'Sign in again')).toBeUndefined();
     });
@@ -294,7 +302,11 @@ describe('gh that is installed and not signed in', () => {
         await until(() => expect(gitHub().textContent).toContain(`Signed in as @${FIXTURE_GITHUB_LOGIN}`));
 
         expect(gitHub().textContent).not.toContain(FIXTURE_GITHUB_CODE);
-        expect(button(gitHub(), 'Sign in again')).toBeDefined();
+        const signInAgain = button(gitHub(), 'Sign in again');
+        expect(signInAgain).toBeDefined();
+        expect(signInAgain?.getAttribute('data-variant')).toBe('bordered');
+        expect(signInAgain?.getAttribute('data-color')).toBe('secondary');
+        expect(signInAgain?.closest('[class*="rowActions"]')).toBeNull();
     });
 
     it('says why a sign-in failed and offers Sign in again', async () => {
