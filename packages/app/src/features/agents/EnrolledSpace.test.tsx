@@ -425,13 +425,23 @@ describe('Enrolled machines in one Space', () => {
         await renderList();
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
 
-        act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connecting' }));
-        await renderList();
-        expect(
-            container
-                .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
-                ?.getAttribute('data-sync-state')
-        ).toBe('loading');
+        // A loaded device that starts reconnecting shows in the syncing card only once that lasts.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connecting' }));
+            await renderList();
+            expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            expect(
+                container
+                    .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
+                    ?.getAttribute('data-sync-state')
+            ).toBe('loading');
+        } finally {
+            vi.useRealTimers();
+        }
         act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connected' }));
 
         act(() => ui.setChatListLayout('folder'));
@@ -602,13 +612,23 @@ describe('Enrolled machines in one Space', () => {
             else expect(list?.querySelector('[data-chat-move-place]')?.textContent).toContain('site');
             expect(container.querySelector('[aria-label="New chat"]')).not.toBeNull();
         }
-        await renderWebList([{ ...webBinding, status: 'connecting' }]);
-        expect(
-            container
-                .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
-                ?.getAttribute('data-sync-state')
-        ).toBe('loading');
-        expect(container.querySelector('[aria-label="Agents"]')?.textContent).not.toContain('No chats yet');
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            await renderWebList([{ ...webBinding, status: 'connecting' }]);
+            // Reconnecting hides the empty state at once, and shows the card only once it lasts.
+            expect(container.querySelector('[aria-label="Agents"]')?.textContent).not.toContain('No chats yet');
+            expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            expect(
+                container
+                    .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
+                    ?.getAttribute('data-sync-state')
+            ).toBe('loading');
+        } finally {
+            vi.useRealTimers();
+        }
         webRoot.dispose();
     });
 
