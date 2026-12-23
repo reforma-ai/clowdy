@@ -2,8 +2,9 @@ import { RowActionButton, RowControls } from '@clowdy/components/List';
 import { Popover, useRowContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, Folder, NewChat, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
 
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -12,6 +13,7 @@ import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useR
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { openInTerminal } from '../terminal/openInTerminal';
+import { terminalsStoreOf, useBusyTerminalCount } from '../terminal/useTerminalsStore';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
@@ -20,12 +22,50 @@ import { GroupHeader } from './GroupHeader';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { samePath, worktreeLabel } from './workspaceChoice';
 
-import type { Chat } from '@clowdy/protocol';
+import type { Chat, ChatWorkspace } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
+import type { Transport } from '../../daemon/transport';
+import type { ProjectState, ProjectUi, RootStore } from '../../stores';
+import type { Place } from '../sidePanel/currentPlace';
 import type { ThreadsActivity } from './agentTree';
 import type { WorktreeCard } from './worktreeCards';
 
-export function WorktreeCardHeader({
+/** Resolves a `WorktreeCard`'s daemon place, registering an unrecorded existing worktree when opened. */
+async function resolveCardPlace(
+    root: RootStore,
+    ui: ProjectUi,
+    project: ProjectState,
+    card: WorktreeCard,
+    cardTransport: Transport,
+    isCurrent: () => boolean
+): Promise<Place | undefined> {
+    let selected: ChatWorkspace | undefined = card.main ? undefined : card.workspace;
+    if (!card.main && !selected) {
+        try {
+            selected = await openWorktreeWorkspace(cardTransport, project.id, card.folder.id, card.path);
+        } catch (error) {
+            if (isCurrent())
+                toast.error({
+                    message: error instanceof Error ? error.message : m.desktop_conversation_couldn_t_open_this_path(),
+                });
+            return undefined;
+        }
+        if (!isCurrent()) return undefined;
+        if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+            root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
+        }
+    }
+    if (
+        !isCurrent() ||
+        (!card.main &&
+            (!selected?.ready || selected.folderId !== card.folder.id || !samePath(selected.path, card.path)))
+    )
+        return undefined;
+
+    return selected ? { folder: card.folder, workspace: selected } : { folder: card.folder };
+}
+
+export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     card,
     pullRequestStatus,
     collapsed,
@@ -50,6 +90,7 @@ export function WorktreeCardHeader({
     folderBoundary?: boolean;
     isChatMoveTarget?: boolean;
 }) {
+    const root = useRootStore();
     const contextProject = useProjectState();
     const project = card.projectState ?? contextProject;
     const ui = useProjectUi();
@@ -58,6 +99,41 @@ export function WorktreeCardHeader({
     const [archiveOpen, setArchiveOpen] = useState(false);
     const rowRef = useRef<HTMLDivElement>(null);
     const contextMenu = useRowContextMenu({ rowSelector: '[role="row"][data-key]' });
+    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const draft = ui.draftWorkspaceRow;
+    const workspaceId = card.main
+        ? undefined
+        : (card.workspace?.id ??
+          card.actual?.workspaceId ??
+          (draft && draft.folderId === card.folder.id && samePath(draft.path, card.path) ? draft.id : undefined));
+    const cardAvailable =
+        !card.missing &&
+        !card.pending &&
+        card.workspace?.ready !== false &&
+        card.daemonStatus !== 'offline' &&
+        card.daemonStatus !== 'revoked';
+    const daemonConnected =
+        card.isLocal !== false || card.daemonStatus === undefined || card.daemonStatus === 'connected';
+    const busyTerminalCount = useBusyTerminalCount(
+        cardTransport,
+        project.id,
+        card.folder.id,
+        workspaceId,
+        secondaryReady && cardAvailable && daemonConnected && (card.main || workspaceId !== undefined)
+    );
+    const openBusyTerminal = async () => {
+        if (!cardAvailable || !daemonConnected) return;
+        const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
+        const place = await resolveCardPlace(root, ui, project, card, cardTransport, isCurrent);
+        if (!place) return;
+        const terminals = terminalsStoreOf(cardTransport);
+        const busy = terminals
+            .sessionsOf(project.id, card.folder.id, place.workspace?.id)
+            .find(session => session.isBusy);
+        if (busy) terminals.select(busy);
+        ui.setSidePanelPlace(place);
+        ui.openSidePanelTab('terminal');
+    };
     const openArchive = () => {
         contextMenu.close();
         setArchiveOpen(true);
@@ -155,15 +231,29 @@ export function WorktreeCardHeader({
                         className={styles.worktreeNewChat}
                         icon={<NewChat />}
                         label={m.desktop_chat_new_in_worktree({ title })}
-                        isDisabled={
-                            card.missing ||
-                            card.pending ||
-                            card.workspace?.ready === false ||
-                            card.daemonStatus === 'offline' ||
-                            card.daemonStatus === 'revoked'
-                        }
+                        isDisabled={!cardAvailable}
                         onPress={newChat}
                     />
+                    {busyTerminalCount > 0 && (
+                        <RowActionButton
+                            className={styles.worktreeTerminal}
+                            icon={
+                                <span className={styles.worktreeTerminalIcon}>
+                                    <Terminal size={12} aria-hidden="true" />
+                                    <StatusDot className={styles.worktreeTerminalDot} size="sm" tone="success" />
+                                </span>
+                            }
+                            label={`${m.desktop_terminal_running_commands({ count: busyTerminalCount })}\n${m.desktop_connections_open_in_terminal()}`}
+                            tooltip={
+                                <>
+                                    {m.desktop_terminal_running_commands({ count: busyTerminalCount })}
+                                    <br />
+                                    {m.desktop_connections_open_in_terminal()}
+                                </>
+                            }
+                            onPress={() => void openBusyTerminal()}
+                        />
+                    )}
                     {collapsed && activity && (
                         <span
                             className={styles.worktreeStatus}
@@ -185,7 +275,7 @@ export function WorktreeCardHeader({
             }
         />
     );
-}
+});
 
 /** Shared path menu with guarded worktree actions. */
 function WorktreeCardMenu({
@@ -224,30 +314,8 @@ function WorktreeCardMenu({
     const openPlace = async (tab: 'files' | 'terminal') => {
         if (card.missing || card.pending || card.workspace?.ready === false) return;
         const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
-        let selected = card.main ? undefined : card.workspace;
-        if (!card.main && !selected) {
-            try {
-                selected = await openWorktreeWorkspace(cardTransport, project.id, card.folder.id, card.path);
-            } catch (error) {
-                if (isCurrent())
-                    toast.error({
-                        message:
-                            error instanceof Error ? error.message : m.desktop_conversation_couldn_t_open_this_path(),
-                    });
-                return;
-            }
-            if (!isCurrent()) return;
-            if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
-                root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
-            }
-        }
-        if (
-            !isCurrent() ||
-            (!card.main &&
-                (!selected?.ready || selected.folderId !== card.folder.id || !samePath(selected.path, card.path)))
-        )
-            return;
-        const place = selected ? { folder: card.folder, workspace: selected } : { folder: card.folder };
+        const place = await resolveCardPlace(root, ui, project, card, cardTransport, isCurrent);
+        if (!place) return;
         if (tab === 'files') {
             if (!(await openInFiles(root, project.id, place, '', { isCurrent })))
                 toast.error({ message: m.desktop_conversation_couldn_t_open_this_path() });

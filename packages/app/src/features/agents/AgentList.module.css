@@ -290,16 +290,16 @@
     color: var(--color-warning-text);
 }
 
-/* Keep the compact title plate, with the fold button in the icon's slot. */
+/* Keep the title pill level with the 24px row action button and center the fold button inside it. */
 .groupTitle {
     display: inline-grid;
-    grid-template-columns: 14px minmax(0, auto);
+    grid-template-columns: var(--spacing-16) minmax(0, auto);
     align-items: center;
     gap: var(--spacing-xs);
     width: fit-content;
     max-width: 100%;
     min-width: 0;
-    min-height: var(--spacing-20);
+    min-height: var(--spacing-24);
     padding-inline: var(--spacing-4) var(--spacing-8);
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
@@ -311,8 +311,8 @@
 .groupFold {
     display: grid;
     place-items: center;
-    width: 14px;
-    height: 14px;
+    width: var(--spacing-16);
+    height: var(--spacing-16);
     flex: none;
     grid-area: 1 / 1;
 }
@@ -322,7 +322,7 @@
 }
 
 .groupToggle {
-    --clowdy-button-size: var(--spacing-16);
+    --clowdy-button-size: var(--spacing-20);
     --clowdy-button-bg--hover: var(--color-secondary-muted);
 
     position: absolute;
@@ -358,6 +358,7 @@
 }
 
 .worktreeHeader {
+    gap: var(--spacing-4);
     font-weight: 500;
     cursor: default;
 }
@@ -367,6 +368,27 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);
+}
+
+.worktreeTerminal {
+    color: var(--color-secondary-muted-text);
+    pointer-events: auto;
+}
+
+.worktreeTerminalIcon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+.worktreeTerminalDot {
+    position: absolute;
+    top: calc(var(--spacing-xxs) * -1);
+    right: calc(var(--spacing-xxs) * -1);
+    box-shadow: 0 0 0 var(--spacing-1) var(--color-surface);
 }
 
 .worktreeStatus {

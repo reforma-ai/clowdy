@@ -18,6 +18,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { FloatingSideChats } from '../sideChats/FloatingSideChats';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
+import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { alwaysShowInfo } from './alwaysShowInfo';
 import { panelMemory } from './panelMemoryPreference';
 import { railLabels } from './railLabelsPreference';
@@ -1076,6 +1077,56 @@ describe('the Changes item of the rail', () => {
         await inWorktree('draft');
 
         expect([...rail()!.querySelectorAll('[class*="dot"]')]).toHaveLength(1);
+    });
+});
+
+describe('the Terminal item of the rail', () => {
+    const terminalDot = () => tab('Terminal')!.querySelector('[class*="dot"]');
+
+    it('shows a green dot only when a command runs in the active place and clears when idle', async () => {
+        await draw(<Frame />);
+        const terminals = terminalsStoreOf(store.transport);
+        const folderId = store.selectedProject!.project.folders[0]!.id;
+
+        expect(terminalDot()).toBeNull();
+
+        await act(async () => {
+            await terminals.start(FIXTURE_PROJECT_ID, folderId);
+        });
+        expect(terminalDot()).toBeNull();
+
+        act(() => terminals.sessions[0]!.update({ busy: true }));
+        expect(terminalDot()?.getAttribute('data-tone')).toBe('success');
+        expect(tab('Terminal')!.getAttribute('aria-label')).toBe('Terminal, Running command');
+
+        act(() => terminals.sessions[0]!.update({ busy: false }));
+        expect(terminalDot()).toBeNull();
+    });
+
+    it('follows sidePanelPlace when Terminal was opened for another folder or worktree than the open chat', async () => {
+        const data = withFixtureWorkspace(createFixtureData());
+        const transport = new FixtureTransport({ data });
+        store.dispose();
+        store = new RootStore(transport);
+        await store.load();
+        await draw(<Frame />);
+
+        const terminals = terminalsStoreOf(store.transport);
+        const workspace = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+
+        await act(async () => {
+            const session = await terminals.start(FIXTURE_PROJECT_ID, workspace.folderId, undefined, workspace.id);
+            session?.update({ busy: true });
+        });
+        // Active chat is in the main folder, so the worktree command is not shown until sidePanelPlace points at it.
+        expect(terminalDot()).toBeNull();
+
+        act(() => {
+            store.ui
+                .forProject(FIXTURE_PROJECT_ID)
+                .setSidePanelPlace({ folder: store.selectedProject!.project.folders[0]!, workspace });
+        });
+        expect(terminalDot()?.getAttribute('data-tone')).toBe('success');
     });
 });
 

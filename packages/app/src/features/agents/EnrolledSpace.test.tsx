@@ -361,6 +361,57 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
+    it('waits until an enrolled remote card daemonStatus is connected before observing terminals', async () => {
+        const { root, remoteWrapped } = createMultiMachineSetup();
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        const list = vi.spyOn(remoteWrapped, 'listTerminals');
+        const renderCard = (daemonStatus: 'connecting' | 'connected') =>
+            act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectUiProvider value={ui}>
+                            <ProjectProvider value={root.selectedProject!}>
+                                <GridList aria-label="Worktrees">
+                                    <WorktreeCardHeader
+                                        card={{
+                                            key: 'remote-main',
+                                            main: true,
+                                            folder: { id: 'fld_remote', path: '/home/build/site' },
+                                            folderName: 'site',
+                                            path: '/home/build/site',
+                                            missing: false,
+                                            pending: false,
+                                            used: true,
+                                            roots: [],
+                                            linkedChats: [],
+                                            daemonId: 'enrolled:team:machine_build',
+                                            isLocal: false,
+                                            machineName: 'Build box',
+                                            daemonStatus,
+                                            transport: remoteWrapped,
+                                        }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                </GridList>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+
+        await renderCard('connecting');
+        expect(list).not.toHaveBeenCalled();
+
+        await renderCard('connected');
+        expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
+
+        root.dispose();
+    });
+
     it('groups sidebar devices under muted headers in desktop multi-machine and single-device web modes without card badges', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
