@@ -91,7 +91,7 @@ const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
 // The test build has no MobX observer plugin, so the pages are made observers here, to be drawn again as the store changes.
 const Chat = observer(ChatView);
 const Panel = observer(SidePanel);
-const Rail = observer(SidePanelRail);
+const Rail = typeof SidePanelRail === 'function' ? observer(SidePanelRail) : SidePanelRail;
 const Frame = observer(({ chatId }: { chatId: string }) => {
     const panel = useSidePanel();
     return (
@@ -294,6 +294,9 @@ describe('rail navigation', () => {
         await settle();
         expect(column()).not.toBeNull();
         expect(button()).toBeNull();
+        const header = column()?.querySelector('[data-info-header]');
+        expect(header?.querySelector('[role="heading"]')?.textContent).toBe('Info');
+        expect(header?.querySelector('button[aria-haspopup="true"]')).not.toBeNull();
         expect(container.querySelector('button[aria-label="Close panel"]')).toBeNull();
 
         await changeUi(() => ui().openSidePanelTab('terminal'));
@@ -322,7 +325,7 @@ describe('rail navigation', () => {
         await press(column()!.querySelector('[role="row"][aria-label^="3 uncommitted files"]')!);
         expect([ui().sidePanelOpen, ui().sidePanelTab]).toEqual([true, 'changes']);
         await press(button()!);
-        expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
+        expect(column()?.querySelector('[aria-label="Source control"]')).not.toBeNull();
     });
 });
 
@@ -377,7 +380,7 @@ describe('the git of the summary', () => {
 describe('following the active chat', () => {
     it('updates Info when changing chats and for a new chat', async () => {
         await chatPage('c-1');
-        expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
+        expect(column()?.querySelector('[aria-label="Source control"]')).not.toBeNull();
         const worktree = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         await changeUi(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
         await vi.waitFor(() => expect(column()?.textContent).toContain('clowdy/ab12cd34'));
@@ -527,6 +530,6 @@ describe('commit navigation', () => {
         await press(column()!.querySelector('[role="row"][aria-label^="Open commit "]')!);
         expect([ui().sidePanelOpen, ui().sidePanelTab]).toEqual([true, 'changes']);
         await press(button()!);
-        expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
+        expect(column()?.querySelector('[aria-label="Source control"]')).not.toBeNull();
     });
 });

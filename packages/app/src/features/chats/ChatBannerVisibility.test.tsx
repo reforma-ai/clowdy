@@ -36,7 +36,7 @@ vi.mock('./LastRunPlate', async importOriginal => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const View = observer(ChatView);
 const Panel = observer(SidePanel);
-const Rail = observer(SidePanelRail);
+const Rail = typeof SidePanelRail === 'function' ? observer(SidePanelRail) : SidePanelRail;
 vi.mock('./InfoTab', async importOriginal => ({
     InfoTab: observer((await importOriginal<typeof import('./InfoTab')>()).InfoTab),
 }));
@@ -236,7 +236,7 @@ describe('the status blocks of a chat', () => {
             'agents',
             'changes',
         ]);
-        expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Workspace"]')).toBeNull();
+        expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Source control"]')).toBeNull();
     });
 
     it('are drawn in the popover in the format of its groups and rows, and as plates above the box', async () => {
