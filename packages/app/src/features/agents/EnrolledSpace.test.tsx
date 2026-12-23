@@ -1327,6 +1327,7 @@ describe('Enrolled machines in one Space', () => {
         expect(
             container.querySelector('[data-sync-device="enrolled:team:machine_build"]')?.getAttribute('data-sync-state')
         ).toBe('loading');
+        expect(container.querySelector('[data-sync-device="local"]')).toBeNull();
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();

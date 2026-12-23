@@ -1046,15 +1046,16 @@ export function AgentList({
     }
     const isSyncing =
         Boolean(devicesLoading) || Boolean(ensuringMachine) || syncItems.some(item => item.state === 'loading');
+    const remoteSyncItems = syncItems.filter(item => !item.isLocal);
     // A device that is only reconnecting shows the card once that lasts: a flaky link flaps between states every few seconds.
     const reconnectingLasts = useLasting(
-        syncItems.some(item => item.state === 'loading' && item.reconnecting),
+        remoteSyncItems.some(item => item.state === 'loading' && item.reconnecting),
         RECONNECTING_CARD_DELAY_MS
     );
     const showsSyncCard =
         Boolean(devicesLoading) ||
         Boolean(ensuringMachine) ||
-        syncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
+        remoteSyncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
         reconnectingLasts;
 
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
@@ -2024,9 +2025,9 @@ export function AgentList({
                             {m.desktop_syncing_with_devices()}
                         </Text>
                     </div>
-                    {syncItems.length > 0 && (
+                    {remoteSyncItems.length > 0 && (
                         <ul className={styles.syncList}>
-                            {syncItems.map(item => (
+                            {remoteSyncItems.map(item => (
                                 <li
                                     key={item.daemonId}
                                     className={styles.syncItem}
