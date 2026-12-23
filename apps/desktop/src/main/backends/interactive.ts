@@ -284,6 +284,10 @@ export class InteractiveBackendPool extends BackendPool {
 
     override async call(target: BackendTarget, call: BackendCall): Promise<BackendResponse> {
         if (this.stopped) return failure('not_started', 'Backend connections are shutting down');
+        if (call.method === 'POST' && /^\/v1\/machines\/[^/]+\/spaces\/[^/]+\/ensure(?:\?|$)/.test(call.path)) {
+            // Provisioning runs on the backend's HTTP route, which can wait up to 160 seconds.
+            return callBackend(target, { ...call, timeoutMs: call.timeoutMs ?? 165_000 });
+        }
         const isSpaceImport = call.method === 'POST' && /^\/v1\/spaces\/[^/]+\/import(?:\?|$)/.test(call.path);
         if (
             call.binary ||

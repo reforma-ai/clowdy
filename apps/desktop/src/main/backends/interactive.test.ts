@@ -262,20 +262,23 @@ test('queued background deadlines include admission time and do not block anothe
     expect(f.requests()).toBe(3);
 });
 
-test('sends large space imports over HTTP instead of the 1 MiB interactive socket limit', async () => {
-    const httpBodies: number[] = [];
+test.each([
+    ['/v1/spaces/s1/import', { tasks: [{ title: 'x'.repeat(1_200_000) }] }],
+    ['/v1/machines/m1/spaces/s1/ensure', { folderIds: ['f1'] }],
+])('sends POST %s over authenticated HTTP', async (path, body) => {
     const server = createServer((req, res) => {
         const chunks: Buffer[] = [];
         req.on('data', chunk => chunks.push(chunk as Buffer));
         req.on('end', () => {
-            if (req.url === '/v1/spaces/s1/import' && req.method === 'POST') {
-                httpBodies.push(Buffer.concat(chunks).length);
-                res.writeHead(200, { 'content-type': 'application/json' });
-                res.end(JSON.stringify({ imported: 1 }));
-                return;
-            }
-            res.writeHead(404);
-            res.end();
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(
+                JSON.stringify({
+                    path: req.url,
+                    method: req.method,
+                    auth: req.headers.authorization,
+                    body: JSON.parse(Buffer.concat(chunks).toString()),
+                })
+            );
         });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -286,14 +289,12 @@ test('sends large space imports over HTTP instead of the 1 MiB interactive socke
     const pool = new InteractiveBackendPool();
     cleanup.push(() => pool.dispose());
 
-    const largePayload = { tasks: [{ title: 'x'.repeat(1_200_000) }] };
     const response = await pool.call(
         { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, token: 'client' },
-        { method: 'POST', path: '/v1/spaces/s1/import', body: largePayload }
+        { method: 'POST', path, body }
     );
 
-    expect(response).toEqual({ ok: true, status: 200, body: { imported: 1 } });
-    expect(httpBodies[0]).toBeGreaterThan(1_024 * 1024);
+    expect(response).toEqual({ ok: true, status: 200, body: { path, method: 'POST', auth: 'Bearer client', body } });
 });
 
 test('retries a GET request on a fresh socket when an idle reused socket drops', async () => {
