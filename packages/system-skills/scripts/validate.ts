@@ -39,7 +39,7 @@ const TASK_COMMANDS = new Set([
     'unarchive',
 ]);
 /** The commands of `clowdy thread`, the daemon's thread tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
-const THREAD_COMMANDS = new Set(['spawn', 'tell', 'stop', 'wait', 'output', 'log', 'list']);
+const THREAD_COMMANDS = new Set(['spawn', 'tell', 'stop', 'archive', 'wait', 'output', 'log', 'list']);
 /** The read-only and message commands of `clowdy chat`, checked against the daemon like `TASK_COMMANDS`. */
 const CHAT_COMMANDS = new Set(['read', 'find', 'field', 'search', 'tell', 'pr-link', 'pr-unlink']);
 /** The commands of `clowdy workflow`, the daemon's workflow tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */

@@ -6,10 +6,15 @@ import { getRun } from '../db/runs';
 import { requireChat, saveChat } from '../domain/chats';
 import { appendItem } from '../domain/items';
 import { placeQueued, queueOf, settleSteers, userItemOf, withQueue } from '../domain/queue';
-import { assertChatAvailable, chatRemovalReserved } from '../domain/workspaces';
+import {
+    assertChatAvailable,
+    assertNoPendingChatChange,
+    chatRemovalReserved,
+    hasPendingChatChange,
+} from '../domain/workspaces';
 import { conflict, errorMessage, notFound } from '../errors';
 import { newId } from '../ids';
-import { requireEnabled } from './messages';
+import { canHandOff, prepareResumeTurn, requireEnabled, resetSessionForCompact } from './messages';
 import { mergeNotices, noticeContent, noticeSummary } from './notices';
 import { STOPPED_TURN_MESSAGE } from './prompts';
 import { sessionReconstructionPrefix } from './sessionReconstruction';
@@ -223,14 +228,14 @@ export class ChatQueue {
     }
 
     /**
-     * `chat.compact`: the agent's own compact command (`command`) as a turn of the orchestrator, with no `user` item (the person wrote nothing). A finished
-     * orchestrator gets it at once, and a compact item that waited in its queue goes with it. One that works or waits for background work gets it later, as
-     * a compact item at the end of the queue (`QueuedMessage.command`), which runs once it has finished; asked again while one waits, or while the agent is
-     * compacting already, it changes nothing. Call it in the transaction of the command.
+     * `chat.compact`: runs the agent's own compact command (`command`) as a turn of the orchestrator with no `user` item, or resets the session into a
+     * fresh `session-handoff` when the provider has no native compact command. A finished orchestrator gets it at once (clearing any queued compact item);
+     * one that works or waits for background work gets it at the end of the queue (`QueuedMessage.command`) once finished. Asking again while one waits or
+     * compacts already changes nothing. Call it in the transaction of the command.
      */
-    compact(chat: Chat, run: Run, command: string): void {
+    compact(chat: Chat, run: Run, command: string | undefined): void {
         assertChatAvailable(this.deps.store, chat.id);
-        const { store, runs, driver } = this.deps;
+        const { store, runs, driver, agents } = this.deps;
         const queue = queueOf(chat);
 
         if (!isTerminalRunStatus(run.status)) {
@@ -240,7 +245,7 @@ export class ChatQueue {
                     mode: 'queue',
                     command: 'compact',
                     text: COMPACT_TEXT,
-                    content: command,
+                    content: command ?? COMPACT_TEXT,
                     createdAt: Date.now(),
                 };
 
@@ -251,7 +256,7 @@ export class ChatQueue {
         }
 
         if (queue.some(isCompact)) {
-            saveChat(
+            chat = saveChat(
                 store,
                 withQueue(
                     chat,
@@ -261,8 +266,13 @@ export class ChatQueue {
             );
         }
 
-        runs.resume(run.id, command);
-        driver.launch(run.id);
+        if (command !== undefined) {
+            runs.resume(run.id, command);
+            driver.launch(run.id);
+            return;
+        }
+
+        resetSessionForCompact({ store, runs, agents }, run);
     }
 
     /** Takes a message out of the queue. Its files go with it, or back to the project unsent with `keepFiles`, for a message box that takes them again. */
@@ -367,10 +377,16 @@ export class ChatQueue {
             // Like `chat.compact`, it is not activity: the chat keeps its place.
             if (isCompact(item)) {
                 // At rest but not finished: the session waits for background work, and the command must be a turn of its own.
-                if (!this.canCompact(run)) {
+                if (!run.sessionId || !isTerminalRunStatus(run.status) || sessionReconstructionPrefix(run.sessionId)) {
                     throw conflict(
                         'The orchestrator is waiting for background work. Compact the chat when it has finished'
                     );
+                }
+                if (!this.deps.agents.compactCommand(run.engine)) {
+                    assertNoPendingChatChange(store, chat.id);
+                    if (!canHandOff(run) || !driver.canHandOffSession(run.id)) {
+                        throw conflict('Wait for the current turn to finish or stop it before compacting');
+                    }
                 }
 
                 this.dispatch(chat, run, item);
@@ -492,10 +508,10 @@ export class ChatQueue {
      * turn is the command alone, with no bubble. Sending a message from the queue is what lets a paused one flow again.
      */
     private dispatch(chat: Chat, run: Run, item: QueuedMessage, batch = [item]): void {
-        const { store, runs, driver } = this.deps;
+        const { store, runs, driver, agents } = this.deps;
         const ids = new Set(batch.map(entry => entry.id));
 
-        saveChat(
+        const updatedChat = saveChat(
             store,
             withQueue(
                 chat,
@@ -504,30 +520,57 @@ export class ChatQueue {
             )
         );
 
-        const messages = isCompact(item) ? [] : batch.map(entry => appendItem(store, run.id, userItemOf(entry)));
+        if (isCompact(item)) {
+            const command = agents.compactCommand(run.engine);
+
+            if (command !== undefined) {
+                runs.resume(run.id, command);
+                driver.launch(run.id);
+                return;
+            }
+
+            const reset = resetSessionForCompact({ store, runs, agents }, run);
+            if (queueOf(updatedChat).length > 0) {
+                this.settle(reset);
+            }
+            return;
+        }
+
+        const messages = batch.map(entry => appendItem(store, run.id, userItemOf(entry)));
 
         // A turn that stop and send ended: the agent is told it did not end it itself.
-        const stopped = run.status === 'cancelled' && run.statusReason === STOPPED_TO_SEND_REASON && !isCompact(item);
-
+        const stopped = run.status === 'cancelled' && run.statusReason === STOPPED_TO_SEND_REASON;
         const content = batch.map(entry => entry.content).join('\n\n');
-        runs.resume(
-            run.id,
+        const turn = prepareResumeTurn(
+            store,
+            updatedChat,
+            run,
             stopped ? `${STOPPED_TURN_MESSAGE}\n\n${content}` : content,
-            batch.flatMap(entry => [
-                ...(entry.annotations ?? []).map(annotation => annotation.screenshotId),
-                ...(entry.attachments ?? []).map(file => file.id),
-            ]),
-            messages.length === 1 && !stopped ? messages[0] : undefined
+            {
+                attachments: batch.flatMap(entry => [
+                    ...(entry.annotations ?? []).map(annotation => annotation.screenshotId),
+                    ...(entry.attachments ?? []).map(file => file.id),
+                ]),
+            }
         );
+
+        runs.resume(run.id, turn.prompt, turn.attachments, messages.length === 1 && !stopped ? messages[0] : undefined);
         driver.launch(run.id);
     }
 
     /**
-     * Whether the orchestrator can take a compact turn now: it has finished. One that waits for background work has its session open, and the command must
-     * be a turn of its own.
+     * Whether the orchestrator can take a compact turn or handoff reset now: it has an active session and has finished. One that waits for background work
+     * has its session open, and compaction must happen outside it.
      */
     private canCompact(run: Run): boolean {
-        return isTerminalRunStatus(run.status) && !sessionReconstructionPrefix(run.sessionId);
+        if (!run.sessionId || !isTerminalRunStatus(run.status) || sessionReconstructionPrefix(run.sessionId)) {
+            return false;
+        }
+        if (this.deps.agents.compactCommand(run.engine)) {
+            return true;
+        }
+
+        return canHandOff(run) && (!run.chatId || !hasPendingChatChange(this.deps.store, run.chatId));
     }
 
     /* -------------------------------- Steering -------------------------------- */

@@ -18,6 +18,7 @@ import { ROUTES, STOPPED_TOOL } from '@clowdy/protocol';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
+import { getRunWork } from '../src/db/runs';
 import {
     chatsOfWorkspace,
     getWorkspace,
@@ -28,6 +29,7 @@ import {
 import { runLines } from '../src/domain/lines';
 import { copySetupFiles, setupShell } from '../src/domain/workspaceSetup';
 import {
+    beginChatChange,
     chatKey,
     IDLE_WORKSPACE_MS,
     needsPreparing,
@@ -2470,6 +2472,186 @@ describe('moving a chat', () => {
         expect(forkable[0]!.id).not.toBe(originalAnswer?.id);
     });
 
+    test('moves same-worktree threads with their parent, closes their idle sessions, and leaves own-worktree, custom-cwd, and archived threads behind', async () => {
+        const gate = latch();
+        const script: Script = async function* (turn) {
+            if (turn.options.prompt.includes('Start root')) {
+                yield { type: 'session', sessionId: `s-${turn.number}` };
+                await gate.wait(turn.signal);
+                yield { type: 'text', delta: 'Done', done: true };
+                yield { type: 'done', result: 'Done' };
+                return;
+            }
+            yield* finishing(turn);
+            if (!turn.options.prompt.includes('Continue')) await turn.received();
+        };
+        const { h, engine, repo, root, make, send, chatOf, runOf } = await setup({ script });
+        engine.sendAnswer = () => true;
+        const source = join(root, 'source');
+        const target = join(root, 'target');
+        const customCwd = join(root, 'custom');
+        mkdirSync(customCwd);
+        git(repo, 'worktree', 'add', '-q', '-b', 'source', source);
+        git(repo, 'worktree', 'add', '-q', '-b', 'target', target);
+        const chat = await make({ mode: 'existing', path: source });
+        const destination = await make({ mode: 'existing', path: target });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Start root' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'root turn to start');
+
+        let sharedId = '';
+        let isolatedId = '';
+        let customId = '';
+        let archivedId = '';
+        try {
+            const spawn = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'autopilot').find(
+                tool => tool.name === 'thread_spawn'
+            )!;
+            sharedId = (
+                (await spawn.execute({ prompt: 'Shared work' }, new AbortController().signal)) as {
+                    threadId: string;
+                }
+            ).threadId;
+            isolatedId = (
+                (await spawn.execute(
+                    { prompt: 'Isolated work', worktree: true, title: 'Isolated thread' },
+                    new AbortController().signal
+                )) as { threadId: string }
+            ).threadId;
+            customId = (
+                (await spawn.execute(
+                    { prompt: 'Custom folder work', cwd: customCwd },
+                    new AbortController().signal
+                )) as { threadId: string }
+            ).threadId;
+            archivedId = (
+                (await spawn.execute({ prompt: 'Old shared work' }, new AbortController().signal)) as {
+                    threadId: string;
+                }
+            ).threadId;
+        } finally {
+            gate.release();
+        }
+
+        await waitFor(
+            () => [chat.id, sharedId, isolatedId, customId, archivedId].every(id => runOf(id).status === 'succeeded'),
+            'root and all threads to settle'
+        );
+        h.ok('chat.setArchived', { chatId: archivedId, archived: true });
+
+        const moved = await h.okAsync('chat.move', {
+            chatId: chat.id,
+            folderId: destination.folderId!,
+            worktreePath: target,
+            expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+        });
+
+        expect(moved.chat.workspace).toEqual(destination.workspace);
+        expect(chatOf(sharedId).workspace).toEqual(destination.workspace);
+        expect(runOf(sharedId).sessionId).toBe('clowdy-moved:');
+        expect(chatOf(isolatedId).workspace?.id).not.toBe(destination.workspace!.id);
+        expect(chatOf(customId).workspace).toEqual(chat.workspace);
+        expect(getRunWork(h.store.db, runOf(customId).id).cwd).toBe(customCwd);
+        expect(chatOf(archivedId).workspace).toEqual(chat.workspace);
+        expect(
+            h
+                .events()
+                .some(
+                    event =>
+                        event.data.type === 'chat.upserted' &&
+                        event.data.chat.id === sharedId &&
+                        event.data.chat.workspace?.id === destination.workspace!.id
+                )
+        ).toBe(true);
+
+        const turnsBefore = engine.turns.length;
+        await send(chatOf(sharedId), 'Continue shared thread');
+        expect(engine.turns[turnsBefore]).toMatchObject({
+            cwd: realpathSync(target),
+            reconstruct: true,
+            resumeSessionId: undefined,
+        });
+    });
+
+    test('refuses to move when a descendant has an in-flight chat change or a same-worktree descendant has queued messages', async () => {
+        const gate = latch();
+        const threadGate = latch();
+        const script: Script = async function* (turn) {
+            if (turn.options.prompt.includes('Start root')) {
+                yield { type: 'session', sessionId: `s-${turn.number}` };
+                await gate.wait(turn.signal);
+                yield { type: 'text', delta: 'Done', done: true };
+                yield { type: 'done', result: 'Done' };
+                return;
+            }
+            if (turn.options.prompt.includes('Hold for queue')) {
+                yield { type: 'session', sessionId: `s-${turn.number}` };
+                await threadGate.wait(turn.signal);
+                yield { type: 'text', delta: 'Done', done: true };
+                yield { type: 'done', result: 'Done' };
+                return;
+            }
+            yield* finishing(turn);
+        };
+        const { h, repo, root, make, chatOf, runOf } = await setup({ script });
+        const source = join(root, 'source');
+        const target = join(root, 'target');
+        git(repo, 'worktree', 'add', '-q', '-b', 'source', source);
+        git(repo, 'worktree', 'add', '-q', '-b', 'target', target);
+        const chat = await make({ mode: 'existing', path: source });
+        const destination = await make({ mode: 'existing', path: target });
+
+        h.ok('chat.send', { chatId: chat.id, text: 'Start root' });
+        await waitFor(() => runOf(chat.id).status === 'running', 'root turn to start');
+        let threadId = '';
+        try {
+            const spawn = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'autopilot').find(
+                tool => tool.name === 'thread_spawn'
+            )!;
+            threadId = (
+                (await spawn.execute({ prompt: 'Descendant work' }, new AbortController().signal)) as {
+                    threadId: string;
+                }
+            ).threadId;
+        } finally {
+            gate.release();
+        }
+        await waitFor(
+            () => runOf(chat.id).status === 'succeeded' && runOf(threadId).status === 'succeeded',
+            'root and descendant to settle'
+        );
+
+        const releaseChange = beginChatChange(h.store, threadId);
+        try {
+            expect(
+                await h.sendAsync('chat.move', {
+                    chatId: chat.id,
+                    folderId: destination.folderId!,
+                    worktreePath: target,
+                    expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+                })
+            ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        } finally {
+            releaseChange();
+        }
+
+        h.ok('chat.send', { chatId: threadId, text: 'Hold for queue' });
+        await waitFor(() => runOf(threadId).status === 'running', 'thread second turn to start');
+        h.ok('chat.send', { chatId: threadId, text: 'Queued for old worktree', mode: 'queue' });
+        h.ok('run.cancel', { runId: runOf(threadId).id });
+        threadGate.release();
+        await waitFor(() => runOf(threadId).status === 'cancelled', 'thread to stop with queued message');
+        expect(chatOf(threadId).queue?.length).toBe(1);
+        expect(
+            await h.sendAsync('chat.move', {
+                chatId: chat.id,
+                folderId: destination.folderId!,
+                worktreePath: target,
+                expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+            })
+        ).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    });
+
     test('refuses to move the chat while it has a running turn', async () => {
         const gate = latch();
         const { h, repo, root, folder, make, runOf, chatOf, engine } = await setup({ script: holding(gate) });
@@ -2730,6 +2912,72 @@ describe('moving a chat', () => {
             reconstruct: true,
         });
         await waitFor(() => runOf(chat.id).status === 'succeeded', 'the second turn to finish');
+    });
+
+    test('worktree_move moves same-worktree idle threads along with the parent and leaves own-worktree threads behind', async () => {
+        const gate = latch();
+        const script: Script = async function* (turn) {
+            if (turn.options.prompt.includes('Hold root')) {
+                yield { type: 'session', sessionId: `s-${turn.number}` };
+                await gate.wait(turn.signal);
+                yield { type: 'text', delta: 'Root done', done: true };
+                yield { type: 'done', result: 'Root done' };
+                return;
+            }
+            yield* finishing(turn);
+            if (!turn.options.prompt.includes('Follow up shared')) await turn.received();
+        };
+        const { h, engine, make, runOf, chatOf, send } = await setup({ script });
+        engine.sendAnswer = () => true;
+        const chat = await make();
+        h.ok('chat.send', { chatId: chat.id, text: 'Hold root' });
+        await waitFor(() => engine.turns.length === 1, 'root turn to start');
+
+        let movedPath = '';
+        let sharedId = '';
+        let isolatedId = '';
+        try {
+            const tools = toolsFor(toolDeps(h.daemon.services), runOf(chat.id), 'default');
+            const spawn = tools.find(tool => tool.name === 'thread_spawn')!;
+            const moveTool = tools.find(tool => tool.name === 'worktree_move')!;
+
+            sharedId = (
+                (await spawn.execute({ prompt: 'Shared idle thread' }, new AbortController().signal)) as {
+                    threadId: string;
+                }
+            ).threadId;
+            isolatedId = (
+                (await spawn.execute(
+                    { prompt: 'Isolated idle thread', worktree: true, title: 'Own wt' },
+                    new AbortController().signal
+                )) as { threadId: string }
+            ).threadId;
+
+            await waitFor(
+                () => runOf(sharedId).status === 'succeeded' && runOf(isolatedId).status === 'succeeded',
+                'both threads to finish'
+            );
+
+            const moved = (await moveTool.execute({ name: 'move-with-threads' }, new AbortController().signal)) as {
+                path: string;
+            };
+            movedPath = moved.path;
+
+            expect(chatOf(sharedId).workspace?.path).toBe(movedPath);
+            expect(runOf(sharedId).sessionId).toBe('clowdy-moved:');
+            expect(chatOf(isolatedId).workspace?.path).not.toBe(movedPath);
+        } finally {
+            gate.release();
+        }
+
+        await waitFor(() => runOf(chat.id).status === 'succeeded', 'root turn to finish');
+        const turnsBefore = engine.turns.length;
+        await send(chatOf(sharedId), 'Follow up shared');
+        expect(engine.turns[turnsBefore]).toMatchObject({
+            cwd: realpathSync(movedPath),
+            reconstruct: true,
+            resumeSessionId: undefined,
+        });
     });
 });
 

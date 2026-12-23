@@ -80,7 +80,9 @@ export function downloadTranscript(chat: Chat, items: readonly StreamItem[]): st
             sections.push(
                 body.reason === 'provider'
                     ? `## Chat handed off to ${line(body.providerName)}\n`
-                    : '## Context refreshed after inactivity\n'
+                    : body.reason === 'compact'
+                      ? '## Context compacted into a fresh session\n'
+                      : '## Context refreshed after inactivity\n'
             );
         } else if (body.kind === 'note' || body.kind === 'error') {
             sections.push(`## ${body.kind === 'note' ? 'Note' : 'Error'}\n\n${block(body.text)}\n`);

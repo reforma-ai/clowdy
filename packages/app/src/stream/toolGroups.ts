@@ -50,6 +50,7 @@ const CLOWDY_TOPICS: Record<string, { fallback: ClowdyClause; operations: Record
             spawn: m.desktop_tool_group_thread_spawn,
             tell: m.desktop_tool_group_thread_tell,
             stop: m.desktop_tool_group_thread_stop,
+            archive: m.desktop_tool_group_thread_archive,
             wait: m.desktop_tool_group_thread_wait,
             output: m.desktop_tool_group_thread_output,
             log: m.desktop_tool_group_thread_output,

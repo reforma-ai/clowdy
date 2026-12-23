@@ -162,6 +162,16 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
         ),
 
         defineTool(
+            'thread_archive',
+            'Archives a finished or stopped thread below you (along with its child threads) so it leaves the active chat list and frees any worktree it occupied. Refused while the thread, a thread below it, or one of their workflows is still working. Its history stays in Archive and its worktree on disk is untouched. Returns threadId, title and archived: true.',
+            z.object({
+                thread,
+            }),
+            input => threads.archive(run, input.thread),
+            { cli: { positional: ['thread'] } }
+        ),
+
+        defineTool(
             'thread_wait',
             `Waits until a thread below you stops working (its turn ends, it asks the user, fails or is stopped), or until the timeout, then answers like thread_output plus timedOut. A thread that is not working answers at once. While you wait you hold your slot and do nothing else, so prefer ending your turn: the daemon wakes you each time a thread stops. Use it only for a short wait when you have nothing else to do. When the thread is idle, failed or interrupted, what it answers replaces the message about that thread that has not reached you yet: you are not told it again. ${STATES}`,
             z.object({

@@ -490,6 +490,7 @@
     "desktop_conversation_waiting_for_background_work": "Ждём завершения фоновых задач",
     "desktop_conversation_waiting_for_a_free_slot": "Ждём свободного слота",
     "desktop_conversation_context_compacted": "Контекст сжат",
+    "desktop_conversation_context_compacted_in_fresh_session": "Контекст сжат в новом сеансе",
     "desktop_conversation_context_refreshed_after_inactivity": "Чат продолжен в новом сеансе",
     "desktop_conversation_the_agent_could_not_compact_its_context": "Агенту не удалось сжать контекст",
     "desktop_conversation_done": "Готово",
@@ -2867,6 +2868,7 @@
     "desktop_thread_started": "Ветка запущена",
     "desktop_thread_stopped": "Ветка остановлена",
     "desktop_thread_stop_failed": "Ветка не остановлена",
+    "desktop_thread_archived": "Ветка архивирована",
     "desktop_thread_waited": "Дождался ветки",
     "desktop_thread_log_read": "Прочитал журнал ветки",
     "desktop_thread_output_read": "Прочитал вывод ветки",
@@ -3489,6 +3491,18 @@
                 "category=one": "остановил {count} ветку",
                 "category=few": "остановил {count} ветки",
                 "category=*": "остановил {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_archive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "архивировал {count} ветку",
+                "category=few": "архивировал {count} ветки",
+                "category=many": "архивировал {count} веток",
+                "category=*": "архивировал {count} ветки"
             }
         }
     ],

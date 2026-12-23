@@ -61,6 +61,7 @@ Use `clowdy thread spawn --fork-from latest` when the thread needs the history t
 
 - `clowdy thread tell <thread> "<message>"` redirects a working thread. It joins the running turn (`--mode steer`, the default) when its agent can take it, else waits for the next turn. `--mode queue` always waits. A message to a thread at rest starts a turn. Send a long message via `--message-file -` with a heredoc.
 - `clowdy thread stop <thread>` when the plan changed or the work went wrong. It stops that thread only, not the threads it started: stop each one. A later `tell` starts it again.
+- `clowdy thread archive <thread>` moves a finished or stopped thread (with any child threads below it) to Archive once it is no longer needed, clearing it from the sidebar and freeing any worktree it occupied.
 - `clowdy thread output <thread>` rereads its last report; `clowdy thread log <thread>` shows what it did, to diagnose a failure. `clowdy thread list` shows your threads and their state (`--all` adds theirs).
 - `clowdy thread wait <thread> --timeout-seconds <n>` only for a short wait when nothing else is left: you hold your turn and its slot meanwhile. Ending your turn is almost always better.
 

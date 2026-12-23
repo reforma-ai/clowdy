@@ -33,6 +33,8 @@ export function formatThread(context: FormatContext): ClowdyActivity | undefined
             after: `${targets[0]} (${value.state})`,
         };
     }
+    if (operation === 'archive' && value.archived === true && typeof value.threadId === 'string')
+        return result(m.desktop_thread_archived(), typeof value.title === 'string' ? value.title : value.threadId);
     if (
         ['wait', 'output', 'log'].includes(operation) &&
         typeof value.threadId === 'string' &&
