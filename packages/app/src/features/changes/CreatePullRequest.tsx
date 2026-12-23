@@ -383,7 +383,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                 onAction={generateOrStop}
                 icon={
                     facts.creatingPullRequest ? (
-                        <Spinner size="xxs" className={styles.generateProgress} aria-hidden="true" />
+                        <Spinner className={styles.generateProgress} aria-hidden="true" />
                     ) : (
                         <ProviderIcon size={14} aria-hidden="true" />
                     )
