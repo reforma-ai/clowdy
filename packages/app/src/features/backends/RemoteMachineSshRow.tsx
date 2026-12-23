@@ -103,8 +103,6 @@ function sshStatusDisplay(
     updating: boolean,
     isUninstalling: boolean,
     checkingUpdate: boolean,
-    checkingInstall: boolean,
-    installChecked: boolean,
     pairedOnline: boolean
 ): StatusView & { busy?: boolean } {
     if (isInstalling) return { label: m.desktop_installing(), tone: 'neutral', busy: true };
@@ -121,10 +119,8 @@ function sshStatusDisplay(
         return { label: m.desktop_connections_connecting(), tone: 'neutral', busy: true };
     if (status.state === 'reconnecting')
         return { label: m.desktop_connections_reconnecting(), tone: 'warning', busy: true };
-    if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon') {
-        if (installChecked) return { label: m.desktop_connections_not_installed(), tone: 'neutral' };
-        if (checkingInstall) return { label: m.desktop_settings_checking(), tone: 'neutral', busy: true };
-    }
+    if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon')
+        return { label: m.desktop_connections_connected(), tone: 'success' };
     return statusView(status, environment);
 }
 
@@ -246,6 +242,7 @@ export function RemoteMachineSshRow({
     isInstallationRunning = false,
 }: RemoteMachineSshRowProps) {
     const [running, setRunning] = useState<string>();
+    const installing = isInstalling || running === 'install';
     const useSharedCache = bridge === remoteEnvironments.bridge;
     const cachedUpdate = useSharedCache ? remoteEnvironments.updateCheckOf(environment.id) : undefined;
     const [updateCheck, setUpdateCheck] = useState<{ version: number; available: boolean } | undefined>(
@@ -281,7 +278,7 @@ export function RemoteMachineSshRow({
         environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon';
     const needsUpdateCheck = environment.transport !== 'direct' && status.state === 'connected';
     const canUninstall =
-        !isInstalling &&
+        !installing &&
         !isUpdating &&
         environment.transport !== 'direct' &&
         (status.state === 'connected' ||
@@ -341,7 +338,7 @@ export function RemoteMachineSshRow({
             return;
         }
         const key = `${environment.id}:${checkAttempt}`;
-        if (isInstalling || checkedKeyRef.current === key) return;
+        if (installing || checkedKeyRef.current === key) return;
         const cached =
             bridgeRef.current === remoteEnvironments.bridge
                 ? remoteEnvironments.installCheckOf(environment.id)
@@ -383,7 +380,7 @@ export function RemoteMachineSshRow({
             current = false;
             if (!settled) checkedKeyRef.current = undefined;
         };
-    }, [environment.id, needsInstallCheck, isInstalling, checkAttempt]);
+    }, [environment.id, needsInstallCheck, installing, checkAttempt]);
 
     const checkAgain = () => {
         if (useSharedCache) remoteEnvironments.setInstallCheck(environment.id, undefined);
@@ -410,23 +407,20 @@ export function RemoteMachineSshRow({
                 v0: environment.host,
             }),
             confirmLabel: m.desktop_connections_install_server(),
-            errorIn: 'dialog',
-            onConfirm: async () => {
-                setRunning('install');
-                const progress = toast.progress({
-                    title: m.desktop_connections_installing_server(),
-                    total: 1,
-                    initialValue: null,
+            onConfirm: () => {
+                void call('install', async () => {
+                    const progress = toast.progress({
+                        title: m.desktop_connections_installing_server(),
+                        total: 1,
+                        initialValue: null,
+                    });
+                    try {
+                        await bridge.install(environment.id);
+                        toast.success({ message: m.desktop_connections_server_installed() });
+                    } finally {
+                        progress.close();
+                    }
                 });
-                try {
-                    await bridge.install(environment.id);
-                    toast.success({ message: 'Server installed' });
-                } catch (error) {
-                    throw new Error(reasonOf(error));
-                } finally {
-                    progress.close();
-                    setRunning(undefined);
-                }
             },
         });
     };
@@ -510,12 +504,10 @@ export function RemoteMachineSshRow({
     const badge = sshStatusDisplay(
         status,
         environment,
-        isInstalling,
+        installing,
         updating,
         isUninstalling,
         checkingUpdate,
-        checkingInstall,
-        installChecked,
         Boolean(paired?.machine.online)
     );
     const sshConnected = isSshConnected(status, environment) || updating;
@@ -523,16 +515,16 @@ export function RemoteMachineSshRow({
         .filter(Boolean)
         .join(', ');
     const showNotInstalled = Boolean(
-        needsInstallCheck && !isInstalling && !isUninstalling && !checkingInstall && installChecked
+        needsInstallCheck && !installing && !isUninstalling && !checkingInstall && installChecked
     );
     const showFailureRow = Boolean(
-        !isInstalling && !isUninstalling && !checkingInstall && !showNotInstalled && status.state === 'failed'
+        !installing && !isUninstalling && !checkingInstall && !showNotInstalled && status.state === 'failed'
     );
     const showUpdateAvailable = Boolean(
         (status.state === 'connected' || updating) && !isUninstalling && updateCheck?.available
     );
     const showNotice = Boolean(
-        !isInstalling &&
+        !installing &&
             !isUninstalling &&
             (status.state === 'needs-trust' ||
                 status.state === 'reconnecting' ||
@@ -744,14 +736,10 @@ export function RemoteMachineSshRow({
                                 variant="filled"
                                 color="contrast"
                                 size="sm"
-                                spinnerPlacement="start"
-                                isPending={isInstalling || running === 'install'}
-                                isDisabled={running !== undefined && running !== 'install'}
+                                isDisabled={isInstallationRunning || running !== undefined}
                                 onPress={confirmInstallServer}
                             >
-                                {isInstalling || running === 'install'
-                                    ? m.desktop_installing()
-                                    : m.desktop_connections_install_server()}
+                                {m.desktop_connections_install_server()}
                             </Button>
                         </div>
                     )}
@@ -780,7 +768,7 @@ export function RemoteMachineSshRow({
                                         size="sm"
                                         spinnerPlacement="start"
                                         isPending={running === 'connect'}
-                                        isDisabled={isInstalling}
+                                        isDisabled={installing}
                                         onPress={connect}
                                     >
                                         {running === 'connect' ? m.desktop_connections_connecting() : 'Reconnect'}

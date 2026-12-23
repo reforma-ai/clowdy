@@ -1212,6 +1212,7 @@
     "desktop_connections_update_server": "Обновить сервер",
     "desktop_connections_check_for_server_updates": "Проверить обновления сервера",
     "desktop_connections_updating_server": "Обновление сервера…",
+    "desktop_connections_server_installed": "Сервер установлен",
     "desktop_connections_server_updated": "Сервер обновлён",
     "desktop_connections_check_again": "Проверить ещё раз",
     "desktop_connections_installing_server": "Установка сервера…",

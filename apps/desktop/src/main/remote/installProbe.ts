@@ -22,7 +22,18 @@ check_absent() {
         p=\${p%/*}
     done
 }
-check_absent "$HOME/.local/share/clowdy/server"
+# The installer creates its lock before it checks dependencies. Match its fresh-install check on retry.
+server="$HOME/.local/share/clowdy/server"
+if [ -e "$server" ] || [ -L "$server" ]; then
+    [ -d "$server" ] && [ ! -L "$server" ] || exit 41
+    [ -r "$server" ] && [ -x "$server" ] || exit 40
+    for entry in "$server"/* "$server"/.[!.]* "$server"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        [ "$entry" = "$server/.lock" ] && [ -f "$entry" ] && [ ! -L "$entry" ] || exit 41
+    done
+else
+    check_absent "$server"
+fi
 check_absent "$HOME/.local/share/clowdy/daemon"
 check_absent "$HOME/.local/share/clowdy/daemon/daemon.json"
 check_absent "$HOME/.local/bin/clowdy-server"

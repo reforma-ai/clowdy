@@ -1170,6 +1170,7 @@
     "desktop_connections_update_server": "Actualizar servidor",
     "desktop_connections_check_for_server_updates": "Buscar actualizaciones del servidor",
     "desktop_connections_updating_server": "Actualizando servidor…",
+    "desktop_connections_server_installed": "Servidor instalado",
     "desktop_connections_server_updated": "Servidor actualizado",
     "desktop_connections_check_again": "Comprobar de nuevo",
     "desktop_connections_installing_server": "Instalando servidor…",

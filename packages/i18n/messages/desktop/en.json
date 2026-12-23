@@ -1176,6 +1176,7 @@
     "desktop_connections_update_server": "Update server",
     "desktop_connections_check_for_server_updates": "Check for server updates",
     "desktop_connections_updating_server": "Updating server…",
+    "desktop_connections_server_installed": "Server installed",
     "desktop_connections_server_updated": "Server updated",
     "desktop_connections_check_again": "Check again",
     "desktop_connections_installing_server": "Installing server…",
