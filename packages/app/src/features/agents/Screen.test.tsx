@@ -154,6 +154,19 @@ const menuItem = (name: string) => {
     return (rows.find(row => row.textContent?.trim() === name) ?? rows.find(row => row.textContent?.includes(name)))!;
 };
 
+const openWorktreeMenu = (key: string) =>
+    act(async () => {
+        rowOf(key).dispatchEvent(
+            new MouseEvent('contextmenu', {
+                bubbles: true,
+                cancelable: true,
+                button: 2,
+                clientX: 120,
+                clientY: 120,
+            })
+        );
+    });
+
 const openGlobalArchive = async () => {
     await press(buttonNamed('Space menu'));
     await press(menuItem('Archived chats'));
@@ -1002,7 +1015,7 @@ describe('grouped by folder', () => {
     it('opens a draft in the folder chosen from its actions without folding the group', async () => {
         await restart({ transport: new FixtureTransport({ data: withFixtureWorkspace(twoFolders()) }) });
         await draw(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
-        await press(buttonNamed('Worktree actions: car-rental-api'));
+        await openWorktreeMenu(head(API.id));
         expect([ui().draft, ui().chatId, ui().collapsedFolders]).toEqual([false, FIXTURE_WORKSPACE_CHAT_ID, []]);
         await press(menuItem('New chat'));
         expect([ui().draft, ui().draftFolderId, ui().draftWorkspace]).toEqual([true, API.id, null]);
@@ -1031,8 +1044,6 @@ describe('grouped by folder', () => {
         } as never;
 
         try {
-            const name = (folderId: string) =>
-                rowOf(head(folderId)).querySelector<HTMLButtonElement>('button[aria-label^="Worktree actions:"]')!;
             const menuItems = () =>
                 [
                     ...document.body.querySelectorAll('[role="menu"][aria-label="Worktree actions"] [role="menuitem"]'),
@@ -1045,7 +1056,7 @@ describe('grouped by folder', () => {
                 ].find(row => row.textContent === text)!;
 
             await restart({ transport });
-            await press(name(API.id));
+            await openWorktreeMenu(head(API.id));
 
             // The folder is there, and the page is not taken from the chat: nothing to start in a folder that is gone.
             expect(ui().draft).toBe(false);
@@ -1076,7 +1087,7 @@ describe('grouped by folder', () => {
 
             // A chat works in the folder, so taking it out asks first (it is named by its new place now).
             await restart({ transport });
-            await press(name(API.id));
+            await openWorktreeMenu(head(API.id));
             await press(item('Remove from space'));
 
             expect(openConfirmModal).toHaveBeenCalledWith(
@@ -1089,7 +1100,7 @@ describe('grouped by folder', () => {
 
             // A folder that is there has none of it.
             await restart();
-            await press(name(API.id));
+            await openWorktreeMenu(head(API.id));
 
             expect(menuItems()).not.toContain('Locate…');
         } finally {
@@ -3124,7 +3135,7 @@ describe('worktree cards', () => {
     const cardRows = () =>
         [...container.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(row => row.dataset.worktreeCard);
     const openGroupArchive = async (key: string) => {
-        await press(rowOf(key).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await openWorktreeMenu(key);
         await press(menuItem('Archived chats'));
     };
     const arrow = (key: string, direction: string) =>
@@ -3153,12 +3164,10 @@ describe('worktree cards', () => {
             expect([...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toContain(
                 `Collapse ${label}`
             );
-            const actions = row.querySelector<HTMLButtonElement>('button[aria-label^="Worktree actions:"]')!;
             expect(row.textContent).toContain(branch);
-            expect(actions.hasAttribute('title')).toBe(false);
-            expect(actions.querySelector('[title]')).toBeNull();
+            expect(row.querySelector('button[aria-label^="Worktree actions:"]')).toBeNull();
             expect([...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toContain(
-                `Worktree actions: ${label}`
+                m.desktop_chat_new_in_worktree({ title: label })
             );
             expect(
                 [...rowOf(mainKey()).querySelectorAll('button')].map(button => button.getAttribute('aria-label'))
@@ -3250,7 +3259,7 @@ describe('worktree cards', () => {
         await draw(() => ui().openChat('c-4'));
         await draw();
         expect(isSelected('c-4')).toBe(true);
-        await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await openWorktreeMenu(mainKey());
         expect(menuItem('Remove worktree…')).toBeUndefined();
         await press(menuItem('New chat'));
         expect([ui().draft, ui().draftFolderId, ui().draftWorkspace]).toEqual([true, null, null]);
@@ -3483,7 +3492,7 @@ describe('worktree cards', () => {
         const key = workspaceKey();
         await arrow(key, 'ArrowLeft');
         await draw();
-        await press(rowOf(key).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await openWorktreeMenu(key);
         expect(menuItem('New chat')).toBeDefined();
         expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).toBeNull();
     });
@@ -3668,7 +3677,7 @@ describe('worktree cards', () => {
             });
             const draft = ui().draftId;
             const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
-            await press(rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+            await openWorktreeMenu(workspaceKey());
             await press(menuItem(action));
             await vi.waitFor(() => expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id));
             expect([ui().draftId, ui().draftFolderId, ui().sidePanelTab]).toEqual([
@@ -3696,7 +3705,7 @@ describe('worktree cards', () => {
                 ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
             });
             const api = worktreeKey('fld_api', '/Users/dev/car-rental-api');
-            await press(rowOf(api).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+            await openWorktreeMenu(api);
             await press(menuItem(action));
             await vi.waitFor(() => expect(ui().sidePanelPlace?.folder.id).toBe('fld_api'));
             expect([ui().chatId, ui().sidePanelPlace?.workspace, ui().sidePanelTab]).toEqual([
@@ -3728,7 +3737,7 @@ describe('worktree cards', () => {
             return original(input);
         });
         const card = cardRows().find(key => key?.includes('search-filters'))!;
-        await press(rowOf(card).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await openWorktreeMenu(card);
         await press(menuItem('Open in Files'));
         await draw(() => ui().closeSidePanel());
         await act(async () => {
@@ -3877,13 +3886,17 @@ describe('worktree cards', () => {
     it('opens the worktree archive with the keyboard', async () => {
         await restart(withFixtureWorktrees(createFixtureData()));
         await draw(() => ui().setGroupByWorktree(true));
-        const trigger = rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!;
+        const heading = rowOf(workspaceKey());
         await act(async () => {
-            trigger.focus();
-            trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-            trigger.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+            heading.focus();
+            heading.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
         });
-        await press(menuItem('Archived chats'));
+        await act(async () => {
+            const archived = menuItem('Archived chats');
+            archived.focus();
+            archived.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            archived.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+        });
         expect(document.body.querySelector('[aria-label="Archived chats"] [data-key="c-10"]')).not.toBeNull();
     });
 
@@ -4011,7 +4024,7 @@ describe('worktree cards', () => {
         await draw(() => ui().setGroupByWorktree(true));
         await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
         const card = cardRows().find(key => key?.includes('search-filters'))!;
-        await press(rowOf(card).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await openWorktreeMenu(card);
         expect(menuItem('Open in Files')).toBeDefined();
         expect(menuItem('Open in Terminal')).toBeDefined();
         await press(menuItem('New chat'));
@@ -4219,15 +4232,7 @@ describe('worktree cards', () => {
             ui().setGroupByWorktree(true);
         });
         await draw();
-        const actions = rowOf(workspaceKey()).querySelector<HTMLButtonElement>(
-            'button[aria-label^="Worktree actions:"]'
-        )!;
-        expect(actions.getAttribute('aria-label')).toBe(
-            'Worktree actions: car-rental, Worktree — Worktree not prepared yet'
-        );
-        expect(actions.hasAttribute('title')).toBe(false);
-        expect(actions.querySelector('[title]')).toBeNull();
-        await press(rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await openWorktreeMenu(workspaceKey());
         const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="Worktree actions"]')!;
         expect(menu.textContent).toContain('Worktree not prepared yet');
         expect(menu.textContent).not.toContain('no longer exists');
@@ -4335,11 +4340,8 @@ describe('worktree cards', () => {
                 ui().setGroupByWorktree(entry === 'card');
                 ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
             });
-            const button =
-                entry === 'card'
-                    ? rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!
-                    : container.querySelector<HTMLElement>('button[aria-label^="Current place:"]')!;
-            await press(button);
+            if (entry === 'card') await openWorktreeMenu(workspaceKey());
+            else await press(container.querySelector<HTMLElement>('button[aria-label^="Current place:"]')!);
             await press(menuItem('Remove worktree…'));
             await vi.waitFor(() => expect(dialog).toHaveBeenCalled());
             const confirm = () =>
@@ -4370,7 +4372,7 @@ describe('worktree cards', () => {
     it('omits bulk archive and move actions from worktree menus', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
-        await press(rowOf(workspaceKey()).querySelector<HTMLElement>('button[aria-label^="Worktree actions:"]')!);
+        await openWorktreeMenu(workspaceKey());
         expect(menuItem('Archive all chats…')).toBeUndefined();
         expect(menuItem('Move up')).toBeUndefined();
         expect(menuItem('Move down')).toBeUndefined();

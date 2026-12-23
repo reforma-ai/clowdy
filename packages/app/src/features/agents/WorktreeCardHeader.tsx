@@ -1,10 +1,10 @@
 import { RowActionButton, RowControls } from '@clowdy/components/List';
-import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
+import { Popover, useRowContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, Folder, More, NewChat, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, Folder, NewChat, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
@@ -56,16 +56,13 @@ export function WorktreeCardHeader({
     const ui = useProjectUi();
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
-    const [menuOpen, setMenuOpen] = useState(false);
     const [archiveOpen, setArchiveOpen] = useState(false);
-    const actionsRef = useRef<HTMLButtonElement>(null);
+    const rowRef = useRef<HTMLDivElement>(null);
+    const contextMenu = useRowContextMenu({ rowSelector: '[role="row"][data-key]' });
     const openArchive = () => {
         contextMenu.close();
-        setMenuOpen(false);
         setArchiveOpen(true);
     };
-    const contextMenu = useContextMenu();
-    useEffect(() => contextMenu.close, [contextMenu.close]);
     const newChat =
         onNewChat ??
         (() =>
@@ -82,18 +79,13 @@ export function WorktreeCardHeader({
           ? m.desktop_conversation_worktree()
           : worktreeLabel(card);
     const title = branch ? `${card.folderName}, ${branch}` : card.folderName;
-    const status = card.pending
-        ? m.desktop_conversation_worktree_not_prepared_yet()
-        : card.missing
-          ? m.desktop_conversation_worktree_no_longer_exists()
-          : undefined;
     const openContextMenu = (event: MouseEvent) => {
         event.stopPropagation();
-        setMenuOpen(false);
         contextMenu.areaProps.onContextMenu(event);
     };
     return (
         <GroupHeader
+            ref={rowRef}
             id={id ?? card.key}
             text={title}
             collapsed={collapsed}
@@ -121,76 +113,58 @@ export function WorktreeCardHeader({
             className={styles.worktreeHeader}
             data-missing={card.missing || undefined}
             data-pending={card.pending || undefined}
-            data-open={menuOpen || contextMenu.isOpen || archiveOpen || undefined}
+            data-open={contextMenu.isOpen || archiveOpen || undefined}
             onContextMenu={openContextMenu}
+            render={props => <div {...props} onKeyDownCapture={contextMenu.areaProps.onKeyDown} />}
             endAffix={
                 <RowControls className={styles.worktreeActions} onContextMenu={openContextMenu}>
-                    {contextMenu.isOpen && (
-                        <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
-                            <ProjectUiProvider value={ui}>
-                                <ProjectProvider value={project}>
-                                    <PlaceTransportProvider value={cardTransport}>
-                                        <WorktreeCardMenu
-                                            card={card}
-                                            onClose={contextMenu.close}
-                                            onNewChat={newChat}
-                                            onArchive={openArchive}
-                                        />
-                                    </PlaceTransportProvider>
-                                </ProjectProvider>
-                            </ProjectUiProvider>
-                        </Popover>
+                    {(contextMenu.isOpen || archiveOpen) && (
+                        <ProjectUiProvider value={ui}>
+                            <ProjectProvider value={project}>
+                                <PlaceTransportProvider value={cardTransport}>
+                                    {contextMenu.isOpen && (
+                                        <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
+                                            <WorktreeCardMenu
+                                                card={card}
+                                                onClose={contextMenu.close}
+                                                onNewChat={newChat}
+                                                onArchive={openArchive}
+                                            />
+                                        </Popover>
+                                    )}
+                                    {archiveOpen && (
+                                        <Popover
+                                            triggerRef={rowRef}
+                                            isOpen={archiveOpen}
+                                            onOpenChange={setArchiveOpen}
+                                            placement="bottom end"
+                                            spacing="xs"
+                                            width={280}
+                                        >
+                                            <ArchiveList
+                                                chats={archivedChats}
+                                                onClose={() => setArchiveOpen(false)}
+                                                showContext
+                                            />
+                                        </Popover>
+                                    )}
+                                </PlaceTransportProvider>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
                     )}
-                    <span className={styles.worktreeActionButtons}>
-                        <Popover
-                            triggerRef={actionsRef}
-                            isOpen={archiveOpen}
-                            onOpenChange={setArchiveOpen}
-                            placement="bottom end"
-                            spacing="xs"
-                            width={280}
-                        >
-                            <ProjectUiProvider value={ui}>
-                                <ProjectProvider value={project}>
-                                    <PlaceTransportProvider value={cardTransport}>
-                                        <ArchiveList
-                                            chats={archivedChats}
-                                            onClose={() => setArchiveOpen(false)}
-                                            showContext
-                                        />
-                                    </PlaceTransportProvider>
-                                </ProjectProvider>
-                            </ProjectUiProvider>
-                        </Popover>
-                        <PopoverTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
-                            <RowActionButton
-                                ref={actionsRef}
-                                icon={<More />}
-                                label={`Worktree actions: ${title}${status ? ` — ${status}` : ''}`}
-                            />
-                            <Popover placement="bottom end" spacing="xs">
-                                <ProjectUiProvider value={ui}>
-                                    <ProjectProvider value={project}>
-                                        <PlaceTransportProvider value={cardTransport}>
-                                            <WorktreeCardMenu card={card} onNewChat={newChat} onArchive={openArchive} />
-                                        </PlaceTransportProvider>
-                                    </ProjectProvider>
-                                </ProjectUiProvider>
-                            </Popover>
-                        </PopoverTrigger>
-                        <RowActionButton
-                            icon={<NewChat />}
-                            label={m.desktop_chat_new_in_worktree({ title })}
-                            isDisabled={
-                                card.missing ||
-                                card.pending ||
-                                card.workspace?.ready === false ||
-                                card.daemonStatus === 'offline' ||
-                                card.daemonStatus === 'revoked'
-                            }
-                            onPress={newChat}
-                        />
-                    </span>
+                    <RowActionButton
+                        className={styles.worktreeNewChat}
+                        icon={<NewChat />}
+                        label={m.desktop_chat_new_in_worktree({ title })}
+                        isDisabled={
+                            card.missing ||
+                            card.pending ||
+                            card.workspace?.ready === false ||
+                            card.daemonStatus === 'offline' ||
+                            card.daemonStatus === 'revoked'
+                        }
+                        onPress={newChat}
+                    />
                     {collapsed && activity && (
                         <span
                             className={styles.worktreeStatus}
@@ -224,7 +198,7 @@ function WorktreeCardMenu({
     card: WorktreeCard;
     onNewChat: () => void;
     onArchive: () => void;
-    onClose?: () => void;
+    onClose: () => void;
 }) {
     const root = useRootStore();
     const contextProject = useProjectState();

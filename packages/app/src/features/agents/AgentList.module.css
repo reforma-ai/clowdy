@@ -376,14 +376,8 @@
     height: var(--spacing-24);
 }
 
-.worktreeActionButtons {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-xs);
-}
-
-/* Keep tooltip anchors measurable while the actions are hidden. */
-.worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeActionButtons {
+/* Keep the shortcut's tooltip anchor measurable while it is hidden. */
+.worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeNewChat {
     position: absolute;
     inset-inline-end: calc(100% + var(--spacing-xs));
     top: 50%;
