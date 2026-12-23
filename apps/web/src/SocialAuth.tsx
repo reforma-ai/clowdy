@@ -51,6 +51,10 @@ export function SocialButtons({
                     color="secondary"
                     fullWidth
                     isDisabled={pending}
+                    aria-label={m.web_social_button({
+                        action: intent === 'register' ? m.web_sign_up() : m.web_continue(),
+                        name: names[provider],
+                    })}
                     onPress={() =>
                         start(async () => {
                             const result = await auth<{ url: string }>('social/start', {
@@ -74,10 +78,7 @@ export function SocialButtons({
                         src={provider === 'google' ? google : github}
                         alt=""
                     />
-                    {m.web_social_button({
-                        action: intent === 'register' ? m.web_sign_up() : m.web_continue(),
-                        name: names[provider],
-                    })}
+                    {names[provider]}
                 </Button>
             ))}
         </div>

@@ -566,8 +566,8 @@ it('hides the password form and Create account link on public social-only login 
     await act(async () => root.render(<App />));
     expect(host.querySelector('form')).toBeNull();
     expect(host.querySelector('a[href^="/signup"]')).toBeNull();
-    expect(host.textContent).toContain('Continue with Google');
-    expect(host.textContent).toContain('Continue with GitHub');
+    const providers = [...host.querySelectorAll('button[aria-label^="Continue with "]')];
+    expect(providers.map(button => button.textContent?.trim())).toEqual(['Google', 'GitHub']);
     expect(host.textContent).toContain('Cancel desktop request');
 });
 
