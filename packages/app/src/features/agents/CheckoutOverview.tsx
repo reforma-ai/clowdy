@@ -146,6 +146,7 @@ export function CheckoutOverview({
             preview: actual,
             previewLabel: branch,
         })[0];
+    const removeLabel = removal?.label ?? m.desktop_connections_remove_from_space();
     const close = () => setPopover(null);
 
     return (
@@ -195,21 +196,28 @@ export function CheckoutOverview({
                 </header>
                 <div className={styles.checkoutPrimary}>
                     <Button
-                        size="sm"
+                        className={styles.checkoutButton}
+                        variant="bordered"
+                        size="md"
+                        fullWidth
+                        truncate
                         isDisabled={unavailable || pending}
                         onPress={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
                     >
                         <NewChat aria-hidden="true" />
-                        {m.desktop_conversation_new_chat()}
+                        <Text truncate>{m.desktop_conversation_new_chat()}</Text>
                     </Button>
                     <Button
-                        size="sm"
+                        className={styles.checkoutButton}
                         variant="bordered"
+                        size="md"
+                        fullWidth
+                        truncate
                         isDisabled={unavailable || pending}
                         onPress={() => openQuickSearch(root)}
                     >
                         <Search aria-hidden="true" />
-                        {m.desktop_workspace_search()}
+                        <Text truncate>{m.desktop_workspace_search()}</Text>
                     </Button>
                 </div>
                 <GridList
@@ -266,13 +274,17 @@ export function CheckoutOverview({
                 {(removal || repair?.remove) && (
                     <footer className={styles.checkoutFooter}>
                         <Button
+                            className={styles.checkoutButton}
                             variant="filling"
                             color="danger"
-                            size="sm"
+                            size="md"
+                            fullWidth
+                            truncate
+                            tooltip={removeLabel}
                             onPress={removal ? removal.run : repair?.remove}
                         >
                             {removal ? removal.icon : <Close aria-hidden="true" />}
-                            {removal ? removal.label : m.desktop_connections_remove_from_space()}
+                            <Text truncate>{removeLabel}</Text>
                         </Button>
                     </footer>
                 )}

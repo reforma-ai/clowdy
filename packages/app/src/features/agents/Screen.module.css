@@ -42,7 +42,7 @@
     display: flex;
     flex: none;
     flex-direction: column;
-    gap: var(--spacing-xl);
+    gap: var(--spacing-md);
     width: min(100%, 27rem);
     margin: auto;
     container-type: inline-size;
@@ -52,18 +52,17 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xs);
+    margin-block-end: var(--spacing-md);
 }
 
 .checkoutTitle,
-.checkoutPath,
-.checkoutPrimary {
+.checkoutPath {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
 }
 
-.checkoutTitle,
-.checkoutPrimary {
+.checkoutTitle {
     flex-wrap: wrap;
 }
 
@@ -82,19 +81,37 @@
     padding-block: var(--spacing-4);
 }
 
-.checkoutActions {
+.checkoutPrimary,
+.checkoutActions,
+.checkoutFooter {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--spacing-4) var(--spacing-sm);
+    gap: var(--spacing-md);
+}
+
+.checkoutActions {
+    --clowdy-listbox-item-start-gap: var(--spacing-sm);
+}
+
+.checkoutButton {
+    --clowdy-button-justify: flex-start;
+    --clowdy-button-padding-inline: calc(var(--spacing-lg) - var(--clowdy-button-border-width));
+    --clowdy-button-radius: var(--radius-md);
+}
+
+.checkoutButton svg {
+    flex: none;
 }
 
 @container (max-width: 21rem) {
-    .checkoutActions {
+    .checkoutPrimary,
+    .checkoutActions,
+    .checkoutFooter {
         grid-template-columns: minmax(0, 1fr);
     }
 }
 
 .checkoutFooter {
     border-top: 1px solid var(--color-surface-border);
-    padding-top: var(--spacing-sm);
+    padding-block-start: var(--spacing-md);
 }
