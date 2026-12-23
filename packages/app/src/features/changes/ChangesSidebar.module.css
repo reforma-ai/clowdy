@@ -8,52 +8,9 @@
     container-type: inline-size;
 }
 
-/* Each branch control is one flex item so the comparison can only wrap as a unit. */
-.branchRows {
-    @ruleset typography-text-sm;
-
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: var(--spacing-4);
-    flex-shrink: 0;
-    min-width: 0;
-    padding: var(--spacing-8) var(--spacing-12);
-    border-bottom: 1px solid var(--color-surface-border);
-}
-
 .floating {
     background: inherit;
     border-inline-start: none;
-}
-
-.branchName {
-    flex: 0 1 auto;
-    min-width: 0;
-}
-
-.baseControl {
-    @ruleset typography-text-xs;
-
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-4);
-    min-width: 0;
-    max-width: 100%;
-}
-
-.baseRelation {
-    flex-shrink: 0;
-    /* Keep room for the base label and chevron even when a translation or count is very long. */
-    max-width: calc(100% - var(--spacing-28));
-}
-
-.fallbackBranchRow {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-2);
-    min-width: 0;
-    max-width: 100%;
 }
 
 /* The branch facts and commit box sit below the header. */

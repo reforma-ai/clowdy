@@ -3,6 +3,8 @@ import { FileDiffStat } from '@clowdy/components/DiffStat';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { ChevronDown } from '@clowdy/icons/14';
+import { useState } from 'react';
 
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
@@ -13,6 +15,9 @@ import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './Comp
 import { FILE_REFERENCE_DRAG_TYPE, fileReferences } from './fileReferences';
 import styles from './LastRunPlate.module.css';
 import { isLastRunCurrent, lastRunScope, plateFilesOf, plateTotals, rowLabel } from './lastRunRows';
+import listStyles from './SummaryBranchLists.module.css';
+import { SummaryGroup } from './SummaryRow';
+import { useCloseSummary } from './summaryContext';
 import { useLastRunChanges } from './useLastRunChanges';
 
 import type { Chat, GitChangedFile, GitScope, Run, StreamItem } from '@clowdy/protocol';
@@ -46,7 +51,7 @@ function Row({ file }: { file: GitChangedFile }) {
 
     return (
         <GridListItem
-            id={file.path}
+            id={`file:${file.path}`}
             data-diff-row
             data-reference-path={file.path}
             ref={node => {
@@ -69,6 +74,88 @@ function Row({ file }: { file: GitChangedFile }) {
     );
 }
 
+function RunFiles({
+    changes,
+    onOpen,
+    place,
+    preview = false,
+}: {
+    changes: RepositoryChanges;
+    onOpen: (path: string) => void;
+    place: Place;
+    preview?: boolean;
+}) {
+    const [all, setAll] = useState(false);
+    const files = preview && !all ? changes.files.slice(0, 5) : changes.files;
+    const truncated = changes.truncated || changes.files.length < changes.fileCount;
+
+    return (
+        <ComposerBannerList
+            label={m.desktop_conversation_files_the_run_changed()}
+            onAction={id => {
+                if (id === 'show-all') setAll(value => !value);
+                else onOpen(id.slice(5));
+            }}
+            onDragStart={event => {
+                const path = (event.target as HTMLElement).closest<HTMLElement>('[data-reference-path]')?.dataset
+                    .referencePath;
+                if (!path) return;
+                event.dataTransfer.setData(
+                    FILE_REFERENCE_DRAG_TYPE,
+                    JSON.stringify(fileReferences(place, [{ path, kind: 'file' }]))
+                );
+                event.dataTransfer.effectAllowed = 'copy';
+            }}
+        >
+            {files.map(file => (
+                <Row key={file.path} file={file} />
+            ))}
+            {preview && changes.files.length > 5 && (
+                <GridListItem
+                    id="show-all"
+                    plateless="always"
+                    className={listStyles.reveal}
+                    aria-expanded={all}
+                    textValue={m.desktop_show_files()}
+                    icon={<ChevronDown className={listStyles.chevron} data-expanded={all || undefined} />}
+                >
+                    <Text slot="label" variant="xs" color="secondary" className={listStyles.revealLabel}>
+                        {all
+                            ? m.desktop_conversation_show_fewer_files()
+                            : truncated
+                              ? m.desktop_conversation_show_first_files({ count: changes.files.length })
+                              : m.desktop_conversation_show_all_files({ count: changes.files.length })}
+                    </Text>
+                </GridListItem>
+            )}
+        </ComposerBannerList>
+    );
+}
+
+function RunTotals({ changes }: { changes: RepositoryChanges }) {
+    const totals = plateTotals(changes);
+
+    return (
+        <>
+            <Text variant="xs" color="secondary">
+                {filesWords(changes.fileCount)}
+            </Text>
+            <span className={styles.counts}>
+                {totals.additions && (
+                    <Text variant="xs" color="success">
+                        {totals.additions}
+                    </Text>
+                )}
+                {totals.deletions && (
+                    <Text variant="xs" color="danger">
+                        {totals.deletions}
+                    </Text>
+                )}
+            </span>
+        </>
+    );
+}
+
 /** A one-line summary of the run that opens to show all its changed files in a scrollable list. */
 function RunPlate({
     changes,
@@ -79,57 +166,17 @@ function RunPlate({
     onOpen: (path: string) => void;
     place: Place;
 }) {
-    const totals = plateTotals(changes);
-
     return (
         <ComposerBanner role="group" aria-label={m.desktop_conversation_changes_from_the_last_run()}>
             <Collapsible as="Fragment" defaultOpen={false}>
                 {({ state }) => (
                     <>
                         <CollapsibleTrigger asChild>
-                            <ComposerBannerHeader
-                                expanded={state.isExpanded}
-                                summary={
-                                    <>
-                                        <Text variant="xs" color="secondary">
-                                            {filesWords(changes.fileCount)}
-                                        </Text>
-                                        <span className={styles.counts}>
-                                            {totals.additions && (
-                                                <Text variant="xs" color="success">
-                                                    {totals.additions}
-                                                </Text>
-                                            )}
-                                            {totals.deletions && (
-                                                <Text variant="xs" color="danger">
-                                                    {totals.deletions}
-                                                </Text>
-                                            )}
-                                        </span>
-                                    </>
-                                }
-                            >
+                            <ComposerBannerHeader expanded={state.isExpanded} summary={<RunTotals changes={changes} />}>
                                 {m.desktop_last_run_changes()}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
-                        <ComposerBannerList
-                            label={m.desktop_conversation_files_the_run_changed()}
-                            onAction={onOpen}
-                            onDragStart={event => {
-                                const path = (event.target as HTMLElement).closest<HTMLElement>('[data-reference-path]')
-                                    ?.dataset.referencePath;
-                                if (!path) return;
-                                event.dataTransfer.setData(
-                                    FILE_REFERENCE_DRAG_TYPE,
-                                    JSON.stringify(fileReferences(place, [{ path, kind: 'file' }]))
-                                );
-                                event.dataTransfer.effectAllowed = 'copy';
-                            }}
-                        >
-                            {changes.files.map(file => (
-                                <Row key={file.path} file={file} />
-                            ))}
-                        </ComposerBannerList>
+                        <RunFiles changes={changes} place={place} onOpen={onOpen} />
                     </>
                 )}
             </Collapsible>
@@ -142,6 +189,37 @@ export interface LastRunPlateData {
     changes: RepositoryChanges;
     place: Place;
     scope: GitScope;
+}
+
+/** The run's files in Info, with the same rows as the composer plate. */
+export function SummaryLastRun({ chat, lastRun }: { chat: Chat; lastRun: LastRunPlateData }) {
+    const root = useRootStore();
+    const project = useProjectState();
+    const close = useCloseSummary();
+    const { changes, place, scope } = lastRun;
+
+    return (
+        <SummaryGroup
+            title={m.desktop_run_last()}
+            summary={
+                <span className={styles.counts}>
+                    <RunTotals changes={changes} />
+                </span>
+            }
+        >
+            <Collapsible as="Fragment" defaultOpen>
+                <RunFiles
+                    key={scope}
+                    changes={changes}
+                    place={place}
+                    preview
+                    onOpen={path => {
+                        if (openRunInChanges(root, project.id, place, chat.id, scope, path)) close();
+                    }}
+                />
+            </Collapsible>
+        </SummaryGroup>
+    );
 }
 
 /**

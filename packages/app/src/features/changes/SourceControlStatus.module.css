@@ -1,0 +1,65 @@
+@reference '@clowdy/styles/rulesets';
+
+.status {
+    @ruleset typography-text-sm;
+
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+}
+
+.branchRows,
+.fallbackBranchRow,
+.baseControl {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    min-width: 0;
+}
+
+.branchName {
+    min-width: 0;
+}
+
+.baseControl {
+    @ruleset typography-text-xs;
+}
+
+.baseRelation {
+    flex-shrink: 0;
+    /* Leave room for the base label and its chevron. */
+    max-width: calc(100% - var(--spacing-28));
+}
+
+.sync {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-4);
+    margin-top: var(--spacing-8);
+}
+
+.sync:first-child {
+    margin-top: 0;
+}
+
+.warning {
+    @ruleset typography-text-xs;
+
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-4);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.warning > svg {
+    flex-shrink: 0;
+}
+
+.warningLink {
+    align-self: flex-start;
+    max-width: 100%;
+    text-align: start;
+}

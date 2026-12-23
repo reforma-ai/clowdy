@@ -21,7 +21,8 @@ const lastRun = vi.hoisted(() => ({ changed: true, items: [] as unknown[] }));
 
 // The changes plate reads the daemon's git list, which the fixture has none of: it stands in as a marker, and `lastRun.changed` says whether the run changed files. As the real
 // one, it answers only for the items of a stream at rest. `lastRun.items` keeps what each ask of the summary button was given.
-vi.mock('./LastRunPlate', () => ({
+vi.mock('./LastRunPlate', async importOriginal => ({
+    ...(await importOriginal<typeof import('./LastRunPlate')>()),
     LastRunPlate: () => <div data-testid="changes-banner" />,
     useLastRunPlate: (_chat: unknown, _run: unknown, items: unknown) => {
         lastRun.items.push(items);
@@ -63,10 +64,10 @@ const BLOCKS: Record<SummaryBlock, string> = {
     changes: '[data-testid="changes-banner"]',
     tasks: '[aria-label="Chat tasks"]',
 };
-/** What each block is in the popover: the work and the tasks are groups of their own, the last run is a row of the changes group. */
+/** What each block is in the popover: each block has its own group. */
 const IN_POPOVER: Record<SummaryBlock, string> = {
     agents: '[aria-label="Agents and background work"]',
-    changes: '[role="row"][aria-label^="Last run"]',
+    changes: '[role="group"][aria-label="Last run"]',
     tasks: '[aria-label="Chat tasks"]',
 };
 
@@ -224,19 +225,18 @@ describe('the status blocks of a chat', () => {
         expect(document.body.querySelectorAll(BLOCKS.agents)).toHaveLength(1);
     });
 
-    it('go to the popover with the last run among the changes, then the work and the tasks', async () => {
+    it('puts the last run in its own group after the work and tasks', async () => {
         await draw('c-1');
         await press(button()!);
 
         const found = [...popover()!.querySelectorAll(Object.values(IN_POPOVER).join(','))];
 
         expect(found.map(element => SUMMARY_BLOCKS.find(block => element.matches(IN_POPOVER[block])))).toEqual([
-            'changes',
             'tasks',
             'agents',
+            'changes',
         ]);
-        // The last run is a row of the changes group, not a plate of its own.
-        expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Workspace"]')).not.toBeNull();
+        expect(popover()!.querySelector(IN_POPOVER.changes)!.closest('[aria-label="Workspace"]')).toBeNull();
     });
 
     it('are drawn in the popover in the format of its groups and rows, and as plates above the box', async () => {
