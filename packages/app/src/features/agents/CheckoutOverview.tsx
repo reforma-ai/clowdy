@@ -1,20 +1,23 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { copyWithFeedback } from '@clowdy/components/CopyButton';
-import { GridList, GridListItem, Menu, MenuTrigger } from '@clowdy/components/List';
-import { Popover, PopoverScroll } from '@clowdy/components/Popover';
+import { Menu, MenuTrigger } from '@clowdy/components/List';
+import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
-import { Archive, Close, Folder, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, Close, Copy, Folder, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
-import { useRef, useState } from 'react';
+import { observer } from 'mobx-react-lite';
+import { useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { BranchPicker } from '../changes/BranchPicker';
+import { useGitFacts } from '../changes/useGitFacts';
 import { openInFiles } from '../files/openInFiles';
 import {
     actionIcon,
@@ -61,7 +64,7 @@ function checkoutArchive(project: ProjectState, { folder, workspace }: Place, by
     });
 }
 
-export function CheckoutOverview({
+export const CheckoutOverview = observer(function CheckoutOverview({
     checkout,
     missing,
     worktrees,
@@ -75,7 +78,6 @@ export function CheckoutOverview({
     const ui = useProjectUi();
     const transport = usePlaceTransport();
     const [archiveOpen, setArchiveOpen] = useState(false);
-    const archiveRef = useRef<HTMLDivElement>(null);
 
     const { workspace } = checkout;
     const { folders } = project.project;
@@ -97,6 +99,9 @@ export function CheckoutOverview({
 
     const unavailable = missing || !currentFolder || !!actual?.missing || !!git?.gone;
     const pending = !isPlaceReady(place);
+    const facts = useGitFacts(project.id, unavailable ? undefined : place, transport);
+    const status = facts?.status.value;
+    const gitHead = status?.isRepository ? status.head : undefined;
     const description = unavailable
         ? workspace
             ? m.desktop_conversation_this_worktree_no_longer_exists()
@@ -105,9 +110,12 @@ export function CheckoutOverview({
           ? m.desktop_conversation_worktree_not_prepared_yet()
           : undefined;
     const name = folderNames(currentFolder ? folders : [folder])[Math.max(0, folderIndex)] ?? path;
-    const branch = git?.branch ?? actual?.branch ?? workspace?.branch;
-    const detached = git?.detached ?? (actual && !actual.branch && Boolean(actual.head));
-    const head = git?.detached ? git.branch : actual?.head;
+    const branch =
+        gitHead && gitHead.kind !== 'detached' ? gitHead.name : (git?.branch ?? actual?.branch ?? workspace?.branch);
+    const detached = gitHead
+        ? gitHead.kind === 'detached'
+        : (git?.detached ?? (actual && !actual.branch && Boolean(actual.head)));
+    const head = gitHead?.kind === 'detached' ? gitHead.commit.slice(0, 7) : git?.detached ? git.branch : actual?.head;
     const branchLabel = detached
         ? head
             ? m.desktop_detached_at_name({ name: head })
@@ -163,27 +171,32 @@ export function CheckoutOverview({
                         <Text as="h2" variant="heading-3" wrap="anywhere">
                             {name}
                         </Text>
-                        {branchLabel &&
-                            (copyBranch ? (
-                                <Button
-                                    variant="bordered"
-                                    size="xs"
-                                    truncate
-                                    aria-label={`${branchLabel}, ${m.desktop_workspace_copy_branch_name()}`}
-                                    tooltip={m.desktop_workspace_copy_branch_name()}
-                                    onPress={copyBranch}
-                                >
-                                    <Text truncate>{branchLabel}</Text>
-                                </Button>
-                            ) : (
-                                <Chip tone="neutral" title={branchLabel}>
-                                    {branchLabel}
-                                </Chip>
-                            ))}
+                        {branchLabel && (
+                            <div className={styles.checkoutBranch}>
+                                {facts && gitHead && gitHead.kind !== 'unborn' ? (
+                                    <BranchPicker facts={facts} label={branchLabel} triggerStyle="chip" />
+                                ) : (
+                                    <Chip tone="neutral">{branchLabel}</Chip>
+                                )}
+                                {copyBranch && (
+                                    <Button
+                                        className={styles.checkoutCopyBranch}
+                                        variant="filling"
+                                        size="xs"
+                                        iconOnly
+                                        aria-label={m.desktop_workspace_copy_branch_name()}
+                                        tooltip={m.desktop_workspace_copy_branch_name()}
+                                        onPress={copyBranch}
+                                    >
+                                        <Copy aria-hidden="true" />
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                     </div>
                     <MenuTrigger>
-                        <Button className={styles.checkoutPath} variant="bordered" size="sm" truncate>
-                            <Text as="code" variant="code" color="secondary" truncate title={path}>
+                        <Button className={styles.checkoutPath} variant="inline" size="unset" truncate>
+                            <Text as="code" variant="code" color="secondary" truncate>
                                 {tildePath(path, homeFolder.forTransport(transport))}
                             </Text>
                             <ChevronDown aria-hidden="true" />
@@ -203,69 +216,92 @@ export function CheckoutOverview({
                     </MenuTrigger>
                     {description && <Text color="secondary">{description}</Text>}
                 </header>
-                <GridList
+                <div
                     className={styles.checkoutActions}
-                    layout="grid"
-                    size="md"
-                    selectionMode="none"
+                    role="group"
                     aria-label={
                         workspace ? m.desktop_conversation_worktree_actions() : m.desktop_conversation_folder_actions()
                     }
                 >
-                    <GridListItem
-                        id="new-chat"
-                        className={styles.checkoutTopAction}
-                        text={m.desktop_conversation_new_chat()}
-                        icon={<NewChat aria-hidden="true" />}
+                    <Button
+                        className={styles.checkoutButton}
+                        variant="bordered"
+                        fullWidth
+                        truncate
                         isDisabled={unavailable || pending}
-                        onAction={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
-                    />
-                    <GridListItem
-                        id="archive"
-                        className={styles.checkoutTopAction}
-                        ref={archiveRef}
-                        text={m.desktop_settings_copy_archived_chats()}
-                        icon={<Archive aria-hidden="true" />}
-                        endAffix={<ChevronRight aria-hidden="true" />}
-                        render={props => <div {...props} aria-expanded={archiveOpen} />}
-                        onAction={() => setArchiveOpen(true)}
-                    />
+                        onPress={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
+                    >
+                        <NewChat aria-hidden="true" />
+                        <Text truncate>{m.desktop_conversation_new_chat()}</Text>
+                    </Button>
+                    <PopoverTrigger isOpen={archiveOpen} onOpenChange={setArchiveOpen}>
+                        <Button
+                            className={styles.checkoutButton}
+                            contentClassName={styles.checkoutArchiveContent}
+                            variant="bordered"
+                            fullWidth
+                            truncate
+                        >
+                            <Archive aria-hidden="true" />
+                            <Text truncate>{m.desktop_settings_copy_archived_chats()}</Text>
+                            <ChevronRight aria-hidden="true" />
+                        </Button>
+                        {archiveOpen && (
+                            <Popover placement="bottom start" spacing="xs" width={280}>
+                                <ArchiveList
+                                    chats={checkoutArchive(project, place, ui.groupByWorktree)}
+                                    onClose={() => setArchiveOpen(false)}
+                                    showContext
+                                    autoFocus
+                                />
+                            </Popover>
+                        )}
+                    </PopoverTrigger>
                     {inside.map(action => (
-                        <GridListItem
+                        <Button
                             key={action.id}
-                            id={action.id}
-                            text={action.label}
-                            icon={actionIcon(action)}
+                            className={styles.checkoutButton}
+                            variant="bordered"
+                            fullWidth
+                            truncate
                             isDisabled={action.isDisabled}
-                            onAction={action.run}
-                        />
+                            onPress={action.run}
+                        >
+                            {actionIcon(action)}
+                            <Text truncate>{action.label}</Text>
+                        </Button>
                     ))}
-                    <GridListItem
-                        id="search"
-                        text={m.desktop_workspace_search()}
-                        icon={<Search aria-hidden="true" />}
+                    <Button
+                        className={styles.checkoutButton}
+                        variant="bordered"
+                        fullWidth
+                        truncate
                         isDisabled={unavailable || pending}
-                        onAction={() => openQuickSearch(root)}
-                    />
+                        onPress={() => openQuickSearch(root)}
+                    >
+                        <Search aria-hidden="true" />
+                        <Text truncate>{m.desktop_workspace_search()}</Text>
+                    </Button>
                     {repair?.locate && (
-                        <GridListItem
-                            id="locate"
-                            text={m.desktop_connections_locate()}
-                            icon={<Search aria-hidden="true" />}
-                            onAction={repair.locate}
-                        />
-                    )}
-                </GridList>
-                {(removal || repair?.remove) && (
-                    <footer className={styles.checkoutFooter}>
                         <Button
                             className={styles.checkoutButton}
                             variant="bordered"
-                            color="danger"
-                            size="md"
                             fullWidth
                             truncate
-                            tooltip={removeLabel}
+                            onPress={repair.locate}
+                        >
+                            <Search aria-hidden="true" />
+                            <Text truncate>{m.desktop_connections_locate()}</Text>
+                        </Button>
+                    )}
+                </div>
+                {(removal || repair?.remove) && (
+                    <footer className={styles.checkoutFooter}>
+                        <Button
+                            variant="filling"
+                            color="danger"
+                            size="md"
+                            truncate
                             onPress={removal ? removal.run : repair?.remove}
                         >
                             {removal ? removal.icon : <Close aria-hidden="true" />}
@@ -273,24 +309,7 @@ export function CheckoutOverview({
                         </Button>
                     </footer>
                 )}
-                {archiveOpen && (
-                    <Popover
-                        triggerRef={archiveRef}
-                        isOpen
-                        onOpenChange={setArchiveOpen}
-                        placement="bottom start"
-                        spacing="xs"
-                        width={280}
-                    >
-                        <ArchiveList
-                            chats={checkoutArchive(project, place, ui.groupByWorktree)}
-                            onClose={() => setArchiveOpen(false)}
-                            showContext
-                            autoFocus
-                        />
-                    </Popover>
-                )}
             </div>
         </div>
     );
-}
+});

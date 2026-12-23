@@ -27,6 +27,7 @@ export interface BranchPickerProps {
     facts: PlaceFacts;
     /** The branch the place is on as the sidebar names it: the branch, or `Detached at 1a2b3c4`. */
     label: string;
+    triggerStyle?: 'inline' | 'chip';
     repository?: BranchPickerRepository;
     embeddedClose?: () => void;
     beginPreview?: () => () => boolean;
@@ -55,6 +56,7 @@ export function BranchPicker(props: BranchPickerProps) {
 export const BranchPickerView = observer(function BranchPickerView({
     facts,
     label,
+    triggerStyle = 'inline',
     repository,
     embeddedClose,
     beginPreview,
@@ -117,9 +119,9 @@ export const BranchPickerView = observer(function BranchPickerView({
     };
     const trigger = (
         <Button
-            variant="inline"
+            variant={triggerStyle === 'chip' ? 'ghost' : 'inline'}
             color="secondary"
-            size="unset"
+            size={triggerStyle === 'chip' ? 'xs' : 'unset'}
             truncate
             className={styles.trigger}
             contentClassName={styles.content}
@@ -128,7 +130,7 @@ export const BranchPickerView = observer(function BranchPickerView({
             spinnerPlacement="start"
             aria-label={m.desktop_git_current_branch_label({ label })}
             // Constant while the popover is open or not: a button that gains or loses its tooltip is drawn in another place of the tree, and would lose the focus the popover gives back.
-            tooltip={m.desktop_git_current_branch_label({ label })}
+            tooltip={triggerStyle === 'inline' ? m.desktop_git_current_branch_label({ label }) : undefined}
             tooltipPlacement="bottom"
             tooltipDisabled={isOpen}
         >

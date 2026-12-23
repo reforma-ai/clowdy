@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList } from '@clowdy/components/List';
+import { GridList, GridListItem } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Meter, ProgressBar } from '@clowdy/components/ProgressBar';
 import { Text } from '@clowdy/components/Text';
@@ -15,7 +15,6 @@ import { CreatePullRequest, canGeneratePullRequest } from '../changes/CreatePull
 import { forgeWords } from '../changes/forgeWords';
 import { placeRef } from '../changes/gitFacts';
 import { accessHint, accessHintTitle } from '../changes/gitSummary';
-import { ChangesNote } from './ChangesItem';
 import { compactState } from './compactState';
 import { cacheReadout, contextFill } from './contextUsage';
 import styles from './SummaryBlocks.module.css';
@@ -141,10 +140,10 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         const { pullRequest } = facts;
 
         note = hint ? (
-            <ChangesNote
+            <GridListItem
                 icon={<MergeInto />}
-                title={accessHintTitle(facts.access, facts.repo, provider)}
-                onPress={() => {
+                aria-label={accessHintTitle(facts.access, facts.repo, provider)}
+                onAction={() => {
                     closeSummary();
                     // GitHub CLI is set up in Settings; a repository switched to the GitHub App is granted in context.
                     if (facts.access !== 'grant_required') {
@@ -169,13 +168,15 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
                 }}
             >
                 {hint}
-            </ChangesNote>
+            </GridListItem>
         ) : !pullRequest.settled || git.pullRequestsReading ? (
-            <ChangesNote icon={<MergeInto />}>{m.desktop_git_requests_reading({ request: forge.request })}</ChangesNote>
+            <GridListItem icon={<MergeInto />}>
+                {m.desktop_git_requests_reading({ request: forge.request })}
+            </GridListItem>
         ) : (pullRequest.error !== undefined && pullRequest.value === undefined) || git.pullRequestsError ? (
-            <ChangesNote icon={<MergeInto />}>
+            <GridListItem icon={<MergeInto />}>
                 {m.desktop_git_requests_read_failed({ request: forge.request })}
-            </ChangesNote>
+            </GridListItem>
         ) : null;
     }
 

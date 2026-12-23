@@ -1,56 +1,31 @@
-import { Button } from '@clowdy/components/Button';
-import { CopyButton } from '@clowdy/components/CopyButton';
 import { Panel, PanelHeader } from '@clowdy/components/Panel';
-import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/8';
-import { Globe, MergeBase } from '@clowdy/icons/14';
-import { Github, Gitlab } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
-import { useRootStore } from '../../stores';
-import { openEffects, useFolderGit } from '../openWith';
-import { BranchPicker } from './BranchPicker';
-import branchStyles from './BranchPicker.module.css';
+import { useFolderGit } from '../openWith';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { BranchStashEntry } from './BranchStash';
-import { comparisonBaseLabel } from './baseName';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
 import { CommitBox } from './CommitBox';
-import { ComparisonBaseContent } from './ComparisonBasePicker';
 import { CreatePullRequest } from './CreatePullRequest';
-import { changeComparisonBase } from './changeComparisonBase';
 import { createRepositoryButton } from './changesActions';
 import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
-import { comparisonRelation } from './comparisonRelation';
-import { resolveRemoteRepository } from './forgeWords';
 import { GitHubAccessCard } from './GitHubAccessCard';
 import { GitHubSetup } from './GitHubSetup';
 import { GitLabSetup } from './GitLabSetup';
-import { gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
 import { accessHint } from './gitSummary';
-import { RemoteMenu } from './RemoteMenu';
+import { SourceControlStatus, useSourceControlRepository } from './SourceControlStatus';
 
-import type { ChatId, GitStatus } from '@clowdy/protocol';
+import type { ChatId } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Place } from '../sidePanel/currentPlace';
 import type { PlaceChanges } from './PlaceChanges';
-
-/** How the checked-out head is named: the branch, or the commit a detached head is at. Nothing until the status has been read, and for a folder that is no repository. */
-export function headName(status: GitStatus | undefined): string | undefined {
-    if (status?.isRepository !== true) return undefined;
-
-    const { head } = status;
-
-    return head.kind === 'detached' ? `Detached at ${head.commit.slice(0, 7)}` : head.name;
-}
 
 /**
  * The sidebar of the tab, at the right of the diffs: the checked-out branch, sync and comparison actions, the pull request, the stash of the current branch when it has one, and the commit box. The facts at the top open the menu
@@ -65,94 +40,6 @@ type ChangesSidebarProps = {
     toggle: ReactNode;
     floating?: boolean;
 };
-
-const ComparisonBaseControl = observer(function ComparisonBaseControl({
-    facts,
-    current,
-    compact,
-}: {
-    facts: PlaceFacts;
-    current: string;
-    compact?: boolean;
-}) {
-    const root = useRootStore();
-    const [isOpen, setIsOpen] = useState(false);
-    const descriptionId = useId();
-
-    const base = facts.base;
-    const selectedBase = base && 'name' in base ? base.name : undefined;
-    const baseLabel = comparisonBaseLabel(base, facts.status.loading);
-    const label = `${m.desktop_workspace_comparison_base()}: ${baseLabel}`;
-    const ahead = base?.state === 'ready' ? base.ahead : 0;
-    const behind = base?.state === 'ready' ? base.behind : 0;
-    const relation =
-        comparisonRelation(ahead, behind) ??
-        (base?.state === 'ready' && !facts.status.stale
-            ? m.desktop_workspace_comparison_relation_up_to_date()
-            : undefined);
-    const comparison = !compact && relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
-
-    return (
-        <div className={styles.baseControl}>
-            {!compact && relation && (
-                <Text color="secondary" truncate className={styles.baseRelation}>
-                    {relation}
-                </Text>
-            )}
-            <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-                <Button
-                    variant={compact ? 'filling' : 'inline'}
-                    color="secondary"
-                    size={compact ? 'xs' : 'unset'}
-                    iconOnly={compact}
-                    truncate
-                    className={branchStyles.trigger}
-                    contentClassName={branchStyles.content}
-                    isPending={facts.changingBase}
-                    isDisabled={facts.switching || facts.creatingPullRequest}
-                    disabledReason={comparison && `${comparison}. ${m.desktop_git_checkout_busy()}`}
-                    spinnerPlacement="start"
-                    aria-label={label}
-                    aria-describedby={comparison === undefined ? undefined : descriptionId}
-                    tooltip={comparison ?? label}
-                    tooltipPlacement="bottom"
-                    tooltipDisabled={isOpen}
-                >
-                    {compact ? (
-                        <MergeBase aria-hidden="true" />
-                    ) : (
-                        <>
-                            <Text weight="medium" truncate className={branchStyles.label}>
-                                {baseLabel}
-                            </Text>
-                            <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
-                        </>
-                    )}
-                </Button>
-                <Popover
-                    placement="bottom start"
-                    width={288}
-                    spacing="xs"
-                    aria-label={m.desktop_workspace_comparison_base()}
-                >
-                    <ComparisonBaseContent
-                        facts={facts}
-                        selected={selectedBase}
-                        onPick={nextBase => {
-                            setIsOpen(false);
-                            void changeComparisonBase(root, facts, nextBase);
-                        }}
-                    />
-                </Popover>
-            </PopoverTrigger>
-            {comparison !== undefined && (
-                <span id={descriptionId} hidden>
-                    {comparison}
-                </span>
-            )}
-        </div>
-    );
-});
 
 export function ChangesSidebar(props: ChangesSidebarProps) {
     return <NativeChangesSidebar {...props} />;
@@ -176,14 +63,6 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
     const historyBranch =
         currentBranch ??
         (git?.gone && place.workspace ? histories.workspaceHistoryBranch(projectId, place.workspace, git) : undefined);
-    const branch = git?.gone ? historyBranch : headName(status);
-    const branchName = git?.gone
-        ? historyBranch
-        : status?.isRepository === true && status.head.kind !== 'detached'
-          ? status.head.name
-          : undefined;
-    const canPickBranch =
-        !git?.gone && branch !== undefined && status?.isRepository === true && status.head.kind !== 'unborn';
     const workspaceId = place.workspace?.id;
     useEffect(() => {
         if (workspaceId && git && !git.gone) {
@@ -214,18 +93,8 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
     const hint = accessHint(facts.access, facts.repo, gitlab);
     // A folder that is no repository gets the sync button too, in its state that makes one.
     const offersRepository = !git?.gone && createRepositoryButton(status, workspaceId, false) !== undefined;
-    const remote = resolveRemoteRepository(git, gitlab);
-    const repository = remote?.url;
-    const provider = remote?.provider;
-    const refreshAccess = useCallback(() => gitFactsOf(transport).refresh(facts.key), [transport, facts.key]);
-    const github = useGitHubRepositoryAccess({
-        transport,
-        projectId,
-        place: placeRef(facts.key),
-        onAccessChanged: refreshAccess,
-        enabled: provider === 'GitHub' && !git?.gone,
-    });
-
+    const controls = useSourceControlRepository(facts, git, gitlab);
+    const provider = controls.remote?.provider;
     const priorRead = useRef({ history, generation: facts.generation });
     // Git writes and run completion refresh these facts, including a PR created outside Clowdy.
     useEffect(() => {
@@ -248,92 +117,21 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
             </PanelHeader>
 
             <Scrollable className={styles.body} contentClass={styles.bodyContent}>
-                {branch !== undefined && (
-                    <div className={styles.branchRows}>
-                        {canPickBranch ? (
-                            <BranchPicker
-                                facts={facts}
-                                label={branch}
-                                repository={repository ? { url: repository, provider } : undefined}
-                            />
-                        ) : (
-                            <div className={styles.fallbackBranchRow}>
-                                <Text
-                                    variant="sm"
-                                    weight="medium"
-                                    truncate
-                                    title={branch}
-                                    className={styles.branchName}
-                                >
-                                    {branch}
-                                </Text>
-                                {branchName !== undefined && (
-                                    <CopyButton
-                                        value={branchName}
-                                        size="xs"
-                                        variant="filling"
-                                        color="secondary"
-                                        aria-label={m.desktop_workspace_copy_branch_name()}
-                                        tooltip={m.desktop_workspace_copy_branch_name()}
-                                        tooltipPlacement="bottom"
-                                    />
-                                )}
-                                {repository && (
-                                    <Button
-                                        size="xs"
-                                        variant="filling"
-                                        color="secondary"
-                                        iconOnly
-                                        aria-label={
-                                            provider
-                                                ? m.desktop_git_open_repository_provider({ provider })
-                                                : m.desktop_connections_open_repository_in_browser()
-                                        }
-                                        tooltip={
-                                            provider
-                                                ? m.desktop_git_open_on_provider({ provider })
-                                                : m.desktop_connections_open_repository_in_browser()
-                                        }
-                                        tooltipPlacement="bottom"
-                                        onPress={() => openEffects.openUrl(repository)}
-                                    >
-                                        {provider === 'GitHub' ? (
-                                            <Github size={14} aria-hidden="true" />
-                                        ) : provider === 'GitLab' ? (
-                                            <Gitlab size={14} aria-hidden="true" />
-                                        ) : (
-                                            <Globe size={14} aria-hidden="true" />
-                                        )}
-                                    </Button>
-                                )}
-                            </div>
-                        )}
-                        {canPickBranch && (
-                            <ComparisonBaseControl
-                                facts={facts}
-                                current={branchName ?? branch}
-                                compact={status.atDefaultBase}
-                            />
-                        )}
-                    </div>
-                )}
-
-                {((!git?.gone && (status?.isRepository === true || offersRepository || hint)) ||
+                {(historyBranch !== undefined ||
+                    (!git?.gone && (status?.isRepository === true || offersRepository || hint)) ||
                     displayRows.length > 0) && (
                     <div className={styles.facts}>
-                        {!git?.gone && (
-                            <RemoteMenu
-                                facts={facts}
-                                checkoutBranch={git?.checkoutBranch}
-                                protectedBranch={place.folder.settings?.baseBranch}
-                                folderPath={place.folder.path}
-                                github={provider === 'GitHub' ? github : undefined}
-                            />
-                        )}
+                        <SourceControlStatus
+                            facts={facts}
+                            place={place}
+                            git={git}
+                            controls={controls}
+                            archivedBranch={historyBranch}
+                        />
                         {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={displayRows} provider={gitlab} />
                         {!git?.gone && provider === 'GitHub' && (
-                            <GitHubAccessCard facts={facts} controller={github}>
+                            <GitHubAccessCard facts={facts} controller={controls.github}>
                                 {(facts.access === 'no_gh' || facts.access === 'not_signed_in') && (
                                     <GitHubSetup facts={facts} />
                                 )}

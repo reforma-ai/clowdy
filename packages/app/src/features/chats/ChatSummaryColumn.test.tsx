@@ -244,15 +244,15 @@ describe('the column', () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
 
         await vi.waitFor(() => expect(column()!.textContent).toContain('clowdy/ab12cd34'));
-        expect(column()!.textContent).toContain('3 uncommitted files');
+        expect(column()!.querySelector('[role="row"][aria-label="3 uncommitted files"]')).not.toBeNull();
     });
 
     it('returns focus to the comparison row when Escape closes its picker', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
-            expect(column()!.querySelector('[role="row"][aria-label^="Comparison base"]')).not.toBeNull()
+            expect(column()!.querySelector('button[aria-label^="Comparison base:"]')).not.toBeNull()
         );
-        const row = column()!.querySelector<HTMLElement>('[role="row"][aria-label^="Comparison base"]')!;
+        const row = column()!.querySelector<HTMLElement>('button[aria-label^="Comparison base:"]')!;
         await act(async () => {
             setInteractionModality('keyboard');
             row.focus();
@@ -270,17 +270,13 @@ describe('the column', () => {
         expect(column()).not.toBeNull();
     });
 
-    it('scrolls from the comparison to branch commits before opening a file', async () => {
-        const scroll = vi.fn();
-        Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    it('opens a file from Changed files', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
             expect(
                 column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')
             ).not.toBeNull()
         );
-        await press(column()!.querySelector('[role="row"][aria-label^="Compared with main"]')!);
-        expect(scroll).toHaveBeenCalledOnce();
         await press(column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')!);
         expect(ui().sidePanelOpen).toBe(true);
         expect(ui().sidePanelTab).toBe('changes');
@@ -321,11 +317,9 @@ describe('rail navigation', () => {
     it('returns to Info after opening a change', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
-            expect(
-                column()?.querySelector('[role="row"][aria-label^="Open Changes, 3 uncommitted files"]')
-            ).not.toBeNull()
+            expect(column()?.querySelector('[role="row"][aria-label^="3 uncommitted files"]')).not.toBeNull()
         );
-        await press(column()!.querySelector('[role="row"][aria-label^="Open Changes, 3 uncommitted files"]')!);
+        await press(column()!.querySelector('[role="row"][aria-label^="3 uncommitted files"]')!);
         expect([ui().sidePanelOpen, ui().sidePanelTab]).toEqual([true, 'changes']);
         await press(button()!);
         expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
@@ -391,7 +385,7 @@ describe('following the active chat', () => {
         await vi.waitFor(() => {
             expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
             expect(column()?.textContent).not.toContain('clowdy/ab12cd34');
-            expect(column()?.textContent).toContain('~/car-rental');
+            expect(column()?.textContent).toContain('car-rental');
         });
         await changeUi(() => {
             ui().setDraftWorkspace({ mode: 'existing', path: worktree.path });
@@ -404,7 +398,7 @@ describe('following the active chat', () => {
         const errorSpy = vi.spyOn(console, 'error');
         await chatPage('c-1');
         await vi.waitFor(() =>
-            expect(column()?.querySelector('[role="row"][aria-label^="Comparison base"]')).not.toBeNull()
+            expect(column()?.querySelector('button[aria-label^="Comparison base:"]')).not.toBeNull()
         );
         expect(column()?.querySelectorAll('[aria-label="Chat tasks"]').length).toBe(1);
         expect(
@@ -426,7 +420,7 @@ describe('following the active chat', () => {
         await render(<Frame chatId={CHAT_ID} />);
         await settle();
         expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
-        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental'));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental'));
     });
 
     it('follows draft folder changes and new worktree fallback to main checkout', async () => {
@@ -442,10 +436,10 @@ describe('following the active chat', () => {
         });
         await render(<Frame chatId={CHAT_ID} />);
         await settle();
-        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental'));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental'));
 
         await changeUi(() => ui().setDraftFolder(FIXTURE_API_FOLDER.id));
-        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental-api'));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental-api'));
     });
 
     it('does not auto-open Info on New chat when the target daemon is unavailable or the project has no folders', async () => {

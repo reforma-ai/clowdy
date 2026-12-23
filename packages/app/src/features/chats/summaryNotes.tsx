@@ -1,6 +1,6 @@
 import * as m from '@clowdy/i18n/messages';
 
-import { ChangesNote as SummaryNote } from './ChangesItem';
+import { SummaryNote } from './SummaryRow';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
 import type { ReactNode } from 'react';

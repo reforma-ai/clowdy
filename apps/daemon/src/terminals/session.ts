@@ -469,7 +469,7 @@ export class TerminalSession {
         const pid = this.#pty?.pid;
         if (pid === undefined) return false;
         if (this.spec.probeBusy) return await this.spec.probeBusy(pid);
-        return await probeForegroundProcess(pid);
+        return await probeForegroundProcess(pid, this.spec.shell);
     }
 
     #applyBusy(next: boolean): void {

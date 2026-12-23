@@ -286,6 +286,7 @@
     "desktop_conversation_cancel": "Отмена",
     "desktop_conversation_cancel_pending_captures": "Отменить снимки в очереди",
     "desktop_conversation_changed_files": "Измененные файлы",
+    "desktop_conversation_uncommitted_files": "Незакоммиченные файлы",
     "desktop_conversation_changes_from_the_last_run": "Изменения за последний запуск",
     "desktop_conversation_changes_in_this_chat": "Изменения в этом чате",
     "desktop_conversation_chat_actions": "Действия с чатом",
@@ -385,6 +386,7 @@
     "desktop_conversation_selected_text": "Выделенный текст",
     "desktop_conversation_send": "Отправить",
     "desktop_conversation_several_files_match": "Найдено несколько подходящих файлов",
+    "desktop_conversation_show_all_files": "Показать все файлы ({count})",
     "desktop_conversation_show_first_files": [
         {
             "declarations": ["input count", "local category = count: plural"],

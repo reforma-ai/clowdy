@@ -1125,14 +1125,43 @@ describe.skipIf(!posix)('the terminal routes', () => {
         expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBeUndefined();
         stream.close();
     });
+
+    test('reports busy when exec replaces the shell with a launched command', async () => {
+        if (!posix) return;
+
+        const info = await create();
+        const stream = await connect(info.id);
+
+        await stream.until('$ ');
+        stream.send("exec sh -c 'sleep 1; echo done'\r");
+        await waitFor(
+            () => stream.messages.some(message => message.type === 'busy' && message.busy),
+            'exec command to report busy',
+            6000
+        );
+        expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBe(true);
+
+        await waitFor(() => stream.messages.some(message => message.type === 'exit'), 'exec command to exit', 6000);
+        expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBeUndefined();
+        stream.close();
+    });
 });
 
 describe('foreground command detection', () => {
-    test('parses pgid and tpgid output from ps', () => {
+    test('parses pgid, tpgid, stat, and exec command replacements from ps', () => {
+        const zsh = { file: '/bin/zsh', args: ['-l'], name: 'zsh' };
+        const bash = { file: '/bin/bash', args: [], name: 'bash' };
+
         expect(parseForegroundBusy('100 100')).toBe(false);
         expect(parseForegroundBusy('100 205')).toBe(true);
         expect(parseForegroundBusy('  100   0\n')).toBe(false);
         expect(parseForegroundBusy('')).toBe(false);
+        expect(parseForegroundBusy('100 100 Ss+ /bin/zsh -l', zsh)).toBe(false);
+        expect(parseForegroundBusy('100 100 Ss+ -zsh', zsh)).toBe(false);
+        expect(parseForegroundBusy('100 100 Z+ ssh -- host', zsh)).toBe(false);
+        expect(parseForegroundBusy('100 100 Ss+ ssh -- root@max.flexbe.dev deploy', zsh)).toBe(true);
+        expect(parseForegroundBusy('100 100 Ss+ bash -c sleep 5', bash)).toBe(true);
+        expect(parseForegroundBusy('100 100 Ss+ /bin/bash', bash)).toBe(false);
     });
 
     test('tracks busy transitions via probeBusy while a listener is attached', async () => {
