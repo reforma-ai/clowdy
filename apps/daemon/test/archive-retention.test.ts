@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { eventsNeedPurge, setEventsNeedPurge } from '../src/db/appSettings';
 import { insertAttachment } from '../src/db/attachments';
@@ -80,6 +81,10 @@ async function setup(options: ArchiveRetentionOptions = {}) {
     const h = await startHarness({}, { archiveRetention: false });
 
     harnesses.push(h);
+
+    h.ok('settings.setAutopilotProfiles', {
+        profiles: { safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false } },
+    });
 
     const project = h.openRepo();
     const clock = new FakeClock();
