@@ -115,17 +115,21 @@ describe('a message from another thread', () => {
         expect(card.getAttribute('data-turn')).toBe('i-0');
     });
 
-    it('is marked with the agent icon, as a sub-agent is in the list, whichever agent wrote it', async () => {
+    it("is styled as a bubble with the sender's provider mark when known, falling back to the robot icon", async () => {
         await draw([message]);
 
-        const mark = cards('thread-message')[0].querySelector('svg');
+        const fallbackMark = cards('thread-message')[0].querySelector('svg');
 
-        expect(mark).not.toBeNull();
+        expect(fallbackMark).not.toBeNull();
         expect(cards('thread-message')[0].querySelector('[data-provider]')).toBeNull();
-        // The notice cards of the threads that stopped have their own header marks, not this one.
-        await draw([message, notice]);
-        expect(cards('thread-message')[0].querySelector('svg')?.outerHTML).toBe(mark?.outerHTML);
-        expect(cards('thread-notice')[0].querySelector('svg')?.outerHTML).not.toBe(mark?.outerHTML);
+
+        await draw([message], {
+            chatOfId: id => ({ id, title: 'Ship the checkout', engine: 'antigravity' }),
+        });
+
+        const providerMark = cards('thread-message')[0].querySelector('svg[data-provider="antigravity"]');
+
+        expect(providerMark).not.toBeNull();
     });
 
     it('holds the icon in the title line, so the words under it start at the edge of the card and not after the icon', async () => {
@@ -169,24 +173,35 @@ describe('a message from another thread', () => {
         expect(linkNamed(cards('thread-message')[0], 'Show less')?.getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('draws the words of a thread message in a body under the header, and keeps thread notices collapsed until opened', async () => {
+    it('draws the words of a thread message in a bubble under the sender header, and keeps thread notices collapsed until opened', async () => {
         layout = { scrollHeight: 900, clientHeight: 300 };
         await draw([message, notice]);
 
         const [refunds, , login] = cards('thread-notice');
 
         expect(cards('thread-message')[0].children).toHaveLength(2);
-        expect(linkNamed(cards('thread-message')[0], 'Show full message')?.getAttribute('data-align')).toBe('full');
+        expect(linkNamed(cards('thread-message')[0], 'Show full message')?.getAttribute('data-align')).toBe('end');
         // Collapsed notices render only their single header line until expanded.
         expect(refunds.children).toHaveLength(1);
         expect(login.children).toHaveLength(1);
         expect(linkNamed(login, 'Show message')).toBeUndefined();
     });
 
-    it('has no toggle for a message that fits', async () => {
+    it('has no toggle for a message that fits, and omits the bubble when the text is blank', async () => {
         await draw([message]);
 
         expect(linkNamed(cards('thread-message')[0], 'Show full message')).toBeUndefined();
+
+        await draw([
+            item(0, {
+                kind: 'user',
+                text: '   ',
+                from: { kind: 'thread', chatId: 'c-parent', title: 'Ship the checkout' },
+            }),
+        ]);
+
+        expect(cards('thread-message')[0].children).toHaveLength(1);
+        expect(cards('thread-message')[0].textContent).toContain('Message from Ship the checkout');
     });
 
     it('is named by what the chat is called now, not by the title it had when the message was written', async () => {
