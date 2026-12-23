@@ -61,6 +61,22 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+it('keeps a replacement worktree when an older workspace used the same path', () => {
+    const folder = root.selectedProject!.project.folders[0]!;
+    const workspace = {
+        id: 'new-worktree',
+        folderId: folder.id,
+        path: '/worktrees/feature',
+        managed: true,
+        ready: true,
+    };
+    ui().openCheckout({ daemonId: null, title: 'feature', folder, workspace });
+
+    root.history.forgetWorktree(FIXTURE_PROJECT_ID, null, folder.id, workspace.path, 'old-worktree');
+
+    expect(ui().checkout?.workspace?.id).toBe('new-worktree');
+});
+
 describe('recent chats', () => {
     it('switches between the last two chats, including after choosing a third', () => {
         expect(root.history.canSwitchChat).toBe(false);

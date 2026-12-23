@@ -3134,6 +3134,9 @@ describe('worktree cards', () => {
     const workspaceKey = () => chatWorktreeKey(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!)!;
     const cardRows = () =>
         [...container.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(row => row.dataset.worktreeCard);
+    const overview = () =>
+        container.querySelector<HTMLElement>(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
+    const overviewAction = (key: string) => overview().querySelector<HTMLElement>(`[data-key="${key}"]`)!;
     const openGroupArchive = async (key: string) => {
         await openWorktreeMenu(key);
         await press(menuItem('Archived chats'));
@@ -3432,7 +3435,7 @@ describe('worktree cards', () => {
         expect(isSelected(key)).toBe(true);
     });
 
-    it('opens Files from an unused worktree without starting a draft', async () => {
+    it.each(['files', 'terminal'] as const)('opens %s from an unused worktree without starting a draft', async tab => {
         await restart();
         await draw(() => {
             ui().setGroupByWorktree(true);
@@ -3442,19 +3445,60 @@ describe('worktree cards', () => {
         await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
         await vi.waitFor(() => expect(currentPlace(project(), ui()).workspace?.path).toContain('/search-filters'));
         await draw();
-        const overview = container.querySelector(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
-        const files = [...overview.querySelectorAll('button')].find(
-            button => button.textContent === m.desktop_connections_open_in_files()
-        )!;
-        await press(files);
+        await press(overviewAction(tab));
+        await vi.waitFor(() =>
+            expect({
+                tab: ui().sidePanelTab,
+                panelOpen: ui().sidePanelOpen,
+                worktree: currentPlace(project(), ui()).workspace?.path.split('/').pop(),
+                chat: ui().chatId,
+                draft: ui().draftId,
+            }).toEqual({ tab, panelOpen: true, worktree: 'search-filters', chat: null, draft: null })
+        );
+        const workspace = currentPlace(project(), ui()).workspace!;
+        expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id);
+        if (tab === 'terminal') {
+            expect(
+                terminalsStoreOf(store.transport).activeOf(FIXTURE_PROJECT_ID, workspace.folderId, workspace.id)?.info
+                    .cwd
+            ).toBe(workspace.path);
+        }
+    });
 
-        expect({
-            tab: ui().sidePanelTab,
-            panelOpen: ui().sidePanelOpen,
-            worktree: currentPlace(project(), ui()).workspace?.path.split('/').pop(),
-            chat: ui().chatId,
-            draft: ui().draftId,
-        }).toEqual({ tab: 'files', panelOpen: true, worktree: 'search-filters', chat: null, draft: null });
+    it('keeps a pending terminal closed when switching away from the overview and back', async () => {
+        await restart();
+        const terminals = Promise.withResolvers<[]>();
+        const list = vi.spyOn(store.transport, 'listTerminals').mockReturnValueOnce(terminals.promise);
+        const start = vi.spyOn(store.transport, 'createTerminal');
+        await draw(() => ui().setGroupByWorktree(true));
+        await press(rowOf(workspaceKey()));
+        await draw();
+        await press(overviewAction('terminal'));
+        expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
+        await draw(() => store.selectProject(FIXTURE_EMPTY_PROJECT_ID, { instant: true }));
+        await draw(() => store.selectProject(FIXTURE_PROJECT_ID, { instant: true }));
+        await act(async () => terminals.resolve([]));
+        expect(start).not.toHaveBeenCalled();
+    });
+
+    it('opens the selected worktree in an external editor from its overview', async () => {
+        await restart();
+        const openPath = vi.fn(async () => undefined);
+        window.desktop = {
+            getOpenApps: async () => ({ editors: [{ id: 'editor', name: 'Editor' }], terminals: [], fileManagers: [] }),
+            openPath,
+        } as never;
+        try {
+            await draw(() => ui().setGroupByWorktree(true));
+            const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+            await press(rowOf(workspaceKey()));
+            await draw();
+            await press(overviewAction('outside'));
+            await press(menuItem(m.desktop_connections_open_in_v0({ v0: 'Editor' })));
+            expect(openPath).toHaveBeenCalledWith(workspace.path, { kind: 'editor', id: 'editor' });
+        } finally {
+            window.desktop = undefined;
+        }
     });
 
     it('keeps the active chat when it is pressed again during worktree registration', async () => {
@@ -3900,11 +3944,16 @@ describe('worktree cards', () => {
         expect(document.body.querySelector('[aria-label="Archived chats"] [data-key="c-10"]')).not.toBeNull();
     });
 
-    it('offers archive actions from the worktree list', async () => {
+    it.each(['menu', 'overview'] as const)('offers archive actions from the worktree %s', async entry => {
         await restart(withFixtureWorktrees(createFixtureData()));
         await draw(() => ui().setGroupByWorktree(true));
-        await openGroupArchive(workspaceKey());
-        const list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
+        if (entry === 'menu') await openGroupArchive(workspaceKey());
+        else {
+            await press(rowOf(workspaceKey()));
+            await draw();
+            await press(overviewAction('archive'));
+        }
+        const list = document.body.querySelector<HTMLElement>('[role="grid"][aria-label="Archived chats"]')!;
         await press(list.querySelector<HTMLElement>('[data-key="c-10"] button[aria-label^="Actions of"]')!);
         await press(menuItem('Unarchive'));
         await vi.waitFor(() => expect(project().chats.get('c-10')?.archivedAt).toBeUndefined());
@@ -4327,7 +4376,7 @@ describe('worktree cards', () => {
         expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).not.toBeNull();
     });
 
-    it.each(['card', 'chip'] as const)('removes the selected worktree from the %s menu', async entry => {
+    it.each(['card', 'chip', 'overview'] as const)('removes the selected worktree from the %s', async entry => {
         await restart();
         const create = Modal.create.bind(Modal);
         const dialog = vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
@@ -4337,12 +4386,23 @@ describe('worktree cards', () => {
         } as never;
         try {
             await draw(() => {
-                ui().setGroupByWorktree(entry === 'card');
+                ui().setGroupByWorktree(entry !== 'chip');
                 ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
             });
-            if (entry === 'card') await openWorktreeMenu(workspaceKey());
-            else await press(container.querySelector<HTMLElement>('button[aria-label^="Current place:"]')!);
-            await press(menuItem('Remove worktree…'));
+            if (entry === 'overview') {
+                await press(rowOf(workspaceKey()));
+                await draw();
+                await draw(() => ui().openChat('c-4'));
+                await draw(() => store.history.back());
+                const remove = [...overview().querySelectorAll('button')].find(
+                    button => button.textContent === m.desktop_workspace_remove_worktree()
+                )!;
+                await press(remove);
+            } else {
+                if (entry === 'card') await openWorktreeMenu(workspaceKey());
+                else await press(container.querySelector<HTMLElement>('button[aria-label^="Current place:"]')!);
+                await press(menuItem('Remove worktree…'));
+            }
             await vi.waitFor(() => expect(dialog).toHaveBeenCalled());
             const confirm = () =>
                 [...document.querySelectorAll<HTMLButtonElement>('[data-modal-window] button')].find(
@@ -4352,6 +4412,13 @@ describe('worktree cards', () => {
             await press(confirm()!);
             await vi.waitFor(() => expect(Modal.opened).toHaveLength(0));
             await draw();
+            if (entry === 'overview') {
+                expect(ui().checkout).toBeNull();
+                await draw(() => store.history.forward());
+                expect(ui().chatId).toBe('c-4');
+                await draw(() => store.history.back());
+                expect(ui().checkout).toBeNull();
+            }
             const snapshot = await store.transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
             expect({
                 archived: snapshot.chats

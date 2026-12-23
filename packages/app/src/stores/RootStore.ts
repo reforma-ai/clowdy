@@ -2636,6 +2636,8 @@ export class RootStore {
             if ((this.#states.get(projectId) ?? this.#enrolledUiStates.get(projectId)) !== state) return;
             runInAction(() => {
                 this.#pendingSelection = null;
+                if (this.selectedProjectId && this.selectedProjectId !== projectId)
+                    this.ui.forProject(this.selectedProjectId).beginSidePanelNavigation();
                 this.selectedProjectId = projectId;
             });
             writeSelectedProject(this.#storage, projectId, resolvedDaemon);

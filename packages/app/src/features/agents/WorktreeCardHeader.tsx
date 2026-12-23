@@ -15,6 +15,7 @@ import { openInTerminal } from '../terminal/openInTerminal';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
+import { beginCheckoutPanelNavigation } from './checkoutPanelNavigation';
 import { GroupHeader } from './GroupHeader';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { samePath, worktreeLabel } from './workspaceChoice';
@@ -23,8 +24,6 @@ import type { Chat } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
 import type { ThreadsActivity } from './agentTree';
 import type { WorktreeCard } from './worktreeCards';
-
-const placeRequests = new WeakMap<object, number>();
 
 export function WorktreeCardHeader({
     card,
@@ -224,15 +223,7 @@ function WorktreeCardMenu({
     const git = { remoteUrl: folderGit?.remoteUrl, branch: card.branch, detached: card.branch === undefined };
     const openPlace = async (tab: 'files' | 'terminal') => {
         if (card.missing || card.pending || card.workspace?.ready === false) return;
-        const navigation = ui.navigationVersion;
-        const placeVersion = ui.beginSidePanelNavigation();
-        const request = (placeRequests.get(root) ?? 0) + 1;
-        placeRequests.set(root, request);
-        const isCurrent = () =>
-            placeRequests.get(root) === request &&
-            ui.navigationVersion === navigation &&
-            ui.sidePanelPlaceVersion === placeVersion &&
-            root.selectedProject?.id === root.uiProjectIdFor(project.id);
+        const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
         let selected = card.main ? undefined : card.workspace;
         if (!card.main && !selected) {
             try {

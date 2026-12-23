@@ -592,7 +592,14 @@ export function Screen() {
                   activeBinding.state?.status === 'failed' ? (
                     <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />
                 ) : ui.checkout && activeProject ? (
-                    wrap(<CheckoutOverview checkout={ui.checkout} missing={activeMissing.has(ui.checkout.folder.id)} />)
+                    wrap(
+                        <CheckoutOverview
+                            key={JSON.stringify([activeProject.id, ui.checkout.folder.id, ui.checkout.workspace?.id])}
+                            checkout={ui.checkout}
+                            missing={activeMissing.has(ui.checkout.folder.id)}
+                            worktrees={activeSidebarWorktrees}
+                        />
+                    )
                 ) : run ? (
                     wrap(<RunDetail key={run.id} run={run} />)
                 ) : chat ? (
