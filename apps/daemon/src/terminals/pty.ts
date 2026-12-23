@@ -1,4 +1,7 @@
 import { constants } from 'node:os';
+import { basename } from 'node:path';
+
+import type { Shell } from './shell';
 
 export interface PtySpec {
     /** The program and its arguments. */
@@ -27,27 +30,58 @@ export type SpawnPty = (spec: PtySpec) => Pty;
 const KILL_GRACE_MS = 2000;
 const FOREGROUND_PS_TIMEOUT_MS = 1000;
 
-/** Parses `ps -o pgid=,tpgid=` output: a shell has a foreground command when the terminal's foreground group differs from the shell's own group. */
-export function parseForegroundBusy(output: string): boolean {
-    const parts = output.trim().split(/\s+/);
-    if (parts.length < 2) {
-        return false;
-    }
+/** Whether `cmdLine` matches an idle instance of `shell` itself rather than a process that replaced it via `exec` or runs non-interactively (`-c` / script). */
+function isIdleShellProcess(cmdLine: string, shell: Pick<Shell, 'file' | 'name' | 'args'>): boolean {
+    const exact = [shell.file, ...shell.args].join(' ').trim();
+    if (cmdLine === exact) return true;
 
-    const pgid = Number(parts[0]);
-    const tpgid = Number(parts[1]);
+    const match = /^(\S+)(?:\s+(.*))?$/.exec(cmdLine);
+    if (!match) return false;
 
-    return Number.isInteger(pgid) && Number.isInteger(tpgid) && pgid > 0 && tpgid > 0 && tpgid !== pgid;
+    const argv0 = match[1];
+    const rest = (match[2] ?? '').trim();
+    const exe = argv0.startsWith('-') ? argv0.slice(1) : argv0;
+    const exeName = exe.includes('/') ? basename(exe) : exe;
+    const base = basename(shell.file);
+
+    if (argv0 !== shell.file && exeName !== base && exeName !== shell.name) return false;
+
+    const expectedArgs = shell.args.join(' ').trim();
+    return rest === expectedArgs || rest === '' || rest === '-l' || rest === '-i';
 }
 
-/** Whether the shell `pid` currently has a foreground command on its controlling terminal. Always false on Windows or without a real process. */
-export async function probeForegroundProcess(pid: number): Promise<boolean> {
+/**
+ * Parses `ps -ww -o pgid=,tpgid=,stat=,args=` output: a shell is busy when the controlling terminal's foreground group differs from the shell's own group,
+ * or when `exec` / a launched command replaced the root PTY shell process with another command or script.
+ */
+export function parseForegroundBusy(output: string, shell?: Pick<Shell, 'file' | 'name' | 'args'>): boolean {
+    const match = /^\s*(\d+)\s+(\d+)(?:\s+(\S+)\s*(.*))?$/.exec(output.trim());
+    if (!match) return false;
+
+    const pgid = Number(match[1]);
+    const tpgid = Number(match[2]);
+    const stat = match[3];
+    const cmdLine = match[4]?.trim() ?? '';
+
+    if (!Number.isInteger(pgid) || !Number.isInteger(tpgid) || pgid <= 0 || tpgid <= 0) return false;
+    if (stat?.startsWith('Z')) return false;
+    if (tpgid !== pgid) return true;
+    if (!shell || !cmdLine) return false;
+
+    return !isIdleShellProcess(cmdLine, shell);
+}
+
+/** Whether the terminal's PTY root process `pid` is running a foreground command (either a child group or an `exec` replacement of `shell`). Always false on Windows or without a real process. */
+export async function probeForegroundProcess(
+    pid: number,
+    shell?: Pick<Shell, 'file' | 'name' | 'args'>
+): Promise<boolean> {
     if (process.platform === 'win32' || pid <= 1) {
         return false;
     }
 
     try {
-        const proc = Bun.spawn(['ps', '-o', 'pgid=,tpgid=', '-p', String(pid)], {
+        const proc = Bun.spawn(['ps', '-ww', '-o', 'pgid=,tpgid=,stat=,args=', '-p', String(pid)], {
             stdout: 'pipe',
             stderr: 'ignore',
         });
@@ -64,7 +98,7 @@ export async function probeForegroundProcess(pid: number): Promise<boolean> {
             clearTimeout(timer)
         );
 
-        return exitCode === 0 && parseForegroundBusy(output);
+        return exitCode === 0 && parseForegroundBusy(output, shell);
     } catch {
         return false;
     }
