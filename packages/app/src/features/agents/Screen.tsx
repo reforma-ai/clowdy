@@ -454,16 +454,7 @@ export function Screen() {
         autoEnsurePending;
 
     if (!machineError) {
-        if (spaceProject.backendOnly && !hasReadyBinding && !devicesKnown) {
-            const connectingMachine =
-                ensuringMachine !== null ||
-                activeBinding?.status === 'connecting' ||
-                Boolean(activeBinding && activeBinding.status === 'connected' && !activeBinding.state) ||
-                autoEnsurePending;
-            if (devicesLoading || connectingMachine) {
-                return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
-            }
-        } else if (
+        if (
             !spaceProject.backendOnly &&
             (!activeBinding || activeBinding.isLocal) &&
             activeProject?.status === 'loading'
@@ -480,30 +471,18 @@ export function Screen() {
                     root.isEnrolledDaemonConnecting(unavailableBinding.daemonId)))
     );
     const requestedChatOrRun = !ui.draft && (ui.chatId !== null || ui.runId !== null);
-    const loadingRequestedDaemonId = (() => {
-        if (!requestedChatOrRun) return undefined;
-        if (activeBinding && !activeBinding.isLocal && isBindingLoading(activeBinding)) {
-            return activeBinding.daemonId;
-        }
-        if (
-            root.pendingRemoteSelection?.projectId === spaceProject.id &&
-            root.pendingRemoteSelection.status === 'connecting'
-        ) {
-            return root.pendingRemoteSelection.daemonId;
-        }
-        if (unavailableConnecting && unavailableBinding) {
-            return unavailableBinding.daemonId;
-        }
-        const foundRequested =
-            (ui.runId !== null && Boolean(activeProject?.runs.has(ui.runId))) ||
-            (ui.chatId !== null && Boolean(activeProject?.chats.has(ui.chatId)));
-        if (!foundRequested && anyDeviceLoading) {
-            const loadingBinding = bindings.find(isBindingLoading);
-            const loadingChoice = machineChoices.find(isChoiceLoading);
-            return loadingBinding?.daemonId ?? loadingChoice?.daemonId ?? activeDaemonId;
-        }
-        return undefined;
-    })();
+    const foundRequested =
+        (ui.runId !== null && Boolean(activeProject?.runs.has(ui.runId))) ||
+        (ui.chatId !== null && Boolean(activeProject?.chats.has(ui.chatId)));
+    const loadingRequestedChat = Boolean(
+        requestedChatOrRun &&
+            !foundRequested &&
+            (!unavailableBinding || unavailableConnecting) &&
+            (anyDeviceLoading ||
+                (root.pendingRemoteSelection?.projectId === spaceProject.id &&
+                    root.pendingRemoteSelection.status === 'connecting') ||
+                unavailableConnecting)
+    );
     const deferOpenDraft = anyDeviceLoading && !ui.draft && !ui.chatId && !ui.runId;
 
     const backendStore = root.backends;
@@ -575,6 +554,7 @@ export function Screen() {
                         missingByDaemon={missingByDaemon}
                         activeBinding={activeBinding}
                         ensuringMachine={ensuringMachine}
+                        devicesLoading={devicesLoading || autoEnsurePending}
                     />
                 </ProjectSidebar>
             }
@@ -584,12 +564,8 @@ export function Screen() {
                 aria-label={run ? m.desktop_conversation_sub_agent() : m.desktop_conversation_chat()}
                 data-covered={expanded || undefined}
             >
-                {loadingRequestedDaemonId ? (
-                    <ScreenLoader
-                        label={m.desktop_loading_chats_from_device({
-                            machine: root.daemonLabel(loadingRequestedDaemonId),
-                        })}
-                    />
+                {loadingRequestedChat ? (
+                    <ScreenLoader label={m.desktop_loading_chat()} />
                 ) : unavailableBinding && !unavailableConnecting ? (
                     <Unreachable
                         message={
