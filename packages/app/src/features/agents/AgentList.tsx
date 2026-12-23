@@ -112,12 +112,14 @@ import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
+import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
 import { SubagentMenu } from './SubagentMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useChatListOrder } from './useChatListOrder';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
+import { samePath, worktreeLabel } from './workspaceChoice';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
 
 import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '@clowdy/protocol';
@@ -225,7 +227,7 @@ interface ChatActions {
  * started and the threads its agents started in one list, oldest first, folded until the person opens them, except a compact working summary row (with Show
  * working summary on) or what waits for the person. Archived chats are in the Space menu's archive and take their threads with them. `missing` are the
  * folders gone from the disk (`Screen` reads them once for the list and the new-chat page): their group is marked and its new-chat button is off. In the
- * folder layout, chats stand under a heading whose icon folds the group and whose name opens its actions.
+ * folder layout, chats stand under a heading whose chevron folds the group and whose name opens its checkout.
  */
 export function AgentList({
     selection,
@@ -842,7 +844,15 @@ export function AgentList({
         bArchived.sort((a, b) => b.archivedAt - a.archivedAt);
         for (const list of bArchivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
 
-        if (!binding.isLocal && !bChats.length && !bDrafts.length && !bArchived.length) continue;
+        if (
+            !binding.isLocal &&
+            !bChats.length &&
+            !bDrafts.length &&
+            !bArchived.length &&
+            !bShownCards.length &&
+            !bGroups.length
+        )
+            continue;
 
         let bEntries: ListEntry[];
         if (groupedByWorktree) {
@@ -1023,14 +1033,39 @@ export function AgentList({
               ]
             : [entryKey(entry)];
     });
-    // A sub-agent that has no row (its chat's folder group is folded, or it is no native sub-agent) leaves its chat's row as the open one, so the list never shows nothing open.
-    const selectedId = selection.draft
-        ? ui.draftId && navigationIds.includes(`${DRAFT_PREFIX}${ui.draftId}`)
-            ? `${DRAFT_PREFIX}${ui.draftId}`
-            : undefined
-        : openRun && navigationIds.includes(openRun.id)
-          ? openRun.id
-          : openChatId;
+    const checkout = ui.checkout;
+    const checkoutEntry =
+        checkout &&
+        entries.find(entry => {
+            if (entry.kind === 'group')
+                return (
+                    !checkout.workspace &&
+                    entry.group.folder.id === checkout.folder.id &&
+                    (entry.binding.isLocal ? null : entry.binding.daemonId) === checkout.daemonId
+                );
+            if (entry.kind !== 'worktree') return false;
+            const { card } = entry;
+            return (
+                (card.isLocal === false ? card.daemonId : null) === checkout.daemonId &&
+                card.folder.id === checkout.folder.id &&
+                (checkout.workspace
+                    ? !card.main &&
+                      (card.workspace?.id === checkout.workspace.id ||
+                          card.actual?.workspaceId === checkout.workspace.id ||
+                          samePath(card.path, checkout.workspace.path))
+                    : card.main)
+            );
+        });
+    // If the open sub-agent has no row, keep its chat visibly selected.
+    const selectedId = checkoutEntry
+        ? entryKey(checkoutEntry)
+        : selection.draft
+          ? ui.draftId && navigationIds.includes(`${DRAFT_PREFIX}${ui.draftId}`)
+              ? `${DRAFT_PREFIX}${ui.draftId}`
+              : undefined
+          : openRun && navigationIds.includes(openRun.id)
+            ? openRun.id
+            : openChatId;
     useFileDragHover(
         element => {
             const row = element.closest<HTMLElement>('[role="row"][data-key]');
@@ -1162,8 +1197,11 @@ export function AgentList({
     };
 
     // The row that is open is wanted on screen; when it is a chat's only because its sub-agent has no listed row, the chat is wanted, not the sub-agent's page.
-    const showSelected = () =>
-        openRun && openChatId !== undefined && selectedId === openChatId ? ui.openChat(openChatId) : ui.showChat();
+    const showSelected = () => {
+        ui.beginSidePanelNavigation();
+        if (openRun && openChatId !== undefined && selectedId === openChatId) ui.openChat(openChatId);
+        else ui.showChat();
+    };
 
     // The grid list keeps the arrows between rows; Right opens a fold and Left closes it. Read in the capture phase, because a row with buttons moves
     // the focus into them on these keys and stops the event there; one that toggles a fold does not reach the row.
@@ -1186,30 +1224,77 @@ export function AgentList({
         }
     };
 
-    // Row controls handle their own clicks; an open chat stays selected and a folded worktree opens.
+    // The grid does not report a selection when the open row is pressed again.
     const onClick = (event: MouseEvent) => {
         const target = event.target as Element;
         if (target.closest('button')) return;
         const key = target.closest('[role="row"]')?.getAttribute('data-key');
-        const entry = entries.find(candidate => entryKey(candidate) === key);
+        if (key && key === selectedId) showSelected();
+    };
 
-        if (
-            entry?.kind === 'worktree' &&
-            entry.isCollapsed &&
-            (entry.card.used || draftItems.some(draft => draftCardKey(draft) === entry.card.key))
-        )
-            ui.expandWorktree(entry.card.key);
-        else if (key === selectedId) showSelected();
+    const openCheckout = async (entry: Extract<ListEntry, { kind: 'worktree' | 'group' }>) => {
+        const version = ui.beginSidePanelNavigation();
+        const navigation = ui.navigationVersion;
+        const isCurrent = () =>
+            root.selectedProjectId === ui.projectId &&
+            ui.navigationVersion === navigation &&
+            ui.sidePanelPlaceVersion === version;
+
+        if (entry.kind === 'group') {
+            const { group, binding } = entry;
+            ui.openCheckout({
+                folder: group.folder,
+                title: group.name,
+                daemonId: binding.isLocal ? null : binding.daemonId,
+            });
+            return;
+        }
+
+        const { card } = entry;
+        const daemonId = card.isLocal === false ? (card.daemonId ?? null) : null;
+        if (card.main) {
+            ui.openCheckout({ folder: card.folder, title: card.folderName, daemonId });
+            return;
+        }
+
+        if (card.missing || card.pending) {
+            toast.error({
+                message: card.missing
+                    ? m.desktop_conversation_worktree_no_longer_exists()
+                    : m.desktop_conversation_worktree_not_prepared_yet(),
+            });
+            return;
+        }
+
+        const projectId = card.projectState?.id ?? project.id;
+        try {
+            const workspace =
+                card.workspace ??
+                (await openWorktreeWorkspace(card.transport ?? transport, projectId, card.folder.id, card.path));
+            if (!isCurrent()) return;
+            if (typeof root.rememberWorkspaceDaemon === 'function')
+                root.rememberWorkspaceDaemon(workspace.id, daemonId ?? root.daemons.primaryId);
+            ui.openCheckout({ folder: card.folder, workspace, title: worktreeLabel(card), daemonId });
+        } catch (error) {
+            if (isCurrent())
+                toast.error({
+                    message: error instanceof Error ? error.message : m.desktop_conversation_couldn_t_open_this_path(),
+                });
+        }
     };
 
     const select = (id: string) => {
+        const entry = entries.find(candidate => entryKey(candidate) === id);
+        if (entry?.kind === 'group' || entry?.kind === 'worktree') {
+            void openCheckout(entry);
+            return;
+        }
         const row = visibleRows.get(id);
         if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
         else if (id.startsWith(WORKING_SUMMARY_PREFIX)) expandFromSummary(id.slice(WORKING_SUMMARY_PREFIX.length), id);
         else if (id.startsWith(LINKED_THREAD_PREFIX)) ui.openChat(id.slice(LINKED_THREAD_PREFIX.length));
         else if (id.startsWith(DRAFT_PREFIX)) ui.openDraftId(id.slice(DRAFT_PREFIX.length));
         else if (row?.kind === 'subagent') ui.openRun(row.id);
-        // A heading is a label, not a page: only its chevron, and Right and Left on it, fold the group.
         else if (row?.kind === 'chat') ui.openChat(id);
     };
 

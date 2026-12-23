@@ -619,7 +619,7 @@ export interface AgentSelection {
 }
 
 /**
- * The selection the screen shows, from what the UI remembers. A remembered run wins when its chat is known (a run is
+ * An explicitly selected checkout has no open chat. Otherwise a remembered run wins when its chat is known (a run is
  * opened from a chip or from an agent's card), and a root run is its chat. Anything gone, and a chat that is in the archive (it has
  * no page: opening one brings it back first, `openChat`), falls back to the chat that was selected, and then to the first
  * chat of `chatList`, the chats the list shows; with no chat at all the new-chat page is what shows.
@@ -630,8 +630,10 @@ export function resolveSelection(
     runs: ReadonlyMap<RunId, Run>,
     chatId: ChatId | null,
     runId: RunId | null,
-    draft = false
+    draft = false,
+    checkout = false
 ): AgentSelection {
+    if (checkout) return { chat: undefined, run: undefined, draft: false };
     if (draft) return { chat: undefined, run: undefined, draft: true };
 
     const run = runId === null ? undefined : runs.get(runId);

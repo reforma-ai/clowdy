@@ -290,48 +290,46 @@
     color: var(--color-warning-text);
 }
 
-/* The heading is one button, as wide as its icon and name: the plate is the button's own hover, and the row around it is empty. */
+/* Keep the compact title plate, with the fold button in the icon's slot. */
 .groupTitle {
-    display: flex;
+    display: inline-grid;
+    grid-template-columns: 14px minmax(0, auto);
+    align-items: center;
+    gap: var(--spacing-xs);
     width: fit-content;
     max-width: 100%;
     min-width: 0;
+    min-height: var(--spacing-20);
+    padding-inline: var(--spacing-4) var(--spacing-8);
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    cursor: pointer;
     font-weight: 500;
 }
 
-.groupToggle {
-    --clowdy-button-size: var(--spacing-20);
-
-    padding-inline: var(--spacing-4) var(--spacing-8);
-    font: inherit;
-}
-
-/* The button keeps its plate while the menu of its group is open. */
-.group[data-open] .groupToggle {
-    --clowdy-button-bg: var(--color-secondary-muted-light);
-}
-
-.groupToggleContent {
-    gap: var(--spacing-xs);
-}
-
 .groupIcon,
-.groupChevron {
+.groupFold {
     display: grid;
     place-items: center;
     width: 14px;
     height: 14px;
     flex: none;
+    grid-area: 1 / 1;
 }
 
-/* The chevron takes the icon's place under the pointer or the keyboard focus of the button, not of the row. */
-.groupChevron,
-.groupToggle:is(:hover, :focus-visible) .groupIcon {
-    display: none;
+.groupToggle {
+    --clowdy-button-size: var(--spacing-16);
+
+    opacity: 0;
+    padding: 0;
 }
 
-.groupToggle:is(:hover, :focus-visible) .groupChevron {
-    display: grid;
+.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupToggle {
+    opacity: 1;
+}
+
+.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupIcon {
+    visibility: hidden;
 }
 
 /* The note of a group with no chat: a chat's own row, drawn in the muted colour, and nothing to press. */

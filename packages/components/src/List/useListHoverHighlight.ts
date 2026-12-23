@@ -3,6 +3,8 @@ import { type RefObject, useEffect } from 'react';
 import styles from './ListBox.module.css';
 
 const DEFAULT_ITEM = `.${styles.item}`;
+// A row can mark the part measured by the shared plate, while keeping its full row hit area.
+const highlightTarget = (row: HTMLElement) => row.querySelector('[data-list-highlight-target]') ?? row;
 
 /** Keep the plate across the few pixels between rows. Empty space is farther than this. */
 const ROW_GAP = 16;
@@ -114,14 +116,14 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
                 return false;
             }
 
-            const box = current.getBoundingClientRect();
+            const box = highlightTarget(current).getBoundingClientRect();
 
             return x >= box.left && x <= box.right && y >= box.top - ROW_GAP && y <= box.bottom + ROW_GAP;
         };
 
         const setGeometry = (row: HTMLElement) => {
             const listRect = root.getBoundingClientRect();
-            const rowRect = row.getBoundingClientRect();
+            const rowRect = highlightTarget(row).getBoundingClientRect();
 
             root.style.setProperty(
                 '--clowdy-listbox-highlight-top',

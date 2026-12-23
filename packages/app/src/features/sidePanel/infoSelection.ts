@@ -7,7 +7,7 @@ import type { ProjectUi, SidePanelTab } from '../../stores/UiStore';
 
 export function infoChat(project: ProjectState, ui: ProjectUi) {
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
-    return resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft).chat;
+    return resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout).chat;
 }
 
 export function hasInfoTarget(project: ProjectState | undefined, ui: ProjectUi): boolean {
@@ -20,9 +20,10 @@ export function panelPlaceTarget(
     ui: ProjectUi | undefined
 ) {
     const binding = spaceProject ? root.panelPlaceBinding(spaceProject.id) : undefined;
+    const requestedDaemonId = ui?.checkout?.daemonId ?? (ui?.draft ? ui.draftDaemonId : null);
     const requestedUnavailableDaemonId =
-        ui?.draft && ui.draftDaemonId && !binding
-            ? ui.draftDaemonId
+        requestedDaemonId && !binding
+            ? requestedDaemonId
             : binding && !binding.isLocal && binding.status !== 'connected'
               ? binding.daemonId
               : undefined;

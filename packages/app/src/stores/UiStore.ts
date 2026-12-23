@@ -34,7 +34,7 @@ import type {
     Task,
     TaskId,
 } from '@clowdy/protocol';
-import type { Place } from '../features/sidePanel/currentPlace';
+import type { CheckoutSelection, Place } from '../features/sidePanel/currentPlace';
 
 /** The pages of the desktop Settings window, in the order they appear in its sidebar. */
 export const SETTINGS_PAGES = [
@@ -96,6 +96,7 @@ export interface ProjectView {
     runId: RunId | null;
     /** Agents: the new-chat row is selected, and no chat exists yet. */
     draft: boolean;
+    checkout?: CheckoutSelection | null;
     draftId?: string | null;
     /** Agents: the daemon owning the new chat draft (`null` for the project's primary daemon). Meaningful only with `draft`. */
     draftDaemonId?: string | null;
@@ -421,6 +422,7 @@ export class ProjectUi {
     readonly taskDraft: TaskComposerDraft;
     draftId: string | null = null;
     navigationVersion = 0;
+    checkout: CheckoutSelection | null = null;
     sidePanelPlace: Place | null = null;
     sidePanelPlaceVersion = 0;
     chatId: ChatId | null = null;
@@ -742,6 +744,7 @@ export class ProjectUi {
             taskDraft: false,
             draftWorkspace: observableRef,
             draftWorkspaceRow: observableRef,
+            checkout: observableRef,
             sidePanelPlace: observableRef,
             expandedChats: observableRef,
             chatOrder: observableRef,
@@ -1108,6 +1111,7 @@ export class ProjectUi {
             chatId: this.chatId,
             runId: this.runId,
             draft: this.draft,
+            checkout: this.checkout,
             draftId: this.draftId,
             ...(this.draftDaemonId !== null && { draftDaemonId: this.draftDaemonId }),
             draftFolderId: this.draftFolderId,
@@ -1121,6 +1125,7 @@ export class ProjectUi {
         chatId,
         runId,
         draft,
+        checkout,
         draftId,
         draftDaemonId,
         draftFolderId,
@@ -1129,11 +1134,16 @@ export class ProjectUi {
     }: ProjectView): void {
         this.navigationVersion++;
         this.sidePanelPlace = null;
-        const changed = chatId !== this.chatId || runId !== this.runId || draft !== this.draft;
+        const changed =
+            chatId !== this.chatId ||
+            runId !== this.runId ||
+            draft !== this.draft ||
+            (checkout ?? null) !== this.checkout;
 
         this.chatId = chatId;
         this.runId = runId;
         this.draft = draft;
+        this.checkout = checkout ?? null;
         const saved = draftId ? this.newChatDrafts.get(draftId) : undefined;
         this.draftId = saved?.id ?? null;
         this.draft = draft && !!saved;
@@ -1148,7 +1158,16 @@ export class ProjectUi {
 
     /** Shows the chat; `null` leaves none selected. */
     openChat(chatId: ChatId | null): void {
+        this.#showChatOrCheckout(chatId, null);
+    }
+
+    openCheckout(checkout: CheckoutSelection): void {
+        this.#showChatOrCheckout(null, checkout);
+    }
+
+    #showChatOrCheckout(chatId: ChatId | null, checkout: CheckoutSelection | null): void {
         this.navigationVersion++;
+        this.checkout = checkout;
         this.sidePanelPlace = null;
         this.chatId = chatId;
         this.runId = null;
@@ -1223,6 +1242,7 @@ export class ProjectUi {
         daemonId: string | null = null
     ): void {
         this.navigationVersion++;
+        this.checkout = null;
         this.sidePanelPlace = null;
         this.runId = null;
         this.draft = true;
@@ -1361,6 +1381,7 @@ export class ProjectUi {
     /** Shows the run, below its chat; a root run is its chat. */
     openRun(runId: RunId | null): void {
         this.navigationVersion++;
+        this.checkout = null;
         this.sidePanelPlace = null;
         this.runId = runId;
         this.draft = false;
@@ -1468,7 +1489,7 @@ export class ProjectUi {
         const changed = !sameStringList(this.chatOrder, order);
         if (changed) this.chatOrder = order;
         // The first listed chat can be on screen without a remembered selection.
-        if (!this.draft && visibleChatId !== undefined) this.chatId = visibleChatId;
+        if (!this.draft && !this.checkout && visibleChatId !== undefined) this.chatId = visibleChatId;
         if (changed) this.#notifyUiOrderChanged();
     }
 

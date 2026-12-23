@@ -27,3 +27,9 @@
     align-self: flex-start;
     padding: var(--spacing-sm);
 }
+
+.checkoutDetails {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}

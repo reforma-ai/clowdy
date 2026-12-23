@@ -249,8 +249,9 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
 /** Starts the shell's New chat action from a registered key or a focused native page. */
 export function newChatFromShell(root: ShellCommandsRoot) {
     if (!root.selectedProjectId) return;
-    if (root.selectedProject?.backendOnly) {
-        const panelBinding = root.panelPlaceBinding?.();
+    const ui = root.ui.forProject(root.selectedProjectId);
+    if (root.selectedProject?.backendOnly || ui.checkout?.daemonId) {
+        const panelBinding = ui.checkout ? undefined : root.panelPlaceBinding?.();
         const activeBinding = root.activePlaceBinding?.(root.selectedProjectId);
         const placeBinding =
             panelBinding?.status === 'connected' && panelBinding.state
@@ -260,14 +261,9 @@ export function newChatFromShell(root: ShellCommandsRoot) {
                   : undefined;
         if (!placeBinding?.state) return;
         root.ui.closeSettings();
-        openNewChat(
-            placeBinding.state,
-            root.ui.forProject(root.selectedProjectId),
-            undefined,
-            placeBinding.isLocal ? null : placeBinding.daemonId
-        );
+        openNewChat(placeBinding.state, ui, undefined, placeBinding.isLocal ? null : placeBinding.daemonId);
         return;
     }
     root.ui.closeSettings();
-    openNewChat(root.selectedProject, root.ui.forProject(root.selectedProjectId));
+    openNewChat(root.selectedProject, ui);
 }

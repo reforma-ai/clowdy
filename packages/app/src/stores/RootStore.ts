@@ -233,6 +233,7 @@ export interface Notice {
 
 /** Resolves the active chat key for per-chat side panel memory, matching what the Agents screen displays. */
 function resolveChatPanelKey(project: ProjectState | undefined, ui: ProjectUi): string | null {
+    if (ui.checkout) return null;
     if (ui.draft) return ui.draftId ? `draft:${ui.draftId}` : 'draft';
     if (!project) return ui.chatId ? `chat:${ui.chatId}` : null;
 
@@ -1164,7 +1165,8 @@ export class RootStore {
             activeProject.runs,
             ui.chatId,
             ui.runId,
-            ui.draft
+            ui.draft,
+            !!ui.checkout
         );
         const streamRunId = run?.id ?? chat?.orchestratorRunId;
         if (!streamRunId) return true;
@@ -2313,9 +2315,9 @@ export class RootStore {
             bindings.find(binding => binding.state?.status === 'ready') ??
             bindings.find(binding => binding.isLocal && binding.state) ??
             bindings[0];
-        if (ui.draft) {
-            if (ui.draftDaemonId) return bindings.find(binding => binding.daemonId === ui.draftDaemonId);
-            return preferredReady();
+        if (ui.checkout || ui.draft) {
+            const daemonId = ui.checkout?.daemonId ?? ui.draftDaemonId;
+            return daemonId ? bindings.find(binding => binding.daemonId === daemonId) : preferredReady();
         }
         if (ui.runId !== null) {
             const knownRunDaemon = this.#runDaemons.get(ui.runId);

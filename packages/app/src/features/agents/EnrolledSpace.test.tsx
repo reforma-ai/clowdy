@@ -417,7 +417,8 @@ describe('Enrolled machines in one Space', () => {
         for (const layout of ['worktree', 'folder', 'simple'] as const) {
             act(() => ui.setChatListLayout(layout));
             await renderList();
-            expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+            const remote = container.querySelector('[data-device-section="enrolled:team:machine_build"]');
+            expect(Boolean(remote?.querySelector('[data-chat-move-place]'))).toBe(layout !== 'simple');
         }
 
         runInAction(() => remoteState.chats.set(remoteChat.id, { ...remoteChat, archivedAt: 300 }));
@@ -514,7 +515,7 @@ describe('Enrolled machines in one Space', () => {
         }
         root.dispose();
 
-        // 4. Web (cloudOnly) with a single connected machine and no chats shows the sidebar's empty state.
+        // 4. An empty connected machine still shows its folders in grouped layouts.
         const webBackends = new Backends();
         const remoteOnlyTransport = overrideTransport(remoteTransport, {
             isLocal: false,
@@ -596,8 +597,9 @@ describe('Enrolled machines in one Space', () => {
         for (const layout of ['worktree', 'folder', 'simple'] as const) {
             act(() => webUi.setChatListLayout(layout));
             await renderWebList();
-            expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')).toBeNull();
-            expect(container.querySelector('[aria-label="Agents"]')?.textContent).toContain('No chats yet');
+            const list = container.querySelector('[aria-label="Agents"]');
+            if (layout === 'simple') expect(list?.textContent).toContain('No chats yet');
+            else expect(list?.querySelector('[data-chat-move-place]')?.textContent).toContain('site');
             expect(container.querySelector('[aria-label="New chat"]')).not.toBeNull();
         }
         await renderWebList([{ ...webBinding, status: 'connecting' }]);

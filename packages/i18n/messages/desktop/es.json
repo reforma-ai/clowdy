@@ -524,6 +524,8 @@
     "desktop_conversation_no_changes_until_the_worktree_is_made": "No habrá cambios hasta crear el worktree",
     "desktop_conversation_reading_the_changes": "Leyendo los cambios",
     "desktop_conversation_there_is_no_base_branch_to_compare_with_yet": "Aún no hay una rama base para comparar",
+    "desktop_conversation_checkout_overview": "Vista de la copia de trabajo",
+    "desktop_conversation_checkout_panel_hint": "El panel derecho muestra los archivos, los cambios y las terminales de esta copia de trabajo",
     "desktop_conversation_worktree": "Worktree",
     "desktop_conversation_main_worktree": "Worktree principal",
     "desktop_conversation_recent_models_are_not_available": "Los modelos recientes no están disponibles",

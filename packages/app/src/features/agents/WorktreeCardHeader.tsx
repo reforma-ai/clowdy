@@ -8,7 +8,6 @@ import { useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
-import { displayError } from '../../shared/i18nDaemon';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
@@ -17,9 +16,10 @@ import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
 import { GroupHeader } from './GroupHeader';
+import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { samePath, worktreeLabel } from './workspaceChoice';
 
-import type { Chat, ChatWorkspace } from '@clowdy/protocol';
+import type { Chat } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
 import type { ThreadsActivity } from './agentTree';
 import type { WorktreeCard } from './worktreeCards';
@@ -261,18 +261,17 @@ function WorktreeCardMenu({
             root.selectedProject?.id === root.uiProjectIdFor(project.id);
         let selected = card.main ? undefined : card.workspace;
         if (!card.main && !selected) {
-            const result = await cardTransport.command({
-                type: 'workspace.open',
-                projectId: project.id,
-                folderId: card.folder.id,
-                path: card.path,
-            });
-            if (!isCurrent()) return;
-            if (!result.ok) {
-                toast.error({ message: displayError(result.error) });
+            try {
+                selected = await openWorktreeWorkspace(cardTransport, project.id, card.folder.id, card.path);
+            } catch (error) {
+                if (isCurrent())
+                    toast.error({
+                        message:
+                            error instanceof Error ? error.message : m.desktop_conversation_couldn_t_open_this_path(),
+                    });
                 return;
             }
-            selected = (result.data as { workspace: ChatWorkspace }).workspace;
+            if (!isCurrent()) return;
             if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
                 root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
             }

@@ -3918,6 +3918,7 @@ export class FixtureTransport implements Transport {
                         head: data.git[folder.path],
                         known,
                         edits: data.worktreeEdits?.[folder.path],
+                        found: data.worktrees?.[folder.path],
                     }
                 );
 
@@ -3992,6 +3993,7 @@ export class FixtureTransport implements Transport {
                             ...[...this.#opened.values()].map(entry => entry.workspace),
                         ],
                         edits: data.worktreeEdits?.[folder.path],
+                        found: data.worktrees?.[folder.path],
                     });
 
                     if ('error' in made) return fail('invalid', made.error);

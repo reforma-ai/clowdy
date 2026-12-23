@@ -106,7 +106,8 @@ export default function BrowserTab() {
               project.runs,
               projectUi.chatId,
               projectUi.runId,
-              projectUi.draft
+              projectUi.draft,
+              !!projectUi.checkout
           )
         : undefined;
     const daemonProjectId = projectMatchesUi ? project.id : projectUi.projectId;

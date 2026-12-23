@@ -41,6 +41,7 @@ import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/compo
 import { setFiles } from '../chats/composerFiles';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { currentPlace } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
@@ -3153,7 +3154,7 @@ describe('worktree cards', () => {
                 `Collapse ${label}`
             );
             const actions = row.querySelector<HTMLButtonElement>('button[aria-label^="Worktree actions:"]')!;
-            expect(row.querySelector<HTMLButtonElement>('button[aria-expanded]')!.textContent).toContain(branch);
+            expect(row.textContent).toContain(branch);
             expect(actions.hasAttribute('title')).toBe(false);
             expect(actions.querySelector('[title]')).toBeNull();
             expect([...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toContain(
@@ -3389,19 +3390,91 @@ describe('worktree cards', () => {
         expect(ui().collapsedWorktrees).not.toContain(key);
     });
 
-    it('opens a folded worktree on a row click without closing it on another click', async () => {
+    it('opens a folded worktree overview without expanding the chat list', async () => {
         await restart();
-        await draw(() => ui().setGroupByWorktree(true));
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
+        });
         const key = workspaceKey();
-        await arrow(key, 'ArrowLeft');
+        await press(rowOf(key).querySelector<HTMLElement>('button[aria-expanded]')!);
         await draw();
-        expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).toBeNull();
-        await press(rowOf(key));
+        expect(ui().chatId).toBe(FIXTURE_WORKSPACE_CHAT_ID);
+
+        await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
         await draw();
-        expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).not.toBeNull();
-        await press(rowOf(key));
+        expect({
+            selected: isSelected(key),
+            chat: container.querySelector('[data-testid="chat"]'),
+            collapsed: rowOf(FIXTURE_WORKSPACE_CHAT_ID) === null,
+            checkout: currentPlace(project(), ui()).workspace?.id,
+        }).toEqual({
+            selected: true,
+            chat: null,
+            collapsed: true,
+            checkout: project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)?.workspace?.id,
+        });
+
+        await draw(() => store.history.back());
+        expect(container.querySelector('[data-testid="chat"]')?.getAttribute('data-chat-id')).toBe(
+            FIXTURE_WORKSPACE_CHAT_ID
+        );
+        await draw(() => store.history.forward());
+        expect(isSelected(key)).toBe(true);
+    });
+
+    it('opens Files from an unused worktree without starting a draft', async () => {
+        await restart();
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+        });
+        const key = cardRows().find(card => card?.includes('search-filters'))!;
+        await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
+        await vi.waitFor(() => expect(currentPlace(project(), ui()).workspace?.path).toContain('/search-filters'));
         await draw();
-        expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).not.toBeNull();
+        const overview = container.querySelector(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
+        const files = [...overview.querySelectorAll('button')].find(
+            button => button.textContent === m.desktop_connections_open_in_files()
+        )!;
+        await press(files);
+
+        expect({
+            tab: ui().sidePanelTab,
+            panelOpen: ui().sidePanelOpen,
+            worktree: currentPlace(project(), ui()).workspace?.path.split('/').pop(),
+            chat: ui().chatId,
+            draft: ui().draftId,
+        }).toEqual({ tab: 'files', panelOpen: true, worktree: 'search-filters', chat: null, draft: null });
+    });
+
+    it('keeps the active chat when it is pressed again during worktree registration', async () => {
+        await restart();
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            chatListPreferences.setShowUnusedWorktrees(true);
+            ui().openChat('c-4');
+        });
+        const release = Promise.withResolvers<void>();
+        const registered = Promise.withResolvers<void>();
+        const command = store.transport.command.bind(store.transport);
+        vi.spyOn(store.transport, 'command').mockImplementation(async input => {
+            if (input.type !== 'workspace.open') return command(input);
+            await release.promise;
+            const result = await command(input);
+            registered.resolve();
+            return result;
+        });
+
+        const key = cardRows().find(card => card?.includes('search-filters'))!;
+        await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
+        await press(rowOf('c-4'));
+        await act(async () => {
+            release.resolve();
+            await registered.promise;
+        });
+        await draw();
+        expect(container.querySelector('[data-testid="chat"]')?.getAttribute('data-chat-id')).toBe('c-4');
     });
 
     it('keeps a folded worktree closed when opening its actions menu', async () => {
@@ -3450,13 +3523,14 @@ describe('worktree cards', () => {
         await restart();
         await draw(() => ui().setChatListLayout(layout));
         const key = layout === 'folder' ? MAIN_GROUP : workspaceKey();
-        const title = rowOf(key).querySelector<HTMLElement>('button[aria-expanded]')!;
+        const fold = rowOf(key).querySelector<HTMLElement>('button[aria-expanded]')!;
+        const title = rowOf(key).querySelector<HTMLElement>('[draggable]') ?? rowOf(key);
         await act(async () => {
             title.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
         });
         expect(menuItem('New chat')).toBeDefined();
         expect(menuItem('Archived chats')).toBeDefined();
-        expect(title.getAttribute('aria-expanded')).toBe('true');
+        expect(fold.getAttribute('aria-expanded')).toBe('true');
     });
 
     it('opens chat actions rather than worktree actions on a chat inside the card', async () => {

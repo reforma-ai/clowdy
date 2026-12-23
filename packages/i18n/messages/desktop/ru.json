@@ -537,6 +537,8 @@
     "desktop_conversation_no_changes_until_the_worktree_is_made": "Изменения появятся после создания worktree",
     "desktop_conversation_reading_the_changes": "Чтение изменений",
     "desktop_conversation_there_is_no_base_branch_to_compare_with_yet": "Пока нет базовой ветки для сравнения",
+    "desktop_conversation_checkout_overview": "Обзор рабочей копии",
+    "desktop_conversation_checkout_panel_hint": "В правой панели доступны файлы, изменения и терминалы этой рабочей копии",
     "desktop_conversation_worktree": "Worktree",
     "desktop_conversation_main_worktree": "Основной worktree",
     "desktop_conversation_recent_models_are_not_available": "Недавние модели недоступны",

@@ -192,7 +192,7 @@ export class NavHistory {
 
         const ui = this.host.ui.forProject(projectId);
         const list = visibleChats([...state.chats.values()], ui.chatOrder);
-        const selection = resolveSelection(state.chats, list, state.runs, ui.chatId, ui.runId, ui.draft);
+        const selection = resolveSelection(state.chats, list, state.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
 
         return selection.chat && !selection.run ? { projectId, chatId: selection.chat.id } : undefined;
     }

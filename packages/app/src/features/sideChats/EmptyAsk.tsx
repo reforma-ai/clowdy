@@ -30,7 +30,7 @@ export function EmptyAsk() {
     const selectionVersion = useRef<number | undefined>(undefined);
     const [source] = useState(() => {
         const chats = visibleChats([...project.chats.values()], ui.chatOrder);
-        return resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);
+        return resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
     });
     const [draft] = useState(() => {
         const existing = drafts.drafts.find(item => !item.deleting);

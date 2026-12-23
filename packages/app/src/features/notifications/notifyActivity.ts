@@ -202,7 +202,8 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                   activeProject.runs,
                   ui.chatId,
                   ui.runId,
-                  ui.draft
+                  ui.draft,
+                  !!ui.checkout
               ).chat?.id === chatId &&
               !ui.runId);
     if (!visible || notificationPreferences.notificationInOpenChat) {

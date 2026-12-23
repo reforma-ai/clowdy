@@ -169,6 +169,21 @@ describe('useListHoverHighlight', () => {
         expect(plate()).toEqual({ shown: true, top: '50px' });
     });
 
+    it('moves the shared plate onto a compact title inside the next row', () => {
+        const title = document.createElement('span');
+        title.setAttribute('data-list-highlight-target', '');
+        title.getBoundingClientRect = () => ({ top: 55, left: 4, width: 42, height: 20 }) as DOMRect;
+        row('b').append(title);
+        row('a').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 10, clientY: 15 }));
+        title.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 10, clientY: 60 }));
+
+        expect({
+            ...plate(),
+            left: list().style.getPropertyValue('--clowdy-listbox-highlight-left'),
+            width: list().style.getPropertyValue('--clowdy-listbox-highlight-width'),
+        }).toEqual({ shown: true, top: '55px', left: '4px', width: '42px' });
+    });
+
     it('shows no plate for a selected row, which has its own fill', async () => {
         focusByKeyboard('a');
         await frame();

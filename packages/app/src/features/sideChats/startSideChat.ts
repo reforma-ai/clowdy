@@ -19,7 +19,7 @@ export async function startBlankSideChat(root: RootStore, projectId: string): Pr
     if (!project) return;
     const ui = typeof root.projectUi === 'function' ? root.projectUi(projectId) : root.ui.forProject(projectId);
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
-    const current = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);
+    const current = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
     await createSideChat(root, projectId, current.chat, current.run);
 }
 
@@ -59,7 +59,8 @@ async function createSideChat(
             currentProject.runs,
             ui.chatId,
             ui.runId,
-            ui.draft
+            ui.draft,
+            !!ui.checkout
         );
         const selectedRun = ui.runId === null ? undefined : currentProject.runs.get(ui.runId);
         const showingRun = selectedRun && current.chat?.orchestratorRunId === selectedRun.rootRunId;

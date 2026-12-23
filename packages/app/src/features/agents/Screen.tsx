@@ -19,6 +19,7 @@ import { useSidePanel } from '../sidePanel';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatFolder } from './ChatFolder';
+import { CheckoutOverview } from './CheckoutOverview';
 import { DraftChat } from './DraftChat';
 import { FirstDevice } from './FirstDevice';
 import { ProjectSidebar } from './ProjectSidebar';
@@ -56,6 +57,7 @@ export function Screen() {
             return activeBinding.daemonId;
         }
         if (!activeBinding) {
+            if (ui.checkout?.daemonId) return ui.checkout.daemonId;
             if (ui.draft && ui.draftDaemonId) return ui.draftDaemonId;
             if (!ui.draft && (ui.chatId || ui.runId)) {
                 const resolved = root.resolveDaemonId({
@@ -84,7 +86,7 @@ export function Screen() {
 
     const chats = activeProject ? visibleChats([...activeProject.chats.values()], ui.chatOrder) : [];
     const selection = activeProject
-        ? resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft)
+        ? resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout)
         : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
     const { chat, run } = selection;
     const chatRun = chat && activeProject ? orchestratorOf(chat, activeProject.runs) : undefined;
@@ -561,7 +563,13 @@ export function Screen() {
         >
             <section
                 className={styles.main}
-                aria-label={run ? m.desktop_conversation_sub_agent() : m.desktop_conversation_chat()}
+                aria-label={
+                    ui.checkout
+                        ? m.desktop_conversation_checkout_overview()
+                        : run
+                          ? m.desktop_conversation_sub_agent()
+                          : m.desktop_conversation_chat()
+                }
                 data-covered={expanded || undefined}
             >
                 {loadingRequestedChat ? (
@@ -583,6 +591,8 @@ export function Screen() {
                   activeBinding.status === 'connected' &&
                   activeBinding.state?.status === 'failed' ? (
                     <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />
+                ) : ui.checkout && activeProject ? (
+                    wrap(<CheckoutOverview checkout={ui.checkout} missing={activeMissing.has(ui.checkout.folder.id)} />)
                 ) : run ? (
                     wrap(<RunDetail key={run.id} run={run} />)
                 ) : chat ? (
