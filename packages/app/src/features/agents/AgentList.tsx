@@ -9,10 +9,11 @@ import {
     RowControls,
     useCellEditMode,
 } from '@clowdy/components/List';
-import { PanelContent } from '@clowdy/components/Panel';
+import { PanelContent, PanelEmptyRow } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import {
@@ -781,7 +782,7 @@ export function AgentList({
     allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
     const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
-    const devices: DeviceSection[] = [];
+    const loadedDevices: DeviceSection[] = [];
     const deviceDrafts = new Set<NewChatDraft>();
     let totalSimpleRows = 0;
 
@@ -816,7 +817,7 @@ export function AgentList({
         bArchived.sort((a, b) => b.archivedAt - a.archivedAt);
         for (const list of bArchivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
 
-        if (!root.cloudOnly && !binding.isLocal && !bChats.length && !bDrafts.length && !bArchived.length) continue;
+        if (!binding.isLocal && !bChats.length && !bDrafts.length && !bArchived.length) continue;
 
         let bEntries: ListEntry[];
         if (groupedByWorktree) {
@@ -893,7 +894,7 @@ export function AgentList({
             bEntries = [...bDrafts.map(draft => ({ kind: 'draft' as const, draft })), ...simpleRowEntries];
         }
 
-        devices.push({
+        loadedDevices.push({
             daemonId: binding.daemonId,
             machineName: root.daemonLabel(binding.daemonId),
             status: binding.status,
@@ -906,16 +907,31 @@ export function AgentList({
         });
     }
 
+    if (!groupedByWorktree && !grouped && allArchived.length && !draftItems.length && totalSimpleRows === 0) {
+        const archiveKeyFor = (daemonId: string) =>
+            loadedBindings.length === 1 ? SIMPLE_ARCHIVE_KEY : `${SIMPLE_ARCHIVE_KEY}:${daemonId}`;
+        for (const device of loadedDevices) {
+            if (device.archived.length === 0 || !device.state || !device.transport) continue;
+            device.entries.push({
+                kind: 'archive',
+                key: archiveKeyFor(device.daemonId),
+                chats: device.archived,
+                projectState: device.state,
+                transport: device.transport,
+            });
+        }
+    }
+
+    const devices = loadedDevices.filter(device => device.entries.length > 0);
     const seenDeviceIds = new Set(devices.map(device => device.daemonId));
     for (const binding of bindings ?? []) {
         if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
-        if (binding.state && !binding.state.backendOnly && binding.state.status === 'ready') continue;
         const loading =
             ensuringMachine === binding.daemonId ||
             binding.status === 'connecting' ||
             (!isTerminalStatus(binding.status) &&
                 (!binding.state || binding.state.status === 'loading' || isDaemonConnecting(binding.daemonId)));
-        if (!root.cloudOnly && !loading) continue;
+        if (!loading) continue;
         seenDeviceIds.add(binding.daemonId);
         devices.push({
             daemonId: binding.daemonId,
@@ -930,14 +946,11 @@ export function AgentList({
     }
     for (const choice of machineChoices ?? []) {
         if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
-        if (choice.binding?.state && !choice.binding.state.backendOnly && choice.binding.state.status === 'ready') {
-            continue;
-        }
         const loading =
             ensuringMachine === choice.daemonId ||
             choice.status === 'connecting' ||
             (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
-        if (!root.cloudOnly && !loading) continue;
+        if (!loading) continue;
         seenDeviceIds.add(choice.daemonId);
         devices.push({
             daemonId: choice.daemonId,
@@ -951,26 +964,14 @@ export function AgentList({
         });
     }
 
-    if (!groupedByWorktree && !grouped && allArchived.length && !draftItems.length && totalSimpleRows === 0) {
-        const archiveKeyFor = (daemonId: string) =>
-            loadedBindings.length === 1 ? SIMPLE_ARCHIVE_KEY : `${SIMPLE_ARCHIVE_KEY}:${daemonId}`;
-        for (const device of devices) {
-            if (device.archived.length === 0 || !device.state || !device.transport) continue;
-            device.entries.push({
-                kind: 'archive',
-                key: archiveKeyFor(device.daemonId),
-                chats: device.archived,
-                projectState: device.state,
-                transport: device.transport,
-            });
-        }
-    }
-
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
     const entries: ListEntry[] = [
         ...orphanDrafts.map(draft => ({ kind: 'draft' as const, draft })),
         ...devices.flatMap(device => device.entries),
     ];
+    const hasReadyDevice = loadedBindings.some(
+        binding => binding.status === 'connected' && binding.state.status === 'ready'
+    );
 
     const visibleRows = new Map<string, AgentRow>();
     const navigationIds = entries.flatMap(entry => {
@@ -1765,6 +1766,13 @@ export function AgentList({
                         selectionMode="single"
                         disallowEmptySelection
                         selectedKeys={selectedId}
+                        renderEmptyState={() => (
+                            <PanelEmptyRow>
+                                {hasReadyDevice
+                                    ? m.desktop_workspace_no_chats_yet()
+                                    : m.desktop_conversation_chats_unavailable()}
+                            </PanelEmptyRow>
+                        )}
                         onSelectionChange={keys => {
                             const [id] = keys === 'all' ? [] : keys;
 
@@ -1773,7 +1781,6 @@ export function AgentList({
                     >
                         {orphanDrafts.map(renderDraft)}
                         {devices.flatMap(device => {
-                            if (device.entries.length === 0 && !device.loading && !root.cloudOnly) return [];
                             if (!device.showHeader) return device.entries.map(renderEntry);
                             const sectionId = `@device:${device.daemonId}`;
                             const badgeStatus =
@@ -1836,11 +1843,13 @@ export function AgentList({
                                             key={`${LOADING_PREFIX}${device.daemonId}`}
                                             id={`${LOADING_PREFIX}${device.daemonId}`}
                                             text={m.desktop_loading_chats()}
-                                            icon={<Spinner size="xs" />}
                                             className={styles.deviceLoading}
                                             isDisabled
                                         >
-                                            <span className={styles.title}>{m.desktop_loading_chats()}</span>
+                                            <Text as="div" slot="label" className={styles.deviceLoadingLabel}>
+                                                <Spinner size="xs" />
+                                                <span className={styles.title}>{m.desktop_loading_chats()}</span>
+                                            </Text>
                                         </GridListItem>
                                     ) : (
                                         device.entries.map(renderEntry)

@@ -424,6 +424,13 @@ describe('Enrolled machines in one Space', () => {
         await renderList();
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
 
+        act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connecting' }));
+        await renderList();
+        expect(
+            container.querySelector('[data-device-section="enrolled:team:machine_build"] [role="status"]')
+        ).not.toBeNull();
+        act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connected' }));
+
         act(() => ui.setChatListLayout('folder'));
         await renderList();
         expect(
@@ -505,7 +512,7 @@ describe('Enrolled machines in one Space', () => {
         }
         root.dispose();
 
-        // 4. Web (cloudOnly) with a single connected machine: its header shows even without chats.
+        // 4. Web (cloudOnly) with a single connected machine and no chats shows the sidebar's empty state.
         const webBackends = new Backends();
         const remoteOnlyTransport = overrideTransport(remoteTransport, {
             isLocal: false,
@@ -564,9 +571,8 @@ describe('Enrolled machines in one Space', () => {
         await webBinding.state?.load();
         runInAction(() => webBinding.state!.chats.clear());
         const webUi = webRoot.ui.forProject(webUiId);
-        for (const layout of ['worktree', 'folder', 'simple'] as const) {
-            act(() => webUi.setChatListLayout(layout));
-            await act(async () =>
+        const renderWebList = (bindings = webBindings) =>
+            act(async () =>
                 reactRoot.render(
                     <RootStoreProvider value={webRoot}>
                         <ProjectUiProvider value={webUi}>
@@ -577,7 +583,7 @@ describe('Enrolled machines in one Space', () => {
                                         chats={[...webBinding.state!.chats.values()]}
                                         missing={new Set()}
                                         isCovered={false}
-                                        bindings={webBindings}
+                                        bindings={bindings}
                                     />
                                 </PlaceTransportProvider>
                             </ProjectProvider>
@@ -585,10 +591,18 @@ describe('Enrolled machines in one Space', () => {
                     </RootStoreProvider>
                 )
             );
-            expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')?.textContent).toBe(
-                'Build box'
-            );
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => webUi.setChatListLayout(layout));
+            await renderWebList();
+            expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')).toBeNull();
+            expect(container.querySelector('[aria-label="Agents"]')?.textContent).toContain('No chats yet');
+            expect(container.querySelector('[aria-label="New chat"]')).not.toBeNull();
         }
+        await renderWebList([{ ...webBinding, status: 'connecting' }]);
+        expect(
+            container.querySelector('[data-device-section="enrolled:team:machine_build"] [role="status"]')
+        ).not.toBeNull();
+        expect(container.querySelector('[aria-label="Agents"]')?.textContent).not.toContain('No chats yet');
         webRoot.dispose();
     });
 

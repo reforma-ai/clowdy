@@ -360,6 +360,7 @@
     "desktop_conversation_next_question": "Next question",
     "desktop_conversation_no_available_provider": "No available provider",
     "desktop_conversation_no_branch_commits": "No branch commits",
+    "desktop_conversation_chats_unavailable": "Chats unavailable",
     "desktop_conversation_no_chats": "No chats",
     "desktop_conversation_not_a_repository": "Not a repository",
     "desktop_conversation_open_page": "Open page",

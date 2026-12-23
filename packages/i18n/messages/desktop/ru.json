@@ -356,6 +356,7 @@
     "desktop_conversation_next_question": "Следующий вопрос",
     "desktop_conversation_no_available_provider": "Нет доступных провайдеров",
     "desktop_conversation_no_branch_commits": "В ветке нет коммитов",
+    "desktop_conversation_chats_unavailable": "Чаты недоступны",
     "desktop_conversation_no_chats": "Нет чатов",
     "desktop_conversation_not_a_repository": "Это не репозиторий",
     "desktop_conversation_open_page": "Открыть страницу",

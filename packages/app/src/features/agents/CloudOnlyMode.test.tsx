@@ -253,9 +253,8 @@ describe('cloudOnly workspace UI', () => {
         await settle();
 
         expect(container.textContent).not.toContain(m.desktop_first_device_title());
-        const device = container.querySelector('[data-device-header="enrolled:cloud:first_device"]');
-        expect(device?.textContent).toContain('MacBook');
-        expect(device?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
+        expect(container.querySelector('[data-device-header="enrolled:cloud:first_device"]')).toBeNull();
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_new_chat()}"]`)).not.toBeNull();
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
     });
 
@@ -288,9 +287,8 @@ describe('cloudOnly workspace UI', () => {
         await press(buttonNamed(document.body, m.desktop_connections_connect()));
         await settle();
 
-        expect(container.querySelector('[data-device-header="enrolled:cloud:first_device"]')?.textContent).toContain(
-            'MacBook'
-        );
+        expect(container.textContent).not.toContain(m.desktop_first_device_title());
+        expect(container.querySelector(`[aria-label="${m.desktop_conversation_new_chat()}"]`)).not.toBeNull();
     });
 
     it('omits desktop-only Settings pages and This computer section in cloudOnly mode', async () => {
@@ -1415,7 +1413,7 @@ describe('cloudOnly workspace UI', () => {
         }
     });
 
-    it('shows known offline Space devices in the left sidebar when zero machines are online and alongside online machines', async () => {
+    it('hides offline devices without chat rows while preserving the unavailable message and online chats', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -1511,17 +1509,14 @@ describe('cloudOnly workspace UI', () => {
             );
         });
 
-        // 1. An offline device keeps its sidebar entry while the center explains why chats cannot start.
-        const macHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]');
-        expect(macHeader).not.toBeNull();
-        expect(macHeader?.getAttribute('data-device-platform')).toBe('darwin');
-        expect(macHeader?.textContent).toContain('MacBook');
-        expect(macHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(m.desktop_conversation_offline());
+        // The center explains why chats cannot start when every machine is offline.
+        expect(container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]')).toBeNull();
+        expect(container.textContent).toContain(m.desktop_conversation_chats_unavailable());
         expect(container.textContent).toContain(m.desktop_conversation_no_machine_is_available_for_this_space_yet());
         expect(container.querySelector(`[aria-label="${m.desktop_conversation_message()}"]`)).toBeNull();
         expect(container.textContent).not.toContain(m.desktop_conversation_no_chats());
 
-        // 2. Switching to a Space when an online and an offline machine are both registered shows both device headers in the sidebar.
+        // The other Space shows the online machine with chats.
         const studioSpace = root.navigationProjects.find(p => p.name === 'Studio')!;
         act(() => root.selectProject(studioSpace.id, { instant: true }));
         machines = [
@@ -1546,11 +1541,7 @@ describe('cloudOnly workspace UI', () => {
         const onlineHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_online"]');
         expect(onlineHeader?.getAttribute('data-device-platform')).toBe('linux');
         expect(onlineHeader?.querySelector('[data-status]')).toBeNull();
-        const offlinePeerHeader = container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]');
-        expect(offlinePeerHeader?.getAttribute('data-device-platform')).toBe('darwin');
-        expect(offlinePeerHeader?.querySelector('[data-status="offline"]')?.textContent).toBe(
-            m.desktop_conversation_offline()
-        );
+        expect(container.querySelector('[data-device-header="enrolled:cloud:mach_offline_mac"]')).toBeNull();
     });
 
     it('holds remembered enrolled selection while spaces load and does not auto-ensure another machine', async () => {
@@ -1955,7 +1946,7 @@ describe('cloudOnly workspace UI', () => {
         expect(root.spaceMachineChoices(root.selectedProjectId!)[0]?.online).toBe(true);
     });
 
-    it('loads multiple Space devices in parallel in the sidebar so a fast device renders while a slow one still loads', async () => {
+    it('shows devices while they load in parallel and removes a section that finishes with no chats', async () => {
         act(() => reactRoot.unmount());
         container.remove();
         root.dispose();
@@ -1994,8 +1985,7 @@ describe('cloudOnly workspace UI', () => {
         const slowRootSnap = await slowTransport.getRootSnapshot();
         const slowProjectId = slowRootSnap.projects.find(p => !p.personal)!.id;
         const slowBaseSnap = await slowTransport.getProjectSnapshot(slowProjectId);
-        const slowChat = { ...slowBaseSnap.chats[0]!, id: 'cht_slow_1', title: 'Slow Linux deploy' };
-        const slowProjectSnap = { ...slowBaseSnap, chats: [slowChat], runs: [] };
+        const slowProjectSnap = { ...slowBaseSnap, chats: [], runs: [] };
         vi.spyOn(slowTransport, 'getRootSnapshot').mockResolvedValue({
             ...slowRootSnap,
             spaceLinks: [{ projectId: slowProjectId, backendId: 'backend_cloud', spaceId: 'spc_1' }],
@@ -2100,15 +2090,16 @@ describe('cloudOnly workspace UI', () => {
         expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_slow"]')).not.toBeNull();
         expect(root.selectedProjectUi?.draft).toBe(false);
 
-        // Slow Linux finishes -> both devices show their chats with no loading rows left.
+        // Slow Linux finishes empty, leaving only the device with chats.
         await act(async () => {
             releaseSlowProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
         expect(container.querySelector('[data-key="@loading:enrolled:cloud:mach_slow"]')).toBeNull();
-        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')?.textContent).toContain(
-            'Slow Linux deploy'
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_slow"]')).toBeNull();
+        expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')?.textContent).toContain(
+            'Fast Mac thread'
         );
     });
 

@@ -351,6 +351,7 @@
     "desktop_conversation_next_question": "Siguiente pregunta",
     "desktop_conversation_no_available_provider": "No hay proveedores disponibles",
     "desktop_conversation_no_branch_commits": "La rama todavía no tiene commits",
+    "desktop_conversation_chats_unavailable": "Chats no disponibles",
     "desktop_conversation_no_chats": "No hay chats",
     "desktop_conversation_not_a_repository": "No es un repositorio",
     "desktop_conversation_open_page": "Abrir página",

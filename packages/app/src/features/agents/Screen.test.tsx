@@ -782,7 +782,7 @@ describe('the new-chat row', () => {
         expect(editor().getText()).toContain('half a thought');
     });
 
-    it('shows a selected draft when the project has no chat', async () => {
+    it('shows the initial draft and an empty sidebar after closing it in a project with no chats', async () => {
         store.selectProject(FIXTURE_EMPTY_PROJECT_ID);
         await vi.waitFor(() => expect(store.selectedProject?.status).toBe('ready'));
         await draw(() => store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).setChatListLayout('simple'));
@@ -791,6 +791,11 @@ describe('the new-chat row', () => {
         expect(rowKeys()).toEqual([`@draft:${draft}`]);
         expect(isSelected(`@draft:${draft}`)).toBe(true);
         expect(field()).not.toBeNull();
+
+        await press(rowOf(`@draft:${draft}`).querySelector<HTMLElement>('button[aria-label="Close draft"]')!);
+        await draw();
+        expect(container.textContent).toContain(m.desktop_workspace_no_chats_yet());
+        expect(buttonNamed(m.desktop_conversation_new_chat())).not.toBeNull();
     });
 
     it('uses the new worktree default for the first draft in an empty project', async () => {
