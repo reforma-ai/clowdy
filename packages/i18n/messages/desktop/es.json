@@ -4295,5 +4295,6 @@
                 "category=*": "Se descartaron {count} archivos"
             }
         }
-    ]
+    ],
+    "desktop_git_files_partly_discarded": "Se descartaron {done} de {total} archivos"
 }

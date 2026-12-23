@@ -137,11 +137,12 @@ export function openDiscardFilesDialog({ files, all, discard }: DiscardFilesDial
             initialFocus: 'cancel',
             errorIn: 'dialog',
             onConfirm: async () => {
-                const { warning } = await discard();
-                const title = m.desktop_git_files_discarded({ count });
+                const { discarded, warning } = await discard();
+                const title = m.desktop_git_files_discarded({ count: discarded.length });
 
                 if (warning !== undefined) toast.warning({ title, message: warning, timeout: 8000 });
-                else toast.success({ message: title });
+                // Files that stopped being changed while the dialog was open were not sent: nothing done is nothing to tell.
+                else if (discarded.length > 0) toast.success({ message: title });
             },
         },
         { width: 420 }

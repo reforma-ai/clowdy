@@ -27,7 +27,7 @@ import { commitDraftOf } from './CommitDraft';
 import { commitLabel, commitTarget, isFetchFirst, SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
 import { openDiscardDialog, openDiscardFilesDialog } from './DiscardDialog';
-import { discardChanges } from './discardChanges';
+import { discardChanges, discardFiles } from './discardChanges';
 import { discardableFiles } from './discardRules';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
@@ -182,6 +182,16 @@ function CommitFileList({
     useEffect(() => {
         if (contextMenu.isOpen && !menuFile) close();
     }, [contextMenu.isOpen, menuFile, close]);
+    // Files that went leave the selection, so one that comes back is not selected again.
+    const names = files.map(file => file.path).join('\0');
+    useEffect(() => {
+        const present = new Set(names.split('\0'));
+        setSelected(current =>
+            [...current].every(path => present.has(path))
+                ? current
+                : new Set([...current].filter(path => present.has(path)))
+        );
+    }, [names]);
 
     const selectMenuFile = (row: Element | null) => {
         const path = row?.getAttribute('data-key');
@@ -240,12 +250,11 @@ function CommitFileList({
         if (chosen.length === 0) return;
         openDiscardFilesDialog({
             files: chosen,
-            discard: () =>
-                discardChanges(
-                    model,
-                    transport,
-                    chosen.map(file => file.path)
-                ),
+            discard: discardFiles(
+                model,
+                transport,
+                chosen.map(file => file.path)
+            ),
         });
     };
 
@@ -346,6 +355,8 @@ function ChangedFilesHeading({
     const contextMenu = useContextMenu();
     const { close } = contextMenu;
     const discardable = discardableOf(files, checklistDiscardable(draft));
+    // `all changes` only when it is: a file that cannot be discarded (a conflict, a submodule) makes it a count, as the menu of a selection says it.
+    const everyFile = discardable.length === files.length;
 
     useEffect(() => () => close(), [close, model]);
 
@@ -353,13 +364,12 @@ function ChangedFilesHeading({
         if (discardable.length === 0) return;
         openDiscardFilesDialog({
             files: discardable,
-            all: true,
-            discard: () =>
-                discardChanges(
-                    model,
-                    transport,
-                    discardable.map(file => file.path)
-                ),
+            all: everyFile,
+            discard: discardFiles(
+                model,
+                transport,
+                discardable.map(file => file.path)
+            ),
         });
     };
 
@@ -391,7 +401,11 @@ function ChangedFilesHeading({
                             icon={<Undo aria-hidden="true" />}
                             isDanger
                             isDisabled={discardable.length === 0}
-                            text={m.desktop_git_discard_all_changes_menu()}
+                            text={
+                                everyFile
+                                    ? m.desktop_git_discard_all_changes_menu()
+                                    : m.desktop_git_discard_files_menu({ count: discardable.length })
+                            }
                         />
                     </Menu>
                 </Popover>

@@ -4384,9 +4384,9 @@
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Отменить в {count} файле",
-                "category=few": "Отменить в {count} файлах",
-                "category=*": "Отменить в {count} файлах"
+                "category=one": "Отменить изменения в {count} файле",
+                "category=few": "Отменить изменения в {count} файлах",
+                "category=*": "Отменить изменения в {count} файлах"
             }
         }
     ],
@@ -4428,5 +4428,6 @@
                 "category=*": "Изменения в {count} файлах отменены"
             }
         }
-    ]
+    ],
+    "desktop_git_files_partly_discarded": "Изменения отменены в {done} из {total} файлов"
 }
