@@ -31,7 +31,25 @@ describe.skipIf(process.platform === 'win32')('installation probe', () => {
         expect([result.status, result.stdout]).toEqual([0, 'x64']);
     });
 
-    it('refuses stale daemon data rather than reporting absence', () => {
+    it('allows retry when the first install left only its lock file', () => {
+        const server = path.join(dir, '.local/share/clowdy/server');
+        mkdirSync(server, { recursive: true });
+        writeFileSync(path.join(server, '.lock'), '');
+        const result = probe();
+        expect([result.status, result.stdout]).toEqual([0, 'x64']);
+    });
+
+    it.each(['.lock', '.other'])('refuses an unexpected symlink at %s in the server directory', name => {
+        const server = path.join(dir, '.local/share/clowdy/server');
+        mkdirSync(server, { recursive: true });
+        symlinkSync('missing', path.join(server, name));
+        expect(probe().status).toBe(41);
+    });
+
+    it('refuses stale daemon data even when the server directory only contains its lock', () => {
+        const server = path.join(dir, '.local/share/clowdy/server');
+        mkdirSync(server, { recursive: true });
+        writeFileSync(path.join(server, '.lock'), '');
         const data = path.join(dir, '.local/share/clowdy/daemon');
         mkdirSync(data, { recursive: true });
         writeFileSync(path.join(data, 'daemon.json'), '{}');

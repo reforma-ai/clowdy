@@ -1032,6 +1032,71 @@ test('connectAuto connects active SSH hosts on startup, skips explicitly disconn
     expect(service.state().statuses[beta.id]?.state).toBe('connected');
 });
 
+test('pauses saved SSH tunnels and resumes only hosts with auto-connect enabled', async () => {
+    const { service } = await setup({
+        alpha: { outcome: 'connected', port: 51000 },
+        beta: { outcome: 'connected', port: 51001 },
+    });
+    const alpha = await service.save({ host: 'alpha' });
+    const beta = await service.save({ host: 'beta' });
+    await service.disconnect(beta.id);
+    await service.connectAuto();
+    expect(service.address(alpha.id)).toBeDefined();
+
+    service.setPaused(true);
+    await service.connectAuto();
+    await expect(service.connect(alpha.id)).rejects.toThrow('paused');
+    expect(service.address(alpha.id)).toBeUndefined();
+    expect(service.state().environments.map(({ id, autoConnect }) => [id, autoConnect])).toEqual([
+        [alpha.id, undefined],
+        [beta.id, false],
+    ]);
+
+    service.setPaused(false);
+    await vi.waitFor(() => expect(service.state().statuses[alpha.id]?.state).toBe('connected'));
+    expect(service.address(beta.id)).toBeUndefined();
+});
+
+test('pausing closes an SSH control master even while its tunnel is being replaced', async () => {
+    const run = vi.fn(runner.run);
+    const { service, connections } = await setup({}, { ...runner, run }, undefined, {
+        paths: sshPaths('/tmp/test-known-hosts', 'linux', '/tmp/test-clowdy-ssh'),
+    });
+    const host = await service.save({ host: 'build' });
+    await service.connect(host.id);
+    const stopping = Promise.withResolvers<void>();
+    const connection = connections[0]!;
+    const stop = connection.stop.bind(connection);
+    const stopStarted = vi.spyOn(connection, 'stop').mockImplementationOnce(async () => {
+        await stopping.promise;
+        await stop();
+    });
+    const replacing = service.connect(host.id);
+    await vi.waitFor(() => expect(stopStarted).toHaveBeenCalled());
+
+    service.setPaused(true);
+    stopping.resolve();
+    await replacing;
+    await vi.waitFor(() =>
+        expect(run.mock.calls.some(([program, args]) => program === 'ssh' && args.includes('exit'))).toBe(true)
+    );
+    expect(service.address(host.id)).toBeUndefined();
+});
+
+test('resuming leaves an SSH device disconnected when a manual disconnect is queued', async () => {
+    const { service } = await setup();
+    const host = await service.save({ host: 'build' });
+    service.setPaused(true);
+
+    const disconnecting = service.disconnect(host.id);
+    service.setPaused(false);
+    await disconnecting;
+    await service.connectAuto();
+
+    expect(service.state().environments[0]?.autoConnect).toBe(false);
+    expect(service.address(host.id)).toBeUndefined();
+});
+
 test('persists detected distro from connected health, preserves it on rename, and clears it when host changes', async () => {
     const scripts: Record<string, Script> = {
         build: { outcome: 'connected', port: 51000, distro: 'ubuntu' },

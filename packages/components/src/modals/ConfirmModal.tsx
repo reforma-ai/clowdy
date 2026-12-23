@@ -47,6 +47,8 @@ export type OpenConfirmModalOptions = {
      * A third way out, drawn at the start of the row, apart from Cancel and Confirm at its end: Discard beside Save. Pressing it runs `onPress` and closes the dialog.
      */
     secondaryAction?: { label: string; onPress: () => void };
+    /** How far the buttons sit from the content: the gap of the dialog (the default), or as far as they sit from the dialog's edge, for content that ends in a block of its own (a card). */
+    actionsSpacing?: 'gap' | 'edge';
 };
 
 const DEFAULT_MODAL_OPTIONS: ModalOptionsRaw = {
@@ -129,6 +131,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     confirmDisabledReason,
     onConfirm,
     secondaryAction,
+    actionsSpacing = 'gap',
 }: OpenConfirmModalOptions) {
     const { modal } = useModalContext();
     const titleId = useModalTitleId();
@@ -191,7 +194,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
 
     return (
         <Box
-            gap="xl"
+            gap={actionsSpacing === 'edge' ? 'xxl' : 'xl'}
             padding="xxl"
             onKeyDown={event => {
                 if (

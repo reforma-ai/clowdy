@@ -98,6 +98,12 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
 
     const bridge = desktopBackends();
+    let remoteDevicesPaused: boolean | undefined;
+    const stopRemoteDevicesPaused = bridge?.onRemoteDevicesPausedChange?.(paused => {
+        remoteDevicesPaused = paused;
+        windowRoot?.applyRemoteDevicesPaused(paused);
+    });
+    const initialRemoteDevicesPaused = await bridge?.remoteDevicesPaused?.().catch(() => undefined);
     const root = new RootStore(transport, {
         notify: showNotice,
         activityEvent: notifyActivity,
@@ -105,6 +111,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         backends,
         primaryDaemonId: config.kind === 'daemon' ? config.daemonId : undefined,
         ensureWorkspace: bridge?.ensureWorkspace,
+        remoteDevicesPaused: remoteDevicesPaused ?? initialRemoteDevicesPaused,
     });
     const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopWatchingLinks = root.watchLinks();
@@ -176,6 +183,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         stopResume?.();
         stopBrowserWake();
         stopWorkspaceStatus?.();
+        stopRemoteDevicesPaused?.();
         stopNotificationClicks?.();
         stopNotificationFailures?.();
         stopUpdates?.();

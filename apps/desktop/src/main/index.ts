@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
@@ -913,6 +913,10 @@ function start(): void {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
+        const remotePauseFile = path.join(app.getPath('userData'), 'remote-devices-paused');
+        let remoteDevicesPaused = existsSync(remotePauseFile);
+        backends.setRemoteWorkspacesPaused(remoteDevicesPaused);
+        remote.setPaused(remoteDevicesPaused);
         void remote.connectAuto();
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
@@ -1071,6 +1075,22 @@ function start(): void {
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
             backends,
+            remoteDeviceConnections: {
+                paused: () => remoteDevicesPaused,
+                setPaused: paused => {
+                    if (paused === remoteDevicesPaused) return;
+                    if (paused) {
+                        remote.assertCanPause();
+                        writeFileSync(remotePauseFile, '', { mode: 0o600 });
+                    } else {
+                        rmSync(remotePauseFile, { force: true });
+                    }
+                    remoteDevicesPaused = paused;
+                    toAppWindows(BACKEND_CHANNELS.remoteDevicesPausedChanged, paused);
+                    backends.setRemoteWorkspacesPaused(paused);
+                    remote.setPaused(paused);
+                },
+            },
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
             mcpOAuth,
         });

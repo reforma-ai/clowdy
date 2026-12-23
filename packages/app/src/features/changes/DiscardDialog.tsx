@@ -1,10 +1,8 @@
-import { Box } from '@clowdy/components/Box';
 import { Card } from '@clowdy/components/Card';
 import { FileIcon } from '@clowdy/components/FileIcon';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { PathText } from '@clowdy/components/PathText';
 import { Show } from '@clowdy/components/Show';
-import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
@@ -39,18 +37,6 @@ function DiscardFileCard({ files, more = 0 }: { files: readonly Pick<GitChangedF
     );
 }
 
-/** The body of the confirmation: which file, and what happens to it. */
-export function DiscardMessage({ file, body }: { file: Pick<GitChangedFile, 'path'>; body: string }) {
-    return (
-        <Box gap="md">
-            <DiscardFileCard files={[file]} />
-            <Text variant="md" color="secondary">
-                {body}
-            </Text>
-        </Box>
-    );
-}
-
 /** Confirms the selected file, starting on Cancel. Failures stay in the dialog; a completed discard gets a short toast. */
 export function openDiscardDialog({ file, discard, context }: DiscardDialogOptions): void {
     const words = discardWords(file);
@@ -59,7 +45,9 @@ export function openDiscardDialog({ file, discard, context }: DiscardDialogOptio
     openConfirmModal(
         {
             title: words.title,
-            message: <DiscardMessage file={file} body={context ? `${words.body} ${context}` : words.body} />,
+            description: context ? `${words.body} ${context}` : words.body,
+            message: <DiscardFileCard files={[file]} />,
+            actionsSpacing: 'edge',
             get confirmLabel() {
                 return m.common_discard_changes();
             },
@@ -103,21 +91,6 @@ function discardFilesBody(files: DiscardFilesDialogOptions['files']): string {
     return m.desktop_git_discard_files_mixed({ count: added });
 }
 
-/** The body of the confirmation of several files: their paths, at most `DISCARD_LISTED_NAMES` of them, and what happens to them. */
-export function DiscardFilesMessage({ files, body }: { files: DiscardFilesDialogOptions['files']; body: string }) {
-    const listed = files.slice(0, DISCARD_LISTED_NAMES);
-    const more = files.length - listed.length;
-
-    return (
-        <Box gap="md">
-            <DiscardFileCard files={listed} more={more} />
-            <Text variant="md" color="secondary">
-                {body}
-            </Text>
-        </Box>
-    );
-}
-
 /** Confirms several files at once, starting on Cancel, with one request for all of them. One file is the dialog of one file. */
 export function openDiscardFilesDialog({ files, all, discard }: DiscardFilesDialogOptions): void {
     if (files.length === 0) return;
@@ -131,7 +104,14 @@ export function openDiscardFilesDialog({ files, all, discard }: DiscardFilesDial
     openConfirmModal(
         {
             title: all ? m.desktop_git_discard_all_changes_question() : m.desktop_git_discard_files_question({ count }),
-            message: <DiscardFilesMessage files={files} body={discardFilesBody(files)} />,
+            description: discardFilesBody(files),
+            message: (
+                <DiscardFileCard
+                    files={files.slice(0, DISCARD_LISTED_NAMES)}
+                    more={Math.max(0, files.length - DISCARD_LISTED_NAMES)}
+                />
+            ),
+            actionsSpacing: 'edge',
             confirmLabel: all
                 ? m.desktop_git_discard_all_changes_button()
                 : m.desktop_git_discard_files_button({ count }),
