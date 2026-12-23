@@ -13,21 +13,19 @@ export interface AppMenuOptions {
 
 export interface UpdateMenuState {
     readonly pending: boolean;
-    start: () => void;
+    start: () => Promise<void>;
 }
 
-/** A single check shared by every menu created while it runs. */
+/** A single check shared by the app menu and the Settings action. */
 export function createUpdateMenuState(check: () => Promise<void>, refresh: () => void): UpdateMenuState {
-    let pending = false;
+    let pending: Promise<void> | undefined;
     return {
         get pending() {
-            return pending;
+            return pending !== undefined;
         },
         start: () => {
-            if (pending) return;
-            pending = true;
-            refresh();
-            void Promise.resolve()
+            if (pending) return pending;
+            pending = Promise.resolve()
                 .then(check)
                 .catch((error: unknown) =>
                     console.warn(
@@ -36,9 +34,11 @@ export function createUpdateMenuState(check: () => Promise<void>, refresh: () =>
                     )
                 )
                 .finally(() => {
-                    pending = false;
+                    pending = undefined;
                     refresh();
                 });
+            refresh();
+            return pending;
         },
     };
 }
@@ -78,7 +78,7 @@ export function createAppMenu({ updateCheck, viewOwner }: AppMenuOptions = {}): 
                   id: 'check-for-updates',
                   label: m.main_check_for_updates(),
                   enabled: !updateCheck.pending,
-                  click: updateCheck.start,
+                  click: () => void updateCheck.start(),
               },
           ]
         : [];

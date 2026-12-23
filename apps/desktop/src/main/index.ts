@@ -234,7 +234,17 @@ const openWith = createOpenWith(
 const clipboardFiles = createClipboardFiles(systemClipboardFilesDeps(clipboard, ClipboardItem));
 
 /** What the app knows about its updates, which Settings > About reads; every window is told when it changes. */
-const updateStatus: UpdateStatus = { shell: app.getVersion(), bundle: 0, ready: null, daemonWaiting: false };
+declare const __CLOWDY_DEV_REVISION__: string | undefined;
+const updateStatus: UpdateStatus = {
+    shell: app.getVersion(),
+    bundle: 0,
+    ready: null,
+    daemonWaiting: false,
+    canCheck: false,
+    ...(!app.isPackaged && {
+        devRevision: typeof __CLOWDY_DEV_REVISION__ === 'string' ? __CLOWDY_DEV_REVISION__ : null,
+    }),
+};
 
 function changeUpdateStatus(change: Partial<UpdateStatus>): void {
     Object.assign(updateStatus, change);
@@ -1050,6 +1060,7 @@ function start(): void {
             },
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),
+            checkForUpdates: () => menuOptions.updateCheck?.start(),
             getUpdateStatus: () => ({ ...updateStatus }),
             replaceDaemon: async () => void (await keeper?.replaceNow()),
             listOpenApps: openWith.listApps,
@@ -1134,6 +1145,7 @@ function start(): void {
                 version => changeUpdateStatus({ ready: version }),
                 check => {
                     menuOptions = { updateCheck: createUpdateMenuState(check, refreshAppMenu) };
+                    changeUpdateStatus({ canCheck: true });
                     refreshAppMenu();
                 }
             )

@@ -71,6 +71,7 @@ export const IPC_CHANNELS = {
     daemonChanged: 'desktop:daemon-changed',
     ready: 'desktop:ready',
     restartToUpdate: 'desktop:restart-to-update',
+    checkForUpdates: 'desktop:check-for-updates',
     /** Renderer to main: what is known about updates right now. */
     getUpdateStatus: 'desktop:get-update-status',
     /** Main to renderer: that status changed. */
@@ -116,6 +117,10 @@ export interface UpdateStatus {
     shell: string;
     /** The running bundle's number; 0 when the app runs without one. */
     bundle: number;
+    /** The source revision of a development shell, or null if it was built without a Git checkout. */
+    devRevision?: string | null;
+    /** A shell release or OTA feed can be checked from this build. */
+    canCheck?: boolean;
     /** An OTA bundle installed during this run, which starts at the next launch. */
     ready: number | null;
     /** The daemon is from an older bundle and waits for its agent runs to end before it is replaced. */
@@ -126,7 +131,7 @@ export interface UpdateStatus {
 export function parseUpdateStatus(value: unknown): UpdateStatus | undefined {
     if (typeof value !== 'object' || value === null) return undefined;
 
-    const { shell, bundle, ready, daemonWaiting } = value as Record<string, unknown>;
+    const { shell, bundle, ready, daemonWaiting, devRevision, canCheck } = value as Record<string, unknown>;
 
     if (typeof shell !== 'string' || !Number.isSafeInteger(bundle) || typeof daemonWaiting !== 'boolean') {
         return undefined;
@@ -134,7 +139,14 @@ export function parseUpdateStatus(value: unknown): UpdateStatus | undefined {
 
     if (ready !== null && !Number.isSafeInteger(ready)) return undefined;
 
-    return { shell, bundle: bundle as number, ready: ready as number | null, daemonWaiting };
+    return {
+        shell,
+        bundle: bundle as number,
+        ready: ready as number | null,
+        daemonWaiting,
+        ...(typeof devRevision === 'string' || devRevision === null ? { devRevision } : {}),
+        ...(typeof canCheck === 'boolean' ? { canCheck } : {}),
+    };
 }
 
 /** A program that can open a folder or a file: an editor or a file manager, found on this computer. `id` is the catalog's, `name` is what the person reads, and `icon` is its own icon as a `data:` image, none when it could not be read. */
@@ -425,6 +437,8 @@ export interface DesktopBridge {
     ready: () => Promise<boolean | undefined>;
     /** What the app knows about its updates now. */
     getUpdateStatus: () => Promise<UpdateStatus>;
+    /** Runs the native manual update check, shared with the app menu. Older shells omit it. */
+    checkForUpdates?: () => Promise<void>;
     /** Called with the status each time it changes. Returns a function that stops listening. */
     onUpdateStatus: (listener: (status: UpdateStatus) => void) => () => void;
     /** Restarts the app into the installed update. */

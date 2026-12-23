@@ -81,6 +81,17 @@ function callFrom(frame: { url: string } | null, mainFrame: unknown = frame) {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
+test('only the trusted main frame can request an update check', async () => {
+    const checkForUpdates = vi.fn(async () => undefined);
+    const check = register({ checkForUpdates }).handlers.get(IPC_CHANNELS.checkForUpdates)!;
+    const frame = { url: `${TRUSTED}/` };
+
+    expect(() => check(callFrom(frame, { ...frame }))).toThrow('Untrusted sender');
+    expect(() => check(callFrom({ url: 'https://example.com/' }))).toThrow('Untrusted sender');
+    await expect(check(callFrom(frame))).resolves.toBeUndefined();
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+});
+
 test('the app page cannot apply an isolated folder removal confirmation', async () => {
     const { handlers } = register();
     const event = callFrom({ url: `${TRUSTED}/` });

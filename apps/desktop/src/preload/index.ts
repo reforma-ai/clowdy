@@ -374,6 +374,7 @@ const desktop: DesktopBridge = {
     },
     ready: () => ipcRenderer.invoke(IPC_CHANNELS.ready),
     restartToUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.restartToUpdate),
+    checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates),
     replaceDaemon: () => ipcRenderer.invoke(IPC_CHANNELS.replaceDaemon),
     getUpdateStatus: async () => {
         const status = parseUpdateStatus(await ipcRenderer.invoke(IPC_CHANNELS.getUpdateStatus));

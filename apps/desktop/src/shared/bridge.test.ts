@@ -18,6 +18,16 @@ describe('parseUpdateStatus', () => {
         expect(parseUpdateStatus({ ...status, extra: 'x' })).toEqual(status);
     });
 
+    test('preserves the build revision and update check capability across the preload', () => {
+        const development = { ...status, bundle: 0, devRevision: 'abcdef12', canCheck: false };
+        expect(parseUpdateStatus(development)).toEqual(development);
+        expect(parseUpdateStatus({ ...development, devRevision: null, canCheck: true })).toEqual({
+            ...development,
+            devRevision: null,
+            canCheck: true,
+        });
+    });
+
     test.each([
         ['nothing', undefined],
         ['null', null],

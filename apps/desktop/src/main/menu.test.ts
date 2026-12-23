@@ -189,10 +189,11 @@ describe('Check for Updates', () => {
         focusAsk = true;
         refresh();
         expect(findItem('check-for-updates', menu)?.enabled).toBe(false);
-        original.click!();
+        const settingsCheck = state.start();
         await Promise.resolve();
         expect(check).toHaveBeenCalledOnce();
         finish();
+        await settingsCheck;
         await vi.waitFor(() => expect(findItem('check-for-updates', menu)?.enabled).toBe(true));
     });
 });

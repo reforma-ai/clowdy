@@ -363,7 +363,12 @@ async function startApp(): Promise<void> {
             .catch((error: unknown) =>
                 console.warn('The speech runtime did not download; dictation is unavailable in this run:', error)
             );
-        await buildMain(path.join(desktopRoot, 'dist'));
+        const revision = await $`git rev-parse --short=8 HEAD`.cwd(repoRoot).quiet().nothrow();
+        await buildMain(path.join(desktopRoot, 'dist'), {
+            ...(revision.exitCode === 0 && {
+                __CLOWDY_DEV_REVISION__: JSON.stringify(revision.text().trim()),
+            }),
+        });
     } catch (error) {
         console.error(error);
         console.error('Main, preload, or the native addon did not build; save a fix to try again.');

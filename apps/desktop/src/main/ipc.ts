@@ -123,6 +123,8 @@ export interface IpcActions {
     ready: () => Promise<boolean | undefined>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
     restartToUpdate: () => void;
+    /** Runs the same manual check as the app menu, when this shell has an update source. */
+    checkForUpdates?: () => Promise<void> | undefined;
     /** What is known about updates now. */
     getUpdateStatus: () => UpdateStatus;
     /** Replaces an old daemon now, though it has agent runs in progress; without an old one, nothing happens. */
@@ -159,6 +161,7 @@ export function registerIpc(
         getDaemon,
         ready,
         restartToUpdate,
+        checkForUpdates,
         getUpdateStatus,
         replaceDaemon,
         listOpenApps,
@@ -456,6 +459,11 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.restartToUpdate, event => {
         assertTrustedSender(event, trustedOrigin);
         restartToUpdate();
+    });
+
+    ipcMain.handle(IPC_CHANNELS.checkForUpdates, event => {
+        assertTrustedSender(event, trustedOrigin);
+        return checkForUpdates?.();
     });
 
     ipcMain.handle(IPC_CHANNELS.getUpdateStatus, event => {
