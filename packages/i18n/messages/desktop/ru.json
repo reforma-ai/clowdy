@@ -2868,6 +2868,7 @@
     "desktop_thread_started": "Ветка запущена",
     "desktop_thread_stopped": "Ветка остановлена",
     "desktop_thread_stop_failed": "Ветка не остановлена",
+    "desktop_thread_archived": "Ветка архивирована",
     "desktop_thread_waited": "Дождался ветки",
     "desktop_thread_log_read": "Прочитал журнал ветки",
     "desktop_thread_output_read": "Прочитал вывод ветки",
@@ -3491,6 +3492,18 @@
                 "category=one": "остановил {count} ветку",
                 "category=few": "остановил {count} ветки",
                 "category=*": "остановил {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_archive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "архивировал {count} ветку",
+                "category=few": "архивировал {count} ветки",
+                "category=many": "архивировал {count} веток",
+                "category=*": "архивировал {count} ветки"
             }
         }
     ],

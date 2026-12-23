@@ -2786,6 +2786,7 @@
     "desktop_thread_started": "Hilo iniciado",
     "desktop_thread_stopped": "Hilo detenido",
     "desktop_thread_stop_failed": "El hilo sigue en ejecución",
+    "desktop_thread_archived": "Hilo archivado",
     "desktop_thread_waited": "Esperó al hilo",
     "desktop_thread_log_read": "Leyó el registro del hilo",
     "desktop_thread_output_read": "Leyó la salida del hilo",
@@ -3393,6 +3394,16 @@
             "match": {
                 "category=one": "detuvo {count} hilo",
                 "category=*": "detuvo {count} hilos"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_archive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "archivó {count} hilo",
+                "category=*": "archivó {count} hilos"
             }
         }
     ],

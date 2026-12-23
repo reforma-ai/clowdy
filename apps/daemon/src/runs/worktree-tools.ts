@@ -6,11 +6,10 @@ import { z } from 'zod';
 import { getChatOwner } from '../actor';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
-import { getChat, listChatDescendants, runsOfChat, setChatPlace } from '../db/chats';
-import { getRunWork, setRunWork } from '../db/runs';
+import { getChat, listChatDescendants, runsOfChat } from '../db/chats';
+import { getRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
-import { chatFolder, requireChat, saveChat } from '../domain/chats';
-import { forgetRewindPoints } from '../domain/items';
+import { chatFolder, saveChat } from '../domain/chats';
 import { workingFolder } from '../domain/places';
 import { queueOf, withQueue } from '../domain/queue';
 import {
@@ -30,7 +29,7 @@ import {
 } from '../domain/workspaces';
 import { conflict, invalid } from '../errors';
 import { workingTreeRoot } from '../git/state';
-import { MOVED_SESSION_PREFIX } from './sessionReconstruction';
+import { applyMovedPlace, samePlaceDescendants } from './chatMove';
 import { defineTool } from './tool-kit';
 
 import type { Chat, ChatWorkspace, Project, ProjectFolder, Run } from '@clowdy/protocol';
@@ -60,6 +59,7 @@ function assertSubtreeReadyForMove(store: Store, chat: Chat): void {
     }
     for (const { chat: descendant } of listChatDescendants(store.db, chat.id)) {
         assertChatAvailable(store, descendant.id);
+        assertNoPendingChatChange(store, descendant.id);
         if (runsOfChat(store.db, descendant.id).some(candidate => !isTerminalRunStatus(candidate.status))) {
             throw conflict(`The thread "${descendant.title}" below this chat is still working. Stop it first.`);
         }
@@ -95,7 +95,7 @@ export function worktreeTools(deps: ToolDeps, run: Run): ToolDefinition[] {
 
 /** `worktree_move` of the chat `chatId`, moving the chat to a newly created (and prepared) worktree or an existing worktree. */
 export function worktreeMoveTool(deps: ToolDeps, run: Run, chatId: string): ToolDefinition {
-    const { store, runs, config, gitNetwork } = deps;
+    const { store, runs, threads, config, gitNetwork } = deps;
 
     return defineTool(
         'worktree_move',
@@ -154,16 +154,29 @@ export function worktreeMoveTool(deps: ToolDeps, run: Run, chatId: string): Tool
                     throw invalid('Only an active root chat can move to a worktree');
                 }
                 assertSubtreeReadyForMove(store, latest);
-                const compactRemoved = queueOf(latest).filter(entry => entry.command !== 'compact');
-                if (compactRemoved.length !== queueOf(latest).length) {
-                    saveChat(store, withQueue(latest, compactRemoved, latest.queuePaused));
+                const latestProject = runs.projectOf(runs.require(run.id));
+                chatFolder(latestProject, targetFolderId);
+                const descendants = samePlaceDescendants(store, latestProject, latest);
+                if (descendants.length) {
+                    store.assertIdleSessionsStopped({ chatIds: new Set(descendants.map(each => each.id)) });
                 }
-                setChatPlace(store.db, chatId, targetFolderId, workspaceId);
-                setRunWork(store.db, run.id, { cwd: null });
-                forgetRewindPoints(store, run);
-                runs.setSessionId(run.id, MOVED_SESSION_PREFIX);
-                const moved = requireChat(store, chatId);
-                store.emit(moved.projectId, { type: 'chat.upserted', chat: moved });
+                for (const member of [latest, ...descendants]) {
+                    const compactRemoved = queueOf(member).filter(entry => entry.command !== 'compact');
+                    if (compactRemoved.length !== queueOf(member).length) {
+                        saveChat(store, withQueue(member, compactRemoved, member.queuePaused));
+                    }
+                }
+                applyMovedPlace(store, runs, latest, targetFolderId, workspaceId, { forceSessionPrefix: true });
+                for (const descendant of descendants) {
+                    applyMovedPlace(store, runs, descendant, targetFolderId, workspaceId);
+                }
+            };
+
+            const closeDescendantIdleSessions = async () => {
+                const runIds = samePlaceDescendants(store, project, current).flatMap(each =>
+                    each.orchestratorRunId ? [each.orchestratorRunId] : []
+                );
+                if (runIds.length) await threads.closeIdleSessionsForMove(runIds);
             };
 
             if (input.path !== undefined) {
@@ -185,6 +198,8 @@ export function worktreeMoveTool(deps: ToolDeps, run: Run, chatId: string): Tool
                         note: `This chat is already in worktree ${current.workspace.path}.`,
                     };
                 }
+
+                await closeDescendantIdleSessions();
 
                 let workspace: ChatWorkspace | undefined;
                 store.tx(() => {
@@ -234,6 +249,7 @@ export function worktreeMoveTool(deps: ToolDeps, run: Run, chatId: string): Tool
             );
 
             try {
+                await closeDescendantIdleSessions();
                 store.tx(() => {
                     assertWorkspaceAvailable(store, workspace.path);
                     commitMove(folder.id, workspace.id);

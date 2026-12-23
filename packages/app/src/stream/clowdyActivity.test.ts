@@ -96,6 +96,15 @@ describe('Clowdy command activity', () => {
         if (detail) expect(result?.details).toContain(detail);
         else expect(result?.details).toBeUndefined();
     });
+    it('summarizes thread archive results', () => {
+        const result = clowdyActivity(
+            'Bash',
+            { command: 'clowdy thread archive cht_1' },
+            JSON.stringify({ threadId: 'cht_1', title: 'Old review', archived: true }),
+            'done'
+        );
+        expect(result).toMatchObject({ before: 'Archived thread', after: 'Old review' });
+    });
     it.each([{ threads: [{ title: 'Review', state: 'crashed' }] }, { threads: [{ title: 'Review' }], total: 0 }])(
         'falls back for inconsistent thread list results',
         output => {

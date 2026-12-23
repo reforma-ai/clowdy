@@ -1579,6 +1579,99 @@ describe('thread_stop', () => {
     });
 });
 
+describe('thread_archive', () => {
+    test('archives a finished or stopped thread with its descendants, refuses active or non-descendant threads, and drops pending notices', async () => {
+        const { h, chatOf, exec, noticesTo, on, root, runOf, spawn } = await setup();
+        const parentGate = latch();
+        const parent = await root('Plan the release', parentGate);
+        const childGate = latch();
+        const child = await spawn(parent.run, 'Child job', held(childGate));
+
+        await waitFor(() => child.run().status === 'running', 'the child to run');
+
+        const grandchildGate = latch();
+        const grandchild = await spawn(child.run(), 'Grandchild job', held(grandchildGate));
+
+        await waitFor(() => grandchild.run().status === 'running', 'the grandchild to run');
+
+        await expect(exec(grandchild.run(), 'thread_archive', { thread: child.threadId })).rejects.toThrow(
+            /is not below you/
+        );
+        await expect(exec(child.run(), 'thread_archive', { thread: child.threadId })).rejects.toThrow(
+            /is not below you/
+        );
+        await expect(exec(parent.run, 'thread_archive', { thread: child.threadId })).rejects.toThrow(/still working/);
+
+        childGate.release();
+        await waitFor(() => child.run().status === 'succeeded', 'the child to finish');
+        await expect(exec(parent.run, 'thread_archive', { thread: child.threadId })).rejects.toThrow(/still working/);
+
+        // Wait until child's completion notice is either pending in thread_notices or queued on parent.
+        await waitFor(
+            () =>
+                h.store.db
+                    .query('SELECT 1 FROM thread_notices WHERE parent_chat_id = ? AND thread_id = ?')
+                    .get(parent.chat.id, child.threadId) !== null ||
+                Boolean(
+                    chatOf(parent.chat.id).queue?.some(
+                        item =>
+                            item.from?.kind === 'threadNotice' &&
+                            item.from.threads.some(notice => notice.chatId === child.threadId)
+                    )
+                ),
+            'child notice to be recorded'
+        );
+
+        grandchildGate.release();
+        await waitFor(() => grandchild.run().status === 'succeeded', 'the grandchild to finish');
+
+        expect(await exec(parent.run, 'thread_archive', { thread: child.threadId })).toEqual({
+            threadId: child.threadId,
+            title: child.title,
+            archived: true,
+        });
+        expect(chatOf(child.threadId).archivedAt).toBeDefined();
+        expect(chatOf(grandchild.threadId).archivedAt).toBeDefined();
+        expect(
+            h.store.db
+                .query('SELECT 1 FROM thread_notices WHERE parent_chat_id = ? AND thread_id = ?')
+                .get(parent.chat.id, child.threadId)
+        ).toBeNull();
+        expect(
+            chatOf(parent.chat.id).queue?.some(
+                item =>
+                    item.from?.kind === 'threadNotice' &&
+                    item.from.threads.some(notice => notice.chatId === child.threadId)
+            ) ?? false
+        ).toBe(false);
+        expect(await exec(parent.run, 'thread_archive', { thread: child.threadId })).toEqual({
+            threadId: child.threadId,
+            title: child.title,
+            archived: true,
+        });
+
+        // If a descendant is restored and running while the parent thread is already archived, archiving again still refuses.
+        h.ok('chat.setArchived', { chatId: grandchild.threadId, archived: false });
+        const resumeGate = latch();
+        on('Resume', held(resumeGate));
+        await exec(parent.run, 'thread_tell', { thread: grandchild.threadId, message: 'Resume' });
+        await waitFor(() => grandchild.run().status === 'running', 'restored grandchild to run');
+        await expect(exec(parent.run, 'thread_archive', { thread: child.threadId })).rejects.toThrow(/still working/);
+        resumeGate.release();
+        await waitFor(() => grandchild.run().status === 'succeeded', 'restored grandchild to finish');
+        expect(await exec(parent.run, 'thread_archive', { thread: child.threadId })).toEqual({
+            threadId: child.threadId,
+            title: child.title,
+            archived: true,
+        });
+        expect(chatOf(grandchild.threadId).archivedAt).toBeDefined();
+
+        parentGate.release();
+        await waitFor(() => runOf(parent.chat.id).status === 'succeeded', 'parent to settle');
+        expect(noticesTo(parent.chat.id)).toEqual([]);
+    });
+});
+
 describe('thread_output and thread_log', () => {
     test("output is the latest turn's complete final answer; a failed thread says why; background work it keeps open is listed", async () => {
         const { h, engine, exec, root, spawn, on } = await setup();

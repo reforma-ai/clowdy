@@ -2785,6 +2785,7 @@
     "desktop_thread_started": "Started thread",
     "desktop_thread_stopped": "Stopped thread",
     "desktop_thread_stop_failed": "Thread was not stopped",
+    "desktop_thread_archived": "Archived thread",
     "desktop_thread_waited": "Waited for thread",
     "desktop_thread_log_read": "Read thread log",
     "desktop_thread_output_read": "Read thread output",
@@ -3392,6 +3393,16 @@
             "match": {
                 "category=one": "stopped {count} thread",
                 "category=*": "stopped {count} threads"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_archive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "archived {count} thread",
+                "category=*": "archived {count} threads"
             }
         }
     ],
