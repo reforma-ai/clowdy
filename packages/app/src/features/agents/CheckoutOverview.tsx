@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { CopyButton } from '@clowdy/components/CopyButton';
+import { CopyButton, copyWithFeedback } from '@clowdy/components/CopyButton';
 import { GridList, GridListItem, Menu } from '@clowdy/components/List';
 import { Popover, PopoverScroll } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
@@ -113,6 +113,10 @@ export function CheckoutOverview({
             ? m.desktop_detached_at_name({ name: head })
             : m.desktop_conversation_detached_head()
         : branch;
+    const copyBranch =
+        branch && !detached
+            ? () => copyWithFeedback(branch, () => toast.success({ message: m.desktop_workspace_branch_name_copied() }))
+            : undefined;
     const openPlace = async (tab: 'files' | 'terminal') => {
         const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
         if (tab === 'terminal') await openInTerminal(root, project.id, place, '', isCurrent);
@@ -154,7 +158,23 @@ export function CheckoutOverview({
                             {name}
                         </Text>
                         {branchLabel && (
-                            <Chip tone="neutral" title={branchLabel}>
+                            <Chip
+                                tone="neutral"
+                                aria-label={
+                                    copyBranch ? `${branchLabel}, ${m.desktop_workspace_copy_branch_name()}` : undefined
+                                }
+                                title={copyBranch ? undefined : branchLabel}
+                                tooltip={
+                                    copyBranch ? (
+                                        <>
+                                            {m.desktop_workspace_copy_branch_name()}
+                                            <br />
+                                            {branchLabel}
+                                        </>
+                                    ) : undefined
+                                }
+                                onPress={copyBranch}
+                            >
                                 {branchLabel}
                             </Chip>
                         )}

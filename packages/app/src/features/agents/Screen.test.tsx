@@ -3481,6 +3481,22 @@ describe('worktree cards', () => {
         expect(start).not.toHaveBeenCalled();
     });
 
+    it('copies the full branch name when the overview branch is pressed', async () => {
+        await restart();
+        const writeText = vi.fn(async () => undefined);
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+        await draw(() => ui().setGroupByWorktree(true));
+        await press(rowOf(workspaceKey()));
+        await draw();
+        const branch = overview().querySelector<HTMLButtonElement>(
+            `button[aria-label="clowdy/ab12cd34, ${m.desktop_workspace_copy_branch_name()}"]`
+        )!;
+
+        await press(branch);
+
+        expect(writeText).toHaveBeenCalledExactlyOnceWith('clowdy/ab12cd34');
+    });
+
     it('opens the selected worktree in an external editor from its overview', async () => {
         await restart();
         const openPath = vi.fn(async () => undefined);
