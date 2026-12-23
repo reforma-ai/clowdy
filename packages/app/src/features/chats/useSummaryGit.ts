@@ -27,6 +27,8 @@ export interface SummaryGit {
     branch: string | undefined;
     /** The branch's active and recent pull requests, including archived rows. */
     pullRequests: SummaryPullRequest[];
+    /** The current request or a live request from branch history, excluding chat links. */
+    hasBranchPullRequest: boolean;
     /** The branch's pull request history has not answered yet and has no kept answer. */
     pullRequestsReading: boolean;
     /** No history could be read and there is no kept answer. */
@@ -88,6 +90,7 @@ export function useSummaryGit(chat: Chat | undefined): SummaryGit {
         facts,
         branch,
         pullRequests: rows,
+        hasBranchPullRequest: !!current || branchRows.some(row => row.state === 'open' || row.state === 'draft'),
         pullRequestsReading: history !== undefined && history.value === undefined && history.error === undefined,
         pullRequestsError: history !== undefined && history.value === undefined && history.error !== undefined,
     };

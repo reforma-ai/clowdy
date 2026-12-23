@@ -11,6 +11,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { useAgents, useRootStore } from '../../stores';
 import { BranchPullRequestList } from '../changes/BranchPullRequestList';
+import { CreatePullRequest, canGeneratePullRequest } from '../changes/CreatePullRequest';
 import { forgeWords } from '../changes/forgeWords';
 import { placeRef } from '../changes/gitFacts';
 import { accessHint, accessHintTitle } from '../changes/gitSummary';
@@ -130,17 +131,14 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
     const closeSummary = useCloseSummary();
     const provider = facts?.provider;
     const forge = forgeWords(provider);
-    let content: ReactNode;
+    const canGenerate = facts && canGeneratePullRequest(facts, git.hasBranchPullRequest);
+    let note: ReactNode;
 
-    if (pullRequests.length > 0) {
-        content = <BranchPullRequestList rows={pullRequests} provider={provider} onOpen={closeSummary} />;
-    } else if (!hasOwnCommits(git) || !facts) {
-        return null;
-    } else {
+    if (pullRequests.length === 0 && facts && hasOwnCommits(git)) {
         const hint = accessHint(facts.access, facts.repo, provider);
         const { pullRequest } = facts;
 
-        content = hint ? (
+        note = hint ? (
             <ChangesNote
                 icon={<MergeInto />}
                 title={accessHintTitle(facts.access, facts.repo, provider)}
@@ -179,15 +177,19 @@ export function SummaryPullRequests({ git }: { git: SummaryGit }) {
         ) : null;
     }
 
-    if (!content) return null;
+    if (!canGenerate && pullRequests.length === 0 && !note) return null;
 
     return (
         <SummaryGroup title={provider === 'gitlab' ? `${forge.Request}s` : m.desktop_git_github_create_pull_request()}>
-            {pullRequests.length > 0 ? (
-                <div className={styles.pullRequests}>{content}</div>
-            ) : (
+            {(canGenerate || pullRequests.length > 0) && (
+                <div className={styles.pullRequests}>
+                    {canGenerate && <CreatePullRequest facts={facts} />}
+                    <BranchPullRequestList rows={pullRequests} provider={provider} onOpen={closeSummary} />
+                </div>
+            )}
+            {note && (
                 <GridList size="sm" aria-label={m.desktop_git_requests_status({ request: forge.Request })}>
-                    {content}
+                    {note}
                 </GridList>
             )}
         </SummaryGroup>

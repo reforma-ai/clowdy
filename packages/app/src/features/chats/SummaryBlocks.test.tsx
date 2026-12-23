@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { getLocale, setLocale } from '@clowdy/i18n';
+import * as m from '@clowdy/i18n/messages';
 import { commitScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -20,7 +21,7 @@ import {
     withFixtureWorkspace,
     withFixtureWorktrees,
 } from '../../daemon/fixtureData';
-import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { FixtureTransport, type FixtureTransportOptions } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { type Transport, TransportError } from '../../daemon/transport';
 import { tildePath } from '../../shared/displayPath';
@@ -65,6 +66,10 @@ vi.mock('../changes/BranchPicker', async importOriginal => ({
 vi.mock('../changes/BranchList', async importOriginal => ({
     BranchList: observer((await importOriginal<typeof import('../changes/BranchList')>()).BranchList),
 }));
+vi.mock('../changes/CreatePullRequest', async importOriginal => {
+    const actual = await importOriginal<typeof import('../changes/CreatePullRequest')>();
+    return { ...actual, CreatePullRequest: observer(actual.CreatePullRequest) };
+});
 vi.mock('../changes/SwitchReasons', async importOriginal => ({
     SwitchReasons: observer((await importOriginal<typeof import('../changes/SwitchReasons')>()).SwitchReasons),
 }));
@@ -119,6 +124,7 @@ interface Start {
     /** The header is not drawn yet: the caller draws it, after it has put something between the page and the stores. */
     undrawn?: boolean;
     switchableWorktree?: boolean;
+    gitWrites?: FixtureTransportOptions['gitWrites'];
 }
 
 const settle = async () => {
@@ -136,14 +142,22 @@ const draw = (chatId: string) =>
             </RootStoreProvider>
         );
     });
-const start = async ({ chat = FIXTURE_WORKSPACE_CHAT_ID, tweak, wrap, undrawn, switchableWorktree }: Start = {}) => {
+const start = async ({
+    chat = FIXTURE_WORKSPACE_CHAT_ID,
+    tweak,
+    wrap,
+    undrawn,
+    switchableWorktree,
+    gitWrites,
+}: Start = {}) => {
     const data = withFixtureWorkspace(createFixtureData());
 
     tweak?.(data);
 
     const base = new FixtureTransport({
         data,
-        ...(switchableWorktree && { branches: ['merged', 'idle'], gitWrites: { clean: true } }),
+        ...(switchableWorktree && { branches: ['merged', 'idle'] }),
+        gitWrites: gitWrites ?? (switchableWorktree ? { clean: true } : undefined),
     });
 
     // A page of its own for each start, so an Info panel left open by the one before is gone.
@@ -690,6 +704,10 @@ describe('the changes block', () => {
 });
 
 describe('the pull requests block', () => {
+    const generate = (request: 'PR' | 'MR') =>
+        infoPanel()?.querySelector<HTMLButtonElement>(
+            `button[aria-label="${m.desktop_git_request_generate({ request })}"]`
+        );
     const rows = () => [
         ...(block('PRs')?.querySelectorAll<HTMLButtonElement>('[role="row"][aria-label^="Open PR"]') ?? []),
     ];
@@ -708,6 +726,7 @@ describe('the pull requests block', () => {
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="failed"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="passed"]')).not.toBeNull();
+        expect(generate('PR')).toBeNull();
 
         await press(rows()[0]!);
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
@@ -748,10 +767,18 @@ describe('the pull requests block', () => {
         expect(infoPanel()).not.toBeNull();
     });
 
-    it('shows archived-only history when no current request exists', async () => {
+    it('generates a GitLab merge request from Info alongside archived history', async () => {
+        const host = 'gitlab.acme.dev';
+        const create = vi.fn<Transport['createGitPullRequest']>();
         await start({
+            gitWrites: { remote: 'level' },
+            wrap: base => {
+                create.mockImplementation((...args) => base.createGitPullRequest(...args));
+                return overrideTransport(base, { createGitPullRequest: create });
+            },
             tweak: data => {
                 noPullRequest('none')(data);
+                data.git[CAR_RENTAL] = { ...data.git[CAR_RENTAL], remoteUrl: `git@${host}:acme/car-rental.git` };
                 data.branchPullRequests = {
                     [CAR_RENTAL]: {
                         'clowdy/ab12cd34': [
@@ -759,7 +786,7 @@ describe('the pull requests block', () => {
                                 number: 125,
                                 state: 'closed',
                                 title: 'Earlier attempt',
-                                url: 'https://github.com/acme/car-rental/pull/125',
+                                url: `https://${host}/acme/car-rental/-/merge_requests/125`,
                                 head: 'clowdy/ab12cd34',
                                 base: 'main',
                                 updatedAt: 1,
@@ -770,12 +797,46 @@ describe('the pull requests block', () => {
             },
         });
         await open();
-        expect(rows()).toHaveLength(0);
-        const archive = block('PRs').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        const requests = block('Merge requests');
+        const archive = [...requests.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(
+            button => button.textContent === m.desktop_git_archived_requests({ type: 'MR' })
+        )!;
         await press(archive);
         await settle();
-        expect(rows()).toHaveLength(1);
-        expect(rows()[0]!.getAttribute('aria-label')).toContain('PR 125');
+        expect(requests.querySelector('[role="row"]')?.textContent).toContain('Earlier attempt');
+
+        create.mockImplementationOnce(
+            (_project, _place, _target, signal) =>
+                new Promise((_, reject) =>
+                    signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
+                )
+        );
+        await press(generate('MR')!);
+        await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+        const signal = create.mock.calls[0]![3]!;
+        const stop = infoPanel()!.querySelector<HTMLButtonElement>(
+            `button[aria-label="${m.desktop_git_request_stop_generation({ request: 'merge request' })}"]`
+        )!;
+        await press(stop);
+        await settle();
+        expect(signal.aborted).toBe(true);
+        expect(requests.querySelectorAll('[role="row"]')).toHaveLength(1);
+        create.mockClear();
+
+        await press(generate('MR')!);
+        await settle();
+        const workspace = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        expect(create).toHaveBeenCalledExactlyOnceWith(
+            FIXTURE_PROJECT_ID,
+            { folderId: workspace.folderId, workspaceId: workspace.id },
+            expect.objectContaining({
+                branch: 'clowdy/ab12cd34',
+                base: expect.objectContaining({ name: 'origin/main' }),
+            }),
+            expect.any(AbortSignal)
+        );
+        expect(generate('MR')).toBeNull();
+        expect(requests.querySelectorAll('[role="row"]')).toHaveLength(2);
     });
 
     it('lists the newest merged pull request when the branch has no live one', async () => {
@@ -820,12 +881,12 @@ describe('the pull requests block', () => {
         expect(rows()).toHaveLength(0);
     });
 
-    it('omits a pull request row when the branch has none', async () => {
+    it('offers generation when the branch has no pull request history', async () => {
         await start({ tweak: noPullRequest('none') });
         await open();
 
         expect(rows()).toHaveLength(0);
-        expect(block('PRs')).toBeNull();
+        expect(generate('PR')).not.toBeNull();
     });
 
     it('reports a failed pull request history read when there is no current pull request', async () => {

@@ -78,6 +78,21 @@ function creationOf(facts: PlaceFacts): Creation {
     return creation;
 }
 
+/** Keep the action visible while generation is in progress so it can still be stopped. */
+export function canGeneratePullRequest(facts: PlaceFacts, hasBranchPullRequest = false): boolean {
+    const status = facts.status.value;
+
+    return (
+        !!creationOf(facts).request ||
+        (!hasBranchPullRequest &&
+            status?.isRepository === true &&
+            status.base.state === 'ready' &&
+            facts.pullRequest.settled &&
+            facts.access === 'ready' &&
+            canCreatePullRequest(status))
+    );
+}
+
 /**
  * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
  * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
@@ -316,15 +331,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         </Button>
     );
 
-    if (
-        !creation.request &&
-        (status?.isRepository !== true ||
-            status.head.kind !== 'branch' ||
-            status.base.state !== 'ready' ||
-            !facts.pullRequest.settled ||
-            facts.access !== 'ready' ||
-            !canCreatePullRequest(status))
-    ) {
+    if (!canGeneratePullRequest(facts)) {
         return browserButton ? <>{browserButton}</> : null;
     }
 
