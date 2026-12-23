@@ -156,8 +156,8 @@ export function SummaryChanges({
                 <SummaryRow
                     key="divergence"
                     icon={<Diff aria-hidden="true" />}
-                    detail={divergence.content}
-                    pressLabel={`${comparison}, ${divergence.text}. ${m.desktop_show_commits()}`}
+                    detail={divergence}
+                    pressLabel={`${comparison}, ${divergence}. ${m.desktop_show_commits()}`}
                     onPress={onCommits}
                     after={
                         merge && (
