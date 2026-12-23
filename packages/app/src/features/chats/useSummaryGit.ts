@@ -36,24 +36,21 @@ export interface SummaryGit {
 }
 
 /**
- * The git facts of the place a chat works in and the pull requests of its branch, read for as long as the caller is drawn. The popover's content is the only caller, so nothing
- * is read while the popover is shut: the facts' store counts its observers, keeps the last answer of a place that nobody observes any more, and a reopened popover draws that answer
+ * The git facts of the place a chat works in and the pull requests of its branch, read for as long as the caller is drawn. The Info panel is its only caller, so nothing
+ * is read while the panel is shut: the facts' store counts its observers, keeps the last answer of a place that nobody observes any more, and a reopened panel draws that answer
  * at once while the new reads are on their way.
  */
-export function useSummaryGit(chat: Chat | undefined): SummaryGit {
+export function useSummaryGit(chat: Chat | undefined, enabled: boolean): SummaryGit | undefined {
     const project = useProjectState();
     const ui = useProjectUi();
     const { folders } = project.project;
-    const found = chat ? chatFolder(project.chats, folders, chat.id) : undefined;
-    const place = chat ? chatPlace(folders, chat, found?.folder) : currentPlace(project, ui);
-    const folderIndex = folders.indexOf(place.folder);
-    const folderName =
-        found?.name ?? (folderIndex >= 0 ? folderNames(folders)[folderIndex] : undefined) ?? place.folder.path;
+    const found = enabled && chat ? chatFolder(project.chats, folders, chat.id) : undefined;
+    const place = !enabled ? undefined : chat ? chatPlace(folders, chat, found?.folder) : currentPlace(project, ui);
     const facts = useGitFacts(project.id, place);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
     const history: BranchPullRequestFact | undefined = useBranchPullRequests(
-        branch ? { projectId: project.id, folderId: place.folder.id, branch } : undefined
+        branch && place ? { projectId: project.id, folderId: place.folder.id, branch } : undefined
     );
     const current = branch !== undefined && facts?.pr?.head === branch ? facts.pr : undefined;
     const repo = facts?.repo;
@@ -79,9 +76,13 @@ export function useSummaryGit(chat: Chat | undefined): SummaryGit {
     const branchRows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, current, currentStale);
     const { items: linkedPullRequests } = useChatPullRequests({
         projectId: project.id,
-        chatId: chat?.id,
+        chatId: enabled ? chat?.id : undefined,
         refreshKey: facts?.generation,
     });
+    if (!place) return undefined;
+    const folderIndex = folders.indexOf(place.folder);
+    const folderName =
+        found?.name ?? (folderIndex >= 0 ? folderNames(folders)[folderIndex] : undefined) ?? place.folder.path;
     const rows = mergeChatPullRequestRows(branchRows, linkedPullRequests);
 
     return {

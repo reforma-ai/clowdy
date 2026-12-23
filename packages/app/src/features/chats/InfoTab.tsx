@@ -11,9 +11,11 @@ import { isRunActive } from './chatRun';
 import styles from './InfoTab.module.css';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
+import { WorkspaceMenuButton } from './SummaryEnvironment';
 import { ComposerBannerVariantContext } from './summaryContext';
+import { summaryGitState, useSummaryGit } from './useSummaryGit';
 
-/** The current chat's summary in the side panel. */
+/** The current chat's workspace and activity in the side panel. */
 export function InfoTab() {
     const root = useOptionalRootStore();
     const project = useProjectState();
@@ -23,6 +25,9 @@ export function InfoTab() {
     const run = chat?.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
     const stream = useChatStream(chat);
     const secondaryReady = typeof root?.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const git = useSummaryGit(chat, hasPlace && secondaryReady);
+    const pickerKey = git ? JSON.stringify([git.place.folder.id, git.place.workspace?.id, chat?.id]) : '';
+    const showClose = !alwaysShowInfo.enabled;
     const panel = useRef<HTMLDivElement>(null);
     const [lastReading, setLastReading] = useState<{ runId: string; finishedAt?: number }>();
     const hasContext = !!run?.context && run.context.size > 0;
@@ -53,24 +58,31 @@ export function InfoTab() {
 
     return (
         <div ref={panel} className={styles.column}>
-            {!alwaysShowInfo.enabled && (
-                <PanelHeader>
-                    <span>{m.desktop_conversation_chat_summary()}</span>
+            <PanelHeader className={styles.header} data-info-header="">
+                <span role="heading" aria-level={2}>
+                    {m.desktop_conversation_info()}
+                </span>
+                {(git || showClose) && (
                     <PanelHeader.Actions>
-                        <ClosePanelButton />
+                        {git && (
+                            <WorkspaceMenuButton
+                                key={pickerKey}
+                                git={git}
+                                pending={summaryGitState(git).kind === 'pending'}
+                            />
+                        )}
+                        {showClose && <ClosePanelButton />}
                     </PanelHeader.Actions>
-                </PanelHeader>
-            )}
-            {hasPlace ? (
-                secondaryReady ? (
-                    <ComposerBannerVariantContext value="popover">
-                        <Scrollable className={styles.scroll} contentClass={styles.content}>
-                            <SummaryContent chat={chat} run={run} stream={stream} />
-                        </Scrollable>
-                    </ComposerBannerVariantContext>
-                ) : (
-                    <PanelLoadingState label={m.desktop_loading_details()} />
-                )
+                )}
+            </PanelHeader>
+            {git ? (
+                <ComposerBannerVariantContext value="popover">
+                    <Scrollable className={styles.scroll} contentClass={styles.content}>
+                        <SummaryContent chat={chat} run={run} stream={stream} git={git} pickerKey={pickerKey} />
+                    </Scrollable>
+                </ComposerBannerVariantContext>
+            ) : hasPlace ? (
+                <PanelLoadingState label={m.desktop_loading_details()} />
             ) : (
                 <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />
             )}

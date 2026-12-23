@@ -12,7 +12,7 @@ import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
-import { type SummaryGit, summaryGitState, useSummaryGit } from './useSummaryGit';
+import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
 import type { Chat, GitChanges, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
@@ -28,22 +28,25 @@ export function SummaryContent({
     chat,
     run,
     stream,
+    git,
+    pickerKey,
 }: {
     chat: Chat | undefined;
     run: Run | undefined;
     stream: RunStream | undefined;
+    git: SummaryGit;
+    pickerKey: string;
 }) {
     const project = useProjectState();
     const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
     const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
-    const git = useSummaryGit(chat);
     const changes = useSummaryChanges(git);
     const { folder, workspace } = git.place;
     const checkout = JSON.stringify([folder.id, workspace?.id]);
 
     return (
         <div className={styles.blocks} data-summary-content tabIndex={-1}>
-            <SummaryChanges git={git} pickerKey={JSON.stringify([checkout, chat?.id])} />
+            <SummaryChanges git={git} pickerKey={pickerKey} />
             <SummaryPullRequests key={`pr:${JSON.stringify([checkout, git.branch])}`} git={git} />
             {progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />}
             {chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />}

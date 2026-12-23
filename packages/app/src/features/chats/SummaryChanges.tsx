@@ -4,8 +4,6 @@ import { useProjectState, useRootStore } from '../../stores';
 import { SourceControlStatus, useSourceControlRepository } from '../changes/SourceControlStatus';
 import { useFolderGit } from '../openWith';
 import styles from './SummaryChanges.module.css';
-import { WorkspaceMenuButton } from './SummaryEnvironment';
-import { SummaryGroup } from './SummaryRow';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
@@ -59,10 +57,7 @@ export function SummaryChanges({ git, pickerKey }: { git: SummaryGit; pickerKey:
     const state = summaryGitState(git);
 
     return (
-        <SummaryGroup
-            title={m.desktop_conversation_workspace()}
-            summary={<WorkspaceMenuButton key={pickerKey} git={git} pending={state.kind === 'pending'} />}
-        >
+        <div role="group" aria-label={m.desktop_workspace_source_control()}>
             {state.kind === 'repository' && git.facts ? (
                 <div className={styles.sourceControl}>
                     <WorkspaceSourceControl
@@ -75,6 +70,6 @@ export function SummaryChanges({ git, pickerKey }: { git: SummaryGit; pickerKey:
             ) : (
                 stateNote(git, WORDS)
             )}
-        </SummaryGroup>
+        </div>
     );
 }
