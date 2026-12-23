@@ -9,7 +9,7 @@ import { Text } from '@clowdy/components/Text';
 import { basename, dirname } from '@clowdy/file-manager/paths';
 import * as m from '@clowdy/i18n/messages';
 import { Stop } from '@clowdy/icons/12';
-import { Folder, Search, TerminalSquare } from '@clowdy/icons/14';
+import { Folder, Search } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { formatDate, formatRelativeDate } from '@clowdy/lib/date';
 import { observer } from 'mobx-react-lite';
@@ -142,7 +142,6 @@ function Row({
     query,
     active,
     onOpen,
-    onClose,
     onHover,
 }: {
     id: string;
@@ -150,7 +149,6 @@ function Row({
     query: string;
     active: boolean;
     onOpen: () => void;
-    onClose: () => void;
     onHover: () => void;
 }) {
     const pressable = found.kind !== 'command' || found.primaryAction !== undefined;
@@ -167,7 +165,7 @@ function Row({
             onMouseMove={onHover}
         >
             {found.kind === 'command' ? (
-                <CommandRow found={found} query={query} onClose={onClose} />
+                <CommandRow found={found} query={query} />
             ) : found.kind === 'chat' ? (
                 <ChatRow found={found} query={query} />
             ) : found.kind === 'line' ? (
@@ -179,20 +177,11 @@ function Row({
     );
 }
 
-const CommandRow = observer(function CommandRow({
-    found,
-    query,
-    onClose,
-}: {
-    found: FoundCommand;
-    query: string;
-    onClose: () => void;
-}) {
-    const { row, note, showOutput, stop } = found;
+const CommandRow = observer(function CommandRow({ found, query }: { found: FoundCommand; query: string }) {
+    const { row, note, stop } = found;
     const { server } = row;
     const starting = server.status === 'starting' || row.pending === 'start';
     const type = serverType(server);
-    const hasControls = row.canShowOutput || row.canStop;
 
     return (
         <>
@@ -207,29 +196,15 @@ const CommandRow = observer(function CommandRow({
                         {starting ? <Shimmer duration={1}>{note}</Shimmer> : note}
                     </Text>
                 )}
-                {hasControls && (
+                {row.canStop && (
                     <RowControls className={styles.commandControls}>
-                        {row.canShowOutput && (
-                            <RowActionButton
-                                data-action="output"
-                                icon={<TerminalSquare />}
-                                label={m.desktop_show_output_named({ name: server.name })}
-                                tooltip={m.desktop_workspace_show_output()}
-                                onPress={() => {
-                                    onClose();
-                                    showOutput();
-                                }}
-                            />
-                        )}
-                        {row.canStop && (
-                            <RowActionButton
-                                data-action="stop"
-                                icon={<Stop size={SERVER_CONTROL_GLYPH} />}
-                                label={m.desktop_stop_named({ name: server.name })}
-                                tooltip={m.desktop_workspace_stop()}
-                                onPress={() => stop()}
-                            />
-                        )}
+                        <RowActionButton
+                            data-action="stop"
+                            icon={<Stop size={SERVER_CONTROL_GLYPH} />}
+                            label={m.desktop_stop_named({ name: server.name })}
+                            tooltip={m.desktop_workspace_stop()}
+                            onPress={() => stop()}
+                        />
                     </RowControls>
                 )}
             </span>
@@ -432,7 +407,6 @@ export const QuickSearch = observer(function QuickSearch({ model, folder }: Quic
                                             query={query}
                                             active={index === activeIndex}
                                             onOpen={() => open(found)}
-                                            onClose={() => modal.cancel()}
                                             onHover={() => model.activate(found)}
                                         />
                                     );
