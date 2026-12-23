@@ -145,3 +145,25 @@ describe('GitHubApi', () => {
         });
     });
 });
+
+test.each([
+    ['/repos/acme/app/pulls/1', 404, false],
+    ['/repos/acme/app/contents/missing', 404, false],
+    ['/repos/acme/app?x=1', 404, true],
+    ['/repos/acme/app/pulls/1', 403, true],
+] as const)('grant invalidation for %s returning %s', async (path, status, invalidated) => {
+    const gh = new FakeGitHub();
+    gh.route('GET', path.split('?')[0], { status, body: { message: 'Not Found' } });
+    const revoked: string[] = [];
+    const api = new GitHubApi({
+        tokens: {
+            ...gh.tokens,
+            invalidateRepositoryGrant: (owner, repo) => {
+                revoked.push(`${owner}/${repo}`);
+            },
+        },
+        fetch: gh.fetch,
+    });
+    await api.repository('acme', 'app', call => call('GET', path));
+    expect(revoked).toEqual(invalidated ? ['acme/app'] : []);
+});

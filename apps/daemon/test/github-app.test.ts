@@ -3,7 +3,7 @@ import { chmod, lstat, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { GITHUB_APP_ID, GITHUB_INSTALL_URL, GitHubAppAuth } from '../src/github/appAuth';
+import { GITHUB_APP_ID, GITHUB_INSTALL_URL, GitHubAppAuth, GitHubAppError } from '../src/github/appAuth';
 import { PrivateFileAppTokenStore } from '../src/github/appStore';
 
 import type { AppToken, AppTokenStore } from '../src/github/appStore';
@@ -57,7 +57,15 @@ function fixture(responses: unknown[], record: AppToken | null = initial) {
             now += ms;
         },
     });
-    return { auth, calls, store, token: () => token };
+    return {
+        auth,
+        calls,
+        store,
+        token: () => token,
+        advance: (ms: number) => {
+            now += ms;
+        },
+    };
 }
 
 describe('GitHub App authorization', () => {
@@ -187,6 +195,39 @@ describe('GitHub App authorization', () => {
         ).rejects.toMatchObject({ code: 'denied' });
         expect(invoked).toBe(false);
     });
+    test('caches grants and invalidates on denial, authentication failure and explicit revocation', async () => {
+        const responses = Array.from({ length: 4 }, () => [
+            { installations: [installation] },
+            { repositories: [repository] },
+        ]).flat();
+        const f = fixture(responses);
+        await f.auth.withRepositoryToken('team', 'project', async () => true);
+        await f.auth.withRepositoryToken('TEAM', 'PROJECT', async () => true);
+        expect(f.calls).toHaveLength(2);
+        for (const code of ['denied', 'login_required'] as const) {
+            await expect(
+                f.auth.withRepositoryToken('team', 'project', async () => {
+                    throw new GitHubAppError(code);
+                })
+            ).rejects.toMatchObject({ code });
+            await f.auth.withRepositoryToken('team', 'project', async () => true);
+        }
+        expect(f.calls).toHaveLength(6);
+        f.auth.invalidateRepositoryGrant('team', 'project');
+        await f.auth.withRepositoryToken('team', 'project', async () => true);
+        expect(f.calls).toHaveLength(8);
+    });
+
+    test('expires repository grants after three minutes', async () => {
+        const f = fixture([{ installations: [installation] }, { repositories: [repository] }, { installations: [] }]);
+        await f.auth.withRepositoryToken('team', 'project', async () => true);
+        f.advance(3 * 60_000);
+        await expect(f.auth.withRepositoryToken('team', 'project', async () => true)).rejects.toMatchObject({
+            code: 'denied',
+        });
+        expect(f.calls).toHaveLength(3);
+    });
+
     test('login, missing grant, suspended and unrelated apps fail closed', async () => {
         expect(await fixture([], null).auth.checkRepository('team', 'project')).toMatchObject({
             state: 'login_required',

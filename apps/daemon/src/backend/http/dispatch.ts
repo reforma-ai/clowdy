@@ -270,6 +270,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
             },
             {
                 protocol: BACKEND_PROTOCOL_VERSION,
+                diagnostics: { describeRoute: () => 'backend-route' },
                 admit: (method, path) => {
                     if (
                         !routes.some(([m, pattern]) => m === method && pattern.test(path)) &&
@@ -307,7 +308,9 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                         );
                     }
                 },
-            }
+            },
+            undefined,
+            'backend-socket'
         );
         // Bun calls open only after upgrade returns; bind the socket in open.
         const original = data.interactive;

@@ -22,7 +22,15 @@ import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '.
 import { BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected, localPlatform } from '../features/backends/backendsView';
 import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
-import { keyOf, readSharedSpaces, type SharedSpace } from '../features/backends/sharedSpaceDirectory';
+import {
+    flattenSharedReads,
+    keyOf,
+    readSharedSpaces,
+    retainSharedReads,
+    type SharedConnectionRead,
+    type SharedSpace,
+    sharedConnectionGone,
+} from '../features/backends/sharedSpaceDirectory';
 import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { keepEqual } from '../features/changes/keepEqual';
@@ -98,6 +106,11 @@ export const BANNER_DELAY_MS = 3000;
 export const ENROLLED_OFFLINE_STALE_MS = 30_000;
 const RESYNC_RETRY_MS = 2000;
 const ENROLLED_RETRY_COOLDOWN_MS = 10_000;
+/** Wakes closer together than this run once more at the end of the window instead of each at once. */
+export const WAKE_DEBOUNCE_MS = 5000;
+
+/** What woke the window: the computer resumed from sleep, the network came back, or a browser tab became visible again. */
+export type WakeReason = 'resume' | 'online' | 'visible';
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
 const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
 
@@ -254,6 +267,27 @@ function resolveChatPanelKey(project: ProjectState | undefined, ui: ProjectUi): 
 }
 
 /** The person's order: the personal space first, then by `position`, then by when the project was added. */
+/** Structural equality of plain JSON data: a poll's answer against what the store already holds. */
+function sameJson(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (a === undefined || b === undefined) return false;
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameEntries<K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {
+    if (a.size !== b.size) return false;
+    for (const [key, value] of a) {
+        if (b.get(key) !== value) return false;
+    }
+    return true;
+}
+
+/** The same shared Spaces in the same order, each with the same fields. */
+function sameSharedSpaces(a: readonly SharedSpace[], b: readonly SharedSpace[]): boolean {
+    if (a.length !== b.length) return false;
+    return a.every((choice, index) => keyOf(choice) === keyOf(b[index]!) && sameJson(choice.space, b[index]!.space));
+}
+
 function sortProjects(projects: readonly Project[]): Project[] {
     return [...projects].sort(
         (a, b) =>
@@ -313,6 +347,10 @@ export class RootStore {
     activeOrganizationId: string | null = null;
     #sharedRead = 0;
     #sharedReading: Promise<void> | undefined;
+    /** The last good shared-space read of each remote connection, kept while a connection is only unreachable. */
+    #sharedReads = new Map<string, SharedConnectionRead>();
+    /** The navigation Project of each shared Space, kept while its name stays so its identity is stable across polls. */
+    readonly #sharedProjects = new Map<string, Project>();
 
     get activeOrganization(): BackendBrowserOrganization | undefined {
         return this.organizations.find(org => org.id === this.activeOrganizationId) ?? this.organizations[0];
@@ -474,64 +512,47 @@ export class RootStore {
     }
 
     sharedProject(choice: SharedSpace): Project {
-        return {
-            id: keyOf(choice),
+        const key = keyOf(choice);
+        const personal = Boolean(choice.space.personal);
+        const cached = this.#sharedProjects.get(key);
+        // One Project per Space while its name stays: a poll that changes nothing keeps the identities the screens hold.
+        if (cached && cached.name === choice.space.name && Boolean(cached.personal) === personal) return cached;
+        const project: Project = {
+            id: key,
             name: choice.space.name,
-            ...(choice.space.personal && { personal: true }),
+            ...(personal && { personal: true }),
             folders: [],
             taskPrefix: '',
             settings: {},
             createdAt: 0,
             position: 0,
         };
+        this.#sharedProjects.set(key, project);
+        return project;
     }
 
     refreshSharedSpaces(replace = false): Promise<void> {
         const backends = this.#backends;
         if (!backends) return Promise.resolve();
         if (this.#sharedReading && !replace) return this.#sharedReading;
-        const current = this.allSharedSpaces.filter(
-            ({ connection, space }) =>
-                backends.connected.some(
-                    c =>
-                        c.id === connection.id &&
-                        c.backendId === connection.backendId &&
-                        c.user?.id === connection.user?.id
-                ) &&
-                !backends.worker.links.some(
-                    link => link.backendId === connection.backendId && link.spaceId === space.id
-                )
-        );
+        // Connections that are gone (signed out, removed, another user) lose their Spaces at once; unreachable ones keep their last read.
+        const retained = retainSharedReads(backends, this.#sharedReads);
+        if (retained.size !== this.#sharedReads.size) {
+            this.#sharedReads = retained;
+            this.#sharedRead++;
+            this.#applySharedSpaces(flattenSharedReads(backends, retained));
+        }
         if (!backends.connected.some(c => c.kind !== 'local')) {
-            if (
-                this.allSharedSpaces.length > 0 ||
-                this.allBackendSpaces.size > 0 ||
-                this.organizations.length > 0 ||
-                this.pendingInvitations.length > 0 ||
-                this.activeOrganizationId !== null
-            ) {
-                this.#applySharedSpaces({
-                    spaces: [],
-                    allSpaces: new Map(),
-                    organizations: [],
-                    pendingInvitations: [],
-                    invitationConnections: new Map(),
-                });
+            if (retained.size === 0 && this.#hasSharedData()) {
+                this.#applySharedSpaces(flattenSharedReads(backends, retained));
             }
             return Promise.resolve();
-        } else if (current.length !== this.allSharedSpaces.length) {
-            this.#applySharedSpaces({
-                spaces: current,
-                allSpaces: new Map(this.allBackendSpaces),
-                organizations: this.organizations,
-                pendingInvitations: this.pendingInvitations,
-                invitationConnections: this.invitationConnections,
-            });
         }
         const read = ++this.#sharedRead;
-        const pending = readSharedSpaces(backends)
-            .then(({ spaces, allSpaces, organizations, pendingInvitations, invitationConnections }) => {
+        const pending = readSharedSpaces(backends, retained)
+            .then(({ reads, spaces, allSpaces, organizations, pendingInvitations, invitationConnections }) => {
                 if (read === this.#sharedRead && !this.disposed) {
+                    this.#sharedReads = reads;
                     runInAction(() =>
                         this.#applySharedSpaces({
                             spaces,
@@ -551,6 +572,20 @@ export class RootStore {
         return pending;
     }
 
+    #hasSharedData(): boolean {
+        return (
+            this.allSharedSpaces.length > 0 ||
+            this.allBackendSpaces.size > 0 ||
+            this.organizations.length > 0 ||
+            this.pendingInvitations.length > 0 ||
+            this.activeOrganizationId !== null
+        );
+    }
+
+    /**
+     * Applies a shared-space read. Each part is replaced only when it differs from what is shown (by ids and contents), so a poll that
+     * changes nothing re-renders nothing and keeps the organization, the backend-only Space states and the selection where they are.
+     */
     #applySharedSpaces({
         spaces,
         allSpaces,
@@ -564,23 +599,41 @@ export class RootStore {
         pendingInvitations: BackendInvitation[];
         invitationConnections?: Map<string, string>;
     }): void {
-        this.allSharedSpaces = [...spaces].sort(
+        const sorted = [...spaces].sort(
             (a, b) => Number(Boolean(b.space.personal)) - Number(Boolean(a.space.personal))
         );
-        if (allSpaces !== this.allBackendSpaces) {
-            this.allBackendSpaces.clear();
-            for (const [key, space] of allSpaces) this.allBackendSpaces.set(key, space);
+        const spacesChanged = !sameSharedSpaces(this.allSharedSpaces, sorted);
+        if (spacesChanged) {
+            this.allSharedSpaces = sorted;
+            const kept = new Set(sorted.map(keyOf));
+            for (const key of this.#sharedProjects.keys()) {
+                if (!kept.has(key)) this.#sharedProjects.delete(key);
+            }
         }
-        if (invitationConnections && invitationConnections !== this.invitationConnections) {
+        let backendSpacesChanged = false;
+        for (const key of [...this.allBackendSpaces.keys()]) {
+            if (allSpaces.has(key)) continue;
+            this.allBackendSpaces.delete(key);
+            backendSpacesChanged = true;
+        }
+        for (const [key, space] of allSpaces) {
+            if (sameJson(this.allBackendSpaces.get(key), space)) continue;
+            this.allBackendSpaces.set(key, space);
+            backendSpacesChanged = true;
+        }
+        if (invitationConnections && !sameEntries(invitationConnections, this.invitationConnections)) {
             this.invitationConnections.clear();
             for (const [id, connId] of invitationConnections) this.invitationConnections.set(id, connId);
         }
-        this.organizations = organizations;
-        this.pendingInvitations = pendingInvitations;
-        if (this.enrolled.size > 0) this.activity.rehydratePeerReadStates();
+        const organizationsChanged = !sameJson(this.organizations, organizations);
+        if (organizationsChanged) this.organizations = organizations;
+        if (!sameJson(this.pendingInvitations, pendingInvitations)) this.pendingInvitations = pendingInvitations;
+        if ((spacesChanged || backendSpacesChanged) && this.enrolled.size > 0) this.activity.rehydratePeerReadStates();
 
         const backendId = this.#backends?.activeRemote?.backendId ?? this.webAuth?.session.backendId;
-        if (organizations.length === 0) {
+        if (!organizationsChanged && (organizations.length === 0) === (this.activeOrganizationId === null)) {
+            // The organizations did not change: the active one stays.
+        } else if (organizations.length === 0) {
             this.activeOrganizationId = null;
         } else if (!this.activeOrganizationId || !organizations.some(org => org.id === this.activeOrganizationId)) {
             const storedOrg =
@@ -590,7 +643,7 @@ export class RootStore {
                 matched?.id ?? organizations.find(org => org.personal)?.id ?? organizations[0]!.id;
         }
 
-        for (const state of this.#states.values()) {
+        for (const state of spacesChanged ? this.#states.values() : []) {
             if (state.backendOnly && !this.allSharedSpaces.some(choice => keyOf(choice) === state.id)) {
                 state.forgetBackendData();
                 this.#states.delete(state.id);
@@ -759,8 +812,13 @@ export class RootStore {
     readonly #peerAgentsInflight = new Map<string, Promise<void>>();
     readonly #peerAgentsScheduled = new Set<string>();
     readonly #peerResyncSeq = new Map<string, number>();
+    /** The resync running for each device, joined by any other reason to resync it while it runs. */
+    readonly #peerResyncing = new Map<string, { peer: EnrolledDaemonSession; seq: number; promise: Promise<void> }>();
     readonly #enrolledRetryAt = new Map<string, number>();
     #cloudDirectoryProbeAt = 0;
+    #wakeTimer: ReturnType<typeof setTimeout> | undefined;
+    #wakeQueued: 'probe' | 'full' | undefined;
+    #forcedRetryAt = Number.NEGATIVE_INFINITY;
     readonly #syncedSpaceFolders = new Map<string, string>();
     readonly #syncedSpaceIcons = new Set<string>();
     readonly #pendingReadUpdates = new Map<string, Record<string, string>>();
@@ -2752,6 +2810,8 @@ export class RootStore {
         const backends = this.#backends;
 
         if (!backends) return () => undefined;
+        let sharedSignature: string | undefined;
+        let sharedLive: string | undefined;
 
         return reaction(
             () =>
@@ -2787,7 +2847,22 @@ export class RootStore {
                     }
                 });
                 this.#connectSpaceEnrolledPeers(this.selectedProjectId);
-                void this.refreshSharedSpaces(true);
+                // Only links and connections change the shared Spaces: a device going online or offline in a directory does not.
+                // A new link, sign-in or sign-out reads again at once; a connection that comes back from unreachable joins the
+                // read in flight instead of restarting it.
+                const signature = JSON.stringify([
+                    backends.worker.links,
+                    backends.connections.map(c => [c.id, c.backendId, c.user?.id, sharedConnectionGone(backends, c)]),
+                ]);
+                const live = JSON.stringify(backends.connected.map(c => c.id));
+                if (signature !== sharedSignature) {
+                    sharedSignature = signature;
+                    sharedLive = live;
+                    void this.refreshSharedSpaces(true);
+                } else if (live !== sharedLive) {
+                    sharedLive = live;
+                    void this.refreshSharedSpaces();
+                }
             },
             { fireImmediately: true }
         );
@@ -3383,6 +3458,16 @@ export class RootStore {
             }
 
             const replaced = Boolean(existing && existing.transport !== entry.transport);
+            const resyncing = existing && !replaced ? this.#peerResyncing.get(existing.daemonId) : undefined;
+            if (
+                existing &&
+                resyncing?.peer === existing &&
+                resyncing.seq === this.#peerResyncSeq.get(existing.daemonId)
+            ) {
+                // The device is resyncing already over this transport: one full reload per reconnect.
+                await resyncing.promise;
+                return existing;
+            }
             if (existing && replaced) {
                 this.#peerResyncSeq.set(existing.daemonId, (this.#peerResyncSeq.get(existing.daemonId) ?? 0) + 1);
                 existing.unsubscribe?.();
@@ -3805,8 +3890,42 @@ export class RootStore {
         });
     }
 
-    async #resyncPeer(peer: EnrolledDaemonSession): Promise<void> {
+    /**
+     * One resync per device at a time: a reconnect reports itself several ways (the workspace status, the feed's `resync`, an open that
+     * retries), and each used to reload the whole device. A call while a resync of the same session runs, or while `openEnrolledDaemon`
+     * still loads it, joins that work instead. A cancelled resync (the device went offline, or was replaced) is not joined, and `supersede`
+     * (the device's address changed) starts over.
+     */
+    #resyncPeer(peer: EnrolledDaemonSession, { supersede = false }: { supersede?: boolean } = {}): Promise<void> {
+        const running = this.#peerResyncing.get(peer.daemonId);
+        if (!supersede && running && running.peer === peer && running.seq === this.#peerResyncSeq.get(peer.daemonId)) {
+            return running.promise;
+        }
+        const connecting = this.#enrolledConnecting.get(peer.daemonId);
+        if (!supersede && connecting && this.enrolled.get(peer.daemonId) === peer) {
+            return connecting.then(() => {
+                // The open this joined failed while the device still reports connected: retry as a failed resync would.
+                if (
+                    this.disposed ||
+                    this.enrolled.get(peer.daemonId) !== peer ||
+                    peer.phase === 'ready' ||
+                    this.daemons.entryOf(peer.daemonId)?.status !== 'connected'
+                ) {
+                    return;
+                }
+                clearTimeout(peer.resyncTimer);
+                peer.resyncTimer = setTimeout(() => void this.#resyncPeer(peer), RESYNC_RETRY_MS);
+            });
+        }
         const seq = (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1;
+        const promise = this.#runPeerResync(peer, seq).finally(() => {
+            if (this.#peerResyncing.get(peer.daemonId)?.promise === promise) this.#peerResyncing.delete(peer.daemonId);
+        });
+        this.#peerResyncing.set(peer.daemonId, { peer, seq, promise });
+        return promise;
+    }
+
+    async #runPeerResync(peer: EnrolledDaemonSession, seq: number): Promise<void> {
         this.#peerResyncSeq.set(peer.daemonId, seq);
         peer.unsubscribe?.();
         clearTimeout(peer.resyncTimer);
@@ -3894,18 +4013,47 @@ export class RootStore {
             return;
         }
         const peer = this.enrolled.get(daemonId);
-        if (peer) void this.#resyncPeer(peer);
+        // A new address is a new connection: what was read over the old one is superseded, not joined.
+        if (peer) void this.#resyncPeer(peer, { supersede: true });
     }
 
-    /** Nudges active daemon transports to reconnect or probe immediately after sleep or a network change. */
-    wake(): void {
+    /**
+     * The one recovery path after the computer wakes (`resume`), the network comes back (`online`) or a browser tab shows again
+     * (`visible`). A full wake probes or reconnects every transport and retries offline devices; a `visible` wake only probes the
+     * transports (a tab back from sleep may get no `online` event), never retries devices. Wakes are coalesced: the first runs at once, the
+     * ones that follow within `WAKE_DEBOUNCE_MS` run once at the end of the window, as full when any of them was. Only one device retry per
+     * `ENROLLED_RETRY_COOLDOWN_MS` skips the per-device cooldown, so repeated wakes cause no burst of forced retries.
+     */
+    wake(reason: WakeReason = 'resume'): void {
         if (this.disposed) return;
+        const full = reason !== 'visible';
+        if (this.#wakeTimer !== undefined) {
+            this.#wakeQueued = this.#wakeQueued === 'full' || full ? 'full' : 'probe';
+            return;
+        }
+        this.#runWake(full);
+        this.#wakeTimer = setTimeout(() => this.#endWakeWindow(), WAKE_DEBOUNCE_MS);
+    }
+
+    #endWakeWindow(): void {
+        this.#wakeTimer = undefined;
+        const queued = this.#wakeQueued;
+        this.#wakeQueued = undefined;
+        if (!queued || this.disposed) return;
+        this.#runWake(queued === 'full');
+        this.#wakeTimer = setTimeout(() => this.#endWakeWindow(), WAKE_DEBOUNCE_MS);
+    }
+
+    #runWake(full: boolean): void {
         this.transport.wake?.();
         for (const entry of this.daemons.entries.values()) {
             if (entry.transport !== this.transport) entry.transport.wake?.();
         }
-        if (this.#hasOfflineEnrolledPeers()) {
-            this.retryOfflineEnrolledDaemons(true);
+        if (full && this.#hasOfflineEnrolledPeers()) {
+            const now = Date.now();
+            const force = now - this.#forcedRetryAt >= ENROLLED_RETRY_COOLDOWN_MS;
+            if (force) this.#forcedRetryAt = now;
+            this.retryOfflineEnrolledDaemons(force);
         }
         if (this.cloudOnly) {
             void this.refreshSharedSpaces();
@@ -4038,12 +4186,19 @@ export class RootStore {
             peer.unsubscribe?.();
             clearTimeout(peer.resyncTimer);
             if (payload.status === 'offline' && !peer.offlineStale && !peer.offlineStaleTimer) {
-                peer.offlineStaleTimer = setTimeout(() => {
+                const expire = () => {
                     peer.offlineStaleTimer = undefined;
                     if (this.disposed || this.enrolled.get(peer.daemonId) !== peer) return;
-                    if (this.daemons.entryOf(peer.daemonId)?.status === 'connected') return;
+                    const status = this.daemons.entryOf(peer.daemonId)?.status;
+                    if (status === 'connected') return;
+                    // A device that is reconnecting right now keeps its Spaces for another spell: a flap does not drop them.
+                    if (status === 'connecting' || this.isEnrolledDaemonConnecting(peer.daemonId)) {
+                        peer.offlineStaleTimer = setTimeout(expire, ENROLLED_OFFLINE_STALE_MS);
+                        return;
+                    }
                     this.#expireOfflinePeer(peer);
-                }, ENROLLED_OFFLINE_STALE_MS);
+                };
+                peer.offlineStaleTimer = setTimeout(expire, ENROLLED_OFFLINE_STALE_MS);
             }
             runInAction(() => {
                 peer.phase = 'unreachable';
@@ -4096,6 +4251,8 @@ export class RootStore {
         clearTimeout(this.#communicationTimer);
         clearTimeout(this.#bannerTimer);
         clearTimeout(this.#resyncTimer);
+        clearTimeout(this.#wakeTimer);
+        this.#wakeTimer = undefined;
     }
 
     /** What the feed reports. Public for tests and for the dev console. */

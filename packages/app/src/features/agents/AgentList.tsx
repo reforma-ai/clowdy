@@ -53,6 +53,7 @@ import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { displayError } from '../../shared/i18nDaemon';
 import { useFileDragHover } from '../../shared/useFileDragHover';
+import { useLasting } from '../../shared/useLasting';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { foldFinishedWork } from '../../stream/turns';
@@ -193,7 +194,12 @@ interface SyncDeviceItem {
     isLocal: boolean;
     name: string;
     state: SyncDeviceState;
+    /** Loading only because the device is (re)connecting, not because its Space is loading for the first time. */
+    reconnecting?: boolean;
 }
+
+/** How long a device stays connecting before the syncing card shows it. */
+const RECONNECTING_CARD_DELAY_MS = 3000;
 
 /** The key of a line's row in the grid list: a chat's id, a sub-agent's run id, or the id of a heading or a note. */
 const entryKey = (entry: ListEntry) =>
@@ -969,23 +975,27 @@ export function AgentList({
         const bindingById = new Map((bindings ?? []).map(binding => [binding.daemonId, binding]));
         for (const binding of bindings ?? []) {
             seenSyncIds.add(binding.daemonId);
-            const loading =
-                ensuringMachine === binding.daemonId ||
+            const ensuring = ensuringMachine === binding.daemonId;
+            const loadingState =
+                !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
+            const connecting =
                 binding.status === 'connecting' ||
-                (!isTerminalStatus(binding.status) &&
-                    (!binding.state || binding.state.status === 'loading' || isDaemonConnecting(binding.daemonId)));
+                (!isTerminalStatus(binding.status) && isDaemonConnecting(binding.daemonId));
+            const loading = ensuring || loadingState || connecting;
             const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
             syncItems.push({
                 daemonId: binding.daemonId,
                 isLocal: binding.isLocal,
                 name: root.daemonLabel(binding.daemonId),
                 state: loading ? 'loading' : failed ? 'failed' : 'done',
+                reconnecting: loading && !ensuring && !loadingState,
             });
         }
         for (const choice of machineChoices ?? []) {
             if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
+            const ensuring = ensuringMachine === choice.daemonId;
             const loading =
-                ensuringMachine === choice.daemonId ||
+                ensuring ||
                 choice.status === 'connecting' ||
                 (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
             const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
@@ -996,12 +1006,23 @@ export function AgentList({
                 isLocal: choice.isLocal,
                 name: choice.name || root.daemonLabel(choice.daemonId),
                 state: loading ? 'loading' : failed ? 'failed' : 'done',
+                reconnecting: loading && !ensuring,
             });
         }
         syncItems.sort(compareDevices);
     }
     const isSyncing =
         Boolean(devicesLoading) || Boolean(ensuringMachine) || syncItems.some(item => item.state === 'loading');
+    // A device that is only reconnecting shows the card once that lasts: a flaky link flaps between states every few seconds.
+    const reconnectingLasts = useLasting(
+        syncItems.some(item => item.state === 'loading' && item.reconnecting),
+        RECONNECTING_CARD_DELAY_MS
+    );
+    const showsSyncCard =
+        Boolean(devicesLoading) ||
+        Boolean(ensuringMachine) ||
+        syncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
+        reconnectingLasts;
 
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
     const entries: ListEntry[] = [
@@ -1963,7 +1984,7 @@ export function AgentList({
 
             <ChatListCard />
 
-            {isSyncing && (
+            {showsSyncCard && (
                 <div className={styles.syncCard} role="status" data-syncing-devices>
                     <div className={styles.syncHeader}>
                         <Text variant="xs" weight="medium">

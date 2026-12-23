@@ -62,6 +62,11 @@ export class GitHubAppAuth {
     private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
     private queue: Promise<unknown> = Promise.resolve();
     private flow?: AbortController;
+    private readonly grants = new Map<string, { token: string; expiresAt: number }>();
+
+    invalidateRepositoryGrant(owner: string, repo: string): void {
+        this.grants.delete(`${owner}/${repo}`.toLowerCase());
+    }
 
     constructor(private readonly options: Options) {
         this.request = options.fetch ?? fetch;
@@ -80,7 +85,7 @@ export class GitHubAppAuth {
             const response = await this.request(url, {
                 ...init,
                 redirect: 'error',
-                signal: init.signal ?? AbortSignal.timeout(30000),
+                signal: init.signal ?? AbortSignal.timeout(10000),
             });
             if (!response.ok) {
                 if (response.status === 401) throw new GitHubAppError('login_required');
@@ -98,7 +103,7 @@ export class GitHubAppAuth {
             method: 'POST',
             headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
             body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, ...values }).toString(),
-            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : undefined,
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : undefined,
         });
     }
 
@@ -156,6 +161,7 @@ export class GitHubAppAuth {
                 const token = this.token(data);
                 await this.exclusive(async () => {
                     if (flow.signal.aborted) throw new GitHubAppError('cancelled');
+                    this.grants.clear();
                     await this.options.store.write(token);
                     // A cancellation racing persistence must not resurrect a disconnected account
                     if (flow.signal.aborted) await this.options.store.clear();
@@ -187,6 +193,7 @@ export class GitHubAppAuth {
     /** Removes local credentials immediately. GitHub-side revocation requires the returned browser URL */
     async disconnect() {
         this.cancelAuthorization();
+        this.grants.clear();
         await this.exclusive(() => this.options.store.clear());
         return { revokeUrl: GITHUB_REVOKE_URL };
     }
@@ -259,12 +266,11 @@ export class GitHubAppAuth {
     }
 
     listInstallations() {
-        return this.exclusive(async () => this.installations(await this.accessToken()));
+        return this.exclusive(() => this.accessToken()).then(token => this.installations(token));
     }
 
     listRepositories(installationId: number) {
-        return this.exclusive(async () => {
-            const token = await this.accessToken();
+        return this.exclusive(() => this.accessToken()).then(async token => {
             if (!(await this.installations(token)).some(item => item.id === installationId))
                 throw new GitHubAppError('denied');
             return this.repositories(installationId, token);
@@ -332,10 +338,14 @@ export class GitHubAppAuth {
     }
 
     checkRepository(owner: string, repo: string): Promise<RepositoryAccess> {
-        return this.exclusive(async () => {
+        return (async () => {
             try {
-                return await this.check(owner, repo, await this.accessToken(), true);
+                const result = await this.check(owner, repo, await this.exclusive(() => this.accessToken()), true);
+                if (result.state !== 'granted') this.invalidateRepositoryGrant(owner, repo);
+                return result;
             } catch (error) {
+                this.invalidateRepositoryGrant(owner, repo);
+                if (error instanceof GitHubAppError && error.code === 'login_required') this.grants.clear();
                 return {
                     state:
                         error instanceof GitHubAppError && error.code === 'login_required'
@@ -344,7 +354,7 @@ export class GitHubAppAuth {
                     installUrl: GITHUB_INSTALL_URL,
                 };
             }
-        });
+        })();
     }
 
     /**
@@ -353,18 +363,32 @@ export class GitHubAppAuth {
      */
     async withAccountToken<T>(operation: (token: string) => Promise<T>): Promise<T> {
         // The queue covers reading and refreshing the token, not the operation: a slow call must not hold every other GitHub operation
-        return operation(await this.exclusive(() => this.accessToken()));
+        try {
+            return await operation(await this.exclusive(() => this.accessToken()));
+        } catch (error) {
+            if (error instanceof GitHubAppError && error.code === 'login_required') this.grants.clear();
+            throw error;
+        }
     }
 
     /** Trusted daemon consumers only; never return this token from an HTTP route or export it to a shell */
     async withRepositoryToken<T>(owner: string, repo: string, operation: (token: string) => Promise<T>): Promise<T> {
-        // The grant is checked on the queue; the operation (a clone may take minutes) runs after it, so it does not hold the other GitHub operations
-        const token = await this.exclusive(async () => {
-            const token = await this.accessToken();
-            const result = await this.check(owner, repo, token);
-            if (result.state !== 'granted') throw new GitHubAppError('denied');
-            return token;
-        });
-        return operation(token);
+        const key = `${owner}/${repo}`.toLowerCase();
+        try {
+            // Only credential rotation is serialized; grant network reads must not block unrelated repositories.
+            const token = await this.exclusive(() => this.accessToken());
+            const grant = this.grants.get(key);
+            if (!grant || grant.token !== token || grant.expiresAt <= this.now()) {
+                this.grants.delete(key);
+                const result = await this.check(owner, repo, token);
+                if (result.state !== 'granted') throw new GitHubAppError('denied');
+                this.grants.set(key, { token, expiresAt: this.now() + 3 * 60_000 });
+            }
+            return await operation(token);
+        } catch (error) {
+            if (error instanceof GitHubAppError && error.code === 'login_required') this.grants.clear();
+            else this.grants.delete(key);
+            throw error;
+        }
     }
 }

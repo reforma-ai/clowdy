@@ -390,7 +390,7 @@ describe('InteractiveSocket connection loss', () => {
         const pending = socket.request(read());
         at(0).drop(1006);
         await expect(pending).rejects.toMatchObject({ outcome: 'not_started' });
-        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1);
 
         expect(diagnose).toHaveBeenCalledTimes(1);
         await expect(socket.request(read())).rejects.toMatchObject({ code: 'refused', status: 401 });
@@ -508,6 +508,8 @@ describe('InteractiveSocket liveness', () => {
         expect(missedProbe.id).not.toBe(answeredProbe.id);
 
         await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS);
+        // The timeout yields once for frames that wait to be read before it drops the socket.
+        await vi.advanceTimersByTimeAsync(1);
         expect(at(0).closedWith?.code).toBe(4000);
         expect(sockets).toHaveLength(1);
 
@@ -517,6 +519,42 @@ describe('InteractiveSocket liveness', () => {
         at(1).ready();
         at(1).reply({ type: 'response', id: at(1).sent[0]!.id, status: 200, body: { ok: true } });
         await expect(next).resolves.toEqual({ status: 200, body: { ok: true } });
+    });
+
+    it('reads frames that waited behind a busy window before dropping a socket on a probe timeout', async () => {
+        let now = 0;
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg', now: () => now });
+        socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        at(0).ready();
+        at(0).reply({ type: 'subscribed', id: at(0).sent[0]!.id, cursor: 0 });
+
+        now += SOCKET_IDLE_MS;
+        await vi.advanceTimersByTimeAsync(5_000);
+        const probe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(probe.id).toContain('probe');
+
+        // The probe deadline passes while the window is busy: the liveness tick runs before the answer is read.
+        now += SOCKET_PROBE_TIMEOUT_MS + 1_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(at(0).closedWith).toBeUndefined();
+        at(0).reply({ type: 'subscribed', id: probe.id, cursor: 0 });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(at(0).closedWith).toBeUndefined();
+        expect(sockets).toHaveLength(1);
+
+        // Still nothing after the yield: the socket goes.
+        now += SOCKET_IDLE_MS;
+        await vi.advanceTimersByTimeAsync(5_000);
+        now += SOCKET_PROBE_TIMEOUT_MS + 1_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(at(0).closedWith?.code).toBe(4000);
     });
 
     it('re-arms an in-flight probe across a sleep clock jump instead of dropping a live socket', async () => {

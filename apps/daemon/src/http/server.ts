@@ -257,7 +257,9 @@ export function startServer({
                             bufferedAmount: () => socket.getBufferedAmount(),
                             close: (code, reason) => socket.close(code, reason),
                         },
-                        interactiveHost
+                        interactiveHost,
+                        undefined,
+                        'local-loopback'
                     );
                     socket.data.interactive = session;
                     interactiveSockets.add(socket);

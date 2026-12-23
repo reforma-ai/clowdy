@@ -76,8 +76,11 @@ export interface InteractiveSocketOptions {
 
 export const SOCKET_RECONNECT_MIN_MS = 500;
 export const SOCKET_RECONNECT_MAX_MS = 10_000;
-/** Silence on a socket with open work for this long sends a probe; the daemon sends no heartbeat of its own. */
-export const SOCKET_IDLE_MS = 10_000;
+/**
+ * Silence on a socket with open work for this long sends a probe; the daemon sends no heartbeat of its own. Kept long: a slow tunnel or a busy
+ * window must not drop a live socket (each drop costs a resync), and a wake probes at once anyway.
+ */
+export const SOCKET_IDLE_MS = 30_000;
 /** A probe without any frame back for this long means the link or the daemon hangs: the socket is dropped and opened again. */
 export const SOCKET_PROBE_TIMEOUT_MS = 10_000;
 /** A socket that has not sent `ready` this long after it began opening is given up on, as an open that failed. */
@@ -196,6 +199,7 @@ export class InteractiveSocket {
     #lastTickAt = 0;
     #probe: { id: string; sentAt: number } | undefined;
     #wakePending = false;
+    #confirming = false;
 
     constructor(options: InteractiveSocketOptions) {
         this.#options = options;
@@ -811,12 +815,29 @@ export class InteractiveSocket {
                 now - this.#probe.sentAt >= SOCKET_PROBE_TIMEOUT_MS &&
                 now - this.#lastFrameAt >= SOCKET_PROBE_TIMEOUT_MS
             )
-                this.#drop(4000, 'The daemon stopped answering');
+                this.#confirmSilence();
             return;
         }
         if (this.#inFlight.size === 0 && this.#subscriptions.size === 0) return;
         if (now - this.#lastFrameAt < SOCKET_IDLE_MS) return;
         this.#sendProbe(now);
+    }
+
+    /**
+     * A probe timed out, but the timer may have fired first after the window's main thread was busy, with the daemon's frames still waiting to be
+     * read. Yield once so they arrive, then drop the socket only when it is still the same one and still silent.
+     */
+    #confirmSilence(): void {
+        if (this.#confirming) return;
+        this.#confirming = true;
+        const socket = this.#socket;
+        setTimeout(() => {
+            this.#confirming = false;
+            if (this.#closed || !this.#ready || !this.#probe || this.#socket !== socket) return;
+            const now = this.#now();
+            if (now - this.#lastFrameAt < SOCKET_PROBE_TIMEOUT_MS) return;
+            this.#drop(4000, 'The daemon stopped answering');
+        }, 0);
     }
 
     /** Nothing waits and nothing follows: no reconnect is pending for this session. */

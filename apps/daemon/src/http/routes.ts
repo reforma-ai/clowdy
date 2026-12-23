@@ -66,6 +66,7 @@ import {
     unlinkChatPullRequest,
 } from '../domain/chatPullRequests';
 import { requireChat } from '../domain/chats';
+import { withGitReadSignal } from '../domain/git';
 import { streamHistoryChanges, streamItemPage, streamItems } from '../domain/items';
 import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
 import { findProjectIcon } from '../domain/projectIcon';
@@ -1048,8 +1049,7 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, url, [id]) => {
                 const project = requireProject(store, id);
 
-                // A repository with a hundred worktrees on a busy machine may take longer than a connection's idle timeout, and its reads go on when the
-                // connection is cut, so the window would ask again for what is already being read; each git read has a timeout of its own.
+                // Large repositories can exceed the idle timeout; cancellation still stops their git reads.
                 context.keepOpen(request);
 
                 // A read a removal acts on (the confirmation, the check before it) asks for the trees as they are now, not as the lists kept them a few seconds ago.
@@ -2290,7 +2290,15 @@ export function createRoutes(context: RouteContext): Route[] {
                     assertProjectAccess(actorOf(request), projectId);
                 }
             }
-            return route.handle(request, url, params);
+            const abortableGitRead =
+                request.method === 'GET' &&
+                (/^\/v1\/projects\/info$/.test(url.pathname) ||
+                    /^\/v1\/projects\/[^/]+\/(?:worktrees|git(?:\/(?:head|pull-requests?))?|chats\/[^/]+\/pull-requests)$/.test(
+                        url.pathname
+                    ));
+            return abortableGitRead
+                ? withGitReadSignal(request.signal, () => route.handle(request, url, params))
+                : route.handle(request, url, params);
         },
     }));
 }

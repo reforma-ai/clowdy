@@ -1475,7 +1475,7 @@ describe('HttpTransport over backend tunnel', () => {
         }
     });
 
-    it('wakes on window online and visibilitychange events until close() detaches listeners', () => {
+    it('leaves window online and visibilitychange events to the root store wake', () => {
         const fakeWindow = new EventTarget();
         const fakeDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
         vi.stubGlobal('window', fakeWindow);
@@ -1497,18 +1497,13 @@ describe('HttpTransport over backend tunnel', () => {
             sockets[0]!.drop(1006);
             expect(statuses).toEqual(['connected', 'reconnecting']);
 
+            // One listener per window (RootStore.wake), not one per transport: the events alone reconnect nothing here.
             fakeWindow.dispatchEvent(new Event('online'));
+            fakeDocument.dispatchEvent(new Event('visibilitychange'));
+            expect(sockets).toHaveLength(1);
+
+            transport.wake();
             expect(sockets).toHaveLength(2);
-            sockets[1]!.drop(1006);
-
-            fakeDocument.dispatchEvent(new Event('visibilitychange'));
-            expect(sockets).toHaveLength(3);
-            sockets[2]!.drop(1006);
-
-            transport.close();
-            fakeWindow.dispatchEvent(new Event('online'));
-            fakeDocument.dispatchEvent(new Event('visibilitychange'));
-            expect(sockets).toHaveLength(3);
             stop();
         } finally {
             transport.close();

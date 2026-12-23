@@ -12,7 +12,7 @@ import { reportNotificationFailure, reportTestNotificationFailure } from './feat
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
-import { type Notice, RootStore } from './stores/RootStore';
+import { type Notice, RootStore, type WakeReason } from './stores/RootStore';
 import { type InitialProjectUi, initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
 
@@ -26,21 +26,26 @@ export function showNotice({ level, text }: Notice): void {
     toast[TOAST_KIND[level]]({ message: text });
 }
 
-/** Boots the desktop app's single `RootStore` against `window.desktop` or `?fixtures`. */
-function attachRootWakeListeners(onWake: () => void): () => void {
-    const onBrowserWake = () => {
-        if (typeof document === 'undefined' || document.visibilityState === 'visible') onWake();
+/**
+ * Follows the browser's wake signals: the network coming back, and in a browser tab (`visible`) the tab showing again, which may be the
+ * only sign of a wake from sleep there. Electron has its own resume signal, so its window passes `visible: false`.
+ */
+function attachRootWakeListeners(onWake: (reason: WakeReason) => void, { visible }: { visible: boolean }): () => void {
+    const onVisibility = () => {
+        if (!visible) return;
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') onWake('visible');
     };
-    const onOnline = () => onWake();
+    const onOnline = () => onWake('online');
     window.addEventListener('online', onOnline);
     const doc = typeof document === 'undefined' ? undefined : document;
-    doc?.addEventListener('visibilitychange', onBrowserWake);
+    doc?.addEventListener('visibilitychange', onVisibility);
     return () => {
         window.removeEventListener('online', onOnline);
-        doc?.removeEventListener('visibilitychange', onBrowserWake);
+        doc?.removeEventListener('visibilitychange', onVisibility);
     };
 }
 
+/** Boots the desktop app's single `RootStore` against `window.desktop` or `?fixtures`. */
 export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: () => void }> {
     const config = resolveDaemonConfig(location.search, window.desktop?.daemon);
 
@@ -69,11 +74,14 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         }
     });
     const stopResume = window.desktop?.onResume?.(() => {
-        windowRoot?.wake();
+        windowRoot?.wake('resume');
     });
-    const stopBrowserWake = attachRootWakeListeners(() => {
-        windowRoot?.wake();
-    });
+    const stopBrowserWake = attachRootWakeListeners(
+        reason => {
+            windowRoot?.wake(reason);
+        },
+        { visible: !window.desktop }
+    );
 
     const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
 
@@ -209,9 +217,12 @@ export function createWebRoot({
     const stopWatchingLinks = root.watchLinks();
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
-    const stopBrowserWake = attachRootWakeListeners(() => {
-        if (!disposed) root.wake();
-    });
+    const stopBrowserWake = attachRootWakeListeners(
+        reason => {
+            if (!disposed) root.wake(reason);
+        },
+        { visible: true }
+    );
 
     void backendsStarted.loaded.then(() => {
         if (!disposed) void backends.refresh();
