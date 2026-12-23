@@ -117,18 +117,29 @@ export class EnvironmentStore {
         });
     }
 
-    async setRemoteMachineIds(id: string, nextIds: Record<string, string>): Promise<void> {
-        const sanitized = parseEnvironmentInput({ ...this.get(id), remoteMachineIds: nextIds });
-        if (!sanitized.remoteMachineIds) return;
+    async setRemoteMachineIds(id: string, nextIds: Record<string, string>): Promise<boolean> {
+        const existing = this.get(id);
+        if (!existing) return false;
+        const sanitized = parseEnvironmentInput({ ...existing, remoteMachineIds: nextIds });
+        if (!sanitized.remoteMachineIds) return false;
+        let updated = false;
         await this.#change(() => {
             const index = this.#environments.findIndex(env => env.id === id);
             if (index === -1) return;
             const current = this.#environments[index]!;
+            const merged = { ...current.remoteMachineIds, ...sanitized.remoteMachineIds };
+            const previous = current.remoteMachineIds ?? {};
+            const keys = Object.keys(merged);
+            if (keys.length === Object.keys(previous).length && keys.every(key => previous[key] === merged[key])) {
+                return;
+            }
             this.#environments[index] = {
                 ...current,
-                remoteMachineIds: { ...current.remoteMachineIds, ...sanitized.remoteMachineIds },
+                remoteMachineIds: merged,
             };
+            updated = true;
         });
+        return updated;
     }
 
     async setDistro(id: string, distro: string): Promise<boolean> {

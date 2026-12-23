@@ -178,7 +178,7 @@ export class RemoteService implements RemoteActions {
 
     remove = async (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
-        this.#clearCheck(environmentId);
+        if (this.#deps.store.get(environmentId)?.transport !== 'direct') this.#cancelPending(environmentId);
 
         return this.#serial(async () => {
             const { store, known } = this.#deps;
@@ -459,16 +459,7 @@ export class RemoteService implements RemoteActions {
 
     disconnect = (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
-        this.#bumpGeneration(environmentId);
-        this.#clearCheck(environmentId);
-        if (
-            this.#installingId === environmentId ||
-            this.#updatingId === environmentId ||
-            this.#uninstallingId === environmentId
-        ) {
-            this.#installAbort?.abort();
-        }
-        this.#connections.get(environmentId)?.dispose();
+        this.#cancelPending(environmentId);
 
         return this.#serial(async () => {
             const environment = this.#deps.store.get(environmentId);
@@ -529,6 +520,19 @@ export class RemoteService implements RemoteActions {
             await this.#connect(environmentId);
         });
     };
+
+    #cancelPending(environmentId: string): void {
+        this.#bumpGeneration(environmentId);
+        this.#clearCheck(environmentId);
+        if (
+            this.#installingId === environmentId ||
+            this.#updatingId === environmentId ||
+            this.#uninstallingId === environmentId
+        ) {
+            this.#installAbort?.abort();
+        }
+        this.#connections.get(environmentId)?.dispose();
+    }
 
     #generation(id: string): number {
         return this.#disconnectGeneration.get(id) ?? 0;
@@ -649,9 +653,10 @@ export class RemoteService implements RemoteActions {
     }
 
     /** Records persisted remote backend machine IDs for an SSH environment. */
-    setRemoteMachineIds(environmentId: string, nextIds: Record<string, string>): Promise<void> {
-        if (this.#disposed || !this.#deps.store.get(environmentId)) return Promise.resolve();
-        return this.#deps.store.setRemoteMachineIds(environmentId, nextIds);
+    async setRemoteMachineIds(environmentId: string, nextIds: Record<string, string>): Promise<void> {
+        if (this.#disposed || !this.#deps.store.get(environmentId)) return;
+        const changed = await this.#deps.store.setRemoteMachineIds(environmentId, nextIds);
+        if (changed && !this.#disposed) this.#emit();
     }
 
     /** Stops the connection for `id`. */

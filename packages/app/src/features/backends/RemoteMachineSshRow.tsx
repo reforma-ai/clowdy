@@ -7,7 +7,6 @@ import { ConfirmModalContent, openConfirmModal, Z_INDEX } from '@clowdy/componen
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -110,8 +109,8 @@ function sshStatusDisplay(
 ): StatusView & { busy?: boolean } {
     if (isInstalling) return { label: m.desktop_installing(), tone: 'neutral', busy: true };
     if (isUninstalling) return { label: m.desktop_ssh_uninstalling(), tone: 'neutral', busy: true };
+    if (updating) return { label: m.desktop_updating(), tone: 'neutral', busy: true };
     if (checkingUpdate) return { label: m.desktop_settings_checking(), tone: 'neutral', busy: true };
-    if (updating && status.state !== 'idle') return { label: m.desktop_connections_online(), tone: 'success' };
     if (status.state === 'connected') return { label: m.desktop_connections_online(), tone: 'success' };
     if (status.state === 'idle') {
         return pairedOnline
@@ -173,8 +172,7 @@ function RemoveMachineModal({
                             : m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server()}
                     </Text>
                     {canUninstall && (
-                        <Switch
-                            size="sm"
+                        <Checkbox
                             isSelected={uninstall}
                             onChange={selected => {
                                 setUninstall(selected);
@@ -182,7 +180,7 @@ function RemoveMachineModal({
                             }}
                         >
                             {m.desktop_ssh_uninstall_from_server()}
-                        </Switch>
+                        </Checkbox>
                     )}
                     {canUninstall && uninstall && (
                         <>
@@ -283,6 +281,8 @@ export function RemoteMachineSshRow({
         environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon';
     const needsUpdateCheck = environment.transport !== 'direct' && status.state === 'connected';
     const canUninstall =
+        !isInstalling &&
+        !isUpdating &&
         environment.transport !== 'direct' &&
         (status.state === 'connected' ||
             (status.state === 'failed' &&
@@ -690,6 +690,14 @@ export function RemoteMachineSshRow({
                                     id="edit"
                                     text={m.desktop_settings_copy_edit()}
                                     icon={<EditPen />}
+                                    stacked={live || waiting || isUninstalling}
+                                    description={
+                                        isUninstalling
+                                            ? m.desktop_ssh_uninstalling()
+                                            : live || waiting
+                                              ? m.desktop_connections_disconnect_to_edit()
+                                              : undefined
+                                    }
                                     isDisabled={live || waiting || isUninstalling}
                                 />
                                 {paired && paired.isOwner && !paired.needsCode && (
@@ -701,7 +709,7 @@ export function RemoteMachineSshRow({
                                     text={m.common_remove()}
                                     icon={<Trash />}
                                     isDanger
-                                    isDisabled={isInstalling || isUpdating || isUninstalling}
+                                    isDisabled={isUninstalling}
                                 />
                             </Menu>
                         </Popover>
