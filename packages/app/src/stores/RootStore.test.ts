@@ -623,6 +623,36 @@ describe('RootStore sync status', () => {
         expect(feeds).toHaveLength(3);
         root.dispose();
     });
+
+    it('lets a slow resync finish instead of starting it over each recovery period', async () => {
+        const transport = new FixtureTransport();
+        let slow = false;
+        let snapshots = 0;
+        const spy = overrideTransport(transport, {
+            getRootSnapshot: async () => {
+                snapshots++;
+                // A big snapshot over a slow link: longer than one recovery period.
+                if (slow) await new Promise(resolve => setTimeout(resolve, FEED_RECOVERY_MS * 1.5));
+                return transport.getRootSnapshot();
+            },
+        });
+        const root = new RootStore(spy, { storage: memoryStorage() });
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+
+        await root.load();
+        await settle();
+        slow = true;
+        const before = snapshots;
+        root.handleFeedStatus('reconnecting');
+        root.applyDaemonChange({ url: 'http://127.0.0.1:4311', token: 'new' });
+
+        // The recovery period passes while the first resync still reads: it is not started over.
+        await vi.advanceTimersByTimeAsync(FEED_RECOVERY_MS + 1);
+        expect(snapshots - before).toBe(1);
+        await vi.advanceTimersByTimeAsync(FEED_RECOVERY_MS / 2);
+        expect(root.syncStatus).toBe('connected');
+        root.dispose();
+    });
 });
 
 describe('RootStore resync', () => {

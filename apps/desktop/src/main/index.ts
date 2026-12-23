@@ -1122,7 +1122,7 @@ function start(): void {
             }
         };
         const firstWindow = Promise.withResolvers<BrowserWindow>();
-        forwardConnectionLogs();
+        forwardConnectionLogs(trustedOrigin);
         keeper = startKeeper(context, bundle, {
             onWaitingChange: waiting => changeUpdateStatus({ daemonWaiting: waiting }),
             onReplaced: () =>

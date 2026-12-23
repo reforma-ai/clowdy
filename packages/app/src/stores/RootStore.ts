@@ -111,6 +111,8 @@ const RESYNC_RETRY_MS = 2000;
  * from the daemon and follows anew, and does so again each time this passes until the feed is back. A reconnect that works never waits for it.
  */
 export const FEED_RECOVERY_MS = 30_000;
+/** A resync still running is left alone by the recovery until it has run this long: a big snapshot over a slow link may need more than one period. */
+export const RESYNC_STALL_MS = 60_000;
 const ENROLLED_RETRY_COOLDOWN_MS = 10_000;
 /** Wakes closer together than this run once more at the end of the window instead of each at once. */
 export const WAKE_DEBOUNCE_MS = 5000;
@@ -869,6 +871,8 @@ export class RootStore {
     #lastFeedStatus: FeedStatus | undefined;
     #feedRecoveryTimer: ReturnType<typeof setTimeout> | undefined;
     #resyncFailing = false;
+    /** When the resync under way started; undefined while none runs (one waiting for `RESYNC_RETRY_MS` does not count). */
+    #resyncStartedAt: number | undefined;
     #activityRetryTimer: ReturnType<typeof setTimeout> | undefined;
     #activityRefreshId = 0;
     #activityRefreshing = false;
@@ -4402,10 +4406,14 @@ export class RootStore {
 
     #recoverFeed(): void {
         this.#feedRecoveryTimer = undefined;
-        if (this.disposed || this.#feedLive || this.phase !== 'ready') return;
-        connectionLog(`The change feed has been down for ${FEED_RECOVERY_MS / 1000} s; taking everything again`);
-        this.transport.wake?.();
-        void this.#resync();
+        if (this.disposed || this.#feedLive) return;
+        const running = this.#resyncStartedAt !== undefined && Date.now() - this.#resyncStartedAt < RESYNC_STALL_MS;
+        if (this.phase === 'ready' && !running) {
+            connectionLog(`The change feed has been down for ${FEED_RECOVERY_MS / 1000} s; taking everything again`);
+            // The daemon answers reads but the feed stays down: the sockets are probed at once. While reads fail too, their own backoff goes on.
+            if (!this.#resyncFailing) this.transport.wake?.();
+            void this.#resync();
+        }
         this.#armFeedRecovery();
     }
 
@@ -4573,6 +4581,7 @@ export class RootStore {
         this.#feedLive = false;
         clearTimeout(this.#resyncTimer);
         this.activity.resyncing = true;
+        this.#resyncStartedAt = Date.now();
 
         try {
             const prefixRevision = branchPrefix.revision;
@@ -4628,6 +4637,8 @@ export class RootStore {
             this.#resyncFailing = true;
             clearTimeout(this.#resyncTimer);
             this.#resyncTimer = setTimeout(() => void this.#resync(), RESYNC_RETRY_MS);
+        } finally {
+            if (this.#resyncSeq === seq) this.#resyncStartedAt = undefined;
         }
     }
 
