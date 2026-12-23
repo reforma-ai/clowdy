@@ -940,10 +940,68 @@ describe('catchUp', () => {
         expect((await firstLaunch(updated)).bundle?.version).toBe(111);
     });
 
-    test('leaves an installed bundle to the background check', async () => {
+    test('checks both feeds before opening an upgraded shell with a cached bundle', async () => {
+        const previous = machine({ ownVersion: 0, shellVersion: '0.2.0' });
+        previous.publish(101);
+        const { ota } = await previous.launch();
+        await ota.bootstrap(vi.fn());
+        await ota.choose();
+        await ota.ready();
+        await ota.check();
+
+        const upgraded = machine({ ownVersion: 0, shellVersion: '0.2.1' });
+        upgraded.publish(101);
+        upgraded.publish(102, { source: BOOTSTRAP, minShell: '0.2.1' });
+        const launch = await firstLaunch(upgraded);
+        expect(launch.bundle?.version).toBe(102);
+        expect(launch.ota.pending()).toBeNull();
+        expect((await upgraded.state()).previous).toBe(101);
+    });
+
+    test('keeps an installed bundle on trial when the shell first opens it', async () => {
+        const app = machine();
+        app.publish(101);
+        await (await app.launch()).ota.check();
+        app.publish(102);
+        app.fetch.mockClear();
+
+        expect((await firstLaunch(app)).installed).toBe(false);
+        expect(app.fetch).not.toHaveBeenCalled();
+        expect((await app.state()).current).toBe(101);
+    });
+
+    test('opens the cached bundle when the first download uses all of the upgrade startup budget', async () => {
+        await installAndConfirm(machine(), 101);
+        const upgraded = machine({ ownVersion: 0, shellVersion: '0.2.1', catchUpMs: { manifest: 1000, install: 20 } });
+        upgraded.publish(102, { source: BOOTSTRAP });
+        upgraded.publish(103);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+        const requested = Promise.withResolvers<void>();
+        const serve = upgraded.fetch.getMockImplementation()!;
+        upgraded.fetch.mockImplementation((url, init) => {
+            if (!url.endsWith('.tar.gz')) return serve(url);
+            requested.resolve();
+            return hangs(init);
+        });
+        const { ota, bundle } = await upgraded.launch();
+        const catchUp = ota.catchUp(vi.fn());
+        await requested.promise;
+        await vi.advanceTimersByTimeAsync(40);
+
+        expect(await catchUp).toBe(false);
+        expect(bundle.version).toBe(101);
+        expect(upgraded.fetch.mock.calls.map(([url]) => url).filter(url => url.endsWith('.tar.gz'))).toEqual([
+            `${FEED}/bundle-103.tar.gz`,
+        ]);
+    });
+
+    test('leaves an installed bundle to the background on an ordinary launch', async () => {
         const app = machine();
 
-        await installAndConfirm(app, 101);
+        app.publish(101);
+        const first = await firstLaunch(app);
+        await first.ota.ready();
+        await first.ota.check();
         app.publish(102);
         app.fetch.mockClear();
 

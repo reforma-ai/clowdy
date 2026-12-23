@@ -27,6 +27,14 @@
     margin: calc(-1 * var(--spacing-xs)) calc(-1 * var(--spacing-xs)) 0 0;
 }
 
-.star {
+.actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+.actions,
+.action {
     margin-block-start: var(--spacing-xs);
 }

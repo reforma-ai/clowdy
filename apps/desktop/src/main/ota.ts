@@ -21,7 +21,7 @@ import { readTar, tarSize } from './tar';
 const READY_TIMEOUT_MS = 30_000;
 /** How far a backup's time may lag the launch's (a file system that keeps whole seconds) and still count as this launch's. */
 const CLOCK_SLACK_MS = 2000;
-/** What the first launch of a shell version waits for before its first window: the manifest, then the download. */
+/** What the first launch of a shell version waits for before its first window: manifests, then downloads. */
 const CATCH_UP_MS = { manifest: 3000, install: 60_000 };
 /** Background downloads may be slow, but must eventually release the check and try the other source. */
 const BACKGROUND_INSTALL_MS = 5 * 60_000;
@@ -80,6 +80,8 @@ interface Waiting {
     onProgress: (fraction: number) => void;
     wait: { manifest: number; install: number };
     announceOnLaunch?: boolean;
+    /** Bootstrap records the shell version with the new bundle so later launches can open it immediately. */
+    shellVersion?: string;
 }
 
 export interface OtaOptions {
@@ -123,7 +125,8 @@ export type Ota = ReturnType<typeof createOta>;
 
 /**
  * Over-the-air bundles: renderer, daemon, and system skills from one commit (`bundleManifest.ts`). At start the app runs
- * the newest installed bundle that verifies, without touching the network. A check downloads a newer signed bundle,
+ * the newest installed bundle that verifies. A new shell checks for a newer bundle before opening its first window.
+ * A check downloads a newer signed bundle,
  * checks every file against its manifest, renames it into place, and switches `state.json` with one rename; it runs
  * from the next launch. A bundle whose renderer does not call `ready()` within 30 seconds of its first launch is
  * rejected and the previous one runs; until it calls it, nothing is installed over it. A daemon it already started stays
@@ -295,7 +298,7 @@ export function createOta(options: OtaOptions) {
 
         checking ??= (async () => {
             // The shell release can hold a newer compatible bundle than the OTA feed immediately after an upgrade.
-            // Check it in the background too, so an installed bundle still opens without waiting for the network.
+            // Retry in the background if the first launch could not reach either source.
             const version = await installBest({
                 onProgress: () => undefined,
                 announceOnLaunch: true,
@@ -320,28 +323,15 @@ export function createOta(options: OtaOptions) {
     }
 
     /**
-     * The first launch of a shell version runs its own copy, which can trail the published bundle by weeks. Installs the
-     * published bundle now, so the app opens on it instead of offering a restart a moment later. Offline, refused, or too
-     * slow, the app's own copy starts and `check` goes on in the background. Resolves true when a bundle was installed:
-     * choose again.
+     * On the first launch of a shell version, look for a newer bundle before opening the window. If the check fails,
+     * the selected bundle starts and `check` retries in the background. Resolves true when a bundle was installed.
      */
     async function catchUp(onProgress: (fraction: number) => void): Promise<boolean> {
-        // An installed bundle is a recent one; `check` keeps it current.
-        if (!enabled || running.dir) return false;
-
-        let first = false;
-
-        // Marked first, so a launch cut short does not wait again.
-        await changeState(state => {
-            first = state.shell !== options.shellVersion;
-
-            return first ? { ...state, shell: options.shellVersion } : state;
-        });
-
-        if (!first) return false;
+        if (!enabled) return false;
 
         try {
-            const version = await installNewer({ onProgress, wait: options.catchUpMs ?? CATCH_UP_MS });
+            if (!(await markShellSeen()) || onTrial) return false;
+            const version = await installBest({ onProgress, wait: options.catchUpMs ?? CATCH_UP_MS }, 'shared');
 
             if (version !== null) log(`Installed bundle ${version} before the first window.`);
 
@@ -358,12 +348,25 @@ export function createOta(options: OtaOptions) {
         if (!publicKey || !feed || !options.bootstrapFeed)
             throw new Error('This app has no update feed or verification key');
 
-        const waiting = { onProgress, wait: options.catchUpMs ?? CATCH_UP_MS };
+        const waiting = { onProgress, wait: options.catchUpMs ?? CATCH_UP_MS, shellVersion: options.shellVersion };
         if ((await installBest(waiting)) === null) throw new Error('No compatible bundle is available');
     }
 
+    /** Mark the shell before catch-up so a launch cut short does not wait again. */
+    async function markShellSeen(): Promise<boolean> {
+        let first = false;
+        await changeState(state => {
+            first = state.shell !== options.shellVersion;
+            return first ? { ...state, shell: options.shellVersion } : state;
+        });
+        return first;
+    }
+
     /** Try both sources in version order; a failed source never prevents using the other. */
-    async function installBest(waiting: Waiting): Promise<number | null> {
+    async function installBest(
+        waiting: Waiting,
+        installBudget: 'per-source' | 'shared' = 'per-source'
+    ): Promise<number | null> {
         const errors: Array<{ source: string; message: string }> = [];
 
         const candidates = await Promise.all(
@@ -380,9 +383,14 @@ export function createOta(options: OtaOptions) {
         );
 
         const usable = candidates.filter(item => item != null).sort((a, b) => b.manifest.version - a.manifest.version);
+        // An optional catch-up has one download budget before it needs to open the cached bundle.
+        const deadline = installBudget === 'shared' ? performance.now() + waiting.wait.install : undefined;
         for (const item of usable) {
+            const install = deadline === undefined ? waiting.wait.install : Math.ceil(deadline - performance.now());
+            if (install <= 0) break;
+
             try {
-                await installCandidate(item, waiting);
+                await installCandidate(item, { ...waiting, wait: { ...waiting.wait, install } });
                 return item.manifest.version;
             } catch (error) {
                 errors.push({ source: item.source, message: errorText(error) });
@@ -396,19 +404,8 @@ export function createOta(options: OtaOptions) {
         return null;
     }
 
-    /**
-     * Installs the published bundle when it is newer and this shell can run it, and puts it on trial. Resolves to its
-     * version, or null when there is nothing to install. With `waiting` a launch waits, so the requests are cut short.
-     */
-    async function installNewer(waiting?: Waiting, source = feed): Promise<number | null> {
-        const item = await candidate(source, waiting);
-        if (!item) return null;
-        await installCandidate(item, waiting);
-        return item.manifest.version;
-    }
-
-    async function candidate(source: string, waiting?: Waiting) {
-        const response = await fetchBody(`${source}/${MANIFEST_FILE}`, MANIFEST_LIMIT, waiting?.wait.manifest);
+    async function candidate(source: string, waiting: Waiting) {
+        const response = await fetchBody(`${source}/${MANIFEST_FILE}`, MANIFEST_LIMIT, waiting.wait.manifest);
 
         // Nothing published yet, or the repository is still private.
         if (response.status === 404) return undefined;
@@ -432,7 +429,7 @@ export function createOta(options: OtaOptions) {
 
     async function installCandidate(
         { source, signed, manifest }: { source: string; signed: string; manifest: BundleManifest },
-        waiting?: Waiting
+        waiting: Waiting
     ): Promise<void> {
         const previous = running.dir ? running.version : null;
 
@@ -444,13 +441,14 @@ export function createOta(options: OtaOptions) {
                 current: manifest.version,
                 previous,
                 unconfirmed: true,
-                announceOnLaunch: waiting?.announceOnLaunch === true,
+                announceOnLaunch: waiting.announceOnLaunch === true,
+                shell: waiting.shellVersion ?? state.shell,
             }));
         });
         await prune();
     }
 
-    async function install(manifest: BundleManifest, signed: string, source: string, waiting?: Waiting): Promise<void> {
+    async function install(manifest: BundleManifest, signed: string, source: string, waiting: Waiting): Promise<void> {
         const target = path.join(bundles, String(manifest.version));
 
         // Installed by a run that ended before it wrote `state.json`.
@@ -459,12 +457,12 @@ export function createOta(options: OtaOptions) {
         const { name, sha256: archiveHash, size } = manifest.archive;
 
         // Before the request: a launch whose download stalls before it answers still shows why it waits.
-        waiting?.onProgress(0);
+        waiting.onProgress(0);
 
         let received = 0;
-        const response = await fetchBody(`${source}/${name}`, size, waiting?.wait.install, length => {
+        const response = await fetchBody(`${source}/${name}`, size, waiting.wait.install, length => {
             received += length;
-            waiting?.onProgress(Math.min(received / size, 1));
+            waiting.onProgress(Math.min(received / size, 1));
         });
         if (!response.ok) throw new Error(`${name} answered ${response.status}`);
         const archive = response.body;

@@ -831,7 +831,7 @@ function start(): void {
                     }
                 }
             }
-        } else if (!app.isPackaged && (await ota.catchUp(fraction => (boot ??= showBootWindow()).progress(fraction)))) {
+        } else if (await ota.catchUp(fraction => (boot ??= showBootWindow()).progress(fraction))) {
             bundle = await ota.choose();
         }
 

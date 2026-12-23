@@ -6,7 +6,7 @@ import { Close } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
 import { useProjectState, useRootStore } from '../../stores';
-import styles from './StarCard.module.css';
+import styles from './SidebarCard.module.css';
 import { starCardDue, starCardPreferences } from './starCardState';
 
 /**
@@ -48,7 +48,7 @@ export function StarCard() {
                 variant="filled"
                 color="contrast"
                 size="sm"
-                className={styles.star}
+                className={styles.action}
                 onPress={() => {
                     // The same way a link opens, through the window's open handler, which hands it to the browser: the card goes with the press, and a link that left with it would not open.
                     window.open(GITHUB_URL, '_blank', 'noreferrer');

@@ -115,6 +115,7 @@ import { RowFold } from './RowFold';
 import { StarCard } from './StarCard';
 import { SubagentMenu } from './SubagentMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
+import { UpdateCard } from './UpdateCard';
 import { useChatListOrder } from './useChatListOrder';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
@@ -1819,6 +1820,7 @@ export function AgentList({
 
             <InvitationCard />
             <StarCard />
+            <UpdateCard />
 
             <Show when={contextMenu.isOpen ? menuChat : null}>
                 {chat => (

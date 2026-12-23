@@ -4,6 +4,7 @@ import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
+import { GITHUB_URL } from '@clowdy/constants';
 import { getLocale, setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
@@ -32,6 +33,7 @@ import { undoStack } from '../../hotkeys/undo';
 import { NEW_CHAT_COMMAND, shellCommands } from '../../shell/shellCommands';
 import { TitleBand } from '../../shell/TitleBand';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { watchUpdates } from '../../updateOffer';
 import { Backends } from '../backends/backendsStore';
 import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
@@ -49,6 +51,7 @@ import { chatWorktreeKey, worktreeKey } from './worktreeCards';
 
 import type { Editor } from '@tiptap/core';
 import type { ReactNode } from 'react';
+import type { UpdateStatus } from '../../bridge/bridge';
 import type { KeyValueStorage } from '../../stores/storage';
 
 // Confirmations are only counted here; the other dialogs (removing a worktree) open for real.
@@ -3022,6 +3025,50 @@ describe('the Star on GitHub card', () => {
 
         expect(card()).toBeNull();
     });
+});
+
+it('shows the pending bundle under the Chats list with dismissal, restart, and changelog actions', async () => {
+    const status: UpdateStatus = { shell: '0.1.10', bundle: 314, ready: null, daemonWaiting: false };
+    const restartToUpdate = vi.fn(async () => undefined);
+    let publish: ((status: UpdateStatus) => void) | undefined;
+    const card = () =>
+        container.querySelector<HTMLElement>(`section[aria-label="${m.desktop_settings_copy_update_ready()}"]`);
+    const stop = watchUpdates(
+        {
+            getUpdateStatus: async () => status,
+            onUpdateStatus: listener => {
+                publish = listener;
+                return () => {
+                    publish = undefined;
+                };
+            },
+            restartToUpdate,
+        },
+        { getHealth: async () => ({ ...(await store.transport.getHealth()), activeRuns: 0 }) }
+    );
+    const installed = (ready: number) => act(async () => publish?.({ ...status, ready }));
+
+    try {
+        expect(card()).toBeNull();
+        await installed(316);
+        expect(
+            container.querySelector('[aria-label="Agents"]')!.compareDocumentPosition(card()!) &
+                Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+        expect(card()!.querySelector('a')?.href).toBe(`${GITHUB_URL}/blob/main/CHANGELOG.md`);
+        await press(card()!.querySelector(`button[aria-label="${m.desktop_conversation_close()}"]`)!);
+        expect(card()).toBeNull();
+        await installed(316);
+        expect(card()).toBeNull();
+        await installed(317);
+        const restart = [...card()!.querySelectorAll('button')].find(
+            button => button.textContent?.trim() === m.desktop_settings_about_restart()
+        )!;
+        await press(restart);
+        expect(restartToUpdate).toHaveBeenCalledOnce();
+    } finally {
+        await act(async () => stop());
+    }
 });
 
 describe('worktree cards', () => {
