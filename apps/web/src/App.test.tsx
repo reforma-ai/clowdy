@@ -571,6 +571,46 @@ it('hides the password form and Create account link on public social-only login 
     expect(host.textContent).toContain('Cancel desktop request');
 });
 
+it.each(['Google', 'GitHub', 'Sign in'])('shows only the %s button as pending during sign-in', async label => {
+    window.history.replaceState(null, '', '/login');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const request = Promise.withResolvers<Response>();
+    vi.stubGlobal('fetch', async (url: string) => {
+        if (url === '/auth/capabilities') {
+            return Response.json({
+                mode: 'public',
+                publicOrigin: window.location.origin,
+                passwordRecovery: true,
+                providers: ['google', 'github'],
+            });
+        }
+        if (url === '/auth/social/start' || url === '/auth/login') return request.promise;
+        return Response.json({}, { status: 401 });
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+
+    const form = host.querySelector('form')!;
+    const password = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const providers = [...host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Continue with "]')];
+    const buttons = [...providers, password];
+    const active = label === 'Sign in' ? password : providers.find(button => button.textContent?.trim() === label)!;
+    await act(async () => {
+        if (active === password) form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        else active.click();
+    });
+
+    expect(buttons.filter(button => button.hasAttribute('data-pending'))).toEqual([active]);
+    expect(buttons.filter(button => button !== active).every(button => button.disabled)).toBe(true);
+
+    await act(async () => request.resolve(Response.json({ error: 'try_again' }, { status: 503 })));
+    expect(buttons.every(button => !button.disabled && !button.hasAttribute('data-pending'))).toBe(true);
+});
+
 it('keeps the desktop consent screen mounted without flashing login while revalidating session on window focus', async () => {
     window.history.replaceState(null, '', '/desktop-authorize?desktop=request&state=proof');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
