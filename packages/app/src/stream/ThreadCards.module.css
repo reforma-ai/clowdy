@@ -36,7 +36,7 @@
 
     display: flex;
     align-items: center;
-    gap: var(--spacing-md);
+    gap: var(--spacing-sm);
     min-width: 0;
     min-height: var(--spacing-36);
     padding: var(--spacing-sm) var(--spacing-lg);
@@ -82,9 +82,16 @@
     white-space: nowrap;
 }
 
+.noticeMain:has(.noticeActivity) > .noticeTitle,
+.noticeMain:has(.noticeActivity) > .noticeTitleButton {
+    flex: 0 0 auto;
+    max-width: 65%;
+}
+
 .noticeActivity {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
+    margin-inline-start: auto;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -94,6 +101,7 @@
 
 .noticeStatus {
     flex-shrink: 0;
+    margin-inline-start: auto;
     white-space: nowrap;
     color: var(--color-secondary-muted-text);
     line-height: var(--spacing-20);
@@ -104,13 +112,10 @@
 }
 
 .noticeToggle {
-    flex-shrink: 0;
-    font-weight: 500;
-    white-space: nowrap;
-}
+    --clowdy-button-color: var(--color-secondary-muted-text);
 
-.noticeToggleContent {
-    gap: var(--spacing-xs);
+    flex-shrink: 0;
+    margin-inline-end: calc(-1 * var(--spacing-xs));
 }
 
 .noticeCollapse {

@@ -1,6 +1,3 @@
-import { randomBytes } from 'node:crypto';
-
-import { digest } from '../crypto';
 import { BackendError } from '../errors';
 import {
     createOrganizationSchema,
@@ -117,17 +114,17 @@ export async function handleSessionAuthGet(ctx: SessionAuthRouteContext): Promis
         });
     }
     if (path === '/auth/session') {
-        const csrf = randomBytes(32).toString('base64url');
-        const apiToken = await write(async tx => {
-            await tx.execute('UPDATE browser_sessions SET csrf=$1 WHERE id=$2', [digest(csrf), session.id]);
-            return auth.issueSessionToken(tx, session.userId, session.id, session.expiresAt);
+        const result = await write(async tx => {
+            const csrf = await auth.rotateSessionCsrf(tx, session.id);
+            const apiToken = await auth.issueSessionToken(tx, session.userId, session.id, session.expiresAt);
+            return { csrf, apiToken };
         });
         return reply({
             backendId: auth.store.backendId,
             userId: session.userId,
-            csrf,
+            csrf: result.csrf,
             expiresAt: session.expiresAt,
-            apiToken,
+            apiToken: result.apiToken,
         });
     }
     if (path === '/auth/sessions') return reply(await read(async tx => auth.sessions(tx, session.userId, session.id)));

@@ -531,7 +531,6 @@
     "desktop_conversation_reading_the_changes": "Reading the changes",
     "desktop_conversation_there_is_no_base_branch_to_compare_with_yet": "There is no base branch to compare with yet",
     "desktop_conversation_checkout_overview": "Checkout overview",
-    "desktop_conversation_checkout_panel_hint": "Files, changes and terminals in the right panel are scoped to this checkout",
     "desktop_conversation_worktree": "Worktree",
     "desktop_conversation_main_worktree": "Main worktree",
     "desktop_conversation_recent_models_are_not_available": "Recent models are not available",

@@ -337,4 +337,14 @@ export async function removeWorktree(
         ...(deleteBranch && origin),
     }).finally(() => refreshWorktreeTarget(target, chats.affected));
     if (!result.ok) throw new Error(displayError(result.error));
+
+    const { root, projectId, folderId } = target;
+    const daemonId = root.resolveDaemonId({ projectId });
+    root.history.forgetWorktree(
+        root.uiProjectIdFor(projectId),
+        daemonId === root.daemons.primaryId ? null : daemonId,
+        folderId,
+        worktree.path,
+        worktree.workspaceId ?? target.workspaceId
+    );
 }

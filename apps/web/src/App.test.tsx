@@ -955,3 +955,129 @@ it('renders styled desktop failure page after failed loopback redirect', async (
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Return to Clowdy and try again');
     expect(host.querySelector('canvas')).not.toBeNull();
 });
+
+it('authorizes desktop loopback directly after email signup without a racing /auth/session CSRF rotation', async () => {
+    window.history.replaceState(null, '', '/signup?desktop=request&state=proof&port=54321');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let activeCsrf: string | null = null;
+    let signedIn = false;
+    const writes: { path: string; csrf: string | null }[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST') {
+            writes.push({ path, csrf: new Headers(init.headers).get('x-clowdy-csrf') });
+        }
+        if (path === '/auth/capabilities') {
+            return Response.json({
+                mode: 'public',
+                publicOrigin: window.location.origin,
+                registration: true,
+            });
+        }
+        if (path === '/auth/session') {
+            if (!signedIn) return new Response('Unauthorized', { status: 401 });
+            activeCsrf = 'rotated-after-verify';
+            return Response.json({ backendId: 'b', userId: 'u', csrf: activeCsrf, expiresAt: 1 });
+        }
+        if (path === '/auth/register/start') return Response.json({ ok: true });
+        if (path === '/auth/register/verify') {
+            signedIn = true;
+            activeCsrf = 'verify-csrf';
+            return Response.json({ backendId: 'b', userId: 'u', csrf: activeCsrf, proof: 'p', expiresAt: 1 });
+        }
+        if (path === '/auth/desktop/grant') {
+            if (new Headers(init.headers).get('x-clowdy-csrf') !== activeCsrf) {
+                return Response.json({ error: 'forbidden' }, { status: 403 });
+            }
+            return Response.json({ grant: 'signup-grant' });
+        }
+        return Response.json([]);
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+
+    const email = host.querySelector<HTMLInputElement>('input[name="email"]')!;
+    const password = host.querySelector<HTMLInputElement>('input[name="password"]')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(email, 'ada@example.test');
+        email.dispatchEvent(new Event('input', { bubbles: true }));
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(password, 'correct horse');
+        password.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    const code = host.querySelector<HTMLInputElement>('input[aria-label="Confirmation code"]')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(code, '123456');
+        code.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(writes).toContainEqual({ path: '/auth/desktop/grant', csrf: 'verify-csrf' });
+    expect(assign).toHaveBeenCalledWith('http://127.0.0.1:54321/callback?state=proof&grant=signup-grant');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('authorizes desktop loopback after password login without rotating CSRF on focus while granting', async () => {
+    window.history.replaceState(null, '', '/login?desktop=request&state=proof&port=54321');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let activeCsrf: string | null = null;
+    let signedIn = false;
+    let finishGrant!: (res: Response) => void;
+    const writes: { path: string; csrf: string | null }[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+        if (init.method === 'POST') {
+            writes.push({ path, csrf: new Headers(init.headers).get('x-clowdy-csrf') });
+        }
+        if (path === '/auth/capabilities') {
+            return Response.json({
+                mode: 'public',
+                publicOrigin: window.location.origin,
+                registration: true,
+            });
+        }
+        if (path === '/auth/session') {
+            if (!signedIn) return new Response('Unauthorized', { status: 401 });
+            activeCsrf = 'rotated-after-login';
+            return Response.json({ backendId: 'b', userId: 'u', csrf: activeCsrf, expiresAt: 1 });
+        }
+        if (path === '/auth/login') {
+            signedIn = true;
+            activeCsrf = 'login-csrf';
+            return Response.json({ backendId: 'b', userId: 'u', csrf: activeCsrf, proof: 'p', expiresAt: 1 });
+        }
+        if (path === '/auth/desktop/grant') {
+            return new Promise<Response>(resolve => {
+                finishGrant = resolve;
+            });
+        }
+        return Response.json([]);
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+
+    await act(async () => {
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+    });
+    expect(activeCsrf).toBe('login-csrf');
+    await act(async () => {
+        finishGrant(Response.json({ grant: 'login-grant' }));
+    });
+    expect(writes).toEqual([
+        { path: '/auth/login', csrf: null },
+        { path: '/auth/desktop/grant', csrf: 'login-csrf' },
+    ]);
+    expect(assign).toHaveBeenCalledWith('http://127.0.0.1:54321/callback?state=proof&grant=login-grant');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+});

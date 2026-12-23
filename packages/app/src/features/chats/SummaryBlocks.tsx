@@ -51,20 +51,22 @@ export function SummaryContext({
         <SummaryGroup
             title={m.desktop_conversation_context_usage()}
             summary={
-                <Button
-                    size="xs"
-                    variant="filling"
-                    color="secondary"
-                    iconOnly
-                    className={styles.compact}
-                    aria-label={m.desktop_conversation_compact_context()}
-                    tooltip={compacts.hint}
-                    isDisabled={!fill || !compacts.available || compacts.queued}
-                    isPending={isPending}
-                    onPress={() => void compact()}
-                >
-                    <Collapse />
-                </Button>
+                compacts.available ? (
+                    <Button
+                        size="xs"
+                        variant="filling"
+                        color="secondary"
+                        iconOnly
+                        className={styles.compact}
+                        aria-label={m.desktop_conversation_compact_context()}
+                        tooltip={compacts.hint}
+                        isDisabled={!fill || compacts.queued}
+                        isPending={isPending}
+                        onPress={() => void compact()}
+                    >
+                        <Collapse />
+                    </Button>
+                ) : undefined
             }
         >
             <SummaryRow
@@ -94,9 +96,9 @@ export function SummaryContext({
                         ) : (
                             <ProgressBar className={styles.meter} aria-label={m.desktop_updating()} isIndeterminate />
                         )}
-                        {(compacts.reason ?? (compacts.queued ? compacts.hint : undefined)) && (
+                        {compacts.queued && compacts.hint && (
                             <Text variant="xs" className={styles.note}>
-                                {compacts.reason ?? compacts.hint}
+                                {compacts.hint}
                             </Text>
                         )}
                     </div>

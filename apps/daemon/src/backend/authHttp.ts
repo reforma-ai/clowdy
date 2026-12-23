@@ -1,4 +1,4 @@
-import { BackendAuth } from './auth';
+import { BackendAuth, verifySessionCsrf } from './auth';
 import { handlePublicAuthPost } from './auth/publicRoutes';
 import { authRateIdentifier, buildAuthCookieNames, cookiesNamed, SOCIAL_CALLBACK } from './auth/schemas';
 import { handleSessionAuthGet, handleSessionAuthPost } from './auth/sessionRoutes';
@@ -112,7 +112,7 @@ export class BackendAuthHttp {
                     const current = await this.auth.session(tx, cookie, proof, origin);
                     if (
                         request.method === 'POST' &&
-                        digest(request.headers.get('x-clowdy-csrf') ?? '') !== current.csrf
+                        !verifySessionCsrf(request.headers.get('x-clowdy-csrf') ?? '', current.csrf)
                     )
                         throw new BackendError('forbidden');
                     return current;
@@ -176,7 +176,7 @@ export class BackendAuthHttp {
         const actor = { kind: 'client' as const, backendId: this.auth.store.backendId, userId: session.userId };
         if (request.method === 'POST') {
             this.limiter.consume(`user:${session.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
-            if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== session.csrf)
+            if (!verifySessionCsrf(request.headers.get('x-clowdy-csrf') ?? '', session.csrf))
                 throw new BackendError('forbidden');
             return handleSessionAuthPost({
                 auth: this.auth,

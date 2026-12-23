@@ -77,7 +77,9 @@ const draw = (items: StreamItem[], links: StreamLinks = {}) =>
     act(async () => root.render(<StreamView items={items} links={links} />));
 const cards = (slot: string) => [...container.querySelectorAll<HTMLElement>(`[data-slot="${slot}"]`)];
 const linkNamed = (scope: HTMLElement, name: string) =>
-    [...scope.querySelectorAll('button')].find(button => button.textContent === name);
+    [...scope.querySelectorAll('button')].find(
+        button => button.textContent === name || button.getAttribute('aria-label') === name
+    );
 
 describe('a message from an independent chat', () => {
     it('shows and opens its sender in the receiver stream', async () => {

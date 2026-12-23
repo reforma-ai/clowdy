@@ -2,10 +2,12 @@ import { Button } from '@clowdy/components/Button';
 import { Collapsible, CollapsibleMotionContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/8';
+import { ChevronDown } from '@clowdy/icons/10';
 import { Robot2 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
+import { cn } from '@clowdy/lib';
 import { type ReactNode, use, useId } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
@@ -109,6 +111,7 @@ function AgentCardHeader({
     expanded?: boolean;
 }) {
     const running = outcome === undefined;
+    const toggleLabel = expanded ? m.desktop_conversation_hide_message() : m.desktop_conversation_show_message();
     const titleContent = running ? (
         <Shimmer duration={1} className={styles.noticeShimmer}>
             {name}
@@ -153,18 +156,21 @@ function AgentCardHeader({
                 )}
             </span>
             {hasBody && (
-                <CollapsibleTrigger asChild>
-                    <Button
-                        type="button"
-                        variant="inline"
-                        color="secondary"
-                        className={styles.noticeToggle}
-                        contentClassName={styles.noticeToggleContent}
-                    >
-                        {expanded ? m.desktop_conversation_hide_message() : m.desktop_conversation_show_message()}
-                        <ChevronDown className="chevron" aria-expanded={expanded} aria-hidden />
-                    </Button>
-                </CollapsibleTrigger>
+                <Tooltip content={toggleLabel}>
+                    <CollapsibleTrigger asChild>
+                        <Button
+                            type="button"
+                            iconOnly
+                            size="xs"
+                            variant="filling"
+                            color="secondary"
+                            className={styles.noticeToggle}
+                            aria-label={toggleLabel}
+                        >
+                            <ChevronDown className={cn('chevron', 'next')} aria-expanded={expanded} aria-hidden />
+                        </Button>
+                    </CollapsibleTrigger>
+                </Tooltip>
             )}
         </div>
     );
