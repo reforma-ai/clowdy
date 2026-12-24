@@ -86,6 +86,7 @@ import type {
     GitPublishRequest,
     GitPublishResult,
     GitPullRequestArchiveRequest,
+    GitPullRequestCreateTarget,
     GitPullRequestInfo,
     GitPushRequest,
     GitRemoteRequest,
@@ -911,7 +912,7 @@ export class HttpTransport implements Transport {
     createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
+        target: GitPullRequestCreateTarget,
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         return this.#write(ROUTES.projectGitPullRequestCreate(projectId), { ...place, ...target }, signal);
@@ -1090,11 +1091,13 @@ export class HttpTransport implements Transport {
     pushGit(
         projectId: ProjectId,
         place: PlaceRef,
-        expectedHead?: GitPushRequest['expectedHead']
+        expectedHead?: GitPushRequest['expectedHead'],
+        expectedRepository?: GitPushRequest['expectedRepository']
     ): Promise<GitRemoteResult> {
         return this.#write(ROUTES.projectGitRemote(projectId, 'push'), {
             ...place,
             expectedHead,
+            expectedRepository,
         } satisfies GitPushRequest);
     }
 
@@ -1231,8 +1234,14 @@ export class HttpTransport implements Transport {
         return this.#shared(ROUTES.projectWorktrees(projectId));
     }
 
-    getGitPullRequest(projectId: ProjectId, place: PlaceRef): Promise<GitPullRequestInfo> {
-        return this.#read(`${ROUTES.projectGitPullRequest(projectId)}?${placeQuery(place)}`);
+    getGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        destination?: string,
+        destinationFresh?: boolean
+    ): Promise<GitPullRequestInfo> {
+        const query = placeQuery(place, { destination, destinationFresh: destinationFresh ? '1' : undefined });
+        return this.#read(`${ROUTES.projectGitPullRequest(projectId)}?${query}`);
     }
 
     getGitBranchPullRequests(

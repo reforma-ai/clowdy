@@ -1022,6 +1022,126 @@ describe('merging branches from the sync menu', () => {
         await press(item(label));
         await settle();
     };
+
+    const readPublishedDestination = (
+        protection: 'protected' | 'unprotected',
+        version?: string,
+        freshVersion?: string
+    ) => {
+        const read = transport.getGitPullRequest.bind(transport);
+        const preview = transport.branchMergeGit.bind(transport);
+        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (project, place, selection) => {
+            const result = await preview(project, place, selection);
+            if (result.state !== 'preview' || selection.action !== 'preview' || selection.direction !== 'into')
+                return result;
+            const status = await transport.getGitStatus(project, place);
+            return status.isRepository && status.head.kind === 'branch'
+                ? { ...result, sourceCommit: status.head.commit }
+                : result;
+        });
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (project, place, destination, fresh) => {
+            const info = await read(project, place);
+            if (!info.isRepository || !destination) return info;
+            const target = await preview(project, place, {
+                action: 'preview',
+                direction: 'into',
+                current: 'clowdy/ab12cd34',
+                branch: destination,
+            });
+            return target.state === 'preview'
+                ? {
+                      ...info,
+                      ...(info.provider !== 'gitlab' && { gitHubCreate: true as const }),
+                      requestDestination: {
+                          name: destination,
+                          commit: (fresh ? freshVersion : undefined) ?? version ?? target.targetCommit,
+                          protection,
+                      },
+                  }
+                : info;
+        });
+    };
+
+    it.each(['PR', 'MR'] as const)(
+        'generates a %s against the protected destination from the main button',
+        async request => {
+            await start({
+                tweak: data => {
+                    noPullRequest(data);
+                    if (request === 'MR') data.git[CAR_RENTAL]!.remoteUrl = 'git@gitlab.acme.dev:acme/car-rental.git';
+                },
+                gitWrites: { clean: true, remote: 'level' },
+            });
+            readPublishedDestination('protected');
+            const create = vi.spyOn(transport, 'createGitPullRequest');
+            const merge = vi.spyOn(transport, 'branchMergeGit');
+            await open('Merge into branch…');
+            await choose('dev');
+            await vi.waitFor(() => expect(button(`Generate ${request}`)?.disabled).toBe(false));
+            await press(button(`Generate ${request}`));
+            await vi.waitFor(() =>
+                expect(create).toHaveBeenCalledExactlyOnceWith(
+                    FIXTURE_PROJECT_ID,
+                    { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+                    expect.objectContaining({
+                        destination: true,
+                        base: { name: 'dev', commit: expect.any(String) },
+                        expectedRepository: expect.objectContaining({
+                            host: request === 'MR' ? 'gitlab.acme.dev' : 'github.com',
+                        }),
+                    }),
+                    expect.any(AbortSignal)
+                )
+            );
+            expect(merge.mock.calls.every(([, , selection]) => selection.action === 'preview')).toBe(true);
+            expect(model.facts.status.value).toMatchObject({ base: { name: 'origin/main' } });
+        }
+    );
+
+    it('offers request generation as an alternative to merging into a regular destination', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        readPublishedDestination('unprotected');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        expect(button('Generate PR')).toBeUndefined();
+        await press(modeTrigger());
+        await press(document.querySelector('[role="menuitem"][data-key="generate-request"]')!);
+        await vi.waitFor(() =>
+            expect(create).toHaveBeenCalledExactlyOnceWith(
+                FIXTURE_PROJECT_ID,
+                expect.anything(),
+                expect.objectContaining({ destination: true, base: expect.objectContaining({ name: 'dev' }) }),
+                expect.any(AbortSignal)
+            )
+        );
+    });
+
+    it('blocks generation into a protected destination when the published tip differs from the preview', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        readPublishedDestination('protected', 'f'.repeat(40));
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        await vi.waitFor(() => expect(button('Generate PR')?.disabled).toBe(true));
+        expect(modeTrigger()).toBeNull();
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it('checks the fresh target before publishing the source for an explicit request', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true } });
+        readPublishedDestination('protected', undefined, 'f'.repeat(40));
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        await press(button('Generate PR'));
+
+        await vi.waitFor(() => expect(document.body.textContent).toContain('comparison base, or destination changed'));
+        expect(push).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+    });
+
     const conflict = async () => {
         const warning = vi.spyOn(toast, 'warning');
         await open('Merge from branch…');

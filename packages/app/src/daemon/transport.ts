@@ -57,6 +57,7 @@ import type {
     GitPublishRequest,
     GitPublishResult,
     GitPullRequestArchiveRequest,
+    GitPullRequestCreateTarget,
     GitPullRequestInfo,
     GitPushRequest,
     GitRemoteResult,
@@ -308,7 +309,7 @@ export interface Transport {
     createGitPullRequest: (
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
+        target: GitPullRequestCreateTarget,
         signal?: AbortSignal
     ) => Promise<{ url: string }>;
     /**
@@ -446,7 +447,8 @@ export interface Transport {
     pushGit: (
         projectId: ProjectId,
         place: PlaceRef,
-        expectedHead?: GitPushRequest['expectedHead']
+        expectedHead?: GitPushRequest['expectedHead'],
+        expectedRepository?: GitPushRequest['expectedRepository']
     ) => Promise<GitRemoteResult>;
     /**
      * The branches a place can switch to (`GET git/branches`): the local ones with the current and the default one, the upstream and the worktree that has one checked out, the branches
@@ -536,7 +538,12 @@ export interface Transport {
         options?: { fresh?: boolean; folderId?: FolderId; path?: string; workspaceId?: string }
     ) => Promise<FolderWorktrees[]>;
 
-    getGitPullRequest: (projectId: ProjectId, place: PlaceRef) => Promise<GitPullRequestInfo>;
+    getGitPullRequest: (
+        projectId: ProjectId,
+        place: PlaceRef,
+        destination?: string,
+        destinationFresh?: boolean
+    ) => Promise<GitPullRequestInfo>;
     /** The pull requests of a named source branch, whether or not the local branch or its checkout exists. */
     getGitBranchPullRequests: (
         projectId: ProjectId,

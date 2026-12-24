@@ -77,16 +77,35 @@ function creationOf(facts: PlaceFacts): Creation {
 }
 
 /** Keep the action visible while generation is in progress so it can still be stopped. */
-function canGeneratePullRequest(facts: PlaceFacts): boolean {
+export interface PullRequestDestination {
+    info: Extract<GitPullRequestInfo, { isRepository: true }> & { repo: GitHubRepo };
+    base: { name: string; commit: string };
+    source: string;
+    sourceCommit: string;
+}
+
+function canGeneratePullRequest(facts: PlaceFacts, selected?: PullRequestDestination): boolean {
     const status = facts.status.value;
 
+    if (creationOf(facts).request) return true;
+    if (selected) {
+        return (
+            selected.info.access === 'ready' &&
+            !openPullRequest(selected.info.pullRequest?.state) &&
+            status?.isRepository === true &&
+            status.head.kind === 'branch' &&
+            status.head.name === selected.source &&
+            status.head.commit === selected.sourceCommit &&
+            status.head.name !== selected.base.name &&
+            !!pullRequestPushState(status)
+        );
+    }
     return (
-        !!creationOf(facts).request ||
-        (status?.isRepository === true &&
-            status.base.state === 'ready' &&
-            facts.pullRequest.settled &&
-            facts.access === 'ready' &&
-            canCreatePullRequest(status))
+        status?.isRepository === true &&
+        status.base.state === 'ready' &&
+        facts.pullRequest.settled &&
+        facts.access === 'ready' &&
+        canCreatePullRequest(status)
     );
 }
 
@@ -98,18 +117,21 @@ export function usePullRequestCreation({
     facts,
     inline = false,
     accessSwitching = false,
+    selected,
 }: {
     facts: PlaceFacts;
     inline?: boolean;
     accessSwitching?: boolean;
+    selected?: PullRequestDestination;
 }) {
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
     const remote = useRemoteActions(facts);
     const status = facts.status.value;
-    const repo = facts.repo;
-    const provider = facts.github?.provider;
+    const info = selected?.info ?? facts.github;
+    const repo = info?.repo;
+    const provider = info?.provider;
     const gitlab = provider === 'gitlab';
     const words = forgeWords(provider);
     const openingSite = gitlab ? m.desktop_workspace_opening_gitlab() : `Opening ${words.site}`;
@@ -128,6 +150,7 @@ export function usePullRequestCreation({
             initial.head.kind !== 'branch' ||
             !pushState ||
             initial !== status ||
+            (selected && (initial.head.name !== selected.source || initial.head.commit !== selected.sourceCommit)) ||
             (kind === 'github' &&
                 (facts.github?.gitHubCreate !== true || gitHubPullRequestLink(initial, facts.repo) !== link)) ||
             (kind === 'gitlab' &&
@@ -136,7 +159,8 @@ export function usePullRequestCreation({
             return;
         const { name: branch, commit } = initial.head;
         const base =
-            initial.base.state === 'ready' ? { name: initial.base.name, commit: initial.base.commit } : undefined;
+            selected?.base ??
+            (initial.base.state === 'ready' ? { name: initial.base.name, commit: initial.base.commit } : undefined);
         if (kind === 'generated' && !base) return;
         const place = placeRef(facts.key);
         // Keep the place alive if its sidebar is unmounted while the request is running.
@@ -164,7 +188,9 @@ export function usePullRequestCreation({
         const checkTarget = async (afterPush = false) => {
             const [current, destination] = await Promise.all([
                 transport.getGitStatus(facts.key.projectId, place),
-                transport.getGitPullRequest(facts.key.projectId, place),
+                selected
+                    ? transport.getGitPullRequest(facts.key.projectId, place, selected.base.name, true)
+                    : transport.getGitPullRequest(facts.key.projectId, place),
             ]);
             if (request?.signal.aborted) return;
             const nextPushState = pullRequestPushState(current);
@@ -175,7 +201,7 @@ export function usePullRequestCreation({
                 current.head.commit !== commit ||
                 !nextPushState ||
                 (afterPush && nextPushState !== 'ready') ||
-                (kind === 'generated' && !canCreatePullRequest(current))
+                (kind === 'generated' && !selected && !canCreatePullRequest(current))
             ) {
                 throw changed;
             }
@@ -188,7 +214,10 @@ export function usePullRequestCreation({
             if (openPullRequest(destination.pullRequest?.state)) {
                 throw new Error(m.desktop_git_request_existing({ request: words.request }));
             }
-            if (
+            if (selected) {
+                const target = destination.requestDestination;
+                if (target?.name !== selected.base.name || target.commit !== selected.base.commit) throw changed;
+            } else if (
                 base &&
                 (current.base.state !== 'ready' ||
                     current.base.name !== base.name ||
@@ -217,7 +246,9 @@ export function usePullRequestCreation({
                 runInAction(() => {
                     creation.phase = 'push';
                 });
-                await transport.pushGit(facts.key.projectId, place, { branch, commit });
+                if (selected)
+                    await transport.pushGit(facts.key.projectId, place, { branch, commit }, selected.info.repo);
+                else await transport.pushGit(facts.key.projectId, place, { branch, commit });
                 if (request?.signal.aborted || !(await checkTarget(true))) return;
             }
             runInAction(() => {
@@ -234,6 +265,7 @@ export function usePullRequestCreation({
                         commit,
                         base,
                         attribution,
+                        ...(selected && { destination: true as const, expectedRepository: selected.info.repo }),
                     },
                     request?.signal
                 );
@@ -279,6 +311,7 @@ export function usePullRequestCreation({
 
     // GitLab without `glab` (or not signed in on the host), and GitLab.com as the daemon answered before it read GitLab: GitLab's own form is the only way.
     const gitlabFallback =
+        !selected &&
         !creation.request &&
         !!gitLabLink &&
         facts.github?.gitLabCreate === true &&
@@ -299,16 +332,18 @@ export function usePullRequestCreation({
             : gitlabFallback
               ? m.desktop_workspace_opening_gitlab()
               : openingSite;
-    const canGenerate = !gitlabFallback && canGeneratePullRequest(facts);
+    const canGenerate = !gitlabFallback && canGeneratePullRequest(facts, selected);
     const pushUnverified =
-        !verifyingFacts && pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
+        (selected || !verifyingFacts) && pullRequestPushState(status) === 'push' && !mayPush(info, 'generated');
     const generating = !!creation.request;
     const generateLabel = m.desktop_git_request_generate({ request: words.short });
     const stopLabel = m.desktop_git_request_stop_generation({ request: words.request });
     const disabled = generating ? creation.stopping : accessSwitching || remote.busy || pushUnverified;
     const disabledReason = pushUnverified && !remote.busy && !facts.creatingPullRequest ? pushFirst() : undefined;
     const commitCount =
-        status?.isRepository && status.base.state === 'ready' ? commitsWords(status.base.ahead) : undefined;
+        !selected && status?.isRepository && status.base.state === 'ready'
+            ? commitsWords(status.base.ahead)
+            : undefined;
     const detail = disabledReason ?? commitCount;
     const actionLabel = [generating ? stopLabel : generateLabel, detail].filter(Boolean).join(', ');
     const generationProgress = creation.stopping
@@ -342,14 +377,15 @@ export function usePullRequestCreation({
                   run: generateOrStop,
               }
             : undefined,
-        browser: browserAvailable
-            ? {
-                  label: browserLabel,
-                  progress: facts.creatingPullRequest && !generating ? browserProgress : undefined,
-                  disabled: browserDisabled,
-                  run: openBrowser,
-              }
-            : undefined,
+        browser:
+            !selected && browserAvailable
+                ? {
+                      label: browserLabel,
+                      progress: facts.creatingPullRequest && !generating ? browserProgress : undefined,
+                      disabled: browserDisabled,
+                      run: openBrowser,
+                  }
+                : undefined,
         ProviderIcon,
         menuLabel,
     };

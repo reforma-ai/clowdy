@@ -226,9 +226,11 @@ describe('HttpTransport git reads', () => {
 
         expect(await transport.getGitPullRequest('prj a', { folderId: 'fld/b' })).toEqual(answer);
         await transport.getGitPullRequest('prj a', { folderId: 'fld/b', workspaceId: 'wks 1' });
+        await transport.getGitPullRequest('prj a', { folderId: 'fld/b', workspaceId: 'wks 1' }, 'feature/target', true);
         expect(urls).toEqual([
             'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-request?folderId=fld%2Fb',
             'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-request?folderId=fld%2Fb&workspaceId=wks+1',
+            'http://127.0.0.1:4310/v1/projects/prj%20a/git/pull-request?folderId=fld%2Fb&workspaceId=wks+1&destination=feature%2Ftarget&destinationFresh=1',
         ]);
     });
 

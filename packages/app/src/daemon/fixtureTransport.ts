@@ -152,6 +152,7 @@ import type {
     GitPublishRequest,
     GitPublishResult,
     GitPullRequestArchiveRequest,
+    GitPullRequestCreateTarget,
     GitPullRequestInfo,
     GitPullRequestSummary,
     GitPushRequest,
@@ -1110,7 +1111,8 @@ export class FixtureTransport implements Transport {
     async pushGit(
         projectId: ProjectId,
         place: PlaceRef,
-        expectedHead?: GitPushRequest['expectedHead']
+        expectedHead?: GitPushRequest['expectedHead'],
+        _expectedRepository?: GitPushRequest['expectedRepository']
     ): Promise<GitRemoteResult> {
         if (expectedHead) {
             const { head, workspace } = this.#gitPlace(projectId, place);
@@ -1816,7 +1818,7 @@ export class FixtureTransport implements Transport {
     async createGitPullRequest(
         projectId: ProjectId,
         place: PlaceRef,
-        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
+        target: GitPullRequestCreateTarget,
         signal?: AbortSignal
     ): Promise<{ url: string }> {
         signal?.throwIfAborted();
@@ -1826,11 +1828,22 @@ export class FixtureTransport implements Transport {
             status.head.kind !== 'branch' ||
             status.head.name !== target.branch ||
             status.head.commit !== target.commit ||
-            status.base.state !== 'ready' ||
-            status.base.name !== target.base.name ||
-            status.base.commit !== target.base.commit
+            (!target.destination &&
+                (status.base.state !== 'ready' ||
+                    status.base.name !== target.base.name ||
+                    status.base.commit !== target.base.commit))
         )
             throw new TransportError('The branch changed. Refresh and try again', 409);
+        if (target.destination) {
+            const preview = await this.branchMergeGit(projectId, place, {
+                action: 'preview',
+                direction: 'into',
+                current: target.branch,
+                branch: target.base.name,
+            });
+            if (preview.state !== 'preview' || preview.targetCommit !== target.base.commit)
+                throw new TransportError('The destination changed. Refresh and try again', 409);
+        }
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
         const info = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
         if (!info || !info.isRepository || info.access !== 'ready')
@@ -1872,7 +1885,12 @@ export class FixtureTransport implements Transport {
         return changes?.isRepository ? changes.files : [];
     }
 
-    async getGitPullRequest(projectId: ProjectId, place: PlaceRef): Promise<GitPullRequestInfo> {
+    async getGitPullRequest(
+        projectId: ProjectId,
+        place: PlaceRef,
+        _destination?: string,
+        _destinationFresh?: boolean
+    ): Promise<GitPullRequestInfo> {
         const { folder, head, workspace } = this.#gitPlace(projectId, place);
         const answer = fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], workspace);
 
