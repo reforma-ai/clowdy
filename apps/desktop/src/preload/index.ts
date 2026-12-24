@@ -61,6 +61,8 @@ const remote: RemoteBridge = {
 };
 
 const backends: BackendsBridge = {
+    readCache: key => ipcRenderer.invoke(BACKEND_CHANNELS.readCache, key),
+    writeCache: (key, value) => ipcRenderer.invoke(BACKEND_CHANNELS.writeCache, key, value),
     list: () => ipcRenderer.invoke(BACKEND_CHANNELS.list),
     openAdministration: (id, scope) => ipcRenderer.invoke(BACKEND_CHANNELS.openAdministration, id, scope),
     addRemote: input => ipcRenderer.invoke(BACKEND_CHANNELS.addRemote, input),

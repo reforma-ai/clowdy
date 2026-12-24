@@ -13,9 +13,6 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 
-/** The local connection is called what the Environments page calls this computer. */
-export const THIS_COMPUTER = 'This computer';
-
 export interface ConnectionStatusView {
     label: string;
     tone: ChipTone;
@@ -74,9 +71,7 @@ export function connectionStatus(connection: BackendConnection): ConnectionStatu
 
 /** A connection over SSH that waits for a member credential: it has no browser sign-in, so Enter credential is its way back. */
 export const needsCredential = (connection: BackendConnection): boolean =>
-    connection.kind === 'remote' &&
-    !!connection.ssh &&
-    (connection.status === 'signedOut' || connection.status === 'unauthorized');
+    !!connection.ssh && (connection.status === 'signedOut' || connection.status === 'unauthorized');
 
 /** What to do about a connection that is not connected, from the pages outside Settings > Clowdy Cloud. */
 export function connectionNextStep(connection: BackendConnection): string | undefined {
@@ -98,8 +93,7 @@ export const isConnected = (connection: BackendConnection): boolean =>
     connection.status === 'connected' && connection.backendId !== null;
 
 /** The name a connection is shown under. */
-export const connectionName = (connection: BackendConnection): string =>
-    connection.kind === 'local' ? m.desktop_connections_this_computer() : connection.name;
+export const connectionName = (connection: BackendConnection): string => connection.name;
 
 const PLATFORMS: Record<BackendMachinePlatform, string> = { darwin: 'macOS', linux: 'Linux', windows: 'Windows' };
 

@@ -296,7 +296,8 @@ describe('runs on an ACP agent, through the real runtime', () => {
         expect(shellTools).not.toContain('task_get');
 
         const { h, project, say, texts } = await setup({}, 'mcp');
-        const task = h.ok('task.create', { projectId: project.id, title: 'Fix the footer' }).task;
+        const backend = await h.useTaskBackend(project.id);
+        const task = await backend.create('Fix the footer');
         const runId = say(`tools\ncall task_get {"taskId":"${task.key}"}`);
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the turn', 15_000);

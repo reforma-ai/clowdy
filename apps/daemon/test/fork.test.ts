@@ -310,7 +310,7 @@ describe('chat.fork', () => {
         });
         expect(engine.forked[0].systemPrompt).toContain('orchestrator');
         expect(engine.forked[0].systemPrompt).not.toContain('thread of');
-        expect(engine.forked[0].tools?.map(tool => tool.name)).toContain('task_get');
+        expect(engine.forked[0].tools?.map(tool => tool.name)).not.toContain('task_get');
 
         // The run rests like one whose turn ended, holding the copy's session, with nothing spent.
         const run = h.run(made.orchestratorRunId as string);

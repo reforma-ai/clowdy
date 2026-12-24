@@ -250,7 +250,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             chatTitles,
         });
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
-        const queue = new ChatQueue({ store, runs, driver, attachments, agents });
+        const queue = new ChatQueue({ store, runs, driver, attachments, agents, dataDir: config.dataDir });
         // After the queue, whose status hook it extends, and before the recovery, whose interrupted threads it tells their parents of.
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
@@ -475,6 +475,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
 
         const stop = () =>
             (stopping ??= (async () => {
+                // Stop backend producers before any awaited shutdown can fail; their durable store stays open until runs drain.
+                backendChatActivity?.stop();
+                spaceSettingsPolicies?.stop();
+                backendWorker?.stop();
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
                 // workers' runs are still there to be stopped, and the store is still open.
                 await workflows.shutdown();
@@ -521,9 +525,6 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.fs.stop();
                 skills.stop();
                 mcp.stop();
-                backendChatActivity?.stop();
-                spaceSettingsPolicies?.stop();
-                backendWorker?.stop();
                 closeWorkerStore(config.dataDir);
                 store.db.close();
                 removeInfo?.();

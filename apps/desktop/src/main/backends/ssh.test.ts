@@ -128,7 +128,6 @@ beforeEach(async () => {
         secrets,
         pool: new BackendPool(),
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
-        startLocal: async () => ({ kind: 'unavailable', detail: 'Fixture' }),
     });
 });
 afterEach(async () => {
@@ -146,7 +145,7 @@ test('unknown host requires explicit fingerprint before any backend credential i
     await expect(service.addRemote(input())).rejects.toThrow();
     expect({ seen, saved: store.list() }).toEqual({ seen: [], saved: [] });
     await expect(service.addRemote({ ...input(), fingerprint: 'SHA256:wrong' })).rejects.toThrow();
-    expect(await service.list()).toHaveLength(1);
+    expect(await service.list()).toHaveLength(0);
 });
 
 test('verified SSH add, reconnect and removal keep stable identity and close tunnels', async () => {
@@ -161,7 +160,7 @@ test('verified SSH add, reconnect and removal keep stable identity and close tun
     });
     expect(store.get(connection.id)?.url).toBe(input().url);
     await service.remove(connection.id);
-    expect(await service.list()).toHaveLength(1);
+    expect(await service.list()).toHaveLength(0);
     await expect(tunnels.open('new', input().ssh, input().url)).resolves.toMatch(/^http:\/\/127.0.0.1:/);
     service.dispose();
     await expect(tunnels.open('new', input().ssh, input().url)).rejects.toThrow();
@@ -422,7 +421,6 @@ test('an SSH identity check refused as busy forwards nothing and does not mark t
         tunnels: new BackendTunnels(new KnownHosts(path.join(dir, 'known_hosts')), runner),
         secrets,
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
-        startLocal: async () => ({ kind: 'unavailable', detail: 'Fixture' }),
         pool: new BackendPool({ lanes: { control: { sockets: 0, queue: 0 } } }),
     });
     const sent = seen.length;

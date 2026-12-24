@@ -1,22 +1,19 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
+import { workerStoreFor } from '../src/backend/client';
 import { streamItems } from '../src/domain/items';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { cleanTempDirs, Harness, startHarness, waitFor } from './helpers';
 
-import type {
-    ChatTaskLink,
-    ClowdyEvent,
-    ProjectSnapshot,
-    Run,
-    StreamItem,
-    Task,
-    TaskStatusCategory,
-} from '@clowdy/protocol';
+import type { ClowdyEvent, ProjectSnapshot, Run, StreamItem, Task } from '@clowdy/protocol';
+import type { TaskBackend } from './task-backend';
 
 afterAll(cleanTempDirs);
 
 const harnesses: Harness[] = [];
+const backends = new WeakMap<Harness, TaskBackend>();
+const taskBoard = (h: Harness) => backends.get(h)!.board();
 
 afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
@@ -28,12 +25,23 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}, mode: '
     harnesses.push(h);
 
     const project = h.openRepo();
+    h.ok('project.update', {
+        projectId: project.id,
+        settings: {
+            autopilotProfiles: {
+                safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+            },
+        },
+    });
+    const backend = await h.useTaskBackend(project.id);
+    backends.set(h, backend);
     const { chat } = h.ok('chat.create', { projectId: project.id, mode });
 
     return { h, project, chat };
 }
 
-const snapshot = (h: Harness, projectId: string) => projectSnapshot(h.store, projectId);
+const snapshot = (h: Harness, projectId: string) =>
+    projectSnapshot(h.store, projectId, undefined, workerStoreFor(h.config.dataDir));
 /** A run's stream as a client reads it, with the flags of what the fake agent can fork. */
 const items = (h: Harness, runId: string): StreamItem[] => streamItems(h.store, runId, 0);
 const toolItems = (list: StreamItem[]) => list.flatMap(item => (item.body.kind === 'tool' ? [item.body] : []));
@@ -42,17 +50,12 @@ const upserts = (events: ClowdyEvent[], runId: string) =>
         event.data.type === 'run.upserted' && event.data.run.id === runId ? [event.data.run] : []
     );
 
-function categoryTrail(h: Harness, projectId: string, taskId: string): TaskStatusCategory[] {
-    const statuses = new Map(snapshot(h, projectId).statuses.map(status => [status.id, status.category]));
-    const trail = h
-        .events()
-        .flatMap(event =>
-            event.data.type === 'task.upserted' && event.data.task.id === taskId
-                ? [statuses.get(event.data.task.statusId)!]
-                : []
-        );
-
-    return trail.filter((category, index) => category !== trail[index - 1]);
+function categoryTrail(h: Harness, runId: string, taskId: string): string[] {
+    const transitions = toolItems(items(h, runId)).filter(tool => {
+        const result = tool.output as { task?: { id: string } } | undefined;
+        return ['task_create', 'task_update'].includes(tool.name) && result?.task?.id === taskId;
+    });
+    return transitions.map(tool => (tool.name === 'task_create' ? 'todo' : (tool.input as { status: string }).status));
 }
 
 describe('the scripted orchestrator', () => {
@@ -66,10 +69,11 @@ describe('the scripted orchestrator', () => {
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);
 
         const state = snapshot(h, project.id);
+        const taskState = await taskBoard(h);
         const orchestrator = state.runs.find(run => run.id === runId)!;
         const natives = state.runs.filter(run => run.origin === 'native');
-        const [first, second, third] = state.tasks;
-        const categories = new Map(state.statuses.map(status => [status.id, status.category]));
+        const [first, second, third] = taskState.tasks;
+        const categories = new Map(taskState.statuses.map(status => [status.id, status.category]));
 
         // The chat and its orchestrator
         expect(state.chats[0]).toMatchObject({
@@ -90,17 +94,19 @@ describe('the scripted orchestrator', () => {
         expect(orchestrator.usage?.outputTokens).toBeGreaterThan(0);
 
         // Three tasks, the third depends on the first, all done in the end
-        expect(state.tasks.map(task => task.key)).toEqual(['REP-1', 'REP-2', 'REP-3']);
+        expect(taskState.tasks.map(task => task.key)).toEqual(['REP-1', 'REP-2', 'REP-3']);
         expect(third.dependsOn).toEqual([first.id]);
         expect(second.dependsOn).toEqual([]);
-        expect(state.tasks.every(task => categories.get(task.statusId) === 'done')).toBe(true);
-        expect(state.tasks.every(task => task.createdBy.kind === 'run' && task.createdBy.runId === runId)).toBe(true);
+        expect(taskState.tasks.every(task => categories.get(task.statusId) === 'done')).toBe(true);
+        expect(taskState.tasks.every(task => task.createdBy.kind === 'agent' && task.createdBy.runId === runId)).toBe(
+            true
+        );
 
         // Links: chat <-> tasks, the orchestrator created the tasks, and no run is assigned to them
-        const chatLinks = (link: ChatTaskLink) => [link.chatId, link.taskId];
+        const chatLinks = (link: { chatId: string; taskId: string }) => [link.chatId, link.taskId];
 
-        expect(state.chatTaskLinks.map(chatLinks)).toEqual(state.tasks.map(task => [chat.id, task.id]));
-        expect(state.runTaskLinks).toEqual(state.tasks.map(task => ({ runId, taskId: task.id, relation: 'created' })));
+        expect(state.chatTaskLinks.map(chatLinks)).toEqual(taskState.tasks.map(task => [chat.id, task.id]));
+        expect(state.runTaskLinks).toEqual([]);
 
         // The only other runs are its sub-agents, one per task, all finished
         expect(state.runs.filter(run => run.origin !== 'native')).toEqual([orchestrator]);
@@ -120,24 +126,27 @@ describe('the scripted orchestrator', () => {
     });
 
     test('the orchestrator does the dependency first, and the dependent task starts only after it is done', async () => {
-        const { h, project, chat } = await setup();
+        const { h, chat } = await setup();
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Add dark mode' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);
 
-        const state = snapshot(h, project.id);
         const events = h.events();
-        const [first, , third] = state.tasks;
-        const category = (name: TaskStatusCategory) => state.statuses.find(status => status.category === name)!.id;
-        const cursorOf = (taskId: string, statusId: string) =>
-            events.find(
-                event =>
-                    event.data.type === 'task.upserted' &&
-                    event.data.task.id === taskId &&
-                    event.data.task.statusId === statusId
-            )!.cursor;
-
-        expect(cursorOf(third.id, category('active'))).toBeGreaterThan(cursorOf(first.id, category('done')));
+        const transitions = toolItems(items(h, runId));
+        const firstDone = transitions.findIndex(
+            tool =>
+                tool.name === 'task_update' &&
+                (tool.input as { taskId: string; status: string }).taskId === 'REP-1' &&
+                (tool.input as { status: string }).status === 'done'
+        );
+        const thirdActive = transitions.findIndex(
+            tool =>
+                tool.name === 'task_update' &&
+                (tool.input as { taskId: string; status: string }).taskId === 'REP-3' &&
+                (tool.input as { status: string }).status === 'active'
+        );
+        expect(firstDone).toBeGreaterThan(-1);
+        expect(thirdActive).toBeGreaterThan(firstDone);
 
         // One turn from start to end: nothing it waited for.
         expect(
@@ -153,8 +162,8 @@ describe('the scripted orchestrator', () => {
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);
 
-        for (const task of snapshot(h, project.id).tasks) {
-            expect(categoryTrail(h, project.id, task.id)).toEqual(['todo', 'active', 'review', 'done']);
+        for (const task of (await taskBoard(h)).tasks) {
+            expect(categoryTrail(h, runId, task.id)).toEqual(['todo', 'active', 'review', 'done']);
         }
     });
 
@@ -291,7 +300,7 @@ describe('the scripted orchestrator', () => {
         expect(list.length).toBeGreaterThan(before + 2);
         expect(h.run(runId).result).toContain('Nothing else is needed');
         expect(h.run(runId).sessionId).toMatch(/^fake-/);
-        expect(snapshot(h, project.id).tasks).toHaveLength(3);
+        expect((await taskBoard(h)).tasks).toHaveLength(3);
         expect(snapshot(h, project.id).runs.filter(run => run.origin !== 'native')).toHaveLength(1);
         expect(h.run(runId).error).toBeUndefined();
     });
@@ -358,7 +367,7 @@ describe('default mode', () => {
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
 
         expect(h.run(runId).statusReason).toBe('Waiting for your answer');
-        expect(snapshot(h, project.id).tasks).toEqual([]);
+        expect((await taskBoard(h)).tasks).toEqual([]);
         // The mode may change while the run waits for the answer: it applies from the next turn, and the open session keeps its own.
         expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
         expect(h.ok('chat.setMode', { chatId: chat.id, mode: 'default' }).chat.mode).toBe('default');
@@ -387,7 +396,7 @@ describe('default mode', () => {
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the run to finish', 8000);
 
-        expect(snapshot(h, project.id).tasks).toHaveLength(3);
+        expect((await taskBoard(h)).tasks).toHaveLength(3);
 
         const stream = items(h, runId);
 
@@ -437,6 +446,7 @@ describe('cancelling scripted work', () => {
         h.ok('run.cancel', { runId });
 
         const state = snapshot(h, project.id);
+        const taskState = await taskBoard(h);
 
         expect(state.runs.map(run => run.status)).toEqual(['cancelled', 'cancelled']);
 
@@ -458,21 +468,24 @@ describe('cancelling scripted work', () => {
                 .every(item => item.body.kind === 'assistant' && item.body.done)
         ).toBe(true);
 
-        const categories = new Map(state.statuses.map(status => [status.id, status.category]));
+        const categories = new Map(taskState.statuses.map(status => [status.id, status.category]));
 
-        expect(state.tasks.map(task => categories.get(task.statusId))).toEqual(['active', 'todo', 'todo']);
+        expect(taskState.tasks.map(task => categories.get(task.statusId))).toEqual(['active', 'todo', 'todo']);
     });
 });
 
 describe('a task started by the user', () => {
     test('opens a chat bound to the task, whose orchestrator completes it itself', async () => {
         const { h, project } = await setup();
-        const task = h.ok('task.create', { projectId: project.id, title: 'Fix the footer' }).task;
-        const { runId, chatId } = h.ok('task.start', { taskId: task.id });
+        const task = await backends.get(h)!.create('Fix the footer');
+        const { chat } = await h.okAsync('chat.create', { projectId: project.id, taskId: task.id, mode: 'autopilot' });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: `Complete task ${task.key}: ${task.title}` });
+        const chatId = chat.id;
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to finish', 8000);
 
         const state = snapshot(h, project.id);
+        const taskState = await taskBoard(h);
         const run = h.run(runId);
 
         expect(run).toMatchObject({
@@ -487,7 +500,7 @@ describe('a task started by the user', () => {
             mode: 'autopilot',
             orchestratorRunId: runId,
         });
-        expect(state.tasks).toHaveLength(1);
+        expect(taskState.tasks).toHaveLength(1);
         expect(state.runs.filter(candidate => candidate.origin !== 'native')).toEqual([run]);
         expect(run.result).toContain('REP-1 is done');
         expect(toolItems(items(h, runId)).map(tool => tool.name)).toEqual([
@@ -500,14 +513,19 @@ describe('a task started by the user', () => {
             'bash',
             'task_update',
         ]);
-        expect(categoryTrail(h, project.id, task.id)).toEqual(['todo', 'active', 'review', 'done']);
+        expect(categoryTrail(h, runId, task.id)).toEqual(['active', 'review', 'done']);
     });
 
     test('a task with an unfinished dependency can be canceled before starting', async () => {
         const { h, project } = await setup();
-        const first = h.ok('task.create', { projectId: project.id, title: 'First' }).task;
-        const second = h.ok('task.create', { projectId: project.id, title: 'Second', dependsOn: [first.id] }).task;
-        const { runId } = h.ok('task.start', { taskId: second.id });
+        const first = await backends.get(h)!.create('First');
+        const second = await backends.get(h)!.create('Second', { dependsOn: [first.id] });
+        const { chat } = await h.okAsync('chat.create', {
+            projectId: project.id,
+            taskId: second.id,
+            mode: 'autopilot',
+        });
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: `Complete task ${second.key}: ${second.title}` });
 
         expect(h.run(runId).status).toBe('queued');
         h.ok('run.cancel', { runId });

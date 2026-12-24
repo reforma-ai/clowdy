@@ -593,18 +593,19 @@ export interface Transport {
         signal?: AbortSignal
     ) => Promise<import('@clowdy/protocol').HistoryPage>;
     getItems: (target: StreamTarget, afterSeq?: number, signal?: AbortSignal) => Promise<StreamItem[]>;
-    uploadTaskAttachment: (taskId: TaskId, file: File) => Promise<import('@clowdy/protocol').TaskAttachment>;
-    getTaskAttachment: (taskId: TaskId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
-    getTaskDetail: (taskId: TaskId) => Promise<TaskDetail>;
     /**
-     * `getTaskDetail` for the task a key such as `CAR-12` names in the project, an archived one too: how a key met in a message is read when the window does not hold the task.
-     * Rejects with a `TransportError` of status 404 for what is not a key of that project (another prefix, no number, a number nobody has, an unknown project).
+     * The task reads of a store that keeps tasks beside its projects: the fixtures have one, a real daemon has none, so `HttpTransport` leaves them out.
+     * The tasks of a Space are read and written through its `BackendTaskSource`.
      */
-    getTaskDetailByKey: (projectId: ProjectId, key: string) => Promise<TaskDetail>;
-    /** A page of the task's comments, oldest first. Comments are not in the snapshot: read them when a task shows them, and again when `ProjectState.commentsRevision` of the task changes. */
-    getTaskComments: (taskId: TaskId, page?: PageQuery) => Promise<TaskCommentsPage>;
-    /** A page of the project's archived tasks, the ones the snapshot leaves out, newest archived first. */
-    getArchivedTasks: (projectId: ProjectId, page?: PageQuery) => Promise<TaskArchivePage>;
+    uploadTaskAttachment?: (taskId: TaskId, file: File) => Promise<import('@clowdy/protocol').TaskAttachment>;
+    getTaskAttachment?: (taskId: TaskId, attachmentId: string, signal?: AbortSignal) => Promise<Blob>;
+    getTaskDetail?: (taskId: TaskId) => Promise<TaskDetail>;
+    /** `getTaskDetail` for the task a key such as `CAR-12` names in the project; a 404 `TransportError` for what is not a key of it. */
+    getTaskDetailByKey?: (projectId: ProjectId, key: string) => Promise<TaskDetail>;
+    /** A page of the task's comments, oldest first. */
+    getTaskComments?: (taskId: TaskId, page?: PageQuery) => Promise<TaskCommentsPage>;
+    /** A page of the project's archived tasks, newest archived first. */
+    getArchivedTasks?: (projectId: ProjectId, page?: PageQuery) => Promise<TaskArchivePage>;
     /**
      * The project's documents: one entry per folder, in the project's order, with the document sources it has (`.briefback`, `.clowdy/docs`, the roots of Spec Kit, OpenSpec and Kiro), each a Markdown tree; a folder with none has none.
      * With a `workspaceId` (a worktree of one of the folders, made) the entry of that worktree's folder lists the worktree's documents in place of the folder's own checkout's.

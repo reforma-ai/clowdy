@@ -2,11 +2,11 @@ import { expect, it } from 'vitest';
 
 import { Backends } from './backendsStore';
 import { readSharedSpaces } from './sharedSpaceDirectory';
-import { LOCAL, mockBackends, ok, TEAM_BACKEND } from './testing';
+import { CLOUD_IN, mockBackends, ok, TEAM_BACKEND } from './testing';
 
 it('keeps same-named Spaces on different backends separate and excludes linked Spaces', async () => {
     const store = new Backends();
-    const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+    const bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
         'GET /v1/spaces': ok([
             { id: 'space_site', name: 'Website', teamId: 'team_1' },
             { id: 'space_archived', name: 'Website', teamId: 'team_2', archivedAt: 100 },
@@ -16,7 +16,7 @@ it('keeps same-named Spaces on different backends separate and excludes linked S
     await started.loaded;
     store.worker = {
         memberships: [],
-        links: [{ projectId: 'local_project', backendId: LOCAL.backendId!, spaceId: 'space_site' }],
+        links: [{ projectId: 'local_project', backendId: CLOUD_IN.backendId!, spaceId: 'space_site' }],
     };
     try {
         const result = await readSharedSpaces(store);

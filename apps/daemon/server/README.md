@@ -199,7 +199,7 @@ An agent that has an API key variable can also use it: put it in `~/.config/clow
 
 ## Connections and optional SSH tunnels
 
-Enroll machines with a collaboration backend for scoped shared chats and history. A local backend stays on loopback unless its network access is explicitly enabled. Prefer a private VPN or an SSH tunnel for access across computers; enrollment does not require public exposure.
+Enroll machines with a collaboration backend for scoped shared chats and history. Prefer a private VPN or an SSH tunnel for access across computers; enrollment does not require public exposure.
 
 The existing Linux installation over SSH and desktop SSH tunnel remain supported. SSH forwards the daemon's loopback transport and authenticates the host; it does not use the retired Direct API-key listener. An operator may also tunnel a backend's configured loopback port with SSH and use that forwarded backend address. This is optional and does not enable a network listener or change backend membership, machine grants or permissions.
 
@@ -209,7 +209,7 @@ Shared chats do not provide remote files, terminals, Changes, browser or provide
 
 ## Web pages
 
-The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/desktop-authorize` and the files under `/assets/`. The page supports individual account setup, recovery, sign-in, session revocation and desktop consent. It also supports invitation acceptance, Organization administration and shared Space settings. The desktop app's local backend and a backend run from the sources have no `web/` folder and serve no page; `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points a backend at another build of `apps/web`.
+The package ships the backend's web pages in `web/` (built from `apps/web`), and a backend with them serves them at its own address: `/`, `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/desktop-authorize` and the files under `/assets/`. The page supports individual account setup, recovery, sign-in, session revocation and desktop consent. It also supports invitation acceptance, Organization administration and shared Space settings. A backend run from source has no `web/` folder and serves no page unless `CLOWDY_BACKEND_WEB_DIR` in `backend.env` points it at a build of `apps/web`.
 
 Only those files answer, and only to `GET` and `HEAD` from an allowed host. The dedicated `/auth/*` boundary accepts same-origin browser requests with its session proof and CSRF protection. Native `/v1/*` routes still refuse browser Origins. The pages come with a content security policy that allows only the backend's own files, `no-referrer`, `nosniff` and no framing.
 
@@ -294,7 +294,7 @@ Select the account policy using `CLOWDY_BACKEND_AUTH_MODE`:
 - `closed` (hosted default): administrators provision accounts and invite users. Existing users can sign in.
 - `public`: anyone can register with verified email or a configured social provider.
 
-The Desktop local backend always uses token mode. Set the canonical HTTPS origin
+Set the canonical HTTPS origin
 before enabling public registration. Public accounts
 can create their own Organizations, up to ten per account, but must be invited
 to join an existing Organization.
@@ -407,7 +407,7 @@ At integrated revision `a68e715d8`, all three phases passed in Docker on Ubuntu 
 
 ## macOS and Windows
 
-There is no server package for macOS or Windows. On those systems the desktop app starts the daemon and a local backend itself, without an account or network. Open Settings → Machines to inspect this computer and its backend enrollment. The local backend stays private unless network enrollment is explicitly enabled. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
+There is no server package for macOS or Windows. On those systems the desktop app runs only the local daemon and signs in through a browser to Clowdy Cloud or a self-hosted collaboration backend. Open Settings → Cloud & Devices to inspect this computer and its backend enrollment. A headless Mac or Windows machine can run the same roles from a checkout of this repository with Bun, under a supervisor of your own (launchd, Task Scheduler or a service wrapper):
 
 ```sh
 bun apps/daemon/src/main.ts                                          # the daemon role, which is also the execution machine
@@ -416,7 +416,7 @@ bun apps/daemon/src/backend/worker/cli.ts pair [--url=<url>] [--name='<name>']  
 bun apps/daemon/src/backend/worker/cli.ts pair [--url=<url>] --code=<code> --name='<name>'  # pair the daemon with a backend
 ```
 
-The daemon's data folder is `~/Library/Application Support/Clowdy/daemon` on macOS and `%LOCALAPPDATA%\Clowdy\daemon` on Windows (`CLOWDY_DATA_DIR` moves it). Give the backend a folder of its own beside it, `…/Clowdy/backend`, which is where the desktop app keeps its local backend, and a fixed `CLOWDY_BACKEND_PORT`. Do not start a second daemon or backend on the folders of a desktop app that runs on the same account: each role takes a lock on its folder, and the second one refuses to start. Back up with SQLite's `VACUUM INTO` (`sqlite3 clowdy.db "VACUUM INTO 'copy.db'"`, likewise for `backend.sqlite`) while the role runs. None of this has been run on macOS or Windows as a headless host.
+The daemon's data folder is `~/Library/Application Support/Clowdy/daemon` on macOS and `%LOCALAPPDATA%\Clowdy\daemon` on Windows (`CLOWDY_DATA_DIR` moves it). When running the backend role separately from source, give it a folder of its own beside it and a fixed `CLOWDY_BACKEND_PORT`. Do not start a second daemon or backend on folders already held by another running process: each role takes a lock on its folder, and the second one refuses to start. Back up with SQLite's `VACUUM INTO` (`sqlite3 clowdy.db "VACUUM INTO 'copy.db'"`, likewise for `backend.sqlite`) while the role runs. None of this has been run on macOS or Windows as a headless host.
 
 Upgrade requires a matching SHA-256 via `--sha256` or an adjacent `<package>.sha256`.
 Obtain it through a trusted channel. `--allow-unverified-package` accepts the risk

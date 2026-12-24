@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectState } from '../../stores/ProjectState';
 import { assigneeName, assigneeOptions } from '../tasks/taskAssignees';
+import { CHANGED_MEANWHILE, isProvisionalId, type OutboxFailure, onOutboxFailure } from './backendOutbox';
 import { Backends } from './backendsStore';
 import { mapTask } from './taskMapping';
-import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS, SIDE_LIST_TTL_MS } from './taskSource';
+import { BackendTaskSource, POLL_INTERVAL_MS, SIDE_LIST_TTL_MS } from './taskSource';
 import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
 
 import type { BackendTask, BackendTaskBoard, BackendTaskUpdate, Project } from '@clowdy/protocol';
@@ -66,6 +67,19 @@ const calls = (method: string, path: string) =>
     bridge.request.mock.calls.filter(([request]) => request.method === method && request.path === path);
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
+
+/** What was sent, without the key that makes a repeat harmless: every write has one. */
+const bodies = (method: string, path: string) =>
+    calls(method, path).map(([request]) => {
+        const { idempotencyKey, ...body } = request.body as Record<string, unknown>;
+
+        expect(idempotencyKey).toMatch(/^[\w-]{36}$/);
+
+        return body;
+    });
+
+let failures: OutboxFailure[];
+let stopFailures: () => void;
 
 async function setup(connection = TEAM_BACKEND) {
     tasks = [task(1, { labelIds: ['label_a'], parentId: null }), task(2, { revision: 3 })];
@@ -179,10 +193,13 @@ const visibility = (value: 'visible' | 'hidden') => {
 
 beforeEach(() => {
     vi.useFakeTimers();
+    failures = [];
+    stopFailures = onOutboxFailure(failure => failures.push(failure));
     visibility('visible');
 });
 
 afterEach(() => {
+    stopFailures();
     source?.dispose();
     vi.useRealTimers();
 });
@@ -517,10 +534,12 @@ describe('BackendTaskSource polling', () => {
 
         bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });
         await source.poll();
-        expect(source.unavailable).toBe('Server error');
+        // The board stays, and says it may be out of date.
+        expect(source.unavailable).toBeUndefined();
+        expect(source.offline).toBe('Server error');
 
         await source.poll();
-        expect(source.unavailable).toBeUndefined();
+        expect(source.offline).toBeUndefined();
     });
 
     it('drops the board and assignees when the backend refuses the Space, but keeps them through an outage', async () => {
@@ -584,8 +603,15 @@ describe('BackendTaskSource writes', () => {
             labelIds: ['label_a'],
         });
 
-        expect(result).toMatchObject({ ok: true, data: { task: { key: 'WEB-3', title: 'New one' } } });
-        expect(calls('POST', `${SPACE}/tasks`)[0][0].body).toEqual({
+        // Answered at once, before the backend gave the task its id and number.
+        const { id } = (result as { data: { task: { id: string } } }).data.task;
+        expect(result).toMatchObject({ ok: true, data: { task: { title: 'New one', parentId: 'task_1' } } });
+        expect(isProvisionalId(id)).toBe(true);
+        expect(state.tasks.get(id)?.title).toBe('New one');
+
+        await flush();
+        expect(state.tasks.has(id)).toBe(false);
+        expect(bodies('POST', `${SPACE}/tasks`)[0]).toEqual({
             title: 'New one',
             status: 'st_todo',
             parent: 'task_1',
@@ -609,7 +635,11 @@ describe('BackendTaskSource writes', () => {
         });
 
         expect(result.ok).toBe(true);
-        expect(calls('PATCH', `${SPACE}/tasks/task_1`)[0][0].body).toEqual({
+        expect(state.tasks.get('task_1')).toMatchObject({ title: 'Done it', statusId: 'st_done' });
+        expect(state.backendExtras.get('task_1')?.revision).toBe(1);
+
+        await flush();
+        expect(bodies('PATCH', `${SPACE}/tasks/task_1`)[0]).toEqual({
             title: 'Done it',
             status: 'st_done',
             parent: null,
@@ -626,21 +656,20 @@ describe('BackendTaskSource writes', () => {
 
         const added = await source.command({ type: 'task.comment.add', taskId: 'task_1', body: 'New' });
 
-        expect(added).toMatchObject({ ok: true, data: { comment: { id: 'c2', body: 'New' } } });
-        expect(calls('POST', `${SPACE}/tasks/task_1/comments`)[0][0].body).toEqual({ body: 'New' });
+        expect(added).toMatchObject({ ok: true, data: { comment: { body: 'New' } } });
+        await flush();
+        expect(bodies('POST', `${SPACE}/tasks/task_1/comments`)[0]).toEqual({ body: 'New' });
 
         const assigned = await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: 'user_max' });
         expect(assigned).toMatchObject({ ok: true, data: { task: { assigneeUserId: 'user_max' } } });
-        expect(calls('PATCH', `${SPACE}/tasks/task_1`)[0][0].body).toEqual({
-            assigneeUserId: 'user_max',
-            expectedRevision: 1,
-        });
         const cleared = await source.command({ type: 'task.update', taskId: 'task_1', assigneeUserId: null });
         expect(cleared).toMatchObject({ ok: true });
-        expect(calls('PATCH', `${SPACE}/tasks/task_1`)[1][0].body).toEqual({
-            assigneeUserId: null,
-            expectedRevision: 2,
-        });
+        await flush();
+        // The second one was made over the first, and follows the revision the first gave the task.
+        expect(bodies('PATCH', `${SPACE}/tasks/task_1`)).toEqual([
+            { assigneeUserId: 'user_max', expectedRevision: 1 },
+            { assigneeUserId: null, expectedRevision: 2 },
+        ]);
     });
 
     it('creates an assigned task on the backend without a local task write', async () => {
@@ -652,7 +681,8 @@ describe('BackendTaskSource writes', () => {
             assigneeUserId: 'user_max',
         });
         expect(result).toMatchObject({ ok: true, data: { task: { title: 'Assigned', assigneeUserId: 'user_max' } } });
-        expect(calls('POST', `${SPACE}/tasks`)[0][0].body).toMatchObject({
+        await flush();
+        expect(bodies('POST', `${SPACE}/tasks`)[0]).toMatchObject({
             title: 'Assigned',
             assigneeUserId: 'user_max',
         });
@@ -664,9 +694,12 @@ describe('BackendTaskSource writes', () => {
         const before = calls('GET', `${SPACE}/tasks`).length;
         const result = await source.command({ type: 'task.update', taskId: 'task_2', title: 'Mine' });
 
-        expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: CHANGED_MEANWHILE } });
+        expect(result.ok).toBe(true);
+        expect(state.tasks.get('task_2')?.title).toBe('Mine');
 
         await flush();
+        expect(state.tasks.get('task_2')?.title).toBe('Task 2');
+        expect(failures).toMatchObject([{ message: CHANGED_MEANWHILE, op: { subject: 'WEB-2', text: 'Mine' } }]);
         expect(calls('GET', `${SPACE}/tasks`).length).toBe(before + 1);
     });
 
@@ -676,14 +709,17 @@ describe('BackendTaskSource writes', () => {
         const before = calls('GET', `${SPACE}/tasks`).length;
         const result = await source.command({ type: 'task.archive', taskId: 'task_1', cancel: true });
 
-        expect(result).toMatchObject({ ok: true, data: { archived: ['task_1'], canceled: [] } });
-        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)[0][0].body).toEqual({ cancel: true });
+        expect(result).toMatchObject({ ok: true, data: { archived: ['task_1'], canceled: ['task_1'] } });
+        expect(state.tasks.has('task_1')).toBe(false);
+        await flush();
+        expect(bodies('POST', `${SPACE}/tasks/task_1/archive`)[0]).toEqual({ cancel: true });
         expect(state.tasks.has('task_1')).toBe(false);
         expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 9 });
         expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
 
         await source.command({ type: 'task.archive', taskId: 'task_1' });
-        expect(calls('POST', `${SPACE}/tasks/task_1/archive`)[1][0].body).toEqual({});
+        await flush();
+        expect(bodies('POST', `${SPACE}/tasks/task_1/archive`)[1]).toEqual({});
         expect(calls('GET', `${SPACE}/tasks`)).toHaveLength(before);
         expect(local.command).not.toHaveBeenCalled();
     });
@@ -703,6 +739,7 @@ describe('BackendTaskSource writes', () => {
         );
 
         const result = await source.command({ type: 'task.archive', taskId: 'task_1' });
+        await flush();
 
         expect(result.ok).toBe(true);
         expect(state.tasks.has('task_1')).toBe(false);
@@ -724,9 +761,10 @@ describe('BackendTaskSource writes', () => {
 
         const result = await source.archiveBatch(['task_1', 'task_2', 'task_1']);
 
-        expect(result).toEqual({ ok: true, archived: ['task_1', 'task_2'], canceled: [], archivedAt: 42 });
-        expect(calls('POST', `${SPACE}/tasks/archive`)).toHaveLength(1);
-        expect(calls('POST', `${SPACE}/tasks/archive`)[0][0].body).toEqual({ taskIds: ['task_1', 'task_2'] });
+        expect(result).toMatchObject({ ok: true, archived: ['task_1', 'task_2'] });
+        expect(state.tasks.size).toBe(0);
+        await flush();
+        expect(bodies('POST', `${SPACE}/tasks/archive`)).toEqual([{ taskIds: ['task_1', 'task_2'] }]);
         expect(state.tasks.size).toBe(0);
         expect(state.archivedKnown.get('task_1')).toMatchObject({ archivedAt: 42 });
         expect(state.archivedKnown.get('task_2')).toMatchObject({ archivedAt: 42 });
@@ -750,7 +788,8 @@ describe('BackendTaskSource writes', () => {
 
         const result = await source.archiveBatch(['task_1', 'task_2']);
 
-        expect(result).toEqual({ ok: true, archived: ['task_1', 'task_2'], canceled: [], archivedAt: 10 });
+        expect(result).toMatchObject({ ok: true, archived: ['task_1', 'task_2'] });
+        await flush();
         expect(calls('POST', `${SPACE}/tasks/archive`)).toHaveLength(1);
         expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(1);
         expect(calls('POST', `${SPACE}/tasks/task_2/archive`)).toHaveLength(1);
@@ -770,9 +809,10 @@ describe('BackendTaskSource writes', () => {
             return answer(request);
         });
 
-        const missing = await source.archiveBatch(['task_1', 'task_99']);
+        await source.archiveBatch(['task_1', 'task_99']);
+        await flush();
 
-        expect(missing).toMatchObject({ ok: false, archived: [], error: 'Task WEB-99 not found' });
+        expect(failures.map(failure => failure.message)).toEqual(['Task WEB-99 not found']);
         expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(0);
         expect(state.tasks.has('task_1')).toBe(true);
 
@@ -783,18 +823,23 @@ describe('BackendTaskSource writes', () => {
             return answer(request);
         });
 
-        const conflict = await source.archiveBatch(['task_1', 'task_2']);
+        await source.archiveBatch(['task_1', 'task_2']);
+        await flush();
 
-        expect(conflict).toMatchObject({ ok: false, archived: [], error: 'Claimed by chat' });
+        expect(failures.at(-1)?.message).toBe('Claimed by chat');
+        expect(state.tasks.size).toBe(2);
         expect(calls('POST', `${SPACE}/tasks/task_1/archive`)).toHaveLength(0);
     });
 
     it('restores a single archived task without full-board refresh, and refreshes only when subtasks also restore', async () => {
         await setup();
         await source.command({ type: 'task.archive', taskId: 'task_1' });
+        await flush();
         const before = calls('GET', `${SPACE}/tasks`).length;
 
         const result = await source.command({ type: 'task.unarchive', taskId: 'task_1' });
+        expect(state.tasks.has('task_1')).toBe(true);
+        await flush();
 
         expect(result).toMatchObject({ ok: true, data: { restored: ['task_1'] } });
         expect(calls('POST', `${SPACE}/tasks/task_1/unarchive`)).toHaveLength(1);
@@ -818,12 +863,12 @@ describe('BackendTaskSource writes', () => {
         await setup();
 
         for (const type of ['task.archive', 'task.delete'] as const) {
-            const result = await source.command({ type, taskId: 'task_2' });
+            await source.command({ type, taskId: 'task_2' });
+            expect(state.tasks.has('task_2')).toBe(false);
+            await flush();
 
-            expect(result).toMatchObject({
-                ok: false,
-                error: { code: 'conflict', message: 'A machine works on this task' },
-            });
+            expect(failures.at(-1)).toMatchObject({ status: 409, message: 'A machine works on this task' });
+            expect(state.tasks.has('task_2')).toBe(true);
         }
 
         expect(state.tasks.has('task_2')).toBe(true);
@@ -835,6 +880,8 @@ describe('BackendTaskSource writes', () => {
         const result = await source.command({ type: 'task.delete', taskId: 'task_1' });
 
         expect(result).toMatchObject({ ok: true, data: { taskId: 'task_1' } });
+        expect(state.tasks.has('task_1')).toBe(false);
+        await flush();
         expect(calls('DELETE', `${SPACE}/tasks/task_1`)).toHaveLength(1);
         expect(state.tasks.has('task_1')).toBe(false);
     });
@@ -842,6 +889,7 @@ describe('BackendTaskSource writes', () => {
     it('edits and deletes a comment, and counts the change for the comments view', async () => {
         await setup();
 
+        await source.comments('task_1');
         const before = state.commentsRevision('task_1');
         const edited = await source.command({
             type: 'task.comment.edit',
@@ -850,13 +898,19 @@ describe('BackendTaskSource writes', () => {
             body: 'Changed',
         });
 
-        expect(edited).toMatchObject({ ok: true, data: { comment: { id: 'c1', body: 'Changed', editedAt: 7 } } });
-        expect(calls('PATCH', `${SPACE}/tasks/task_1/comments/c1`)[0][0].body).toEqual({ body: 'Changed' });
+        expect(edited).toMatchObject({ ok: true, data: { comment: { id: 'c1', body: 'Changed' } } });
+        expect(source.commentsView('task_1')).toMatchObject([{ id: 'c1', body: 'Changed' }]);
+        await flush();
+        expect(bodies('PATCH', `${SPACE}/tasks/task_1/comments/c1`)[0]).toEqual({ body: 'Changed' });
+        expect(source.commentsView('task_1')).toMatchObject([{ id: 'c1', body: 'Changed', editedAt: 7 }]);
 
         const removed = await source.command({ type: 'task.comment.delete', taskId: 'task_1', commentId: 'c1' });
 
         expect(removed).toMatchObject({ ok: true, data: { taskId: 'task_1', commentId: 'c1' } });
+        expect(source.commentsView('task_1')).toEqual([]);
+        await flush();
         expect(calls('DELETE', `${SPACE}/tasks/task_1/comments/c1`)).toHaveLength(1);
+        expect(source.commentsView('task_1')).toEqual([]);
         expect(state.commentsRevision('task_1')).toBe(before + 2);
     });
 
@@ -865,20 +919,31 @@ describe('BackendTaskSource writes', () => {
 
         const created = await source.command({ type: 'task.label.create', projectId: 'p1', name: 'Bug' });
 
-        expect(created).toMatchObject({ ok: true, data: { label: { id: 'label_b', name: 'Bug' } } });
-        expect(calls('POST', `${SPACE}/labels`)[0][0].body).toEqual({ name: 'Bug' });
+        expect(created).toMatchObject({ ok: true, data: { label: { name: 'Bug' } } });
+        expect(state.labels.map(label => label.name)).toEqual(['Design', 'Bug']);
+        await flush();
+        expect(bodies('POST', `${SPACE}/labels`)[0]).toEqual({ name: 'Bug' });
         expect(state.labels.map(label => label.id)).toEqual(['label_a', 'label_b']);
 
         await source.command({ type: 'task.label.create', projectId: 'p1', name: 'Blue', color: '#000000' });
-        expect(calls('POST', `${SPACE}/labels`)[1][0].body).toEqual({ name: 'Blue', color: '#000000' });
+        await flush();
+        expect(bodies('POST', `${SPACE}/labels`)[1]).toEqual({ name: 'Blue', color: '#000000' });
+        expect(await source.command({ type: 'task.label.create', projectId: 'p1', name: 'Design' })).toMatchObject({
+            ok: false,
+            error: { code: 'invalid' },
+        });
 
         await source.command({ type: 'task.label.update', labelId: 'label_a', name: 'Visual' });
-        expect(calls('PATCH', `${SPACE}/labels/label_a`)[0][0].body).toEqual({ name: 'Visual' });
+        await flush();
+        expect(bodies('PATCH', `${SPACE}/labels/label_a`)[0]).toEqual({ name: 'Visual' });
         expect(state.labels.find(label => label.id === 'label_a')?.name).toBe('Visual');
 
         const removed = await source.command({ type: 'task.label.delete', labelId: 'label_a' });
 
         expect(removed).toMatchObject({ ok: true, data: { labelId: 'label_a' } });
+        expect(state.labels.some(label => label.id === 'label_a')).toBe(false);
+        expect(state.tasks.get('task_1')?.labelIds).toBeUndefined();
+        await flush();
         expect(calls('DELETE', `${SPACE}/labels/label_a`)).toHaveLength(1);
         expect(state.labels.some(label => label.id === 'label_a')).toBe(false);
     });
@@ -955,7 +1020,7 @@ describe('BackendTaskSource writes', () => {
 });
 
 describe('BackendTaskSource unreachable backend', () => {
-    it('keeps the last board, says why, refuses writes, and recovers with the connection', async () => {
+    it('keeps the last board, takes changes in, and sends them when the connection is back', async () => {
         await setup();
 
         const down = { ...TEAM_BACKEND, status: 'unreachable' as const, detail: 'The connection timed out' };
@@ -963,22 +1028,28 @@ describe('BackendTaskSource unreachable backend', () => {
         bridge.send([down]);
         backends.apply([down]);
 
-        expect(source.unavailable).toBe("Can't reach Design team: The connection timed out");
+        expect(source.unavailable).toBeUndefined();
+        expect(source.offline).toBe("Can't reach Design team: The connection timed out");
         expect(state.tasks.size).toBe(2);
 
         const writes = bridge.request.mock.calls.length;
         const result = await source.command({ type: 'task.update', taskId: 'task_1', title: 'X' });
 
-        expect(result).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        expect(result.ok).toBe(true);
+        expect(state.tasks.get('task_1')?.title).toBe('X');
+        expect(source.waitingChanges).toBe(1);
+        await flush();
         expect(bridge.request.mock.calls.length).toBe(writes);
 
-        tasks = [task(1, { title: 'Back', revision: 9 })];
-        revision = 9;
         backends.apply([TEAM_BACKEND]);
         await flush();
 
-        expect(source.unavailable).toBeUndefined();
-        expect(state.tasks.get('task_1')?.title).toBe('Back');
+        expect(source.offline).toBeUndefined();
+        expect(source.waitingChanges).toBe(0);
+        expect(bodies('PATCH', `${SPACE}/tasks/task_1`)).toEqual([{ title: 'X', expectedRevision: 1 }]);
+        expect(tasks[0].title).toBe('X');
+        expect(state.tasks.get('task_1')?.title).toBe('X');
+        expect(failures).toEqual([]);
     });
 
     it('asks to sign in on a refused credential, and reports a failed board read', async () => {
@@ -992,7 +1063,7 @@ describe('BackendTaskSource unreachable backend', () => {
         bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: 'internal', message: 'Server error' });
         await source.refresh();
 
-        expect(source.unavailable).toBe('Server error');
+        expect(source.offline).toBe('Server error');
         expect(state.tasks.size).toBe(2);
     });
 });

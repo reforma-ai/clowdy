@@ -47,7 +47,7 @@ export function ProjectDetail({ project, info, infoFailed }: ProjectDetailProps)
                 <SettingsLayout.Section title="Space">
                     <SettingsLayout.Card divided>
                         <NameRow project={project} />
-                        <SpaceSyncRow projectId={project.id} projectName={project.name} isPersonal={project.personal} />
+                        <SpaceSyncRow projectId={project.id} projectName={project.name} />
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}

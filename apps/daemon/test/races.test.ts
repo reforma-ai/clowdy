@@ -50,7 +50,7 @@ async function setup(script: Script, overrides: Parameters<typeof startHarness>[
 
     const project = h.openRepo();
     const start = (title: string) =>
-        h.ok('task.start', { taskId: h.ok('task.create', { projectId: project.id, title }).task.id }).runId as string;
+        h.startFixture({ taskId: h.fixtureTask({ projectId: project.id, title }).task.id }).runId as string;
 
     return { h, engine, project, start };
 }

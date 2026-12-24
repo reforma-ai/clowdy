@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { executeCommandAsync } from '../src/commands';
 import { getChatLastRun } from '../src/db/chats';
@@ -350,16 +351,19 @@ describe('chat.edit', () => {
 
     test('tells the new session again that the chat is bound to its task when the first message is rewritten', async () => {
         const { h, engine, project } = await setup();
-        const task = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task as { id: string };
-        const { chat } = h.ok('chat.create', {
+        const backend = await h.useTaskBackend(project.id);
+        const task = await backend.create('Fix it');
+        const { chat } = (await h.okAsync('chat.create', {
             projectId: project.id,
             engine: 'fake',
             taskId: task.id,
             mode: 'default',
-        }) as {
+        })) as {
             chat: Chat;
         };
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-1' }) as { runId: string };
+        const { runId } = (await h.okAsync('chat.send', { chatId: chat.id, text: 'Complete task REP-1' })) as {
+            runId: string;
+        };
 
         await waitFor(() => engine.turns.length === 1 && h.run(runId).status === 'succeeded', 'the first turn to end');
 
@@ -441,7 +445,7 @@ describe('chat.edit', () => {
         const runId = await turn('one');
 
         await turn('two');
-        h.ok('task.create', { projectId: project.id, title: 'A task' });
+        h.fixtureTask({ projectId: project.id, title: 'A task' });
         h.store.db
             .query('UPDATE chats SET queue = ?, queue_paused = ? WHERE id = ?')
             .run(
@@ -1248,7 +1252,17 @@ describe('chat.edit with the fake engine the dev daemon runs', () => {
         harnesses.push(h);
 
         const project = h.openRepo();
+        await h.useTaskBackend(project.id);
+        h.ok('project.update', {
+            projectId: project.id,
+            settings: {
+                autopilotProfiles: {
+                    safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+                },
+            },
+        });
         const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat };
+        h.ok('chat.setAutopilot', { chatId: chat.id, policy: { ...defaultAutopilotPolicy('safe'), grill: false } });
         const read = async () => (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Plan the work' }) as { runId: string };
         const users = () =>

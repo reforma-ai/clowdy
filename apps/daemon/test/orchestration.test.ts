@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LAST_USED } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, LAST_USED, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { infoPath, lockPath } from '../src/instance';
@@ -64,7 +64,7 @@ async function setup(
 
     const project = h.openRepo();
     const task = (title: string, extra: Record<string, unknown> = {}) =>
-        h.ok('task.create', { projectId: project.id, title, ...extra }).task as Task;
+        h.fixtureTask({ projectId: project.id, title, ...extra }).task as Task;
 
     return { h, engine, project, task };
 }
@@ -74,13 +74,13 @@ describe('system skill delivery', () => {
         const { h, engine, task } = await setup();
 
         h.ok('skills.setEnabled', { name: 'clowdy:orchestrate', enabled: false });
-        h.ok('task.start', { taskId: task('First').id });
+        h.startFixture({ taskId: task('First').id });
         await waitFor(() => engine.turns.length === 1, 'first run');
         expect(engine.turns[0].systemPrompt).not.toContain('clowdy:orchestrate');
         expect(engine.turns[0].prompt).not.toContain('Follow clowdy:orchestrate');
 
         h.ok('skills.setEnabled', { name: 'clowdy:orchestrate', enabled: true });
-        h.ok('task.start', { taskId: task('Second').id });
+        h.startFixture({ taskId: task('Second').id });
         await waitFor(() => engine.turns.length === 2, 'second run');
         expect(engine.turns[1].systemPrompt).toContain('- clowdy:orchestrate: ');
         expect(engine.turns[1].prompt).toStartWith('<clowdy-instruction>Follow clowdy:orchestrate');
@@ -90,322 +90,10 @@ describe('system skill delivery', () => {
         const { h, engine, task } = await setup();
 
         h.ok('skills.setEnabled', { name: 'clowdy:thread', enabled: false });
-        h.ok('task.start', { taskId: task('Inspect').id });
+        h.startFixture({ taskId: task('Inspect').id });
         await waitFor(() => engine.turns.length === 1, 'run');
         expect(engine.turns[0].systemPrompt).not.toContain('clowdy:thread');
         expect(engine.turns[0].systemPrompt).toContain('- clowdy:orchestrate: ');
-    });
-});
-
-describe('task.start', () => {
-    test('opens a new chat named after the task, linked to it, with an orchestrator bound to the task', async () => {
-        const { h, engine, project, task } = await setup();
-        const fix = task('Fix the footer', { description: 'Outcome: the footer shows the year.\nCheck: the page.' });
-        const { runId, chatId } = h.ok('task.start', { taskId: fix.id });
-
-        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-
-        const chat = h.store.db.query('SELECT * FROM chats WHERE id = ?').get(chatId) as {
-            title: string;
-            mode: string;
-            orchestrator_run_id: string;
-        };
-
-        expect(chat).toMatchObject({ title: 'Fix the footer', mode: 'autopilot', orchestrator_run_id: runId });
-        expect(h.run(runId)).toMatchObject({
-            role: 'orchestrator',
-            chatId,
-            rootRunId: runId,
-            summary: 'Fix the footer',
-            status: 'running',
-        });
-        expect(h.store.db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ?').all(fix.id)).toEqual([
-            { chat_id: chatId },
-        ]);
-        expect(h.store.db.query('SELECT run_id, relation FROM run_task_links WHERE task_id = ?').all(fix.id)).toEqual([
-            { run_id: runId, relation: 'assigned' },
-        ]);
-
-        // The first message is the task with the instruction to complete it; the chat shows it as the user's message.
-        const message = [
-            'Complete task REP-1: Fix the footer',
-            'Description:\nOutcome: the footer shows the year.\nCheck: the page.',
-            bound('REP-1'),
-        ].join('\n\n');
-
-        expect(engine.turns[0].prompt).toBe(
-            withAttribution(`<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\n${message}`)
-        );
-        expect(
-            h.store.db
-                .query('SELECT body FROM stream_items WHERE run_id = ?')
-                .all(runId)
-                .map(row => JSON.parse((row as { body: string }).body))
-        ).toEqual([{ kind: 'user', text: message }]);
-        expect(
-            h
-                .events()
-                .filter(event => event.data.type === 'chat.upserted')
-                .map(event => (event.data as { chat: { orchestratorRunId?: string } }).chat.orchestratorRunId)
-        ).toEqual([undefined, runId]);
-        expect(project.id).toBeTruthy();
-    });
-
-    test('new chats ignore the legacy project mode and respect explicit mode', async () => {
-        const { h, engine, project, task } = await setup();
-
-        h.ok('project.update', { projectId: project.id, settings: { chatMode: 'default' } });
-
-        const { chatId } = h.ok('task.start', { taskId: task('A').id });
-
-        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
-            'autopilot'
-        );
-        expect(engine.turns[0].tools.map(tool => tool.name)).not.toContain('ask_user');
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
-        expect(h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }).chat.mode).toBe('autopilot');
-    });
-
-    test('a project that keeps the last used agent and mode names neither to the daemon, which only the app can resolve', async () => {
-        const { h, engine, project, task } = await setup();
-
-        h.ok('project.update', { projectId: project.id, settings: { engine: LAST_USED, chatMode: LAST_USED } });
-
-        const { chatId } = h.ok('task.start', { taskId: task('A').id });
-
-        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect((h.store.db.query('SELECT mode FROM chats WHERE id = ?').get(chatId) as { mode: string }).mode).toBe(
-            'autopilot'
-        );
-        expect(h.ok('chat.create', { projectId: project.id }).chat.mode).toBe('default');
-    });
-
-    test('refuses a task that already has an active run unless forced, and then opens a second chat', async () => {
-        const { h, task } = await setup();
-        const fix = task('Fix it');
-        const first = h.ok('task.start', { taskId: fix.id });
-
-        expect(h.send('task.start', { taskId: fix.id })).toMatchObject({
-            ok: false,
-            error: {
-                code: 'already_running',
-                message: expect.stringContaining('already has an active run (Orchestrator 01)'),
-            },
-        });
-        expect(h.store.db.query('SELECT COUNT(*) AS n FROM chats').get()).toEqual({ n: 1 });
-
-        const forced = h.ok('task.start', { taskId: fix.id, force: true });
-
-        expect(forced.chatId).not.toBe(first.chatId);
-        expect(
-            h.store.db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ? ORDER BY rowid').all(fix.id)
-        ).toEqual([{ chat_id: first.chatId }, { chat_id: forced.chatId }]);
-    });
-
-    test('a long title is shortened for the chat, and a later message continues the same chat', async () => {
-        const { h, engine, task } = await setup(async function* ({ number }) {
-            yield { type: 'session', sessionId: `s${number}` };
-            yield { type: 'done', result: `turn ${number}` };
-        });
-        const { runId, chatId } = h.ok('task.start', { taskId: task('x'.repeat(100)).id });
-        h.ok('chat.setMode', { chatId, mode: 'default' });
-
-        await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
-        expect((h.store.db.query('SELECT title FROM chats WHERE id = ?').get(chatId) as { title: string }).title).toBe(
-            `${'x'.repeat(59)}…`
-        );
-        expect(h.ok('chat.send', { chatId, text: 'And the header?' })).toEqual({ chatId, runId });
-        await waitFor(() => engine.turns.length === 2, 'the second turn');
-        expect(engine.turns[1]).toMatchObject({
-            resumeSessionId: 's1',
-            prompt: withAttribution('And the header?'),
-        });
-    });
-});
-
-describe('chat.create with a taskId', () => {
-    test('links a chat to the task and runs nothing until its first message assigns the orchestrator', async () => {
-        const { h, engine, task } = await setup();
-        const fix = task('Fix the footer');
-        const { chat } = h.ok('chat.create', { projectId: fix.projectId, taskId: fix.id });
-
-        expect(chat).toMatchObject({ title: 'Fix the footer' });
-        expect(chat.orchestratorRunId).toBeUndefined();
-        expect(h.store.db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ?').all(fix.id)).toEqual([
-            { chat_id: chat.id },
-        ]);
-        expect(h.store.db.query('SELECT COUNT(*) AS n FROM runs').get()).toEqual({ n: 0 });
-
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-1' });
-
-        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(h.store.db.query('SELECT run_id, relation FROM run_task_links WHERE task_id = ?').all(fix.id)).toEqual([
-            { run_id: runId, relation: 'assigned' },
-        ]);
-        // The agent is told the chat is bound to the task; the stream shows only what the person wrote.
-        expect(engine.turns[0].prompt).toBe(
-            withAttribution(
-                `<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nComplete task REP-1\n\n${bound('REP-1')}`
-            )
-        );
-        expect(
-            h.store.db
-                .query('SELECT body FROM stream_items WHERE run_id = ?')
-                .all(runId)
-                .map(row => JSON.parse((row as { body: string }).body))
-        ).toEqual([{ kind: 'user', text: 'Complete task REP-1' }]);
-    });
-
-    test('keeps the title the caller gave', async () => {
-        const { h, task } = await setup();
-        const fix = task('Fix the footer');
-
-        expect(h.ok('chat.create', { projectId: fix.projectId, taskId: fix.id, title: 'Footer chat' }).chat.title).toBe(
-            'Footer chat'
-        );
-    });
-
-    test('a chat started on a task runs even with an unfinished dependency', async () => {
-        const { h, task, engine } = await setup();
-        const first = task('First');
-        const second = task('Second', { dependsOn: [first.id] });
-        const { chat } = h.ok('chat.create', { projectId: second.projectId, taskId: second.id });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-2' });
-
-        await waitFor(() => engine.turns.length > 0, 'the chat to start');
-        expect(h.run(runId).status).toBe('running');
-    });
-
-    test('refuses a task that an agent works on, an archived one, one that is gone and one of another space', async () => {
-        const { h, project, task } = await setup();
-        const busy = task('Busy');
-
-        h.ok('task.start', { taskId: busy.id });
-        expect(h.send('chat.create', { projectId: project.id, taskId: busy.id })).toMatchObject({
-            ok: false,
-            error: { code: 'already_running' },
-        });
-
-        const done = task('Done');
-
-        h.ok('task.update', {
-            taskId: done.id,
-            statusId: h.statuses(project.id).find(status => status.category === 'done')!.id,
-        });
-        h.ok('task.archive', { taskId: done.id });
-        expect(h.send('chat.create', { projectId: project.id, taskId: done.id })).toMatchObject({
-            ok: false,
-            error: { code: 'invalid', message: expect.stringContaining('is archived') },
-        });
-        expect(h.send('chat.create', { projectId: project.id, taskId: 'tsk_missing' })).toMatchObject({
-            ok: false,
-            error: { code: 'not_found' },
-        });
-
-        const other = h.openRepo('other');
-        const elsewhere = h.ok('task.create', { projectId: other.id, title: 'Elsewhere' }).task as Task;
-
-        expect(h.send('chat.create', { projectId: project.id, taskId: elsewhere.id })).toMatchObject({
-            ok: false,
-            error: { code: 'invalid', message: expect.stringContaining('belongs to another space') },
-        });
-        // Only the started task's chat exists: a refusal makes none.
-        expect(h.store.db.query('SELECT COUNT(*) AS n FROM chats').get()).toEqual({ n: 1 });
-    });
-
-    test('a chat that works in a new worktree is made for the task as well', async () => {
-        const { h, project, task } = await setup();
-        const fix = task('Fix the footer');
-        const { chat } = await h.okAsync('chat.create', {
-            projectId: project.id,
-            taskId: fix.id,
-            workspace: { mode: 'new' },
-        });
-
-        expect(chat.workspace).toMatchObject({ managed: true, ready: false });
-        expect(h.store.db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ?').all(fix.id)).toEqual([
-            { chat_id: chat.id },
-        ]);
-    });
-
-    test('a refusal leaves the folder on its branch when the chat was to switch it', async () => {
-        const { h, project, task } = await setup(holding, {}, { gitEnvironment: isolated() });
-        const archived = task('Archived');
-
-        git(project.path, 'branch', 'other');
-        h.ok('task.update', {
-            taskId: archived.id,
-            statusId: h.statuses(project.id).find(status => status.category === 'done')!.id,
-        });
-        h.ok('task.archive', { taskId: archived.id });
-
-        expect(
-            await h.sendAsync('chat.create', {
-                projectId: project.id,
-                taskId: archived.id,
-                workspace: { mode: 'main', branch: 'other' },
-            })
-        ).toMatchObject({ ok: false, error: { code: 'invalid', message: expect.stringContaining('is archived') } });
-        expect(git(project.path, 'branch', '--show-current')).toBe('main');
-        expect(h.store.db.query('SELECT COUNT(*) AS n FROM chats').get()).toEqual({ n: 0 });
-    });
-
-    test('the first message judges the task again: it may have been taken by an agent or archived since the chat was made', async () => {
-        const { h, engine, project, task } = await setup();
-        const taken = task('Taken');
-        const shelved = task('Shelved');
-        const first = h.ok('chat.create', { projectId: project.id, taskId: taken.id }).chat as Chat;
-        const second = h.ok('chat.create', { projectId: project.id, taskId: shelved.id }).chat as Chat;
-
-        h.ok('task.start', { taskId: taken.id });
-        h.ok('task.update', {
-            taskId: shelved.id,
-            statusId: h.statuses(project.id).find(status => status.category === 'done')!.id,
-        });
-        h.ok('task.archive', { taskId: shelved.id });
-
-        expect(h.send('chat.send', { chatId: first.id, text: 'Complete task REP-1' })).toMatchObject({
-            ok: false,
-            error: { code: 'already_running' },
-        });
-        expect(h.send('chat.send', { chatId: second.id, text: 'Complete task REP-2' })).toMatchObject({
-            ok: false,
-            error: { code: 'invalid', message: expect.stringContaining('is archived') },
-        });
-        // Neither chat got an orchestrator, and the one task that is being worked on has one run.
-        expect([first.id, second.id].map(id => getChat(h.store.db, id)?.orchestratorRunId)).not.toContainEqual(
-            expect.any(String)
-        );
-        expect(h.store.db.query('SELECT COUNT(*) AS n FROM runs').get()).toEqual({ n: 1 });
-        await waitFor(() => engine.turns.length === 1, 'the started task to run');
-    });
-
-    test('a task that was deleted since leaves an ordinary first message', async () => {
-        const { h, engine, project, task } = await setup();
-        const gone = task('Gone');
-        const { chat } = h.ok('chat.create', { projectId: project.id, taskId: gone.id });
-
-        h.ok('task.delete', { taskId: gone.id });
-        h.ok('chat.send', { chatId: chat.id, text: 'Anything else' });
-
-        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        expect(engine.turns[0].prompt).toBe(
-            withAttribution('<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>\n\nAnything else')
-        );
-        expect(h.store.db.query('SELECT COUNT(*) AS n FROM run_task_links').get()).toEqual({ n: 0 });
-    });
-
-    test('a chat that works on a task already is not assigned again by its later messages', async () => {
-        const { h, engine, project, task } = await setup();
-        const fix = task('Fix the footer');
-        const { chat } = h.ok('chat.create', { projectId: project.id, taskId: fix.id });
-
-        h.ok('chat.send', { chatId: chat.id, text: 'Complete task REP-1' });
-        await waitFor(() => engine.turns.length === 1, 'the orchestrator to start');
-        h.ok('chat.send', { chatId: chat.id, text: 'And the header too' });
-
-        expect(h.store.db.query('SELECT COUNT(*) AS n FROM run_task_links').get()).toEqual({ n: 1 });
     });
 });
 
@@ -416,7 +104,7 @@ describe('the record of a conversation for an agent that lost its session', () =
             yield { type: 'text', delta: `Answer ${number}`, done: true };
             yield { type: 'done' };
         });
-        const { runId, chatId } = h.ok('task.start', { taskId: task('Fix the footer').id });
+        const { runId, chatId } = h.startFixture({ taskId: task('Fix the footer').id });
         h.ok('chat.setMode', { chatId, mode: 'default' });
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the first turn');
@@ -698,11 +386,20 @@ describe('the prompts of a run', () => {
 
         const folder = tempDir();
         const { project } = h.ok('project.add', { name: 'Demo', folders: [folder] }) as { project: Project };
+        h.ok('project.update', {
+            projectId: project.id,
+            settings: {
+                autopilotProfiles: {
+                    safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+                },
+            },
+        });
         const agyChat = h.ok('chat.create', {
             projectId: project.id,
             engine: 'antigravity',
             mode: 'autopilot',
         }).chat as Chat;
+        h.ok('chat.setAutopilot', { chatId: agyChat.id, policy: { ...defaultAutopilotPolicy('safe'), grill: false } });
         h.ok('chat.send', { chatId: agyChat.id, text: 'Hello' });
         await waitFor(() => engine.turns.length === 1, 'antigravity turn');
         expect(framed(engine.turns[0].systemPrompt)).not.toContain('Prefer native sub-agents');
@@ -711,8 +408,15 @@ describe('the prompts of a run', () => {
         expect(framed(engine.turns[0].systemPrompt)).toContain('Native sub-agents are disabled for this provider');
         expect(framed(engine.turns[0].systemPrompt)).toContain('clowdy thread spawn');
 
-        const claudeChat = h.ok('chat.create', { projectId: project.id, engine: 'claude', mode: 'autopilot' })
-            .chat as Chat;
+        const claudeChat = h.ok('chat.create', {
+            projectId: project.id,
+            engine: 'claude',
+            mode: 'autopilot',
+        }).chat as Chat;
+        h.ok('chat.setAutopilot', {
+            chatId: claudeChat.id,
+            policy: { ...defaultAutopilotPolicy('safe'), grill: false },
+        });
         h.ok('chat.send', { chatId: claudeChat.id, text: 'Hello' });
         await waitFor(() => engine.turns.length === 2, 'claude enabled turn');
         expect(framed(engine.turns[1].systemPrompt)).toContain('Prefer native sub-agents');
@@ -843,9 +547,9 @@ describe('health and shutdown', () => {
 
         expect(await health()).toBe(0);
 
-        const first = h.ok('task.start', { taskId: task('A').id }).runId as string;
+        const first = h.startFixture({ taskId: task('A').id }).runId as string;
 
-        h.ok('task.start', { taskId: task('B', { dependsOn: [] }).id });
+        h.startFixture({ taskId: task('B', { dependsOn: [] }).id });
         await waitFor(() => h.run(first).status === 'running', 'the run to start');
         expect(await health()).toBe(2);
         gate.release();
@@ -856,7 +560,7 @@ describe('health and shutdown', () => {
     test('POST /v1/shutdown needs the token, answers, then stops the daemon without cancelling anything', async () => {
         let stopped = false;
         const { h, engine, task } = await setup(holding, {}, { onShutdown: () => void (stopped = true) });
-        const runId = h.ok('task.start', { taskId: task('A').id }).runId as string;
+        const runId = h.startFixture({ taskId: task('A').id }).runId as string;
 
         await waitFor(() => engine.turns.length === 1, 'the run to start');
         expect((await fetch(`${h.url}/v1/shutdown`, { method: 'POST' })).status).toBe(401);

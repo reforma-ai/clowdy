@@ -230,10 +230,6 @@ describe('standard project operations', () => {
         ['GET', '/v1/runs/run_1/items?history=page&before=40', 'run-items'],
         ['GET', '/v1/runs/run_1/items?history=changes&cursor=3:17:x', 'run-items'],
         ['GET', '/v1/runs/run_1/items/itm_1/images/img_1', 'run-item-image'],
-        ['GET', '/v1/tasks/tsk_1/detail', 'task-detail'],
-        ['GET', '/v1/projects/prj_1/tasks/CLO-759/detail', 'task-detail'],
-        ['GET', '/v1/tasks/tsk_1/comments?limit=20&cursor=1700000000000.cmt_01ABC', 'task-comments'],
-        ['GET', '/v1/projects/prj_1/archived-tasks?limit=20', 'archived-tasks'],
         ['GET', '/v1/projects/info', 'projects-info'],
         ['GET', '/v1/chats/cht_1/workspace', 'chat-workspace'],
         ['GET', '/v1/agents', 'agent-inventory'],
@@ -337,18 +333,12 @@ describe('standard project operations', () => {
         expect(backendWorkspaceBody('git-status')).toBe('none');
         expect(backendWorkspaceDeadlineMs('fs-search')).toBeGreaterThan(60_000);
         expect(backendWorkspaceDeadlineMs('fs-read')).toBe(10_000);
-        for (const uploadOp of [
-            'project-attachments-upload',
-            'task-attachments-upload',
-            'annotation-image-upload',
-            'fs-write',
-        ] as const) {
+        for (const uploadOp of ['project-attachments-upload', 'annotation-image-upload', 'fs-write'] as const) {
             expect(backendWorkspaceDeadlineMs(uploadOp)).toBeGreaterThanOrEqual(70_000);
         }
         expect(MAX_BACKEND_TUNNEL_UPLOAD_BYTES).toBe(MAX_ATTACHMENT_BYTES + 1024 * 1024);
         expect(MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES).toBe(3 * 1024 * 1024 + 1024 * 1024);
         expect(backendWorkspaceMaxBodyBytes('project-attachments-upload')).toBe(MAX_BACKEND_TUNNEL_UPLOAD_BYTES);
-        expect(backendWorkspaceMaxBodyBytes('task-attachments-upload')).toBe(MAX_BACKEND_TUNNEL_UPLOAD_BYTES);
         expect(backendWorkspaceMaxBodyBytes('annotation-image-upload')).toBe(MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES);
         expect(backendWorkspaceMaxBodyBytes('fs-write')).toBe(MAX_BACKEND_WORKSPACE_WRITE_BYTES);
         expect(backendWorkspaceMaxBodyBytes('workspace-command')).toBe(MAX_BACKEND_WORKSPACE_JSON_BYTES);

@@ -5,8 +5,7 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { FETCH_DELAY_MS } from './useTaskArtifacts';
 
-import type { TaskComment, TaskId } from '@clowdy/protocol';
-import type { Transport } from '../../daemon/transport';
+import type { TaskComment, TaskCommentsPage, TaskId } from '@clowdy/protocol';
 
 /** The size of the pages the comments are read in: the most the daemon gives at once. */
 export const COMMENTS_PAGE_SIZE = 100;
@@ -35,7 +34,7 @@ const LOADING: TaskComments = { status: 'loading' };
 
 /** All the pages of the task's comments, oldest first, up to `MAX_COMMENTS`; the pages are read one after the other, and `isCurrent` ends the reading when what it is for has changed. */
 async function readComments(
-    read: (cursor: string | undefined) => ReturnType<Transport['getTaskComments']>,
+    read: (cursor: string | undefined) => Promise<TaskCommentsPage>,
     isCurrent: () => boolean
 ): Promise<Extract<TaskComments, { status: 'ready' }> | null> {
     const comments: TaskComment[] = [];
@@ -53,6 +52,19 @@ async function readComments(
     } while (cursor !== undefined && comments.length < MAX_COMMENTS);
 
     return { status: 'ready', comments: comments.slice(0, MAX_COMMENTS), total, isCut: cursor !== undefined };
+}
+
+/** A backend Space knows its comments between the reads: the ones read before, with the person's own that wait to be sent. */
+function withWaitingComments(read: TaskComments, known: readonly TaskComment[] | undefined): TaskComments {
+    if (!known) return read;
+
+    return {
+        status: 'ready',
+        comments: known.slice(0, MAX_COMMENTS),
+        total: known.length,
+        isCut: known.length > MAX_COMMENTS,
+        ...(read.status === 'ready' && read.refreshError && { refreshError: read.refreshError }),
+    };
 }
 
 /**
@@ -96,10 +108,13 @@ export function useTaskComments(taskId: TaskId): { state: TaskComments; retry: (
             () => {
                 readComments(
                     // A Space of a backend has its comments there, whole in one read.
-                    cursor =>
+                    async cursor =>
                         project.source
-                            ? project.source.comments(taskId)
-                            : transport.getTaskComments(taskId, { limit: COMMENTS_PAGE_SIZE, cursor }),
+                            ? await project.source.comments(taskId)
+                            : ((await transport.getTaskComments?.(taskId, { limit: COMMENTS_PAGE_SIZE, cursor })) ?? {
+                                  comments: [],
+                                  total: 0,
+                              }),
                     () => isCurrent
                 ).then(
                     state => {
@@ -131,9 +146,11 @@ export function useTaskComments(taskId: TaskId): { state: TaskComments; retry: (
         };
     }, [transport, project, taskId, revision, attempt]);
 
+    const read = result?.taskId === taskId ? result.state : LOADING;
+
     return {
         // What was read for another task is not this task's.
-        state: result?.taskId === taskId ? result.state : LOADING,
+        state: withWaitingComments(read, project.source?.commentsView?.(taskId)),
         retry: () => {
             if (result?.taskId === taskId && result.state.status === 'ready') {
                 // The comments on show stay, without the failure of the read that is tried again.

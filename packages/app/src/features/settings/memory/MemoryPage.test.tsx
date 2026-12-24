@@ -41,7 +41,6 @@ beforeEach(async () => {
     runInAction(() => {
         backends.worker = {
             memberships: [
-                { backendId: 'backend_local', url: 'http://127.0.0.1:4777', machineId: 'm_mac', pinnedCa: false },
                 { backendId: 'backend_team', url: 'https://backend.example:8443', machineId: 'm_mac', pinnedCa: false },
             ],
             links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
@@ -50,7 +49,7 @@ beforeEach(async () => {
     });
     store = new RootStore(transport, { storage: undefined, backends });
     await store.load();
-    // The home is the signed-in team backend: the local personal notes move there before the page opens.
+    // The home is the signed-in team backend.
     await vi.waitFor(() => expect(store.memory.settings?.personalBackendId).toBe('backend_team'));
     await store.memory.deliver();
     store.ui.showSettingsPage('memory');
@@ -338,5 +337,22 @@ describe('the Memory page', () => {
         expect(document.body.textContent).toContain('A note with this name already exists here');
         expect(field('Description').value).toBe('Another line');
         expect(button('Create note')?.disabled).toBe(true);
+    });
+
+    it('shows the notes it read before while the backend does not answer', async () => {
+        await openSpace();
+        expect(document.body.textContent).toContain('deploy-target');
+        await vi.waitFor(async () => {
+            for (const modal of Modal.opened) await modal.close(false);
+        });
+
+        const send = bridge.request.bind(bridge);
+
+        bridge.request = (async sent =>
+            sent.path.includes('/memory')
+                ? { ok: false, status: 0, error: 'unreachable' }
+                : send(sent)) as BackendsBridge['request'];
+        await openSpace();
+        expect(document.body.textContent).toContain('deploy-target');
     });
 });

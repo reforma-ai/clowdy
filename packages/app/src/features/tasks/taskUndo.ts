@@ -2,6 +2,7 @@ import { type ToastContent, toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
+import { isProvisionalId, resolveId, resolveIds } from '../backends/backendOutbox';
 import { sendEach } from './commands';
 import { isUrlReference, sameReference } from './taskReferences';
 
@@ -124,7 +125,12 @@ function changeOf(input: TaskUpdate, task: Task | undefined): Change | null {
     }
 
     return Object.keys(after).length > 0
-        ? { taskId: task.id, key: task.key, before: before as Fields, after: after as Fields }
+        ? {
+              taskId: task.id,
+              key: isProvisionalId(task.id) || task.key.endsWith('-new') ? task.title : task.key,
+              before: before as Fields,
+              after: after as Fields,
+          }
         : null;
 }
 
@@ -200,9 +206,15 @@ async function restore(
     changes: readonly Change[],
     label: string
 ): Promise<boolean> {
+    const resolved = changes.map(change => ({
+        ...change,
+        taskId: resolveId(change.taskId),
+        before: resolveIds(change.before),
+        after: resolveIds(change.after),
+    }));
     const holds = (change: Change) => stillHolds(project.tasks.get(change.taskId), change.after);
-    const fresh = changes.filter(holds);
-    const stale = changes.filter(change => !fresh.includes(change));
+    const fresh = resolved.filter(holds);
+    const stale = resolved.filter(change => !fresh.includes(change));
 
     if (stale.length > 0) toast.error({ message: staleMessage(stale, fresh.length > 0) });
 

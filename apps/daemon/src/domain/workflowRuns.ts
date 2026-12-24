@@ -13,7 +13,9 @@ import {
 } from '../db/workflowRuns';
 import { invalid, notFound } from '../errors';
 import { requireProject } from './projects';
-import { DEFAULT_LIMIT, MAX_LIMIT } from './taskQuery';
+
+const DEFAULT_LIMIT = 25;
+const MAX_LIMIT = 100;
 
 import type { WorkflowCall, WorkflowRun, WorkflowRunDetail, WorkflowRunsPage } from '@clowdy/protocol';
 import type { WorkflowRunPosition } from '../db/workflowRuns';

@@ -1886,6 +1886,21 @@ export class ProjectUi {
         }
     }
 
+    /** A task this window made got its id from the backend: what is remembered of it goes on under that one. */
+    renameTask(from: TaskId, to: TaskId): void {
+        if (this.taskId === from) this.taskId = to;
+        if (this.tasksScope === from) this.tasksScope = to;
+        if (this.tasksCollapsed.includes(from))
+            this.tasksCollapsed = this.tasksCollapsed.map(id => (id === from ? to : id));
+
+        const draft = this.#commentDrafts.get(from);
+
+        if (draft !== undefined) {
+            this.#commentDrafts.delete(from);
+            this.#commentDrafts.set(to, draft);
+        }
+    }
+
     /** Opens the insides of these tasks, for a task below them that was opened from elsewhere. Nothing changes when all are open already. */
     expandTasks(taskIds: readonly TaskId[]): void {
         const opened = new Set(taskIds);
@@ -2002,6 +2017,10 @@ export class UiStore {
         }
 
         return ui;
+    }
+
+    renameTask(from: TaskId, to: TaskId): void {
+        for (const ui of this.#projects.values()) ui.renameTask(from, to);
     }
 
     /** Shows a place of the project, as back and forward do. Settings is a window over a place, not one: going to a place shuts it. */

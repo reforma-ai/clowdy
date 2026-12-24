@@ -7,14 +7,7 @@ import { deleteViewedOfProject } from './viewed';
 import { deleteWorkspacesOfProject } from './workspaces';
 
 import type { Database } from 'bun:sqlite';
-import type {
-    AutopilotLevelProfiles,
-    FolderSettings,
-    Project,
-    ProjectFolder,
-    ProjectSettings,
-    TaskStatus,
-} from '@clowdy/protocol';
+import type { AutopilotLevelProfiles, FolderSettings, Project, ProjectFolder, ProjectSettings } from '@clowdy/protocol';
 
 interface ProjectRow {
     id: string;
@@ -24,12 +17,6 @@ interface ProjectRow {
     created_at: number;
     personal: number;
     position: number;
-}
-
-interface StatusRow {
-    id: string;
-    name: string;
-    category: TaskStatus['category'];
 }
 
 interface FolderRow {
@@ -188,7 +175,7 @@ export function projectCounts(db: Database, actor?: ActorContext): Map<string, P
         .query(`
         SELECT p.id AS projectId,
             (SELECT COUNT(*) FROM chats c WHERE c.project_id = p.id${chatFilter}) AS chats,
-            (SELECT COUNT(*) FROM tasks WHERE project_id = p.id) AS tasks,
+            0 AS tasks,
             (SELECT COUNT(*) FROM runs r
                 LEFT JOIN runs root ON root.id = r.root_run_id
                 LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
@@ -206,31 +193,4 @@ export function hasUnfinishedRuns(db: Database, projectId: string): boolean {
         db.query(`SELECT 1 FROM runs WHERE project_id = ? AND status NOT IN (${TERMINAL}) LIMIT 1`).get(projectId) !==
         null
     );
-}
-
-export function listStatuses(db: Database, projectId: string): TaskStatus[] {
-    return db
-        .query('SELECT id, name, category FROM task_statuses WHERE project_id = ? ORDER BY position')
-        .all(projectId) as StatusRow[];
-}
-
-export function insertStatus(db: Database, projectId: string, status: TaskStatus, position: number): void {
-    db.query('INSERT INTO task_statuses (id, project_id, name, category, position) VALUES (?, ?, ?, ?, ?)').run(
-        status.id,
-        projectId,
-        status.name,
-        status.category,
-        position
-    );
-}
-
-/** Reserves the next task number of the project. */
-export function takeTaskNumber(db: Database, projectId: string): number {
-    const row = db
-        .query(
-            'UPDATE projects SET next_task_number = next_task_number + 1 WHERE id = ? RETURNING next_task_number - 1 AS number'
-        )
-        .get(projectId) as { number: number };
-
-    return row.number;
 }

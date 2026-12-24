@@ -1067,14 +1067,14 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
-    it('lists remote machines in a local Space and keeps them disabled with a sync explanation', async () => {
-        const localConn: BackendConnection = {
-            id: 'local',
-            kind: 'local',
-            name: 'This computer',
-            url: 'http://127.0.0.1:45555',
-            backendId: 'backend_local',
-            user: { id: 'user_local', name: 'Local' },
+    it('lists remote machines in a Space no backend knows and keeps them disabled with a sync explanation', async () => {
+        const homeConn: BackendConnection = {
+            id: 'home',
+            kind: 'remote',
+            name: 'Home server',
+            url: 'https://home.example',
+            backendId: 'backend_home',
+            user: { id: 'user_home', name: 'Home' },
             ca: null,
             status: 'connected',
         };
@@ -1110,10 +1110,10 @@ describe('Enrolled machines in one Space', () => {
             lastSeenAt: Date.now(),
             workspace: { access: 'owner' },
         };
-        const sshOnLocal: BackendMachineView = {
-            id: 'machine_ssh_local',
+        const sshOnHome: BackendMachineView = {
+            id: 'machine_ssh_home',
             name: 'Docker 1',
-            ownerUserId: 'user_local',
+            ownerUserId: 'user_home',
             platform: 'linux',
             arch: 'x64',
             capabilities: null,
@@ -1121,10 +1121,10 @@ describe('Enrolled machines in one Space', () => {
             lastSeenAt: Date.now(),
             workspace: { access: 'owner' },
         };
-        const sshOnlyLocal: BackendMachineView = {
+        const sshOnlyHome: BackendMachineView = {
             id: 'machine_ssh_only',
             name: 'Homelab SSH',
-            ownerUserId: 'user_local',
+            ownerUserId: 'user_home',
             platform: 'linux',
             arch: 'x64',
             capabilities: null,
@@ -1132,10 +1132,10 @@ describe('Enrolled machines in one Space', () => {
             lastSeenAt: Date.now(),
             workspace: { access: 'owner' },
         };
-        const ownLocalMachine: BackendMachineView = {
+        const ownMachine: BackendMachineView = {
             id: 'm_me',
             name: 'kachurun-macbook-pro',
-            ownerUserId: 'user_local',
+            ownerUserId: 'user_home',
             platform: 'darwin',
             arch: 'arm64',
             capabilities: null,
@@ -1145,16 +1145,13 @@ describe('Enrolled machines in one Space', () => {
         };
         const bridge: BackendsBridge = {
             ...fixtureBackends(),
-            list: async () => [localConn, cloudConn],
+            list: async () => [cloudConn, homeConn],
             request: (async ({ connectionId, method, path }) => {
                 if (method === 'GET' && path === '/v1/machines') {
                     return {
                         ok: true,
                         status: 200,
-                        body:
-                            connectionId === 'cloud'
-                                ? [cloudBox, sshOnCloud]
-                                : [ownLocalMachine, sshOnLocal, sshOnlyLocal],
+                        body: connectionId === 'cloud' ? [cloudBox, sshOnCloud] : [ownMachine, sshOnHome, sshOnlyHome],
                     };
                 }
                 if (method === 'GET' && path === '/v1/teams') {
@@ -1167,12 +1164,12 @@ describe('Enrolled machines in one Space', () => {
         const backends = new Backends();
         const root = new RootStore(localTransport, { backends });
         await backends.start(bridge).loaded;
-        await backends.refreshDirectory(backends.connectionOf('local')!);
+        await backends.refreshDirectory(backends.connectionOf('home')!);
         await backends.refreshDirectory(backends.connectionOf('cloud')!);
         runInAction(() => {
             backends.worker = {
-                memberships: [{ backendId: 'backend_local', url: localConn.url, machineId: 'm_me', pinnedCa: false }],
-                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_local', spaceId: 's_local' }],
+                memberships: [{ backendId: 'backend_home', url: homeConn.url, machineId: 'm_me', pinnedCa: false }],
+                links: [],
             };
         });
         await root.load();
@@ -1180,7 +1177,7 @@ describe('Enrolled machines in one Space', () => {
         const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
         expect(choices.map(c => c.name)).toEqual(['This Mac', 'Mac Mini', 'Docker 1', 'Docker 1', 'Homelab SSH']);
         expect(choices.map(c => c.machineId)).toEqual(
-            expect.arrayContaining(['machine_ssh_cloud', 'machine_ssh_local'])
+            expect.arrayContaining(['machine_ssh_cloud', 'machine_ssh_home'])
         );
 
         const host = document.createElement('div');

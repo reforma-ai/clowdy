@@ -20,16 +20,22 @@ const post = (body: unknown): RequestInit => ({
     method: 'POST',
 });
 
-test('local project, chat and task actions retain native results and request idempotency', async () => {
+test('native project and chat actions preserve results and retired task commands preserve cached errors', async () => {
     const f = await fixture();
     let sequence = 0;
-    const act = async (type: string, fields: Record<string, unknown>) => {
+    const act = async (type: string, fields: Record<string, unknown>, succeeds = true) => {
         const body = { type, requestId: `workspace-action-${++sequence}`, ...fields };
         const remote = await f.remote(f.client.token, 'commands', 'POST', post(body));
         const result = await remote.json();
         const native = await f.h.fetch('/v1/commands', post(body));
         expect({ status: remote.status, result }).toEqual({ status: native.status, result: await native.json() });
-        expect(result).toMatchObject({ ok: true, requestId: body.requestId });
+        expect(result).toMatchObject({
+            ok: succeeds,
+            requestId: body.requestId,
+            ...(!succeeds && {
+                error: { code: 'unavailable', message: 'Tasks are managed by the collaboration backend' },
+            }),
+        });
         return result.data;
     };
     const { project } = await act('project.add', { name: 'Remote fixture' });
@@ -42,10 +48,11 @@ test('local project, chat and task actions retain native results and request ide
     await act('workspace.open', { projectId: project.id, folderId: project.folders[0].id, path: created.path });
     const { chat } = await act('chat.create', { projectId: project.id, title: 'Fixture chat' });
     await act('chat.rename', { chatId: chat.id, title: 'Renamed fixture' });
-    const { task } = await act('task.create', { projectId: project.id, title: 'Fixture task' });
-    await act('task.update', { taskId: task.id, title: 'Updated task' });
-    await act('task.comment.add', { taskId: task.id, body: 'Ordinary comment' });
-    for (const target of ['projects/info', `chats/${chat.id}/workspace`, `tasks/${task.id}/detail`]) {
+    const taskId = 'tsk_retired';
+    await act('task.create', { projectId: project.id, title: 'Fixture task' }, false);
+    await act('task.update', { taskId, title: 'Updated task' }, false);
+    await act('task.comment.add', { taskId, body: 'Ordinary comment' }, false);
+    for (const target of ['projects/info', `chats/${chat.id}/workspace`]) {
         const remote = await f.remote(f.client.token, target);
         const native = await f.h.fetch(`/v1/${target}`);
         expect({ status: remote.status, data: await remote.json() }).toEqual({
@@ -55,9 +62,9 @@ test('local project, chat and task actions retain native results and request ide
     }
     await act('chat.setArchived', { chatId: chat.id, archived: true });
     await act('chat.delete', { chatId: chat.id });
-    await act('task.archive', { taskId: task.id, cancel: true });
-    await act('task.unarchive', { taskId: task.id });
-    await act('task.delete', { taskId: task.id });
+    await act('task.archive', { taskId, cancel: true }, false);
+    await act('task.unarchive', { taskId }, false);
+    await act('task.delete', { taskId }, false);
 });
 
 test('machine tunnel supports linked project updates for owner and refuses non-owners with 404', async () => {

@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
 import { ProjectProvider, RootStoreProvider } from '../../stores';
+import { isProvisionalId, resolveId } from '../backends/backendOutbox';
 import styles from './CreateTaskDialog.module.css';
 import { Section } from './DetailSections';
 import { SubtaskCard } from './SubtaskCard';
@@ -28,6 +29,7 @@ import {
     type TaskDraft,
 } from './taskDraft';
 import { createdTaskId } from './taskView';
+import { uploadTaskFile } from './uploadTaskFile';
 
 import type { TaskId } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
@@ -89,8 +91,13 @@ interface SubtaskDraft {
 /** The key of the task a `task.create` answered with, for the toast of Create more. */
 function createdKey(data: unknown): string | undefined {
     const task = data && typeof data === 'object' && 'task' in data ? data.task : undefined;
+    if (!task || typeof task !== 'object') return undefined;
 
-    return task && typeof task === 'object' && 'key' in task && typeof task.key === 'string' ? task.key : undefined;
+    const id = 'id' in task && typeof task.id === 'string' ? task.id : undefined;
+    const key = 'key' in task && typeof task.key === 'string' ? task.key : undefined;
+    if (!key || (id && isProvisionalId(id)) || key.endsWith('-new')) return undefined;
+
+    return key;
 }
 
 function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDialogProps & { session: DialogSession }) {
@@ -222,7 +229,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
         if (taskId)
             for (const file of files) {
                 try {
-                    await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
+                    await uploadTaskFile(root, project, taskId, file);
                 } catch (cause) {
                     unattached.push(`${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
                 }
@@ -273,7 +280,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
         modal.cancel();
 
         // The daemon's event may come after this reply, so the new task is not always in the project yet: `madeIn` puts the screen where it will show.
-        if (taskId) ui.openTask(taskId, { madeIn: draft.parentId });
+        if (taskId) ui.openTask(resolveId(taskId), { madeIn: draft.parentId });
     };
 
     return (

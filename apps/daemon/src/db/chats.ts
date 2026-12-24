@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES, normalizeAutopilotPolicy } from '@clowdy/protocol';
+import { normalizeAutopilotPolicy } from '@clowdy/protocol';
 
 import { type ActorContext, type ChatOwner, sqlChatOwnerCondition } from '../actor';
 import { recordActivity } from './activity';
@@ -7,7 +7,7 @@ import { deleteRuns } from './runs';
 import { EMBEDDED_WORKSPACE, embeddedWorkspace } from './workspaces';
 
 import type { Database } from 'bun:sqlite';
-import type { AutopilotPolicy, Chat, ChatLastRun, ChatTaskLink, QueuedMessage, Run } from '@clowdy/protocol';
+import type { AutopilotPolicy, Chat, ChatLastRun, QueuedMessage, Run } from '@clowdy/protocol';
 import type { EmbeddedWorkspaceRow } from './workspaces';
 
 interface ChatRow extends EmbeddedWorkspaceRow {
@@ -98,7 +98,7 @@ export function searchChats(
     db: Database,
     projectId: string,
     query: string,
-    taskId: string | undefined,
+    taskChatIds: readonly string[] | undefined,
     after: string,
     limit: number,
     actor?: ActorContext
@@ -107,7 +107,7 @@ export function searchChats(
         ? actor.owner
             ? ' AND chats.owner_backend_id IS NULL AND chats.owner_user_id IS NULL'
             : actor.backendId && actor.userId
-              ? ' AND chats.owner_backend_id = ?5 AND chats.owner_user_id = ?6'
+              ? ' AND chats.owner_backend_id = ?4 AND chats.owner_user_id = ?5'
               : ' AND 0'
         : '';
     const extraParams = actor && !actor.owner && actor.backendId && actor.userId ? [actor.backendId, actor.userId] : [];
@@ -115,13 +115,9 @@ export function searchChats(
     const rows = db
         .query(`${SELECT_CHAT}
         WHERE chats.project_id = ?1 AND chats.archived_at IS NULL AND chats.id > ?2${ownerClause}
-          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_task_links l WHERE l.chat_id = chats.id AND l.task_id = ?3)
-               OR EXISTS (SELECT 1 FROM run_task_links l JOIN runs r ON r.id = l.run_id
-                          JOIN runs root ON root.id = r.root_run_id
-                          WHERE root.chat_id = chats.id AND l.task_id = ?3 AND l.relation != 'created'
-                            AND r.status IN (SELECT value FROM json_each(?4))))
+          AND (?3 IS NULL OR chats.id IN (SELECT value FROM json_each(?3)))
         ORDER BY chats.id LIMIT 201`)
-        .all(projectId, after, taskId ?? null, JSON.stringify(ACTIVE_RUN_STATUSES), ...extraParams) as ChatRow[];
+        .all(projectId, after, taskChatIds ? JSON.stringify(taskChatIds) : null, ...extraParams) as ChatRow[];
     const chats: Chat[] = [];
     const needle = query.toLowerCase();
     let examined = 0;
@@ -289,54 +285,6 @@ export function listChatDescendants(db: Database, chatId: string): { chat: Chat;
         .all(chatId) as (ChatRow & { tree_depth: number })[];
 
     return rows.map(({ tree_depth: depth, ...row }) => ({ chat: toChat(row), depth }));
-}
-
-export function listChatTaskLinks(db: Database, projectId: string, actor?: ActorContext): ChatTaskLink[] {
-    const owner = actor ? sqlChatOwnerCondition(actor, 'c') : undefined;
-    const where = owner ? `c.project_id = ? AND ${owner.sql}` : 'c.project_id = ?';
-
-    return db
-        .query(`
-        SELECT l.chat_id AS chatId, l.task_id AS taskId FROM chat_task_links l JOIN chats c ON c.id = l.chat_id
-        WHERE ${where} ORDER BY l.rowid
-    `)
-        .all(projectId, ...(owner?.params ?? [])) as ChatTaskLink[];
-}
-
-/** The tasks linked to a chat: the ones it created and the one it was started from. */
-export function taskIdsOfChat(db: Database, chatId: string): string[] {
-    return (
-        db.query('SELECT task_id FROM chat_task_links WHERE chat_id = ? ORDER BY rowid').all(chatId) as {
-            task_id: string;
-        }[]
-    ).map(row => row.task_id);
-}
-
-export function chatIdsOfTask(db: Database, taskId: string, actor?: ActorContext): string[] {
-    if (!actor) {
-        return (
-            db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ? ORDER BY rowid').all(taskId) as {
-                chat_id: string;
-            }[]
-        ).map(row => row.chat_id);
-    }
-
-    const owner = sqlChatOwnerCondition(actor, 'c');
-    return (
-        db
-            .query(
-                `SELECT l.chat_id FROM chat_task_links l JOIN chats c ON c.id = l.chat_id WHERE l.task_id = ? AND ${owner.sql} ORDER BY l.rowid`
-            )
-            .all(taskId, ...owner.params) as { chat_id: string }[]
-    ).map(row => row.chat_id);
-}
-
-/** Returns false when the link already existed. */
-export function insertChatTaskLink(db: Database, link: ChatTaskLink): boolean {
-    return (
-        db.query('INSERT OR IGNORE INTO chat_task_links (chat_id, task_id) VALUES (?, ?)').run(link.chatId, link.taskId)
-            .changes > 0
-    );
 }
 
 /** The chat's runs: its orchestrator and everything below it. A thread's runs are its own chat's, not its parent's. */

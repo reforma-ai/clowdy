@@ -10,7 +10,6 @@ import {
     knownHostsName,
     parseEffectiveConfig,
     RemoteError,
-    type ReverseForward,
     type SshExit,
     type SshPaths,
     type SshProcess,
@@ -138,18 +137,16 @@ export interface ManagedSshTunnelOptions {
     target: SshTarget;
     localPort: number;
     remotePort: number;
-    reverse?: ReverseForward;
 }
 
 /**
- * A supervised OpenSSH `-L` (and optional `-R`) port-forwarding process.
+ * A supervised OpenSSH `-L` port-forwarding process.
  * Tracks liveness, abort signal, exit status, and ControlMaster forward/master teardown.
  */
 export class ManagedSshTunnel {
     readonly process: SshProcess;
     readonly localPort: number;
     readonly remotePort: number;
-    readonly reverse?: ReverseForward;
     readonly url: string;
     readonly #abort = new AbortController();
     #alive = true;
@@ -158,10 +155,9 @@ export class ManagedSshTunnel {
     constructor(private readonly options: ManagedSshTunnelOptions) {
         this.localPort = options.localPort;
         this.remotePort = options.remotePort;
-        this.reverse = options.reverse;
         this.url = `http://127.0.0.1:${options.localPort}`;
         this.process = options.runner.start(
-            tunnelArguments(options.target, options.paths, options.localPort, options.remotePort, options.reverse)
+            tunnelArguments(options.target, options.paths, options.localPort, options.remotePort)
         );
         void this.process.exited.then(exit => {
             this.#alive = false;
@@ -194,8 +190,7 @@ export class ManagedSshTunnel {
             this.options.target,
             this.options.paths,
             this.localPort,
-            this.remotePort,
-            this.reverse
+            this.remotePort
         );
     }
 

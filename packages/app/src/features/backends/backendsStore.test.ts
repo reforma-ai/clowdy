@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { Backends } from './backendsStore';
-import { DOWN, LOCAL, machine, mockBackends, mockDaemon, ok, refused, TEAM_BACKEND } from './testing';
+import { CLOUD_IN, DOWN, machine, mockBackends, mockDaemon, ok, refused, TEAM_BACKEND } from './testing';
 
 let store: Backends;
 
@@ -20,34 +20,34 @@ describe('Backends store', () => {
     });
 
     it('reads the list, follows its changes, and lists the connected ones that know their backend', async () => {
-        const bridge = mockBackends([LOCAL, DOWN]);
+        const bridge = mockBackends([CLOUD_IN, DOWN]);
         const started = store.start(bridge);
 
         await started.loaded;
 
         expect(store.loaded).toBe(true);
-        expect(store.connected.map(connection => connection.id)).toEqual(['local']);
+        expect(store.connected.map(connection => connection.id)).toEqual(['cloud']);
 
-        bridge.send([LOCAL, TEAM_BACKEND]);
+        bridge.send([CLOUD_IN, TEAM_BACKEND]);
 
-        expect(store.connected.map(connection => connection.id)).toEqual(['local', 'team']);
+        expect(store.connected.map(connection => connection.id)).toEqual(['cloud', 'team']);
 
         started.stop();
         expect(bridge.onChange).toHaveBeenCalledTimes(1);
     });
 
     it('prefers a change that came during the first read', async () => {
-        const bridge = mockBackends([LOCAL]);
+        const bridge = mockBackends([CLOUD_IN]);
         const started = store.start(bridge);
 
-        bridge.send([LOCAL, TEAM_BACKEND]);
+        bridge.send([CLOUD_IN, TEAM_BACKEND]);
         await started.loaded;
 
         expect(store.connections).toHaveLength(2);
     });
 
     it('says the first read failed', async () => {
-        const bridge = mockBackends([LOCAL]);
+        const bridge = mockBackends([CLOUD_IN]);
 
         bridge.list.mockRejectedValueOnce(new Error('no'));
         await store.start(bridge).loaded;
@@ -57,7 +57,7 @@ describe('Backends store', () => {
     });
 
     it('reads the machines and teams of each connected backend, and drops a backend that went away', async () => {
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+        const bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
             'GET /v1/machines': ok([machine({ id: 'm1', name: 'Mac' })]),
             'GET /v1/teams': ok([{ id: 't1', name: 'Design' }]),
         });
@@ -65,15 +65,15 @@ describe('Backends store', () => {
         await store.start(bridge, mockDaemon().transport).loaded;
         await store.refresh();
 
-        expect([...store.directories.keys()]).toEqual(['local', 'team']);
+        expect([...store.directories.keys()]).toEqual(['cloud', 'team']);
         expect(store.directories.get('team')).toEqual({
             machines: [expect.objectContaining({ id: 'm1' })],
             teams: [{ id: 't1', name: 'Design' }],
         });
 
-        bridge.send([LOCAL]);
+        bridge.send([CLOUD_IN]);
 
-        expect([...store.directories.keys()]).toEqual(['local']);
+        expect([...store.directories.keys()]).toEqual(['cloud']);
     });
 
     it('keeps the last machines and says why a read failed', async () => {
@@ -137,21 +137,21 @@ describe('Backends store', () => {
 
     it('drops an answer for a connection that went away or now serves another backend', async () => {
         let answer: (value: unknown) => void = () => undefined;
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+        const bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
             'GET /v1/machines': ok([machine({ id: 'm1', name: 'Mac' })]),
             'GET /v1/teams': ok([]),
         });
 
         await store.start(bridge).loaded;
-        await store.refreshDirectory(LOCAL);
+        await store.refreshDirectory(CLOUD_IN);
 
-        bridge.send([{ ...LOCAL, backendId: 'backend_reset' }, TEAM_BACKEND]);
-        expect(store.directories.has('local')).toBe(false);
+        bridge.send([{ ...CLOUD_IN, backendId: 'backend_reset' }, TEAM_BACKEND]);
+        expect(store.directories.has('cloud')).toBe(false);
 
         bridge.request.mockImplementationOnce(async () => new Promise(resolve => (answer = resolve as typeof answer)));
         const read = store.refreshDirectory(TEAM_BACKEND);
 
-        bridge.send([LOCAL]);
+        bridge.send([CLOUD_IN]);
         answer(ok([machine({ id: 'm1', name: 'Mac' })]));
         await read;
 
@@ -159,24 +159,24 @@ describe('Backends store', () => {
     });
 
     it('isolates two backend directories and discards old account results after sign-in changes', async () => {
-        const bridge = mockBackends([LOCAL, TEAM_BACKEND], {
+        const bridge = mockBackends([CLOUD_IN, TEAM_BACKEND], {
             'GET /v1/machines': request => ok([machine({ id: request.connectionId, name: request.connectionId })]),
             'GET /v1/teams': ok([]),
         });
         await store.start(bridge).loaded;
         await store.refresh();
-        expect(store.directories.get('local')?.machines[0]?.id).toBe('local');
+        expect(store.directories.get('cloud')?.machines[0]?.id).toBe('cloud');
         expect(store.directories.get('team')?.machines[0]?.id).toBe('team');
         let answer: (value: unknown) => void = () => undefined;
         bridge.request.mockImplementationOnce(async () => new Promise(resolve => (answer = resolve as typeof answer)));
         const read = store.refreshDirectory(TEAM_BACKEND);
-        bridge.send([LOCAL, { ...TEAM_BACKEND, user: { id: 'other-account', name: 'Other' } }]);
+        bridge.send([CLOUD_IN, { ...TEAM_BACKEND, user: { id: 'other-account', name: 'Other' } }]);
         expect(store.directories.has('team')).toBe(false);
-        bridge.send([LOCAL, TEAM_BACKEND]);
+        bridge.send([CLOUD_IN, TEAM_BACKEND]);
         answer(ok([machine({ id: 'private-old-account', name: 'Private' })]));
         await read;
         expect(store.directories.has('team')).toBe(false);
-        expect(store.directories.get('local')?.machines[0]?.id).toBe('local');
+        expect(store.directories.get('cloud')?.machines[0]?.id).toBe('cloud');
     });
 
     it('throws the backend reason, or words for its error code', async () => {
@@ -197,7 +197,7 @@ describe('Backends store', () => {
             links: [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }],
         });
 
-        await store.start(mockBackends([LOCAL, TEAM_BACKEND]), daemon.transport).loaded;
+        await store.start(mockBackends([CLOUD_IN, TEAM_BACKEND]), daemon.transport).loaded;
         await store.refreshWorker();
 
         expect(store.linkOf('p1')?.spaceId).toBe('s1');
@@ -208,7 +208,7 @@ describe('Backends store', () => {
     it('says the daemon read failed and keeps what it had', async () => {
         const daemon = mockDaemon();
 
-        await store.start(mockBackends([LOCAL]), daemon.transport).loaded;
+        await store.start(mockBackends([CLOUD_IN]), daemon.transport).loaded;
         daemon.getBackendWorker.mockRejectedValueOnce(new Error('down'));
         await store.refreshWorker();
 
@@ -218,7 +218,7 @@ describe('Backends store', () => {
     it('tracks worker status across initial failure and recovery', async () => {
         const daemon = mockDaemon({ memberships: [], links: [] });
 
-        await store.start(mockBackends([LOCAL]), daemon.transport).loaded;
+        await store.start(mockBackends([CLOUD_IN]), daemon.transport).loaded;
         expect(store.workerStatus).toBe('loading');
         daemon.getBackendWorker.mockRejectedValueOnce(new Error('down'));
         await store.refreshWorker();

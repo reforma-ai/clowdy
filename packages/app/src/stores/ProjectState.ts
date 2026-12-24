@@ -407,13 +407,17 @@ export class ProjectState implements TaskHost {
         }
     }
 
-    /** The board of the backend, taken in whole. A task whose revision did not move stays the object it was, so what shows it does not draw again. */
-    applyBoard(board: MappedBoard): void {
+    /**
+     * The board of the backend, taken in whole. A task whose revision did not move stays the object it was, so what shows it does not draw again.
+     * `isRead` is off when this window changed the board it had: what is beside the board has not moved then.
+     */
+    applyBoard(board: MappedBoard, { isRead = true }: { isRead?: boolean } = {}): void {
         if (JSON.stringify(board.statuses) !== JSON.stringify(this.statuses)) this.statuses = board.statuses;
 
         if (JSON.stringify(board.labels) !== JSON.stringify(this.labels)) this.labels = board.labels;
 
         const ids = new Set(board.tasks.map(task => task.id));
+        let hasMoved = false;
         for (const task of board.tasks) {
             const extras = board.extras.get(task.id)!;
             const held = this.backendExtras.get(task.id);
@@ -422,7 +426,8 @@ export class ProjectState implements TaskHost {
             if (
                 this.tasks.has(task.id) &&
                 held?.revision === extras.revision &&
-                held.assigneeUserId === extras.assigneeUserId
+                held.assigneeUserId === extras.assigneeUserId &&
+                held.pending === extras.pending
             ) {
                 // A claim moves without the task's revision: the extras follow it, and the task stays the object it was.
                 if (JSON.stringify(held.claim) !== JSON.stringify(extras.claim))
@@ -431,6 +436,7 @@ export class ProjectState implements TaskHost {
                 continue;
             }
 
+            hasMoved ||= !this.tasks.has(task.id);
             this.tasks.set(task.id, task);
             this.backendExtras.set(task.id, extras);
             this.#taskIdsByKey.set(task.key, task.id);
@@ -439,44 +445,22 @@ export class ProjectState implements TaskHost {
         for (const task of [...this.tasks.values()]) {
             if (ids.has(task.id)) continue;
 
+            hasMoved = true;
             this.tasks.delete(task.id);
             this.backendExtras.delete(task.id);
             this.#forgetKey(task);
         }
 
         // The comments of a task are read from the backend, and a comment moves the Space's revision without the task's: every read of a board that moved may bring new ones.
-        this.commentsReload++;
-        this.eventsReload++;
-
-        // Archived tasks may change without moving any task on the active board.
-        this.archiveRevision++;
-
-        if ((this.backendOnly || this.#loadId === 0) && this.status !== 'ready') this.status = 'ready';
-    }
-
-    /** A task the backend just answered with (a write of this window), taken in before the next board read brings it. */
-    upsertBackendTask(task: Task, extras: BackendTaskExtras): void {
-        const held = this.backendExtras.get(task.id);
-
-        if (held && held.revision > extras.revision) return;
-
-        // An archived task is off the board and in the archive: the window remembers it for its key.
-        if (task.archivedAt !== undefined) {
-            this.tasks.delete(task.id);
-            this.backendExtras.delete(task.id);
-            this.rememberArchived([task]);
-            this.#bumpEvents(task.id);
-            this.archiveRevision++;
-
-            return;
+        if (isRead) {
+            this.commentsReload++;
+            this.eventsReload++;
         }
 
-        if (this.archivedKnown.delete(task.id) || !this.tasks.has(task.id)) this.archiveRevision++;
+        // Archived tasks may change without moving any task on the active board.
+        if (isRead || hasMoved) this.archiveRevision++;
 
-        this.tasks.set(task.id, task);
-        this.backendExtras.set(task.id, extras);
-        this.#taskIdsByKey.set(task.key, task.id);
-        this.#bumpEvents(task.id);
+        if ((this.backendOnly || this.#loadId === 0) && this.status !== 'ready') this.status = 'ready';
     }
 
     /** A task the backend deleted: gone from the board, the archive the window knows and the keys. */
@@ -490,17 +474,6 @@ export class ProjectState implements TaskHost {
         this.#bumpComments(taskId);
         this.#bumpEvents(taskId);
         this.archiveRevision++;
-    }
-
-    /** A label the backend made or changed, taken in before the next board read brings it. */
-    upsertBackendLabel(label: TaskLabel): void {
-        this.labels = this.labels.some(held => held.id === label.id)
-            ? this.labels.map(held => (held.id === label.id ? label : held))
-            : [...this.labels, label];
-    }
-
-    removeBackendLabel(labelId: string): void {
-        this.labels = this.labels.filter(label => label.id !== labelId);
     }
 
     /**
@@ -672,7 +645,7 @@ export class ProjectState implements TaskHost {
 
     /**
      * The task a key like `CAR-24` names, on the board or among the archived tasks the window knows: what a mention or a chip resolves a key with. It answers at once, and
-     * for a key it does not know that has the shape of this project's keys it also starts one read of the task from the daemon (`getTaskDetailByKey`), which is how a key
+     * for a key it does not know that has the shape of this project's keys it also starts one read of the task from the Space's backend, which is how a key
      * of an archived task the window never saw becomes a chip: the task is remembered when it is archived, and whatever read the answer through here draws again. Text
      * that is not a key of this project asks nothing, so any code span may be passed.
      */
@@ -742,7 +715,9 @@ export class ProjectState implements TaskHost {
         const source = this.source;
 
         try {
-            const task = source ? await source.task(key) : (await this.transport.getTaskDetailByKey(this.id, key)).task;
+            const task = source
+                ? await source.task(key)
+                : (await this.transport.getTaskDetailByKey?.(this.id, key))?.task;
 
             // A Space linked or unlinked meanwhile: the answer is of the store the project no longer shows.
             if (task && task.projectId === this.id && source === this.source) this.rememberArchived([task]);
@@ -770,7 +745,7 @@ export class ProjectState implements TaskHost {
     }
 
     /**
-     * The task for an id the board does not hold: an archived one, read from the daemon (`getTaskDetail`) and remembered, or the one the window knows. Resolves to
+     * The task for an id the board does not hold: an archived one, read from the Space's backend and remembered, or the one the window knows. Resolves to
      * `undefined` when the daemon has no such task, or it belongs to another project, and rejects for any other failure. A task the daemon has that is not archived
      * is returned and not remembered: the board has it, or is about to (the event can come after the reply that made it).
      */
@@ -797,7 +772,7 @@ export class ProjectState implements TaskHost {
         const source = this.source;
 
         try {
-            const task = source ? await source.task(taskId) : (await this.transport.getTaskDetail(taskId)).task;
+            const task = source ? await source.task(taskId) : (await this.transport.getTaskDetail?.(taskId))?.task;
 
             if (!task || task.projectId !== this.id || source !== this.source) return undefined;
 

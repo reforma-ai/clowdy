@@ -4062,7 +4062,9 @@
     "desktop_settings_space_sync_new_desc": "Desmarca para mantener este Space solo en este equipo",
     "desktop_settings_space_sync_remote_desc": "Los Spaces en dispositivos remotos siempre se sincronizan con {v0}",
     "desktop_settings_space_sync_sign_in_desc": "Inicia sesión en {v0} para sincronizar nuevos Spaces entre dispositivos conectados",
-    "desktop_conversation_sync_space_to_use_remote_devices": "Sincroniza este Space con {backend} en los ajustes para que los dispositivos remotos puedan trabajar con las tareas",
+    "desktop_conversation_sync_space_to_use_remote_devices": "Inicia sesión en {backend} para que los dispositivos remotos puedan trabajar con las tareas de este Space",
+    "desktop_task_changed_meanwhile": "Esta tarea cambió mientras tanto, por lo que no se guardó el cambio",
+    "desktop_space_label_exists": "El Space ya tiene una etiqueta llamada {name}",
     "desktop_conversation_personal_space_local_only": "Personal Space solo se ejecuta en este equipo",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
@@ -4359,6 +4361,49 @@
     "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Dev",
     "desktop_connections_server_versions": "Instalada {current}, disponible {available}",
     "desktop_connections_server_operation": "Actualización {version}: {status}",
+    "desktop_connections_waits_for_sync": "Aún se está guardando. Inténtalo de nuevo cuando vuelva la conexión",
+    "desktop_connections_offline_title": "Sin conexión",
+    "desktop_connections_offline_hint": "Ves lo último que se cargó. Los cambios se guardan aquí y se sincronizan cuando vuelva la conexión",
+    "desktop_connections_syncing": "Sincronizando",
+    "desktop_connections_change_not_saved": "No se guardó el cambio en {name}",
+    "desktop_connections_copy_text": "Copiar texto",
+    "desktop_connections_gate_title": "Inicia sesión en Clowdy",
+    "desktop_connections_gate_caption": "Tus tareas, Spaces y equipos, juntos en todos tus dispositivos",
+    "desktop_connections_gate_hint": "El inicio de sesión se abre en tu navegador",
+    "desktop_connections_gate_server": "Usar otro servidor",
+    "desktop_connections_gate_server_hint": "La dirección de un servidor de Clowdy que alojas tú o tu equipo",
+    "desktop_connections_gate_reading_failed": "No se pudieron leer tus conexiones",
+    "desktop_connections_personal_setup_failed": "No se pudo conectar este equipo a tu Space personal",
+    "desktop_connections_changes_waiting": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} cambio pendiente de sincronizar",
+                "category=*": "{count} cambios pendientes de sincronizar"
+            }
+        }
+    ],
+    "desktop_connections_sync_tasks": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} tarea",
+                "category=*": "{count} tareas"
+            }
+        }
+    ],
+    "desktop_connections_changes_not_saved": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} cambio no guardado",
+                "category=*": "{count} cambios no guardados"
+            }
+        }
+    ],
     "desktop_task_event_created": "creó esta tarea",
     "desktop_task_event_imported": "importó esta tarea",
     "desktop_task_event_archived": "archivó esta tarea",

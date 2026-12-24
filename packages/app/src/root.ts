@@ -6,6 +6,7 @@ import { TEST_NOTIFICATION_ID } from './bridge/bridge';
 import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
+import { showOutboxFailures } from './features/backends/outboxNotices';
 import { dictation } from './features/chats/dictation/dictationStore';
 import { watchNativeActivity } from './features/native-activity/nativeActivity';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
@@ -105,6 +106,9 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopWatchingLinks = root.watchLinks();
     const stopSharedRefresh = root.startSharedRefresh();
+    const stopOutboxes = root.watchOutboxes();
+    const stopOutboxFailures = showOutboxFailures();
+    const stopPersonalSpace = config.kind === 'fixtures' ? undefined : root.watchPersonalSpace();
     windowRoot = root;
     // Nothing has been read yet: the store's first load reads from the new address, so only the address changes here.
     for (const move of earlyMoves.values()) root.daemons.applyDaemonChange(move);
@@ -113,7 +117,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     let fixtureBackendsBridge: BackendsBridge | undefined;
 
     if (import.meta.env.DEV && config.kind === 'fixtures') {
-        fixtureBackendsBridge = (await import('./features/backends/fixtureBackends')).fixtureBackends();
+        fixtureBackendsBridge = (await import('./features/backends/fixtureBackends')).fixtureBackends(location.search);
     }
 
     const backendsStarted = backends.start(bridge ?? fixtureBackendsBridge, transport);
@@ -181,6 +185,9 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         stopRemoteRefresh();
         stopWatchingLinks();
         stopSharedRefresh();
+        stopOutboxes();
+        stopOutboxFailures();
+        stopPersonalSpace?.();
         root.dispose();
     };
 
@@ -225,6 +232,8 @@ export function createWebRoot({
     const stopTokenWatch = onTokenChange?.(token => root.daemons.applyEnrolledToken(connectionId, token));
     const stopWatchingLinks = root.watchLinks();
     const stopSharedRefresh = root.startSharedRefresh();
+    const stopOutboxes = root.watchOutboxes();
+    const stopOutboxFailures = showOutboxFailures();
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
     const stopBrowserWake = attachRootWakeListeners(
@@ -252,6 +261,8 @@ export function createWebRoot({
         backendsStarted.stop();
         stopWatchingLinks();
         stopSharedRefresh();
+        stopOutboxes();
+        stopOutboxFailures();
         root.dispose();
     };
 

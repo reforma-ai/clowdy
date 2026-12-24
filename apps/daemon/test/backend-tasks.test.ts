@@ -11,7 +11,7 @@ import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { installShim } from '../src/cli/shim';
-import { taskHandlers } from '../src/commands/task';
+import { executeCommand } from '../src/commands';
 import { listChatPullRequestLinks } from '../src/db/chatPullRequests';
 import { insertWorkspace } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
@@ -488,7 +488,7 @@ test('the real clowdy CLI drives the backend task tools through the tool bridge'
     expect(released.task.claim).toBeNull();
     expect(released.task.references).toEqual([{ kind: 'url', url: 'https://example.com/docs' }]);
 });
-test('the execution daemon refuses local task commands for a project linked to a backend', async () => {
+test('the execution daemon refuses local task commands for linked and unlinked projects', async () => {
     const harness: Harness = await startHarness();
     cleanup.push(() => harness.stop());
     // The daemon's own worker store: a membership and a link, as the worker CLI writes them.
@@ -496,22 +496,16 @@ test('the execution daemon refuses local task commands for a project linked to a
     worker.saveMembership({ backendId: 'b', url: 'http://127.0.0.1:9', machineId: 'm', token: 't', ca: null });
     worker.link(harness.personal.id, 'b', 's');
     const services = harness.daemon.services as Services;
-    expect(() =>
-        taskHandlers['task.create'](services, {
+    const create = () =>
+        executeCommand(services, {
             type: 'task.create',
+            requestId: crypto.randomUUID(),
             projectId: harness.personal.id,
             title: 'Local',
-        } as never)
-    ).toThrow("This space's tasks live on its collaboration backend");
-    // An unlinked project keeps its local tasks.
+        } as never);
+    expect(create()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     worker.unlink(harness.personal.id);
-    expect(
-        taskHandlers['task.create'](services, {
-            type: 'task.create',
-            projectId: harness.personal.id,
-            title: 'Local',
-        } as never)
-    ).toMatchObject({ task: { title: 'Local' } });
+    expect(create()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
 });
 test('archive takes closed batches off the board, refuses open or claimed ones, pages the archive and restores a batch', async () => {
     const { call, alice, space, machine, pin } = await fixture();

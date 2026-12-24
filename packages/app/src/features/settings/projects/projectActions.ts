@@ -47,7 +47,7 @@ export async function setProjectDefaults(
     if (ok && 'icon' in settings && !project.personal) {
         const link = root.backends?.linkOf(project.id);
         const conn = link ? root.backends?.connectionOfBackend(link.backendId) : undefined;
-        if (link && conn && conn.kind !== 'local' && isConnected(conn)) {
+        if (link && conn && isConnected(conn)) {
             const path = `/v1/spaces/${encodeURIComponent(link.spaceId)}/icon`;
             if (settings.icon === NO_PROJECT_ICON) {
                 void root.backends!.request(conn.id, 'DELETE', path).catch(() => undefined);

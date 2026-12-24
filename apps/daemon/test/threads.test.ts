@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DELEGATION_TOOLS } from '@clowdy/protocol';
+import { DELEGATION_TOOLS, defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { BranchPrefixPreference } from '../../../packages/app/src/features/chats/branchPrefix';
 import { getDelegationSnapshot, readDelegation, setDelegationSnapshot } from '../src/db/appSettings';
@@ -13,7 +13,7 @@ import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspac
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
 import { codexWindows } from '../src/providers/codex/account';
-import { boundNote, threadIntro } from '../src/runs/prompts';
+import { threadIntro } from '../src/runs/prompts';
 import { delegationWeight } from '../src/runs/threads';
 import { toolsFor } from '../src/runs/tools';
 import {
@@ -34,7 +34,7 @@ import {
     withAttribution,
 } from './helpers';
 
-import type { Chat, MessageSource, Run, StreamItemBody, Task, ThreadNotice } from '@clowdy/protocol';
+import type { Chat, MessageSource, Run, StreamItemBody, ThreadNotice } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
 import type { Harness, Script } from './helpers';
 
@@ -191,6 +191,13 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
     };
 }
 
+/** Task and task-denial cases explicitly exercise the linked backend contract. */
+async function setupLinked(overrides: Parameters<typeof startHarness>[0] = {}) {
+    const context = await setup(overrides);
+    const backend = await context.h.useTaskBackend(context.project.id);
+    return { ...context, backend };
+}
+
 /** The address and credential of a session's MCP server, which the agent process gets in its environment. */
 const mcpUrl = (access: { server?: { env: { name: string; value: string }[] } }) =>
     access.server?.env.find(entry => entry.name === 'CLOWDY_BRIDGE_URL')?.value;
@@ -308,6 +315,10 @@ describe('chat.promote', () => {
         gate.release();
         await waitFor(() => noticesTo(parent.chat.id).length === 1, 'the former parent receives the move notice');
         expect(noticesTo(parent.chat.id)).toMatchObject([[{ chatId: child.threadId, outcome: 'moved' }]]);
+        await waitFor(
+            () => engine.turns.at(-1)?.prompt.includes('Do not wait for it or use thread tools to contact it'),
+            'the former parent starts its move notice turn'
+        );
         expect(engine.turns.at(-1)?.prompt).toContain('Do not wait for it or use thread tools to contact it');
     });
 
@@ -404,122 +415,19 @@ describe('chat.promote', () => {
 });
 
 describe('task_start', () => {
-    test('starts an independent task root and refuses a concurrent duplicate', async () => {
-        const { root, exec, chatOf, runOf } = await setup();
+    test('backend-linked agents have no independent local task-start tool', async () => {
+        const { h, root } = await setupLinked();
         const parent = await root('Start work', latch());
-        const { task } = await exec(parent.run, 'task_create', { title: 'Independent work' });
-        const results = await Promise.allSettled([
-            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement only this task' }),
-            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement only this task' }),
-        ]);
-        const started = results[0] as PromiseFulfilledResult<any>;
-        expect(started.status).toBe('fulfilled');
-        expect(results[1]).toMatchObject({ status: 'rejected', reason: { code: 'already_running' } });
-        expect(chatOf(started.value.chatId)).toMatchObject({
-            mode: 'default',
-            engine: parent.run.engine,
-        });
-        expect(chatOf(started.value.chatId).parentChatId).toBeUndefined();
-        expect(runOf(started.value.chatId).id).toBe(started.value.runId);
-        expect(started.value.preparation).toBe('not_requested');
-    });
-
-    test('returns a planned root worktree and refuses parallel worktree starts for the same task', async () => {
-        const { root, exec, chatOf } = await setup();
-        const parent = await root('Prepare root worktree', latch());
-        const { task } = await exec(parent.run, 'task_create', { title: 'Worktree task' });
-        const results = await Promise.allSettled([
-            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement scope', worktree: true }),
-            exec(parent.run, 'task_start', { task: task.key, prompt: 'Implement scope', worktree: true }),
-        ]);
-        const successes = results.filter(result => result.status === 'fulfilled');
-        expect(successes).toHaveLength(1);
-        expect(results.filter(result => result.status === 'rejected')).toMatchObject([
-            { reason: { code: 'already_running' } },
-        ]);
-        const started = (successes[0] as PromiseFulfilledResult<any>).value;
-        expect(started.preparation).toBe('pending');
-        expect(started.worktree.path).toBe(chatOf(started.chatId).workspace?.path);
-        expect(chatOf(started.chatId).parentChatId).toBeUndefined();
-    });
-
-    test('preserves the requested scope and attribution in an independent root', async () => {
-        const { root, exec, bodies, chatOf } = await setup();
-        const parent = await root('Payload parent', latch());
-        const { task } = await exec(parent.run, 'task_create', { title: 'Payload task' });
-        const result = await exec(parent.run, 'task_start', {
-            task: task.key,
-            prompt: 'Only change the parser; no commits',
-        });
-        const user = bodies(result.runId).find(body => body.kind === 'user');
-        expect(JSON.stringify(user)).toContain('Only change the parser; no commits');
-        expect(JSON.stringify(user)).toContain('clowdy git pr-attribution');
-        expect(chatOf(result.chatId).parentChatId).toBeUndefined();
-    });
-
-    test('refuses a previously obtained tool after delegation is revoked', async () => {
-        const { h, root, exec, store } = await setup();
-        const parent = await root('Permission parent', latch());
-        const { task } = await exec(parent.run, 'task_create', { title: 'Denied task' });
-        const tool = toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').find(
-            item => item.name === 'task_start'
-        )!;
-        setDelegationSnapshot(store.db, parent.chat.id, { id: 'restricted', deny: { tools: ['thread_spawn'] } });
-        await expect(
-            tool.execute({ task: task.key, prompt: 'Do work' }, new AbortController().signal)
-        ).rejects.toMatchObject({ code: 'invalid' });
         expect(
-            toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').some(item => item.name === 'task_start')
+            toolsFor(toolDeps(h.daemon.services), parent.run, 'default').some(tool => tool.name === 'task_start')
         ).toBe(false);
     });
-
-    test('inherits the caller model and accepts explicit overrides', async () => {
-        const { root, exec, runOf } = await setup();
-        const parent = await root('Model parent', latch(), { model: 'big', effort: 'high' });
-        const { task } = await exec(parent.run, 'task_create', { title: 'Inherited model' });
-        const inherited = await exec(parent.run, 'task_start', { task: task.key, prompt: 'Use caller selection' });
-        expect(runOf(inherited.chatId)).toMatchObject({ model: 'big', effort: 'high' });
-        const { task: other } = await exec(parent.run, 'task_create', { title: 'Override model' });
-        const explicit = await exec(parent.run, 'task_start', {
-            task: other.key,
-            prompt: 'Use selected model',
-            engine: 'claude',
-            model: 'opus',
-            effort: 'low',
-        });
-        expect(runOf(explicit.chatId)).toMatchObject({ engine: 'claude', model: 'opus', effort: 'low' });
-    });
-
-    test('refuses an unavailable base without consuming the task', async () => {
-        const { root, exec, chatOf } = await setup();
-        const parent = await root('Base parent', latch());
-        const { task } = await exec(parent.run, 'task_create', { title: 'Retry base' });
-        await expect(
-            exec(parent.run, 'task_start', {
-                task: task.key,
-                prompt: 'Use worktree',
-                worktree: true,
-                base: 'missing-base',
-            })
-        ).rejects.toMatchObject({ code: 'invalid' });
-        const started = await exec(parent.run, 'task_start', {
-            task: task.key,
-            prompt: 'Retry valid base',
-            worktree: true,
-            base: 'main',
-        });
-        expect(started.worktree).toMatchObject({ base: 'main' });
-        expect(chatOf(started.chatId).parentChatId).toBeUndefined();
-    });
-
-    test('refuses task starts from a stopped caller', async () => {
-        const { h, root, exec } = await setup();
-        const parent = await root('Stopped caller', latch());
-        const { task } = await exec(parent.run, 'task_create', { title: 'Do not start' });
-        h.ok('run.cancel', { runId: parent.run.id });
-        await expect(exec(parent.run, 'task_start', { task: task.key, prompt: 'Do work' })).rejects.toMatchObject({
-            code: 'conflict',
-        });
+    test('unlinked projects omit all task tools', async () => {
+        const { h, root } = await setup();
+        const parent = await root('Unlinked work', latch());
+        expect(
+            toolsFor(toolDeps(h.daemon.services), parent.run, 'default').filter(tool => tool.name.startsWith('task_'))
+        ).toEqual([]);
     });
 });
 
@@ -780,7 +688,7 @@ describe('thread_spawn', () => {
     });
 
     test('a role that denies Clowdy tools leaves them out of its threads, nested threads and workers, across settings edits and a restart', async () => {
-        const { h, engine, root, spawn, turnOf, exec, on, runOf } = await setup();
+        const { h, engine, root, spawn, turnOf, exec, on, runOf } = await setupLinked();
         const parent = await root('Deny parent', latch());
         h.ok('settings.setDelegation', {
             settings: {
@@ -851,7 +759,7 @@ describe('thread_spawn', () => {
             expect(await listed(cli, '/cli/tools')).toContain('thread_list');
             expect(await call(cli, 'task_list')).toEqual({ isError: true, text: 'Unknown tool task_list' });
             expect(await call(cli, 'chat_tell')).toEqual({ isError: true, text: 'Unknown tool chat_tell' });
-            expect(await listed(mcp, '/tools')).toEqual([]);
+            expect((await listed(mcp, '/tools')).filter(name => name.startsWith('task_'))).toEqual([]);
             expect(await call(mcp, 'task_list')).toEqual({ isError: true, text: 'Unknown tool task_list' });
             expect((await call(cli, 'thread_list')).isError).toBe(false);
         } finally {
@@ -875,7 +783,7 @@ describe('thread_spawn', () => {
     });
 
     test("a role's Claude Code tool denial reaches only Claude Code sessions, adds up down the tree and holds across settings edits", async () => {
-        const { h, root, spawn, turnOf, exec, on } = await setup();
+        const { h, root, spawn, turnOf, exec, on } = await setupLinked();
         const parent = await root('Native parent', latch());
         h.ok('settings.setDelegation', {
             settings: {
@@ -1032,14 +940,18 @@ describe('thread_spawn', () => {
         expect(turnOf('Unknown group task')).toBeUndefined();
     });
 
-    // The post-commit sync is the git hook's call, switched by the auto-sync setting, not something a role grants an agent.
-    test('every Clowdy tool a chat gets can be denied, except asking the user, the post-commit sync and returning a worker result', async () => {
-        const { h, root } = await setup();
+    // Memory follows the global Memory setting and memoryRoleOf; post-commit sync follows auto-sync instead of per-role denials.
+    test('per-role denial covers chat tools except memory, asking the user, post-commit sync and worker results', async () => {
+        const { h, root } = await setupLinked();
         const parent = await root('Catalog parent', latch(), { mode: 'default' });
         const names = toolsFor(toolDeps(h.daemon.services), parent.run, 'default', 'mcp').map(tool => tool.name);
         expect(names).toContain('ask_user');
         expect(names.filter(name => !(DELEGATION_TOOLS as string[]).includes(name))).toEqual([
             'git_post_commit',
+            'memory_list',
+            'memory_read',
+            'memory_write',
+            'memory_delete',
             'ask_user',
         ]);
     });
@@ -1222,7 +1134,15 @@ describe('thread_spawn', () => {
     });
 
     test('applies a mode changed while the orchestrator works from its next turn', async () => {
-        const { h, root, on, turnOf, runOf, chatOf } = await setup();
+        const { h, project, root, on, turnOf, runOf, chatOf } = await setup();
+        h.ok('project.update', {
+            projectId: project.id,
+            settings: {
+                autopilotProfiles: {
+                    safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+                },
+            },
+        });
         const gate = latch();
         const parent = await root('Settle the plan', gate, { mode: 'default' });
         const toolsOf = (ending: string) => turnOf(ending)?.tools?.map(tool => tool.name);
@@ -1311,75 +1231,40 @@ describe('thread_spawn', () => {
         ).toEqual([thread.threadId]);
     });
 
-    test("assigns the thread's run to its tasks and links its chat, refuses a task another run works on, and lets a chat started from a task hand it on", async () => {
-        const { h, store, chatOf, exec, root, spawn, running, on } = await setup();
+    test('links backend tasks to threads without writing local task tables and refuses concurrent duplicate assignments', async () => {
+        const { h, backend, project, exec, root, spawn } = await setupLinked();
         const parent = await root('Plan the release', latch());
         const { task: a } = await exec(parent.run, 'task_create', { title: 'A' });
         const { task: b } = await exec(parent.run, 'task_create', { title: 'B', dependsOn: [a.key] });
         const first = await spawn(parent.run, 'Do A', held(latch()), { tasks: [a.key] });
-
-        expect(
-            store.db
-                .query("SELECT run_id, relation FROM run_task_links WHERE task_id = ? AND relation = 'assigned'")
-                .all(a.id)
-        ).toEqual([{ run_id: first.run().id, relation: 'assigned' }]);
-        expect(
-            store.db.query('SELECT chat_id FROM chat_task_links WHERE task_id = ? ORDER BY rowid').all(a.id)
-        ).toContainEqual({ chat_id: first.threadId });
-        await waitFor(() => first.run().status === 'running', 'the thread on A to run');
-        expect((await exec(parent.run, 'task_get', { taskId: a.key })).task.category).toBe('todo');
-
-        // A second thread on the same task would do the work twice.
-        const twice = exec(parent.run, 'thread_spawn', { prompt: 'Do A again', tasks: [a.key] });
-
-        await expect(twice).rejects.toMatchObject({
+        expect(backend.worker.localTasks(backend.store.backendId, first.threadId, backend.space.id)).toEqual([a.id]);
+        expect(h.daemon.services.store.db.query('SELECT COUNT(*) AS n FROM tasks').get()).toEqual({ n: 0 });
+        expect(h.daemon.services.store.db.query('SELECT COUNT(*) AS n FROM run_task_links').get()).toEqual({ n: 0 });
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Do A again', tasks: [a.key] })).rejects.toMatchObject({
             code: 'already_running',
-            message: expect.stringContaining(`Task ${a.key} already has an active run`),
         });
-
-        // The thread starts even while its prerequisite is unfinished.
-        on('Do B', held(latch()));
-        const waiting = await exec(parent.run, 'thread_spawn', { prompt: 'Do B', tasks: [b.key] });
-
-        expect(waiting.state).toBe('working');
-        await waitFor(
-            () => h.run(chatOf(waiting.threadId).orchestratorRunId as string).status === 'running',
-            'the dependent thread to run'
-        );
-
-        // The run of a chat started from a task may give the task to a thread of its own; then the thread has it.
-        const { task: c } = await exec(parent.run, 'task_create', { title: 'C' });
-
-        const bound = boundNote({ key: c.key } as Task);
-
-        on(bound, held(latch()));
-
-        const started = h.ok('task.start', { taskId: c.id });
-
-        await running(started.chatId, bound);
-
-        const handed = await spawn(h.run(started.runId), 'Do C', held(latch()), { tasks: [c.key] });
-
-        expect(handed.state).toBe('working');
-        await expect(
-            exec(h.run(started.runId), 'thread_spawn', { prompt: 'Do C twice', tasks: [c.key] })
-        ).rejects.toMatchObject({ code: 'already_running' });
+        const dependent = await spawn(parent.run, 'Do B', held(latch()), { tasks: [b.key] });
+        expect(dependent.state).toBe('working');
+        backend.worker.unlink(project.id);
+        await expect(exec(parent.run, 'thread_spawn', { prompt: 'Unlinked', tasks: [b.key] })).rejects.toMatchObject({
+            code: 'invalid',
+        });
     });
 });
 
 describe('thread_spawn on an archived task', () => {
     test('refuses the task, says to restore it first, opens no thread, and takes it once it is restored', async () => {
-        const { h, exec, root, spawn } = await setup();
+        const { h, exec, root, spawn } = await setupLinked();
         const parent = await root('Plan the release', latch());
         const { task } = await exec(parent.run, 'task_create', { title: 'Finished', status: 'done' });
 
         await exec(parent.run, 'task_archive', { taskId: [task.key] });
         await expect(
             exec(parent.run, 'thread_spawn', { prompt: 'Do it again', tasks: [task.key] })
-        ).rejects.toMatchObject({ code: 'invalid', message: `Task ${task.key} is archived: restore it first` });
+        ).rejects.toMatchObject({ code: 'invalid', message: `Task ${task.key} is archived or canceled` });
         expect((await exec(parent.run, 'thread_list')).threads).toEqual([]);
 
-        h.ok('task.unarchive', { taskId: task.id });
+        await exec(parent.run, 'task_unarchive', { taskId: [task.key] });
 
         const thread = await spawn(parent.run, 'Do it again', held(latch()), { tasks: [task.key] });
 
@@ -1554,7 +1439,7 @@ describe('thread_stop', () => {
     });
 
     test('stops a thread with an unfinished dependency, and leaves one that has no run yet', async () => {
-        const { h, store, project, chatOf, exec, root, on } = await setup();
+        const { h, store, project, chatOf, exec, root, on } = await setupLinked();
         const parent = await root('Plan the release', latch());
         const { task: a } = await exec(parent.run, 'task_create', { title: 'A' });
         const { task: b } = await exec(parent.run, 'task_create', { title: 'B', dependsOn: [a.key] });
@@ -1783,7 +1668,7 @@ describe('thread_output and thread_log', () => {
     });
 
     test('log shows the last lines with their numbers and who wrote each message', async () => {
-        const { h, exec, root, spawn, on } = await setup();
+        const { h, exec, root, spawn, on } = await setupLinked();
         const parent = await root('Plan the release', latch());
         const thread = await spawn(parent.run, 'Check the tasks', async function* (turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };
@@ -1828,7 +1713,7 @@ describe('thread_output and thread_log', () => {
 
 describe('thread_log and reasoning', () => {
     test('leaves out what the thread thought, and the limit counts the lines it shows', async () => {
-        const { exec, root, spawn } = await setup();
+        const { exec, root, spawn } = await setupLinked();
         const parent = await root('Plan the release', latch());
         const thought = (text: string): EngineEvent[] => [
             { type: 'thought', delta: text, done: false },
@@ -4153,7 +4038,7 @@ describe('thread_spawn with a worktree', () => {
     });
 
     test('fails the thread, not the parent, when its worktree cannot be made, and a message of the parent makes it again once the way is clear', async () => {
-        const { h, chatOf, runOf, bodies, exec, on, turnOf, root } = await setup();
+        const { h, chatOf, runOf, bodies, exec, on, turnOf, root } = await setupLinked();
         const parent = await root('Plan the release', latch());
         const { task: first } = await exec(parent.run, 'task_create', { title: 'First' });
         const { task: second } = await exec(parent.run, 'task_create', { title: 'Second', dependsOn: [first.key] });

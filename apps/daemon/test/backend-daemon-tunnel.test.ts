@@ -7,6 +7,7 @@ import { BackendClientTrust } from '../src/backend/clientTrust';
 import { BackendMachines } from '../src/backend/machines';
 import { BackendStore } from '../src/backend/store';
 import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
+import { appendItem } from '../src/domain/items';
 import { closeFixtures, fixture } from './backend-workspace-fixture';
 import { openFolder } from './fs-helpers';
 import { cleanTempDirs, makeRepo, tempDir, waitFor } from './helpers';
@@ -345,13 +346,16 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
     const { project: sharedProject } = f.h.ok('project.add', { name: 'Big', folders: [repoDir] });
     const shared = { project: sharedProject, folderId: sharedProject.folders[0]!.id };
     const localBig = openFolder(f.h, { 'readme.txt': 'ok' });
+    const { chat: bigChat } = f.h.ok('chat.create', { projectId: localBig.project.id, title: 'Large transcript' });
+    const bigRun = f.h.daemon.services.runs.createRun({
+        project: localBig.project,
+        chatId: bigChat.id,
+        role: 'orchestrator',
+        summary: 'Large transcript response',
+    });
     const chunkText = 'd'.repeat(80_000);
     for (let i = 0; i < 20; i++) {
-        f.h.ok('task.create', {
-            projectId: localBig.project.id,
-            title: `Big task ${i}`,
-            description: chunkText,
-        });
+        appendItem(f.h.store, bigRun.id, { kind: 'assistant', text: chunkText, done: true });
     }
     expect(
         (
@@ -478,10 +482,13 @@ test('interactive tunnel enforces parseBackendWorkspaceBody, delivers >1 MiB res
         expect(badCmd3.status).toBe(400);
 
         // >1 MiB JSON response (~1.6 MiB) delivered intact over tunneled /v1/interactive without dropping or closing!
-        const bigResp = await sendReq(aliceWs, 'big-resp', 'GET', `/v1/projects/${localBig.project.id}/snapshot`);
+        const bigResp = await sendReq(aliceWs, 'big-resp', 'GET', `/v1/runs/${bigRun.id}/items`);
         expect(bigResp.type).toBe('response');
         expect(bigResp.status).toBe(200);
         expect(JSON.stringify(bigResp.body).length).toBeGreaterThan(1_200_000);
+        const messages = bigResp.body as { body: { kind: string; text: string } }[];
+        expect(messages).toHaveLength(20);
+        expect(messages.every(item => item.body.kind === 'assistant' && item.body.text === chunkText)).toBe(true);
 
         // Socket remains open and usable after the >1 MiB response.
         const followUp = await sendReq(aliceWs, 'after-big', 'GET', '/v1/health');

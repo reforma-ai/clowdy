@@ -7,6 +7,8 @@ function setup(trusted: boolean) {
     const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
     const service = {
         list: vi.fn(async () => []),
+        readCache: vi.fn(async () => null),
+        writeCache: vi.fn(async () => undefined),
         openAdministration: vi.fn(),
         addRemote: vi.fn(),
         rename: vi.fn(),
@@ -78,6 +80,23 @@ describe('backends IPC', () => {
 
         expect(service.request).toHaveBeenCalledWith({ connectionId: 'a', method: 'GET', path: '/v1/x' });
         expect(service.addRemote).not.toHaveBeenCalled();
+    });
+
+    test('validates cache keys and JSON before forwarding cache operations', async () => {
+        const { handlers, service } = setup(true);
+        const read = handlers.get(BACKEND_CHANNELS.readCache)!;
+        const write = handlers.get(BACKEND_CHANNELS.writeCache)!;
+        expect(() => read({}, '')).toThrow();
+        expect(() => write({}, 'account', 42)).toThrow();
+        expect(() => write({}, 'account', '{')).toThrow();
+        await read({}, 'backend/account/outbox');
+        await write({}, 'backend/account/outbox', '[1]');
+        await write({}, 'backend/account/outbox', null);
+        expect(service.readCache).toHaveBeenCalledExactlyOnceWith('backend/account/outbox');
+        expect(service.writeCache.mock.calls).toEqual([
+            ['backend/account/outbox', '[1]'],
+            ['backend/account/outbox', null],
+        ]);
     });
 
     test('passes the sign-in input by its fields only, and never a token', () => {
@@ -191,11 +210,11 @@ describe('backend transport input', () => {
         });
     });
 
-    test('retains local connection listing and retry', async () => {
+    test('retains remote connection listing and retry', async () => {
         const { handlers, service } = setup(true);
         expect(await handlers.get(BACKEND_CHANNELS.list)!({})).toEqual([]);
-        handlers.get(BACKEND_CHANNELS.retry)!({}, 'local');
-        expect(service.retry).toHaveBeenCalledExactlyOnceWith('local');
+        handlers.get(BACKEND_CHANNELS.retry)!({}, 'cloud');
+        expect(service.retry).toHaveBeenCalledExactlyOnceWith('cloud');
         expect(service.addRemote).not.toHaveBeenCalled();
     });
 });

@@ -1,5 +1,8 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
+import { workerStoreFor } from '../src/backend/client';
+import { streamItems } from '../src/domain/items';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { cleanTempDirs, type Harness, startHarness, waitFor } from './helpers';
 
@@ -17,13 +20,24 @@ async function setup() {
     harnesses.push(h);
 
     const project = h.openRepo();
+    const backend = await h.useTaskBackend(project.id);
+    h.ok('project.update', {
+        projectId: project.id,
+        settings: {
+            autopilotProfiles: {
+                safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+            },
+        },
+    });
     const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' });
 
-    return { h, project, chat };
+    return { h, project, chat, backend };
 }
 
 const chatOf = (h: Harness, projectId: string, chatId: string) =>
-    projectSnapshot(h.store, projectId).chats.find(chat => chat.id === chatId);
+    projectSnapshot(h.store, projectId, undefined, workerStoreFor(h.config.dataDir)).chats.find(
+        chat => chat.id === chatId
+    );
 
 describe('chat.setArchived', () => {
     test('archives a chat and brings it back, announcing each change, and changes nothing else', async () => {
@@ -74,7 +88,7 @@ describe('chat.setArchived', () => {
     });
 
     test('keeps the runs, the tasks and the stream of a finished chat', async () => {
-        const { h, project, chat } = await setup();
+        const { h, project, chat, backend } = await setup();
         const { runId } = h.ok('chat.send', {
             chatId: chat.id,
             text: 'Simplify the booking flow so users book in two steps',
@@ -82,14 +96,20 @@ describe('chat.setArchived', () => {
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);
 
-        const before = projectSnapshot(h.store, project.id);
+        const before = projectSnapshot(h.store, project.id, undefined, workerStoreFor(h.config.dataDir));
+
+        const tasksBefore = (await backend.board()).tasks;
+        const itemsBefore = streamItems(h.store, runId, 0);
+        expect(tasksBefore).toHaveLength(3);
 
         h.ok('chat.setArchived', { chatId: chat.id, archived: true });
 
-        const after = projectSnapshot(h.store, project.id);
+        const after = projectSnapshot(h.store, project.id, undefined, workerStoreFor(h.config.dataDir));
 
         expect(after.runs.map(run => run.id)).toEqual(before.runs.map(run => run.id));
-        expect(after.tasks.map(task => task.id)).toEqual(before.tasks.map(task => task.id));
+        expect(after.tasks).toEqual([]);
+        expect((await backend.board()).tasks).toEqual(tasksBefore);
+        expect(streamItems(h.store, runId, 0)).toEqual(itemsBefore);
         expect(after.chatTaskLinks).toEqual(before.chatTaskLinks);
     });
 

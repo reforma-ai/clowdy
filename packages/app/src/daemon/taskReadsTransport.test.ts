@@ -1,97 +1,20 @@
-import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { overrideTransport, TestHttpTransport } from './testing';
 
-import type { TaskArchivePage, TaskCommentsPage } from '@clowdy/protocol';
+import type { Transport } from './transport';
 
-type Call = { url: string; init: RequestInit };
+it('has no task routes on a real daemon: the tasks of a Space are read from its backend', () => {
+    const transport: Transport = new TestHttpTransport({ url: 'http://d', token: 't' });
 
-function scripted(answer: (call: Call) => Response) {
-    const calls: Call[] = [];
-    const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
-        const call = { url: String(input), init };
-
-        calls.push(call);
-
-        return answer(call);
-    }) as typeof fetch;
-
-    return { fetchImpl, calls };
-}
-
-const json = (value: unknown, status = 200) =>
-    new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
-
-describe('HttpTransport.getTaskComments', () => {
-    it("reads the first page from the task's route, with the token and the protocol version", async () => {
-        const page: TaskCommentsPage = { comments: [], total: 0 };
-        const { fetchImpl, calls } = scripted(() => json(page));
-        const transport = new TestHttpTransport({ url: 'http://d/', token: 'secret', fetch: fetchImpl });
-
-        expect(await transport.getTaskComments('t 1')).toEqual(page);
-        expect(calls[0].url).toBe('http://d/v1/tasks/t%201/comments');
-        expect(calls[0].init.headers).toMatchObject({
-            authorization: 'Bearer secret',
-            [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
-        });
-    });
-
-    it('passes the size and the cursor of the page before, and leaves out what it is not given', async () => {
-        const { fetchImpl, calls } = scripted(() => json({ comments: [], total: 0 }));
-        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
-
-        await transport.getTaskComments('t1', { limit: 10 });
-        await transport.getTaskComments('t1', { cursor: '1700000000000.cmt_01AB' });
-        await transport.getTaskComments('t1', { limit: 50, cursor: '1.cmt_X' });
-        await transport.getTaskComments('t1', {});
-
-        expect(calls.map(call => call.url)).toEqual([
-            'http://d/v1/tasks/t1/comments?limit=10',
-            'http://d/v1/tasks/t1/comments?cursor=1700000000000.cmt_01AB',
-            'http://d/v1/tasks/t1/comments?limit=50&cursor=1.cmt_X',
-            'http://d/v1/tasks/t1/comments',
-        ]);
-    });
-
-    it('throws a TransportError with the status when the daemon refuses: no such task, a cursor it does not know, a wrong token', async () => {
-        for (const status of [404, 400, 401]) {
-            const { fetchImpl } = scripted(() => json({ error: { message: 'No' } }, status));
-            const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
-
-            await expect(transport.getTaskComments('t1', { cursor: 'x' })).rejects.toMatchObject({
-                name: 'TransportError',
-                status,
-            });
-        }
-    });
-});
-
-describe('HttpTransport.getArchivedTasks', () => {
-    it('reads the archive of the project, with the same page parameters', async () => {
-        const page: TaskArchivePage = { tasks: [], total: 0 };
-        const { fetchImpl, calls } = scripted(() => json(page));
-        const transport = new TestHttpTransport({ url: 'http://d', token: 'secret', fetch: fetchImpl });
-
-        expect(await transport.getArchivedTasks('p/1')).toEqual(page);
-        await transport.getArchivedTasks('p1', { limit: 5, cursor: '9000.3' });
-
-        expect(calls.map(call => call.url)).toEqual([
-            'http://d/v1/projects/p%2F1/archived-tasks',
-            'http://d/v1/projects/p1/archived-tasks?limit=5&cursor=9000.3',
-        ]);
-        expect(calls[0].init.headers).toMatchObject({ authorization: 'Bearer secret' });
-    });
-
-    it('throws a TransportError with the status when the daemon refuses', async () => {
-        const { fetchImpl } = scripted(() => json({}, 404));
-        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
-
-        await expect(transport.getArchivedTasks('p1')).rejects.toMatchObject({ name: 'TransportError', status: 404 });
-    });
+    expect(transport.getTaskDetail).toBeUndefined();
+    expect(transport.getTaskDetailByKey).toBeUndefined();
+    expect(transport.getTaskComments).toBeUndefined();
+    expect(transport.getArchivedTasks).toBeUndefined();
+    expect(transport.uploadTaskAttachment).toBeUndefined();
+    expect(transport.getTaskAttachment).toBeUndefined();
 });
 
 describe('FixtureTransport.getTaskComments', () => {

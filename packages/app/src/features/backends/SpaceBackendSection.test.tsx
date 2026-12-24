@@ -9,7 +9,6 @@ import { SpaceBackendSection } from './SpaceBackendSection';
 import {
     CLOUD_IN,
     CLOUD_OUT,
-    LOCAL,
     type MockBackends,
     type MockDaemon,
     mockBackends,
@@ -18,19 +17,13 @@ import {
     TEAM_BACKEND,
 } from './testing';
 
-import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { Backends } from './backendsStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const confirm = vi.hoisted(() => vi.fn());
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 const shared = vi.hoisted(() => ({ store: undefined as unknown }));
 
-vi.mock('@clowdy/components/modals', async importOriginal => ({
-    ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
-    openConfirmModal: confirm,
-}));
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 vi.mock('./backendsStore', async importOriginal => {
     const actual = await importOriginal<typeof import('./backendsStore')>();
@@ -51,35 +44,16 @@ let bridge: MockBackends;
 let daemon: MockDaemon;
 
 async function draw(
-    connections = [LOCAL, TEAM_BACKEND],
+    connections = [TEAM_BACKEND],
     links: { projectId: string; backendId: string; spaceId: string }[] = [],
     withBridge = true
 ) {
     bridge = mockBackends(connections, {
         'GET /v1/spaces/s1': ok({ id: 's1', teamId: 't1', name: 'Marketing site' }),
-        'GET /v1/spaces/s_local': ok({ id: 's_local', teamId: 't_local', name: 'Website' }),
         'GET /v1/spaces': ok([{ id: 's1', teamId: 't1', name: 'Marketing site' }]),
-        'GET /v1/spaces/s_local/tasks': ok({
-            prefix: 'WEB',
-            statuses: [{ id: 'st_1', name: 'To do', category: 'todo' }],
-            labels: [],
-            tasks: [],
-            counts: { active: 0, archived: 0 },
-        }),
-        'GET /v1/spaces/s_local/ai-members': ok([]),
-        'GET /v1/spaces/s_local/folders': ok([]),
-        'GET /v1/spaces/s_local/archive?limit=100': ok({ tasks: [], nextCursor: null }),
-        'GET /v1/teams': ok([{ id: 't1', name: 'Personal', role: 'admin' }]),
-        'POST /v1/spaces': ok({ id: 's_cloud', teamId: 't1', name: 'Website' }),
-        'GET /v1/machines': ok([{ id: 'm_mac', ownerUserId: 'user_max', name: 'Mac' }]),
-        'POST /v1/machines/m_mac/spaces': ok({ ok: true }),
-        'POST /v1/spaces/s_cloud/import': ok({ imported: 0 }),
     });
     daemon = mockDaemon({
-        memberships: [
-            { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: 'm_mac', pinnedCa: false },
-            { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false },
-        ],
+        memberships: [{ backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: 'm_mac', pinnedCa: false }],
         links,
     });
     Object.assign(daemon.transport, {
@@ -102,13 +76,11 @@ async function draw(
 }
 
 const text = () => container.textContent ?? '';
-const syncSwitch = () => container.querySelector<HTMLInputElement>('input[role="switch"]');
 
 beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    confirm.mockReset();
     toasts.success.mockReset();
 
     const create = Modal.create.bind(Modal);
@@ -127,89 +99,35 @@ afterEach(async () => {
 
 describe('Space backend section', () => {
     it('draws nothing where the app has no backends', async () => {
-        await draw([LOCAL, TEAM_BACKEND], [], false);
+        await draw([TEAM_BACKEND], [], false);
 
         expect(text()).toBe('');
     });
 
     it('shows backend unavailable while the Space has no link', async () => {
-        await draw([LOCAL, TEAM_BACKEND], []);
+        await draw([TEAM_BACKEND], []);
 
         expect(text()).toContain('Backend unavailable');
-        expect(syncSwitch()?.checked).toBe(false);
-        expect(syncSwitch()?.disabled).toBe(true);
     });
 
-    it('shows checked disabled switch with a tooltip reason for an already-synced Space', async () => {
-        await draw([LOCAL, TEAM_BACKEND], [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }]);
+    it('names the backend Space a synced Space goes by', async () => {
+        await draw([TEAM_BACKEND], [{ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' }]);
 
         expect(text()).toContain('Sync with Design team');
         expect(text()).toContain('Synced as Marketing site on Design team');
-        expect(syncSwitch()?.checked).toBe(true);
-        expect(syncSwitch()?.disabled).toBe(true);
-
-        const standIn = container.querySelector<HTMLElement>('[role="switch"][aria-disabled="true"]');
-        expect(standIn).not.toBeNull();
-        act(() => standIn?.focus());
-        await settle();
-        expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(
-            'Synced Spaces stay on Design team and cannot be moved back to This computer yet'
-        );
     });
 
     it('ignores the link of another Space', async () => {
-        await draw([LOCAL, TEAM_BACKEND], [{ projectId: 'p2', backendId: 'backend_team', spaceId: 's1' }]);
+        await draw([TEAM_BACKEND], [{ projectId: 'p2', backendId: 'backend_team', spaceId: 's1' }]);
 
         expect(text()).toContain('Backend unavailable');
-        expect(syncSwitch()?.checked).toBe(false);
-    });
-
-    it('opens the sign-in dialog when the sync switch is toggled while signed out', async () => {
-        await draw([LOCAL, CLOUD_OUT], [{ projectId: 'p1', backendId: 'backend_local', spaceId: 's_local' }]);
-
-        expect(text()).toContain('Space');
-        expect(text()).toContain('Sync with Clowdy Cloud');
-        expect(text()).toContain('Sign in to Clowdy Cloud to sync this Space across connected devices');
-        expect(syncSwitch()?.checked).toBe(false);
-        expect(syncSwitch()?.disabled).toBe(false);
-
-        await press(syncSwitch());
-        expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Sign in');
-    });
-
-    it('confirms and migrates a local Space when the sync switch is turned on', async () => {
-        await draw([LOCAL, CLOUD_IN], [{ projectId: 'p1', backendId: 'backend_local', spaceId: 's_local' }]);
-
-        expect(text()).toContain('Sync with Clowdy Cloud');
-        expect(syncSwitch()?.checked).toBe(false);
-        expect(syncSwitch()?.disabled).toBe(false);
-
-        await press(syncSwitch());
-        expect(confirm).toHaveBeenCalledTimes(1);
-        const modal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
-        expect(modal.title).toBe('Sync Website with Clowdy Cloud?');
-        expect(modal.message).toContain(
-            'Tasks, comments, labels, folders, and attachments move to Clowdy Cloud, so your connected devices can work in this Space'
-        );
-        expect(modal.confirmLabel).toBe('Sync Space');
-
-        await act(async () => modal.onConfirm?.());
-        await settle();
-
-        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
-            backendId: CLOUD_IN.backendId,
-            spaceId: 's_cloud',
-        });
-        expect(toasts.success).toHaveBeenCalledWith({ message: 'Space synced with Clowdy Cloud' });
     });
 
     it('shows a sign-in prompt instead of Backend unavailable when a synced Space backend is signed out', async () => {
-        await draw([LOCAL, CLOUD_OUT], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's_cloud' }]);
+        await draw([CLOUD_OUT], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's_cloud' }]);
 
         expect(text()).toContain('Sign in to Clowdy Cloud to access this synced Space');
         expect(text()).not.toContain('Backend unavailable');
-        expect(syncSwitch()?.checked).toBe(true);
-        expect(syncSwitch()?.disabled).toBe(true);
 
         const signInButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Sign in');
         expect(signInButton).toBeDefined();
@@ -218,7 +136,7 @@ describe('Space backend section', () => {
     });
 
     it('explains account mismatch when signed in to a different backend or account', async () => {
-        await draw([LOCAL, TEAM_BACKEND], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's_cloud' }]);
+        await draw([TEAM_BACKEND], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's_cloud' }]);
 
         expect(text()).toContain('Synced with another backend or account');
         expect(text()).not.toContain('Backend unavailable');
@@ -229,7 +147,7 @@ describe('Space backend section', () => {
             import('../settings/projects/ProjectRow'),
             import('../../stores'),
         ]);
-        await draw([LOCAL, CLOUD_IN], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
+        await draw([CLOUD_IN], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
         const rootStore = new RootStore(daemon.transport, {
             storage: { getItem: () => null, setItem: () => undefined },
         });
@@ -283,12 +201,10 @@ describe('Space backend section', () => {
             import('../../stores'),
         ]);
         const retainedUnreachable = { ...CLOUD_IN, status: 'unreachable' as const };
-        await draw([LOCAL, retainedUnreachable], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
+        await draw([retainedUnreachable], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
 
         expect(text()).toContain('Backend unavailable');
         expect(text()).not.toContain('Synced as');
-        expect(syncSwitch()?.checked).toBe(true);
-        expect(syncSwitch()?.disabled).toBe(true);
 
         const retryButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Retry');
         expect(retryButton).toBeDefined();
@@ -331,13 +247,11 @@ describe('Space backend section', () => {
             import('../../stores'),
         ]);
         const retainedUnauthorized = { ...CLOUD_IN, status: 'unauthorized' as const };
-        await draw([LOCAL, retainedUnauthorized], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
+        await draw([retainedUnauthorized], [{ projectId: 'p1', backendId: CLOUD_IN.backendId!, spaceId: 's1' }]);
 
         expect(text()).toContain('Sign in to Clowdy Cloud to access this synced Space');
         expect(text()).not.toContain('Backend unavailable');
         expect(text()).not.toContain('Synced as');
-        expect(syncSwitch()?.checked).toBe(true);
-        expect(syncSwitch()?.disabled).toBe(true);
         expect([...container.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Sign in')).toBe(true);
 
         const rootStore = new RootStore(daemon.transport, {
@@ -368,5 +282,25 @@ describe('Space backend section', () => {
         expect(row?.textContent).toContain('Cloud');
         expect(row?.querySelector('[data-tone="success"]')).toBeNull();
         rootStore.dispose();
+    });
+
+    it('offers Connect when linked to a retired unknown backend while active backend is connected', async () => {
+        await draw([TEAM_BACKEND], [{ projectId: 'p1', backendId: 'local', spaceId: 'legacy-space' }]);
+        bridge.request.mockImplementation(async sent => {
+            if (sent.path === '/v1/teams') return ok([{ id: 't1', name: 'Personal', role: 'admin' }]);
+            if (sent.path === '/v1/spaces' && sent.method === 'POST')
+                return ok({ id: 's_new', teamId: 't1', name: 'Website' });
+            if (sent.path === '/v1/machines') return ok([]);
+            if (sent.path === '/v1/pairings') return ok({ code: 'CODE', expiresAt: Date.now() + 60_000 });
+            return ok([]);
+        });
+
+        const connectButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Connect');
+        expect(connectButton).toBeDefined();
+        await press(connectButton);
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: 'backend_team',
+            spaceId: 's_new',
+        });
     });
 });

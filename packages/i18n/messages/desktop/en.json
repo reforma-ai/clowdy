@@ -4061,7 +4061,9 @@
     "desktop_settings_space_sync_new_desc": "Uncheck to keep this Space local to this computer",
     "desktop_settings_space_sync_remote_desc": "Spaces on remote devices always sync with {v0}",
     "desktop_settings_space_sync_sign_in_desc": "Sign in to {v0} to sync new Spaces across connected devices",
-    "desktop_conversation_sync_space_to_use_remote_devices": "Sync this Space with {backend} in Space settings so remote devices can track tasks",
+    "desktop_conversation_sync_space_to_use_remote_devices": "Sign in to {backend} so remote devices can track tasks for this Space",
+    "desktop_task_changed_meanwhile": "This task changed meanwhile, so the change was not saved",
+    "desktop_space_label_exists": "The Space already has a label named {name}",
     "desktop_conversation_personal_space_local_only": "Personal Space runs on this computer only",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
@@ -4358,6 +4360,49 @@
     "desktop_settings_release_channel_description": "Updates apply when Clowdy restarts. Stable may wait until it catches up with Dev",
     "desktop_connections_server_versions": "Installed {current}, available {available}",
     "desktop_connections_server_operation": "Update {version}: {status}",
+    "desktop_connections_waits_for_sync": "This is still being saved. Try again once you're back online",
+    "desktop_connections_offline_title": "Offline",
+    "desktop_connections_offline_hint": "You see what was loaded last. Changes are saved here and sync when the connection is back",
+    "desktop_connections_syncing": "Syncing",
+    "desktop_connections_change_not_saved": "Change to {name} not saved",
+    "desktop_connections_copy_text": "Copy text",
+    "desktop_connections_gate_title": "Sign in to Clowdy",
+    "desktop_connections_gate_caption": "Your tasks, Spaces and machines, together on every device",
+    "desktop_connections_gate_hint": "Sign-in opens in your browser",
+    "desktop_connections_gate_server": "Use another server",
+    "desktop_connections_gate_server_hint": "The address of a Clowdy server you or your team host",
+    "desktop_connections_gate_reading_failed": "Couldn't read your connections",
+    "desktop_connections_personal_setup_failed": "Couldn't connect this computer to your Personal Space",
+    "desktop_connections_changes_waiting": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} change waiting to sync",
+                "category=*": "{count} changes waiting to sync"
+            }
+        }
+    ],
+    "desktop_connections_sync_tasks": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} task",
+                "category=*": "{count} tasks"
+            }
+        }
+    ],
+    "desktop_connections_changes_not_saved": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} change not saved",
+                "category=*": "{count} changes not saved"
+            }
+        }
+    ],
     "desktop_task_event_created": "created this task",
     "desktop_task_event_imported": "imported this task",
     "desktop_task_event_archived": "archived this task",

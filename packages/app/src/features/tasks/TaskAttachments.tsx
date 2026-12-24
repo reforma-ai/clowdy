@@ -23,6 +23,7 @@ import { sendCommand } from './commands';
 import { InlineRetry, Section } from './DetailSections';
 import styles from './TaskAttachments.module.css';
 import { recordUndo } from './taskUndo';
+import { uploadTaskFile } from './uploadTaskFile';
 import { useTaskAttachments } from './useTaskAttachments';
 
 import type { TaskAttachment, TaskId } from '@clowdy/protocol';
@@ -66,8 +67,7 @@ export function TaskAttachments({
         }, 700);
         try {
             for (const [index, file] of files.entries()) {
-                if (project.source) await project.source.uploadAttachment(taskId, file);
-                else await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
+                await uploadTaskFile(root, project, taskId, file);
                 progress?.update(index + 1);
             }
         } catch (error) {
@@ -163,8 +163,8 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
         let url: string | undefined;
         const load = source
             ? source.readAttachment(attachment.taskId, attachment.id)
-            : transport.getTaskAttachment(attachment.taskId, attachment.id, controller.signal);
-        load.then(blob => {
+            : transport.getTaskAttachment?.(attachment.taskId, attachment.id, controller.signal);
+        load?.then(blob => {
             if (controller.signal.aborted) return;
             url = URL.createObjectURL(blob);
             setPreview(url);
@@ -186,10 +186,11 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
             const read = () =>
                 source
                     ? source.readAttachment(attachment.taskId, attachment.id)
-                    : transport.getTaskAttachment(attachment.taskId, attachment.id);
+                    : transport.getTaskAttachment?.(attachment.taskId, attachment.id);
             if (action === 'open' && image) {
                 if (!preview) {
                     const blob = await read();
+                    if (!blob) return;
                     if (openedUrl.current) URL.revokeObjectURL(openedUrl.current);
                     openedUrl.current = URL.createObjectURL(blob);
                     setPreview(openedUrl.current);
@@ -212,6 +213,7 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                 return;
             }
             const blob = await read();
+            if (!blob) return;
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;

@@ -74,13 +74,7 @@ import { streamHistoryChanges, streamItemPage, streamItems } from '../domain/ite
 import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
 import { findProjectIcon } from '../domain/projectIcon';
 import { previewFolderRemoval, projectsInfo, requireProject } from '../domain/projects';
-import { projectSnapshot, rootSnapshot, taskDetail, taskDetailByKey } from '../domain/snapshots';
-import { archivedTasksPage } from '../domain/taskArchive';
-import { uploadTaskAttachment } from '../domain/taskAttachments';
-import { taskCommentsPage } from '../domain/taskComments';
-import { taskDetailWithLocations } from '../domain/taskLocationState';
-import { DEFAULT_LIMIT } from '../domain/taskQuery';
-import { requireTask } from '../domain/tasks';
+import { projectSnapshot, rootSnapshot } from '../domain/snapshots';
 import { workflowRunDetail, workflowRunsPage } from '../domain/workflowRuns';
 import { workspaceRemoval } from '../domain/workspaceRemoval';
 import { projectWorktrees } from '../domain/worktrees';
@@ -113,8 +107,6 @@ import type {
     GitViewedMark,
     Health,
     Project,
-    TaskArchivePage,
-    TaskCommentsPage,
     WorkflowRunDetail,
     WorkflowRunsPage,
 } from '@clowdy/protocol';
@@ -880,57 +872,11 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
-            pattern: /^\/v1\/tasks\/([^/]+)\/detail$/,
-            handle: async (request, _url, [id]) =>
-                json(await taskDetailWithLocations(store, taskDetail(store, id, actorOf(request)))),
-        },
-        // The same answer by a task's key within a project; the key segment is escaped by the client like any other.
-        {
-            method: 'GET',
-            pattern: /^\/v1\/projects\/([^/]+)\/tasks\/([^/]+)\/detail$/,
-            handle: async (request, _url, [id, key]) =>
-                json(await taskDetailWithLocations(store, taskDetailByKey(store, id, key, actorOf(request)))),
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/tasks\/([^/]+)\/comments$/,
-            handle: (request, url, [id]) => {
-                assertProjectAccess(actorOf(request), requireTask(store, id).projectId);
-                const { comments, total, nextCursor } = taskCommentsPage(store, id, {
-                    limit: integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_LIMIT),
-                    cursor: url.searchParams.get('cursor') ?? undefined,
-                });
-
-                return json({
-                    comments,
-                    total,
-                    ...(nextCursor !== undefined && { nextCursor }),
-                } satisfies TaskCommentsPage);
-            },
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/projects\/([^/]+)\/archived-tasks$/,
-            handle: (_request, url, [id]) => {
-                const { tasks, total, nextCursor } = archivedTasksPage(store, id, {
-                    limit: integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_LIMIT),
-                    cursor: url.searchParams.get('cursor') ?? undefined,
-                });
-
-                return json({
-                    tasks,
-                    total,
-                    ...(nextCursor !== undefined && { nextCursor }),
-                } satisfies TaskArchivePage);
-            },
-        },
-        {
-            method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/workflow-runs$/,
             handle: (request, url, [id]) => {
                 const { runs, total, nextCursor } = workflowRunsPage(store, id, {
                     chatId: url.searchParams.get('chatId') ?? undefined,
-                    limit: integerParam(url.searchParams.get('limit'), 'limit', DEFAULT_LIMIT),
+                    limit: integerParam(url.searchParams.get('limit'), 'limit', 25),
                     cursor: url.searchParams.get('cursor') ?? undefined,
                     actor: actorOf(request),
                 });
@@ -2131,50 +2077,6 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         {
-            method: 'POST',
-            pattern: /^\/v1\/tasks\/([^/]+)\/attachments$/,
-            maxBody: MAX_ATTACHMENT_BYTES + UPLOAD_BODY_SLACK,
-            handle: async (request, url, [taskId]) => {
-                const task = requireTask(store, taskId);
-                assertProjectAccess(actorOf(request), task.projectId);
-
-                return json(
-                    await uploadTaskAttachment(
-                        store,
-                        attachments,
-                        taskId,
-                        {
-                            name: url.searchParams.get('name'),
-                            contentType: request.headers.get('content-type'),
-                            body: request.body,
-                            declaredLength: declaredLength(request),
-                        },
-                        { kind: 'user' }
-                    )
-                );
-            },
-        },
-        {
-            method: 'GET',
-            pattern: /^\/v1\/tasks\/([^/]+)\/attachments\/([^/]+)$/,
-            handle: (request, _url, [taskId, attachmentId]) => {
-                const task = requireTask(store, taskId);
-                assertProjectAccess(actorOf(request), task.projectId);
-
-                const { record, path } = attachments.readOfTask(task.id, attachmentId);
-
-                // Served as a chat file is: nothing here may be taken for a page, whatever its name says.
-                return new Response(Bun.file(path), {
-                    headers: {
-                        'content-type': servedMediaType(record.mediaType),
-                        'content-disposition': contentDisposition(record.name),
-                        'x-content-type-options': 'nosniff',
-                        'content-security-policy': 'sandbox',
-                    },
-                });
-            },
-        },
-        {
             method: 'DELETE',
             pattern: /^\/v1\/projects\/([^/]+)\/attachments\/([^/]+)$/,
             handle: (request, _url, [id, attachmentId]) => {
@@ -2390,8 +2292,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 request.method === 'GET' &&
                 (/^\/v1\/projects\/info$/.test(url.pathname) ||
                     /^\/v1\/chats\/[^/]+\/workspace$/.test(url.pathname) ||
-                    /^\/v1\/tasks\/[^/]+\/detail$/.test(url.pathname) ||
-                    /^\/v1\/projects\/[^/]+\/(?:tasks\/[^/]+\/detail|worktrees|worktree-removal-options|files|git(?:\/(?:head|status|changes|history|file|branches|viewed|pull-requests?|github-access))?|chats\/[^/]+\/pull-requests)$/.test(
+                    /^\/v1\/projects\/[^/]+\/(?:worktrees|worktree-removal-options|files|git(?:\/(?:head|status|changes|history|file|branches|viewed|pull-requests?|github-access))?|chats\/[^/]+\/pull-requests)$/.test(
                         url.pathname
                     ));
             return abortableGitRead

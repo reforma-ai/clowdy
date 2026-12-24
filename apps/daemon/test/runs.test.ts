@@ -92,9 +92,9 @@ async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {
 
     const project = h.openRepo();
     const task = (title: string, dependsOn: string[] = []) =>
-        h.ok('task.create', { projectId: project.id, title, dependsOn }).task;
+        h.fixtureTask({ projectId: project.id, title, dependsOn }).task;
     const start = (taskId: string, force?: boolean): string => {
-        const started = h.ok('task.start', { taskId, force });
+        const started = h.startFixture({ taskId, force });
         h.ok('chat.setMode', { chatId: started.chatId, mode: 'default' });
         return started.runId;
     };
@@ -192,50 +192,6 @@ describe('status machine', () => {
             sessionId: expect.stringContaining(
                 'gate-<clowdy-instruction>Follow clowdy:orchestrate.</clowdy-instruction>'
             ),
-        });
-    });
-
-    test('run lifecycle leaves assigned task statuses unchanged', async () => {
-        const { h, gate, task, start } = await setup();
-        const categoryOf = (taskId: string) => {
-            const snapshot = h.store.db
-                .query('SELECT s.category FROM tasks t JOIN task_statuses s ON s.id = t.status_id WHERE t.id = ?')
-                .get(taskId) as { category: string };
-
-            return snapshot.category;
-        };
-        const a = task('A');
-        const b = task('B');
-        const active = h.store.db
-            .query("SELECT id FROM task_statuses WHERE project_id = ? AND category = 'active'")
-            .get(a.projectId) as { id: string };
-        h.ok('task.update', { taskId: b.id, statusId: active.id });
-        const runA = start(a.id);
-        const runB = start(b.id);
-
-        await waitFor(() => gate.isStarted('REP-1') && gate.isStarted('REP-2'), 'both engines');
-        expect([categoryOf(a.id), categoryOf(b.id)]).toEqual(['todo', 'active']);
-
-        h.ok('task.update', { taskId: a.id, statusId: active.id });
-        gate.release('REP-1');
-        await waitFor(() => h.run(runA).status === 'succeeded', 'run A');
-        expect(categoryOf(a.id)).toBe('active');
-
-        h.ok('run.cancel', { runId: runB });
-        expect(categoryOf(b.id)).toBe('active');
-    });
-
-    test('task.start refuses a second active run on a task unless forced', async () => {
-        const { h, task, start } = await setup();
-        const a = task('A');
-
-        start(a.id);
-
-        expect(h.send('task.start', { taskId: a.id })).toMatchObject({ ok: false, error: { code: 'already_running' } });
-        expect(() => start(a.id, true)).not.toThrow();
-        expect(h.send('task.start', { taskId: 'tsk_missing' })).toMatchObject({
-            ok: false,
-            error: { code: 'not_found' },
         });
     });
 });
@@ -953,7 +909,7 @@ describe('scheduler', () => {
     test('a project limit holds that project back without blocking others', async () => {
         const { h, gate, project, task, start } = await setup({ maxRuns: 8 });
         const other = h.openRepo('other');
-        const otherTask = h.ok('task.create', { projectId: other.id, title: 'Other' }).task;
+        const otherTask = h.fixtureTask({ projectId: other.id, title: 'Other' }).task;
 
         h.ok('project.update', { projectId: project.id, settings: { maxParallelRuns: 1 } });
 
@@ -983,19 +939,6 @@ describe('scheduler', () => {
         expect(h.run(first).status).toBe('succeeded');
         expect(h.run(second).status).toBe('cancelled');
         expect(gate.isStarted('REP-2')).toBe(false);
-    });
-});
-
-describe('dependencies', () => {
-    test('a run starts while its dependency is in review, keeping the dependency on the task', async () => {
-        const { h, gate, task, start } = await setup();
-        const prerequisite = task('Prerequisite');
-        const review = h.statuses(prerequisite.projectId).find(status => status.category === 'review')!.id;
-        h.ok('task.update', { taskId: prerequisite.id, statusId: review });
-        const dependent = task('Dependent', [prerequisite.id]);
-        const run = start(dependent.id);
-        await waitFor(() => gate.isStarted('REP-2'), 'the dependent to start');
-        expect(h.run(run).status).toBe('running');
     });
 });
 
@@ -1049,8 +992,8 @@ describe('restart recovery', () => {
         const gate = new GateEngine();
         const first = await startHarness({}, { engines: gateEngines(gate) });
         const project = first.openRepo();
-        const task = first.ok('task.create', { projectId: project.id, title: 'Asking' }).task;
-        const runId = first.ok('task.start', { taskId: task.id }).runId as string;
+        const task = first.fixtureTask({ projectId: project.id, title: 'Asking' }).task;
+        const runId = first.startFixture({ taskId: task.id }).runId as string;
         const body: Omit<Extract<StreamItemBody, { kind: 'approval' }>, 'approvalId' | 'state'> = {
             kind: 'approval',
             title: 'Run ls',
@@ -1082,10 +1025,10 @@ describe('restart recovery', () => {
         const gate = new GateEngine();
         const first = await startHarness({ maxRuns: 1 }, { engines: gateEngines(gate) });
         const project = first.openRepo();
-        const running = first.ok('task.create', { projectId: project.id, title: 'Asking' }).task;
-        const queued = first.ok('task.create', { projectId: project.id, title: 'Queued' }).task;
-        const runningRun = first.ok('task.start', { taskId: running.id }).runId as string;
-        const queuedRun = first.ok('task.start', { taskId: queued.id }).runId as string;
+        const running = first.fixtureTask({ projectId: project.id, title: 'Asking' }).task;
+        const queued = first.fixtureTask({ projectId: project.id, title: 'Queued' }).task;
+        const runningRun = first.startFixture({ taskId: running.id }).runId as string;
+        const queuedRun = first.startFixture({ taskId: queued.id }).runId as string;
 
         await waitFor(() => first.run(runningRun).status === 'running', 'the first run to start');
         expect(first.run(queuedRun).status).toBe('queued');
@@ -1108,8 +1051,8 @@ describe('restart recovery', () => {
         const gate = new GateEngine();
         const first = await startHarness({}, { engines: gateEngines(gate) });
         const project = first.openRepo();
-        const task = first.ok('task.create', { projectId: project.id, title: 'Thinking' }).task;
-        const runId = first.ok('task.start', { taskId: task.id }).runId as string;
+        const task = first.fixtureTask({ projectId: project.id, title: 'Thinking' }).task;
+        const runId = first.startFixture({ taskId: task.id }).runId as string;
 
         await waitFor(() => first.run(runId).status === 'running', 'the run to start');
         appendItem(first.store, runId, { kind: 'reasoning', text: 'Let me see', done: false });
@@ -1135,17 +1078,17 @@ describe('restart recovery', () => {
         const first = await startHarness({ maxRuns: 1 }, { engines: gateEngines(gate) });
         const project = first.openRepo();
         const task = (title: string, dependsOn: string[] = []) =>
-            first.ok('task.create', { projectId: project.id, title, dependsOn }).task;
+            first.fixtureTask({ projectId: project.id, title, dependsOn }).task;
         const done = task('Done');
         const running = task('Running');
         const blockedTask = task('Blocked', [done.id]);
         const queuedTask = task('Queued');
-        const startedDone = first.ok('task.start', { taskId: done.id });
+        const startedDone = first.startFixture({ taskId: done.id });
         first.ok('chat.setMode', { chatId: startedDone.chatId, mode: 'default' });
         const doneRun = startedDone.runId as string;
-        const runningRun = first.ok('task.start', { taskId: running.id }).runId as string;
-        const blockedRun = first.ok('task.start', { taskId: blockedTask.id }).runId as string;
-        const queuedRun = first.ok('task.start', { taskId: queuedTask.id }).runId as string;
+        const runningRun = first.startFixture({ taskId: running.id }).runId as string;
+        const blockedRun = first.startFixture({ taskId: blockedTask.id }).runId as string;
+        const queuedRun = first.startFixture({ taskId: queuedTask.id }).runId as string;
 
         await waitFor(() => gate.isStarted('REP-1'), 'the first engine');
         gate.release('REP-1');
@@ -1178,19 +1121,8 @@ describe('restart recovery', () => {
 
         expect(notice?.data).toMatchObject({ level: 'warn', text: expect.stringContaining('1 run was interrupted') });
 
-        // Restart recovery does not change task statuses.
-        const categories = second.store.db
-            .query(
-                'SELECT t.title, s.category FROM tasks t JOIN task_statuses s ON s.id = t.status_id ORDER BY t.number'
-            )
-            .all();
-
-        expect(categories).toEqual([
-            { title: 'Done', category: 'todo' },
-            { title: 'Running', category: 'todo' },
-            { title: 'Blocked', category: 'todo' },
-            { title: 'Queued', category: 'todo' },
-        ]);
+        // Prompt fixtures do not create a second task board in the daemon database.
+        expect(second.store.db.query('SELECT COUNT(*) AS count FROM tasks').get()).toEqual({ count: 0 });
     });
 
     test('a run that waited for background work comes back interrupted even with no process recorded, since no restart keeps its session', async () => {
@@ -1224,7 +1156,7 @@ describe('daemon shutdown', () => {
         const gate = new GateEngine();
         const h = await startHarness({}, { engines: gateEngines(gate) });
         const project = h.openRepo();
-        const runId = h.ok('task.start', { taskId: h.ok('task.create', { projectId: project.id, title: 'A' }).task.id })
+        const runId = h.startFixture({ taskId: h.fixtureTask({ projectId: project.id, title: 'A' }).task.id })
             .runId as string;
 
         await waitFor(() => gate.isStarted('REP-1'), 'the engine');

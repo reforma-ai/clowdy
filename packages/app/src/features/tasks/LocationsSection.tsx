@@ -33,13 +33,14 @@ export function LocationsSection({ task }: { task: Task }) {
     const transport = root.transportFor({ projectId: project.id });
 
     useEffect(() => {
-        if (locations.length === 0) return;
+        const read = transport.getTaskDetail?.bind(transport);
+        if (locations.length === 0 || !read) return;
 
         let active = true;
         let sequence = 0;
         const refresh = () => {
             const current = ++sequence;
-            transport.getTaskDetail(task.id).then(
+            read(task.id).then(
                 detail => {
                     if (active && current === sequence) setStates(detail.locationStates ?? []);
                 },

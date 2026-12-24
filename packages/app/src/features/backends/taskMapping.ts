@@ -23,6 +23,8 @@ export interface BackendTaskExtras {
     revision: number;
     assigneeUserId: string | null;
     claim: BackendTaskClaim | null;
+    /** The changes of this window that show on the task and the backend has not answered yet; absent without one. */
+    pending?: string;
     createdBy?: BackendActor;
 }
 
