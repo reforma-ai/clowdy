@@ -20,24 +20,28 @@ import {
     taskChildren,
     withSpaceWrite,
 } from './context';
+import { recordTaskEvents } from './events';
 import { removeTaskRow } from './mutations';
 
-import type { BackendPrincipal, BackendTask } from '@clowdy/protocol';
+import type { BackendActor, BackendPrincipal, BackendTask } from '@clowdy/protocol';
 import type { BackendTransaction, DatabaseBinding } from '../database';
 import type { BackendTaskFileEffects } from './attachments';
 import type { BackendExecution, TaskContext, TaskReadOptions, TaskRow } from './context';
+import type { NewTaskEvent } from './events';
 
 const MAX_ARCHIVE_BATCH = 1000;
 const ARCHIVE_INSERT_CHUNK_SIZE = 200;
 
 /**
  * Shared atomic archive engine used by both `archive()` and `archiveBatch()`. Expands unarchived descendants in bulk, validates live
- * claims and open statuses, assigns one shared `archivedAt`, cancels open tasks when requested, and releases own claims.
+ * claims and open statuses, assigns one shared `archivedAt`, cancels open tasks when requested, and releases own claims. Without an
+ * `actor` (the retention sweep) nobody made the change, so no event is recorded.
  */
 async function archiveTargets(
     ctx: TaskContext,
     tx: BackendTransaction,
     spaceId: string,
+    actor: BackendActor | undefined,
     machine: { id: string } | undefined,
     execution: BackendExecution,
     roots: readonly TaskRow[],
@@ -125,8 +129,21 @@ async function archiveTargets(
         [spaceId]
     ))!.latest;
     const archivedAt = Math.max(now, latest + 1);
+    const events: NewTaskEvent[] = [];
     if (open.length > 0) {
         const canceled = await resolveStatus(tx, spaceId, 'canceled');
+        const statusNames = new Map(spaceStatuses.map(status => [status.id, status.name]));
+        if (actor)
+            for (const { member } of open)
+                events.push({
+                    taskId: member.id,
+                    actor,
+                    kind: 'edited',
+                    field: 'status',
+                    from: statusNames.get(member.statusId),
+                    to: canceled.name,
+                    createdAt: now,
+                });
         const openIds = open.map(({ member }) => member.id);
         for (let offset = 0; offset < openIds.length; offset += HYDRATE_CHUNK_SIZE) {
             const chunk = openIds.slice(offset, offset + HYDRATE_CHUNK_SIZE);
@@ -157,6 +174,8 @@ async function archiveTargets(
         for (const id of chunk) bindings.push(id, archivedAt);
         await tx.execute(`INSERT INTO task_archive ("taskId","archivedAt") VALUES ${values}`, bindings);
     }
+    if (actor) for (const taskId of batchIds) events.push({ taskId, actor, kind: 'archived', createdAt: now });
+    await recordTaskEvents(tx, events);
     await clearTaskRetentionRestores(tx, batchIds);
     return {
         archived: batchIds,
@@ -184,10 +203,19 @@ export async function archiveTask(
     archived: string[];
     canceled: string[];
 }> {
-    const { machine } = await actorOf(ctx, tx, principal, spaceId, execution);
+    const { actor, machine } = await actorOf(ctx, tx, principal, spaceId, execution);
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
         const root = await findTaskRow(tx, spaceId, reference);
-        const { archived, canceled } = await archiveTargets(ctx, tx, spaceId, machine, execution, [root], cancel);
+        const { archived, canceled } = await archiveTargets(
+            ctx,
+            tx,
+            spaceId,
+            actor,
+            machine,
+            execution,
+            [root],
+            cancel
+        );
         return {
             task: await hydrateTask(ctx, tx, archived.length > 0 ? await findTaskRow(tx, spaceId, root.id) : root),
             archived,
@@ -212,7 +240,7 @@ export async function archiveTaskBatch(
     canceled: string[];
     archivedAt: number;
 }> {
-    const { machine } = await actorOf(ctx, tx, principal, spaceId, execution);
+    const { actor, machine } = await actorOf(ctx, tx, principal, spaceId, execution);
     if (!input || typeof input !== 'object') throw invalid('Expected archive batch input');
     if (!Array.isArray(input.taskIds) || input.taskIds.length === 0 || input.taskIds.length > MAX_ARCHIVE_BATCH)
         throw invalid(`taskIds must be a non-empty list of up to ${MAX_ARCHIVE_BATCH}`);
@@ -221,7 +249,7 @@ export async function archiveTaskBatch(
     const cancel = input.cancel === true;
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
         const roots = await resolveTaskRows(tx, spaceId, taskIds);
-        return await archiveTargets(ctx, tx, spaceId, machine, execution, roots, cancel);
+        return await archiveTargets(ctx, tx, spaceId, actor, machine, execution, roots, cancel);
     });
 }
 
@@ -234,12 +262,13 @@ export async function unarchiveTask(
     tx: BackendTransaction,
     principal: BackendPrincipal,
     spaceId: string,
-    reference: string
+    reference: string,
+    execution: BackendExecution = {}
 ): Promise<{
     task: BackendTask;
     restored: string[];
 }> {
-    await actorOf(ctx, tx, principal, spaceId);
+    const { actor } = await actorOf(ctx, tx, principal, spaceId, execution);
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
         const root = await findTaskRow(tx, spaceId, reference);
         const archivedAt = await taskArchivedAt(tx, root.id);
@@ -259,6 +288,10 @@ export async function unarchiveTask(
             await tx.execute('DELETE FROM task_archive WHERE "taskId"=$1', [member.id]);
             await tx.execute('UPDATE tasks SET "updatedAt"=$1, revision=revision+1 WHERE id=$2', [now, member.id]);
         }
+        await recordTaskEvents(
+            tx,
+            batch.map(member => ({ taskId: member.id, actor, kind: 'restored', createdAt: now }))
+        );
         await rememberTaskRetentionRestores(
             tx,
             batch.map(member => member.id),
@@ -321,7 +354,7 @@ export async function archiveTasksForRetention(
     if (rootIds.length === 0) return;
     await withSpaceWrite(ctx, tx, spaceId, async () => {
         const roots = await resolveTaskRows(tx, spaceId, rootIds);
-        await archiveTargets(ctx, tx, spaceId, undefined, {}, roots, false, now);
+        await archiveTargets(ctx, tx, spaceId, undefined, undefined, {}, roots, false, now);
     });
 }
 

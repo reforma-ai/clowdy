@@ -4,7 +4,7 @@ import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { clearTaskRetentionRestores } from '../taskRetention';
 import { currentTaskAssignee, resolveTaskAssignee } from './aiMembers';
-import { hydrateTask } from './board';
+import { hydrateTask, hydrateTasks } from './board';
 import {
     actorOf,
     eachAsync,
@@ -16,15 +16,18 @@ import {
     MAX_TITLE,
     mapAsync,
     newId,
+    queryByTaskIds,
     requireMember,
     resolveStatus,
     taskArchivedAt,
     text,
     withSpaceWrite,
 } from './context';
+import { recordTaskChanges, recordTaskEdits, recordTaskEvents } from './events';
 import { resolveLabelIds } from './labels';
 
 import type {
+    BackendActor,
     BackendPrincipal,
     BackendSpace,
     BackendTask,
@@ -260,6 +263,7 @@ export async function createTask(
             revision: 1,
         };
         await applyTaskInput(ctx, tx, space, row, input, now);
+        await recordTaskEvents(tx, [{ taskId: row.id, actor, kind: 'created', createdAt: now }]);
         return await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
     });
 }
@@ -276,25 +280,30 @@ export async function updateTask(
     },
     execution?: BackendExecution
 ): Promise<BackendTask> {
-    const { space } = await actorOf(ctx, tx, principal, spaceId, execution);
+    const { space, actor } = await actorOf(ctx, tx, principal, spaceId, execution);
     if (!input || typeof input !== 'object') throw invalid('Expected task fields');
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
         const row = await findTaskRow(tx, spaceId, reference);
         if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision)
             throw new BackendError('conflict', `Task changed since revision ${input.expectedRevision}`);
         const now = Date.now();
+        const before = await hydrateTask(ctx, tx, row);
         row.revision += 1;
         await applyTaskInput(ctx, tx, space, row, input, now);
-        return await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
+        const after = await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
+        await recordTaskEdits(tx, actor, before, after, now);
+        return after;
     });
 }
 
+/** `actor` is who deletes the task; the retention sweep has none, so the tasks it touches record no event. */
 export async function removeTaskRow(
     ctx: TaskContext,
     tx: BackendTransaction,
     files: BackendTaskFileEffects,
     spaceId: string,
-    row: TaskRow
+    row: TaskRow,
+    actor?: BackendActor
 ): Promise<{ taskId: string }> {
     let attachmentIds: string[] = [];
     const removed = await withSpaceWrite(ctx, tx, spaceId, async () => {
@@ -305,6 +314,20 @@ export async function removeTaskRow(
         ).map(item => item.id);
         await ctx.store.attachmentQuota.enqueueTaskDeletion(tx, spaceId, row.id);
         const now = Date.now();
+        const affected = async (ids?: readonly string[]) =>
+            hydrateTasks(
+                ctx,
+                tx,
+                spaceId,
+                ids
+                    ? await queryByTaskIds<TaskRow>(tx, ids, slots => `SELECT * FROM tasks WHERE id IN (${slots})`)
+                    : await queryAll<TaskRow>(
+                          tx,
+                          'SELECT * FROM tasks WHERE "parentId"=$1 OR id IN (SELECT "taskId" FROM task_deps WHERE "dependsOnId"=$1)',
+                          [row.id]
+                      )
+            );
+        const before = actor ? await affected() : [];
         await tx.execute(
             'UPDATE tasks SET "updatedAt"=$1, revision=revision+1 WHERE id IN (SELECT "taskId" FROM task_deps WHERE "dependsOnId"=$2)',
             [now, row.id]
@@ -315,6 +338,8 @@ export async function removeTaskRow(
             row.id,
         ]);
         await tx.execute('DELETE FROM task_deps WHERE "taskId"=$1 OR "dependsOnId"=$2', [row.id, row.id]);
+        // Recorded while the deleted task still has its row: its key is the value the others lose.
+        if (actor) await recordTaskChanges(tx, actor, before, await affected(before.map(task => task.id)), now);
         await tx.execute(
             'DELETE FROM task_comment_edits WHERE "commentId" IN (SELECT id FROM task_comments WHERE "taskId"=$1)',
             [row.id]
@@ -322,6 +347,7 @@ export async function removeTaskRow(
         for (const table of [
             'task_attachments',
             'task_comments',
+            'task_events',
             'task_label_links',
             'task_references',
             'task_locations',
@@ -343,7 +369,7 @@ export async function removeTaskRow(
 
 /**
  * Deletes the task for good: tasks that depended on it lose that dependency, the tasks inside it move to its parent, and its
- * comments, labels, references, locations, claims and chat links go with it. A live claim refuses it (`conflict`).
+ * comments, events, labels, references, locations, claims and chat links go with it. A live claim refuses it (`conflict`).
  */
 export async function removeTask(
     ctx: TaskContext,
@@ -355,6 +381,6 @@ export async function removeTask(
 ): Promise<{
     taskId: string;
 }> {
-    await requireMember(ctx, tx, principal, spaceId);
-    return removeTaskRow(ctx, tx, files, spaceId, await findTaskRow(tx, spaceId, reference));
+    const { actor } = await requireMember(ctx, tx, principal, spaceId);
+    return removeTaskRow(ctx, tx, files, spaceId, await findTaskRow(tx, spaceId, reference), actor);
 }

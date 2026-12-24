@@ -1,4 +1,4 @@
-/** Schema 37 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 38 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -179,6 +179,12 @@ export const SQLITE_SCHEMA = [
         name: 'task_claims_live',
         tbl_name: 'task_claims',
         sql: "CREATE UNIQUE INDEX task_claims_live ON task_claims(taskId) WHERE state IN ('pending','accepted')",
+    },
+    {
+        type: 'index',
+        name: 'task_events_task',
+        tbl_name: 'task_events',
+        sql: 'CREATE INDEX task_events_task ON task_events(taskId, createdAt)',
     },
     {
         type: 'index',
@@ -497,6 +503,12 @@ export const SQLITE_SCHEMA = [
         name: 'task_deps',
         tbl_name: 'task_deps',
         sql: 'CREATE TABLE task_deps (taskId TEXT NOT NULL REFERENCES tasks(id), dependsOnId TEXT NOT NULL REFERENCES tasks(id), PRIMARY KEY(taskId, dependsOnId))',
+    },
+    {
+        type: 'table',
+        name: 'task_events',
+        tbl_name: 'task_events',
+        sql: "CREATE TABLE task_events (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), actor TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('created','edited','archived','restored')), field TEXT, fromValue TEXT, toValue TEXT, createdAt INTEGER NOT NULL)",
     },
     {
         type: 'table',
@@ -2121,6 +2133,51 @@ export const TABLES: {
                 name: 'dependsOnId',
                 type: 'TEXT',
                 pk: 2,
+            },
+        ],
+    },
+    {
+        name: 'task_events',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'actor',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'kind',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'field',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'fromValue',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'toValue',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
             },
         ],
     },

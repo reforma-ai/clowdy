@@ -484,7 +484,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/unarchive$/,
-            ({ tx, actor, machines, params: [space, task], body, idempotencyKey }) => {
+            ({ tx, actor, machines, params: [space, task], body, execution, idempotencyKey }) => {
                 const { idempotencyKey: bodyKey } = parseJson(body, optionalIdempotencyBodySchema);
                 return runSpaceIdempotent({
                     tx,
@@ -492,11 +492,12 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
                     machines,
                     space: space!,
                     access: 'actor',
+                    execution,
                     headerKey: idempotencyKey,
                     bodyKey,
                     route: `POST /v1/spaces/${space!}/tasks/${task!}/unarchive`,
                     payload: {},
-                    work: () => tasks.unarchive(tx, actor, space!, task!),
+                    work: () => tasks.unarchive(tx, actor, space!, task!, execution),
                 });
             },
         ],

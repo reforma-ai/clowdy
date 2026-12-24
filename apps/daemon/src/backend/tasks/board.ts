@@ -12,6 +12,7 @@ import {
     statusCategory,
     taskArchivedAt,
 } from './context';
+import { listTaskEvents } from './events';
 
 import type {
     BackendPrincipal,
@@ -335,6 +336,7 @@ export async function readTaskDetail(
             ...(editedAt !== null && { editedAt }),
         })),
         attachments: await listTaskAttachments(tx, row.id),
+        events: await listTaskEvents(tx, row.id),
         children: await ids('SELECT id FROM tasks WHERE "parentId"=$1 ORDER BY number'),
         dependents: await ids(
             tx.dialect === 'postgres'

@@ -3,10 +3,22 @@ import { aiMemberSchema } from '@clowdy/protocol';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { eachAsync, invalid, newId, requireMember, text, withSpaceWrite } from './context';
+import { recordTaskEvents } from './events';
 
 import type { BackendActor, BackendPrincipal, BackendSpaceImport, BackendSpaceImportResult } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { TaskContext } from './context';
+import type { NewTaskEvent } from './events';
+
+/** The creation and archive an imported task went through before it reached this backend, at their original times. */
+function importedEvents(tasks: BackendSpaceImport['tasks'], actor: BackendActor): NewTaskEvent[] {
+    return tasks.flatMap(item => [
+        { taskId: item.id, actor, kind: 'created' as const, createdAt: item.createdAt },
+        ...(item.archivedAt != null
+            ? [{ taskId: item.id, actor, kind: 'archived' as const, createdAt: item.archivedAt }]
+            : []),
+    ]);
+}
 
 async function mergeIntoExistingSpace(
     tx: BackendTransaction,
@@ -156,6 +168,8 @@ async function mergeIntoExistingSpace(
             );
         });
     }
+    // Imported history belongs to the importer, like the task and comment authors above.
+    await recordTaskEvents(tx, importedEvents(newTasks, actor));
     for (const { id: childId, parentId } of pendingParents) {
         await tx.execute('UPDATE tasks SET "parentId"=$1 WHERE id=$2 AND "spaceId"=$3', [parentId, childId, spaceId]);
     }
@@ -309,6 +323,8 @@ async function importIntoEmptySpace(
             );
         });
     }
+    // Imported history belongs to the importer, like the task and comment authors above.
+    await recordTaskEvents(tx, importedEvents(tasks, actor));
     for (const { id: childId, parentId } of pendingParents) {
         await tx.execute('UPDATE tasks SET "parentId"=$1 WHERE id=$2 AND "spaceId"=$3', [parentId, childId, spaceId]);
     }

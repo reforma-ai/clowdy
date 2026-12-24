@@ -292,9 +292,10 @@ export class BackendTasks {
         tx: BackendTransaction,
         principal: BackendPrincipal,
         spaceId: string,
-        reference: string
+        reference: string,
+        execution?: BackendExecution
     ): Promise<{ task: BackendTask; restored: string[] }> {
-        return unarchiveTask(this.ctx, tx, principal, spaceId, reference);
+        return unarchiveTask(this.ctx, tx, principal, spaceId, reference, execution);
     }
 
     archived(

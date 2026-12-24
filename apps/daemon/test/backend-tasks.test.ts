@@ -550,6 +550,16 @@ test('archive takes closed batches off the board, refuses open or claimed ones, 
     expect((await call(alice.token, 'POST', path(`tasks/${stage.key}/unarchive`))).status).toBe(400);
     const restored = await call(alice.token, 'POST', path(`tasks/${epic.key}/unarchive`));
     expect(restored.body.restored).toEqual([epic.id, stage.id]);
+    // Every step names who made it, down to the worker's chat.
+    await call(machine.credential.token, 'POST', path(`tasks/${claimed.key}/unarchive`), undefined, header('cht_b'));
+    const { events } = (await call(alice.token, 'GET', path(`tasks/${claimed.key}`))).body as BackendTaskDetail;
+    expect(events!.map(event => [event.kind, event.actor.kind === 'agent' ? event.actor.chatId : 'user'])).toEqual([
+        ['created', 'user'],
+        ['edited', 'cht_a'],
+        ['archived', 'cht_a'],
+        ['restored', 'cht_b'],
+    ]);
+    await call(alice.token, 'POST', path(`tasks/${claimed.key}/archive`), {});
     // Archiving and restoring change the task, so a stale expectedRevision no longer applies.
     expect(restored.body.task.revision).toBeGreaterThan(archived.body.task.revision);
     expect(archived.body.task.revision).toBeGreaterThan(epic.revision);
@@ -861,7 +871,8 @@ test('starting a shared task chat waits on a cache miss and refreshes a cached t
             } else if (path.endsWith('/settings/resolved')) {
                 await gate.promise;
             }
-            return fetch(new Request(`${url}${path}`, request));
+            // Pass a compressed body through as it is: fetch would unpack it and keep the gzip header.
+            return fetch(new Request(`${url}${path}`, request), { decompress: false });
         },
     });
     cleanup.push(() => {

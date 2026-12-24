@@ -1,12 +1,14 @@
 import { TASK_LABEL_COLORS } from '@clowdy/protocol';
 
-import { queryOne } from '../database';
+import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
+import { hydrateTasks } from './board';
 import { invalid, list, mapAsync, newId, requireMember, text, withSpaceWrite } from './context';
+import { recordTaskChanges } from './events';
 
 import type { BackendPrincipal, BackendTaskLabel } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
-import type { TaskContext } from './context';
+import type { TaskContext, TaskRow } from './context';
 
 export async function resolveLabelIds(tx: BackendTransaction, spaceId: string, names: unknown): Promise<string[]> {
     return [
@@ -131,15 +133,24 @@ export async function deleteTaskLabel(
 ): Promise<{
     labelId: string;
 }> {
-    await requireMember(ctx, tx, principal, spaceId);
+    const { actor } = await requireMember(ctx, tx, principal, spaceId);
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
         if (!(await queryOne(tx, 'SELECT 1 FROM task_labels WHERE id=$1 AND "spaceId"=$2', [labelId, spaceId])))
             throw new BackendError('not_found', 'Label not found');
+        const now = Date.now();
+        const rows = await queryAll<TaskRow>(
+            tx,
+            'SELECT * FROM tasks WHERE id IN (SELECT "taskId" FROM task_label_links WHERE "labelId"=$1)',
+            [labelId]
+        );
+        const before = await hydrateTasks(ctx, tx, spaceId, rows);
         await tx.execute(
             'UPDATE tasks SET revision=revision+1, "updatedAt"=$1 WHERE id IN (SELECT "taskId" FROM task_label_links WHERE "labelId"=$2)',
-            [Date.now(), labelId]
+            [now, labelId]
         );
         await tx.execute('DELETE FROM task_label_links WHERE "labelId"=$1', [labelId]);
+        // Recorded while the label still exists: its name is the value the tasks lose.
+        await recordTaskChanges(tx, actor, before, await hydrateTasks(ctx, tx, spaceId, rows), now);
         await tx.execute('DELETE FROM task_labels WHERE id=$1', [labelId]);
         return { labelId };
     });

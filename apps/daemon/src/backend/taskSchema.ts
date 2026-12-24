@@ -1,3 +1,9 @@
+/** The attributed history of a task: one row per creation, changed field, archive and restore. */
+export const TASK_EVENTS_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS task_events (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), actor TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('created','edited','archived','restored')), field TEXT, fromValue TEXT, toValue TEXT, createdAt INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS task_events_task ON task_events(taskId, createdAt);
+`;
+
 /** Canonical task tables of the collaboration backend. A new database: there is no import of the execution daemon's tasks.
  * AI profile and assignment tables are additive: the existing human foreign key and backend v9 data remain intact.
  */
@@ -58,6 +64,7 @@ export const TASK_SCHEMA = `
         detachedAt INTEGER
     );
     CREATE INDEX IF NOT EXISTS task_attachments_task ON task_attachments(taskId, detachedAt, createdAt);
+    ${TASK_EVENTS_SCHEMA}
 `;
 
 export const ATTACHMENT_DELETION_SCHEMA = `

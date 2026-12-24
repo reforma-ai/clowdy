@@ -413,10 +413,111 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const detail = await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, 'c'));
             expect(detail.task.dependsOn).toEqual(['b', 'a']);
             expect(detail.comments.map(comment => comment.id)).toEqual(['z', 'y']);
+            expect(detail.events).toEqual([
+                {
+                    id: expect.any(String),
+                    taskId: 'c',
+                    actor: { kind: 'user', userId: boot.user.id },
+                    kind: 'created',
+                    createdAt: 1,
+                },
+            ]);
             expect(
                 (await store.db.write(tx => tasks.create(tx, boot.client.principal, spaceId, { title: 'Continued' })))
                     .key
             ).toBe('IMP-10');
+        });
+        const history = async (taskId: string) =>
+            (await store.db.read(tx => tasks.detail(tx, boot.client.principal, spaceId, taskId))).events!.map(
+                ({ kind, field, from, to }) => [kind, field, from, to].filter(value => value !== undefined).join(' | ')
+            );
+        test('records one attributed event per changed field and none for a no-op or a refused update', async () => {
+            const principal = boot.client.principal;
+            const create = (title: string) => store.db.write(tx => tasks.create(tx, principal, spaceId, { title }));
+            const other = await create('Other');
+            const task = await create('Before');
+            const input = {
+                title: 'After',
+                description: 'Text',
+                status: 'In progress',
+                priority: 'high' as const,
+                estimate: 'm' as const,
+                assigneeUserId: boot.user.id,
+                parent: other.key,
+                labels: ['ui', 'api'],
+                dependsOn: [other.key],
+                references: [{ folderId: 'app', path: 'src' }],
+            };
+            const update = (value: Parameters<typeof tasks.update>[4]) =>
+                store.db.write(tx => tasks.update(tx, principal, spaceId, task.id, value));
+            await update(input);
+            const recorded = [
+                'created',
+                'edited | title | Before | After',
+                'edited | description',
+                'edited | status | To do | In progress',
+                'edited | priority | high',
+                'edited | estimate | m',
+                `edited | assignee | ${boot.user.name}`,
+                `edited | parent | ${other.key}`,
+                'edited | labels | ui, api',
+                `edited | dependencies | ${other.key}`,
+                'edited | references',
+            ];
+            expect(await history(task.id)).toEqual(recorded);
+            await update(input);
+            await update({ title: ' After ', labels: ['api', 'ui'] });
+            await expect(update({ title: 'Lost', dependsOn: [task.id] })).rejects.toMatchObject({ code: 'invalid' });
+            await expect(update({ title: 'Lost', expectedRevision: 1 })).rejects.toMatchObject({ code: 'conflict' });
+            expect(await history(task.id)).toEqual(recorded);
+            await update({ priority: null });
+            expect((await history(task.id)).at(-1)).toBe('edited | priority | high');
+            const { events } = await store.db.read(tx => tasks.detail(tx, principal, spaceId, task.id));
+            expect(events!.at(-1)).toEqual({
+                id: expect.any(String),
+                taskId: task.id,
+                actor: { kind: 'user', userId: boot.user.id },
+                kind: 'edited',
+                field: 'priority',
+                from: 'high',
+                createdAt: expect.any(Number),
+            });
+        });
+        test('records cancel, archive and restore for the whole batch, and nothing for the retention sweep', async () => {
+            const principal = boot.client.principal;
+            const parent = await store.db.write(tx => tasks.create(tx, principal, spaceId, { title: 'Parent' }));
+            const child = await store.db.write(tx =>
+                tasks.create(tx, principal, spaceId, { title: 'Child', parent: parent.id, status: 'done' })
+            );
+            await store.db.write(tx => tasks.archive(tx, principal, spaceId, parent.id, true));
+            await store.db.write(tx => tasks.archive(tx, principal, spaceId, parent.id, true));
+            await store.db.write(tx => tasks.unarchive(tx, principal, spaceId, parent.id));
+            await store.db.write(tx => tasks.unarchive(tx, principal, spaceId, parent.id));
+            const recorded = ['created', 'edited | status | To do | Canceled', 'archived', 'restored'];
+            expect(await history(parent.id)).toEqual(recorded);
+            expect(await history(child.id)).toEqual(['created', 'archived', 'restored']);
+            await store.db.write(tx => tasks.archiveForRetention(tx, spaceId, [parent.id], Date.now()));
+            expect(await history(parent.id)).toEqual(recorded);
+        });
+        test('deleting a task or a label records what the other tasks lose and drops the deleted history', async () => {
+            const principal = boot.client.principal;
+            const create = (input: Parameters<typeof tasks.create>[3]) =>
+                store.db.write(tx => tasks.create(tx, principal, spaceId, input));
+            const top = await create({ title: 'Top' });
+            const middle = await create({ title: 'Middle', parent: top.id });
+            const child = await create({ title: 'Child', parent: middle.id, labels: ['ui'] });
+            const dependent = await create({ title: 'Dependent', dependsOn: [middle.id] });
+            await fileWrite((tx, files) => tasks.remove(tx, files, principal, spaceId, middle.id));
+            await store.db.write(tx => tasks.deleteLabel(tx, principal, spaceId, child.labelIds[0]!));
+            expect(await history(child.id)).toEqual([
+                'created',
+                `edited | parent | ${middle.key} | ${top.key}`,
+                'edited | labels | ui',
+            ]);
+            expect(await history(dependent.id)).toEqual(['created', `edited | dependencies | ${middle.key}`]);
+            expect(
+                await store.db.read(tx => tx.all('SELECT id FROM task_events WHERE "taskId"=$1', [middle.id]))
+            ).toEqual([]);
         });
         test('isolates task reads from another space and rolls back numbering', async () => {
             const task = await store.db.write(tx =>
