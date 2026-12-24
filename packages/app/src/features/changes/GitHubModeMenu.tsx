@@ -15,9 +15,6 @@ export function GitHubModeMenu({ controller, disabled }: { controller: GitHubAcc
 
     return (
         <div className={styles.githubAccess}>
-            <Text variant="xs" weight="medium" color="secondary">
-                GitHub
-            </Text>
             <div className={styles.githubAccessRow} aria-busy={switching !== undefined || undefined}>
                 <Text variant="xs" color="secondary">
                     {m.desktop_git_access_label()}
