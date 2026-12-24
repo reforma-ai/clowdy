@@ -188,13 +188,6 @@
     gap: var(--spacing-md);
 }
 
-.deviceCard {
-    display: flex;
-    flex-direction: column;
-    padding: var(--spacing-lg);
-    gap: var(--spacing-lg);
-}
-
 .computerHeader {
     display: flex;
     align-items: center;

@@ -568,90 +568,84 @@ export const MachinesPage = observer(function MachinesPage() {
             <CloudSection />
             {!root?.cloudOnly && (
                 <SettingsLayout.Section title={m.desktop_connections_this_device()}>
-                    <SettingsLayout.Card as="section" divided={false} aria-label={headline}>
-                        <SettingsLayout.Block className={styles.deviceCard}>
-                            <div className={styles.computerHeader}>
-                                <div className={styles.pairedBadge} aria-hidden>
-                                    <PlatformIcon size={16} />
-                                </div>
-                                <div className={styles.computerIdentity}>
-                                    <div className={styles.computerNameRow}>
-                                        <Text variant="heading-4" truncate>
-                                            {headline}
-                                        </Text>
-                                        {canRenameThisDevice && thisDeviceTarget && (
-                                            <Button
-                                                variant="filling"
-                                                color="secondary"
-                                                size="xs"
-                                                iconOnly
-                                                className={styles.renameDeviceButton}
-                                                aria-label={m.common_rename()}
-                                                tooltip={m.common_rename()}
-                                                onPress={() => renameThisDevice(thisDeviceTarget)}
-                                            >
-                                                <EditPen size={14} aria-hidden />
-                                            </Button>
-                                        )}
-                                    </div>
-                                    <Text variant="xs" color="secondary">
-                                        {subtitle}
-                                    </Text>
-                                </div>
-                                {cloudMachine &&
-                                    cloud?.backendId &&
-                                    cloud.user?.id === cloudMachine.ownerUserId &&
-                                    root?.transport && (
-                                        <DeviceClientConfirmation
-                                            key={JSON.stringify([
-                                                cloud.id,
-                                                cloud.url,
-                                                cloud.backendId,
-                                                cloud.user.id,
-                                                cloudMachine.id,
-                                            ])}
-                                            backendId={cloud.backendId}
-                                            connectionId={cloud.id}
-                                            transport={root.transport}
-                                            onReviewRequest={openActiveSessions}
-                                        />
-                                    )}
+                    <SettingsLayout.Card as="section" aria-label={headline}>
+                        <SettingsLayout.Block className={styles.computerHeader}>
+                            <div className={styles.pairedBadge} aria-hidden>
+                                <PlatformIcon size={16} />
                             </div>
-                            {backends.bridge && cloud && (
-                                <>
-                                    <SettingsLayout.Card divided>
-                                        <SettingsLayout.Row
-                                            icon={<Plug size={16} />}
-                                            title={m.desktop_connections_remote_access()}
-                                            description={m.desktop_connections_remote_access_clients()}
+                            <div className={styles.computerIdentity}>
+                                <div className={styles.computerNameRow}>
+                                    <Text variant="heading-4" truncate>
+                                        {headline}
+                                    </Text>
+                                    {canRenameThisDevice && thisDeviceTarget && (
+                                        <Button
+                                            variant="filling"
+                                            color="secondary"
+                                            size="xs"
+                                            iconOnly
+                                            className={styles.renameDeviceButton}
+                                            aria-label={m.common_rename()}
+                                            tooltip={m.common_rename()}
+                                            onPress={() => renameThisDevice(thisDeviceTarget)}
                                         >
-                                            <Switch
-                                                size="sm"
-                                                isPending={togglingRemote}
-                                                isSelected={remoteControlOn}
-                                                onChange={next => void onToggleRemoteControl(next)}
-                                            />
-                                        </SettingsLayout.Row>
-                                        {remoteControlOn && (
-                                            <SettingsLayout.Row
-                                                icon={<Mug size={16} />}
-                                                title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
-                                                description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
-                                            >
-                                                <Switch
-                                                    size="sm"
-                                                    isDisabled={
-                                                        !root?.transport || sleepMode === undefined || savingSleep
-                                                    }
-                                                    isSelected={sleepMode === 'always'}
-                                                    onChange={next => void onToggleKeepAwake(next)}
-                                                />
-                                            </SettingsLayout.Row>
-                                        )}
-                                    </SettingsLayout.Card>
-                                </>
-                            )}
+                                            <EditPen size={14} aria-hidden />
+                                        </Button>
+                                    )}
+                                </div>
+                                <Text variant="xs" color="secondary">
+                                    {subtitle}
+                                </Text>
+                            </div>
+                            {cloudMachine &&
+                                cloud?.backendId &&
+                                cloud.user?.id === cloudMachine.ownerUserId &&
+                                root?.transport && (
+                                    <DeviceClientConfirmation
+                                        key={JSON.stringify([
+                                            cloud.id,
+                                            cloud.url,
+                                            cloud.backendId,
+                                            cloud.user.id,
+                                            cloudMachine.id,
+                                        ])}
+                                        backendId={cloud.backendId}
+                                        connectionId={cloud.id}
+                                        transport={root.transport}
+                                        onReviewRequest={openActiveSessions}
+                                    />
+                                )}
                         </SettingsLayout.Block>
+                        {backends.bridge && cloud && (
+                            <>
+                                <SettingsLayout.Row
+                                    icon={<Plug size={16} />}
+                                    title={m.desktop_connections_remote_access()}
+                                    description={m.desktop_connections_remote_access_clients()}
+                                >
+                                    <Switch
+                                        size="sm"
+                                        isPending={togglingRemote}
+                                        isSelected={remoteControlOn}
+                                        onChange={next => void onToggleRemoteControl(next)}
+                                    />
+                                </SettingsLayout.Row>
+                                {remoteControlOn && (
+                                    <SettingsLayout.Row
+                                        icon={<Mug size={16} />}
+                                        title={m.desktop_connections_keep_v0_awake({ v0: computerPhrase })}
+                                        description={m.desktop_connections_prevent_idle_sleep_while_remote_access_is_enabled()}
+                                    >
+                                        <Switch
+                                            size="sm"
+                                            isDisabled={!root?.transport || sleepMode === undefined || savingSleep}
+                                            isSelected={sleepMode === 'always'}
+                                            onChange={next => void onToggleKeepAwake(next)}
+                                        />
+                                    </SettingsLayout.Row>
+                                )}
+                            </>
+                        )}
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
