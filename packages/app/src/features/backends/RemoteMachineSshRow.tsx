@@ -43,7 +43,12 @@ import { renameMachine, unpairMachine } from './backendActions';
 import { backends } from './backendsStore';
 import { DeviceName } from './DeviceName';
 import { openRenameDeviceDialog, openRenameMachineDialog } from './RenameMachineDialog';
-import { ServerAutoUpdateMenuSection, type ServerAutoUpdateRequest } from './ServerAutoUpdateMenu';
+import {
+    ServerAutoUpdateMenuSection,
+    type ServerAutoUpdateRequest,
+    ServerUpdateMenuSection,
+    type ServerUpdateRequest,
+} from './ServerAutoUpdateMenu';
 
 import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
@@ -90,6 +95,7 @@ export interface RemoteMachineSshRowProps {
     environment: RemoteEnvironment;
     status: RemoteStatus;
     paired?: PairedSshMachine;
+    cloudUpdate?: ServerUpdateRequest;
     cloudAutoUpdate?: ServerAutoUpdateRequest;
     cloudAutoUpdateKey?: string;
     unpairTargets?: readonly PairedMachineRef[];
@@ -239,6 +245,7 @@ export function RemoteMachineSshRow({
     status,
     paired,
     cloudAutoUpdate,
+    cloudUpdate,
     cloudAutoUpdateKey,
     unpairTargets,
     onConfirmClient,
@@ -282,7 +289,14 @@ export function RemoteMachineSshRow({
     const live = status.state === 'connected' || status.state === 'connecting' || status.state === 'reconnecting';
     const needsInstallCheck =
         environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon';
-    const needsUpdateCheck = environment.transport !== 'direct' && status.state === 'connected';
+    const managedUpdate =
+        status.state === 'connected' && bridge.checkServerUpdate && bridge.applyServerUpdate
+            ? {
+                  check: () => bridge.checkServerUpdate!(environment.id),
+                  apply: (version: number) => bridge.applyServerUpdate!(environment.id, version),
+              }
+            : cloudUpdate;
+    const needsUpdateCheck = !managedUpdate && environment.transport !== 'direct' && status.state === 'connected';
     const canUninstall =
         !installing &&
         !isUpdating &&
@@ -467,7 +481,7 @@ export function RemoteMachineSshRow({
                     await bridge.update(environment.id);
                     if (useSharedCache) remoteEnvironments.setUpdateCheck(environment.id, undefined);
                     setUpdateCheck(undefined);
-                    toast.success({ message: m.desktop_connections_server_updated() });
+                    toast.info({ message: m.desktop_connections_updating_server() });
                 } finally {
                     progress.close();
                 }
@@ -558,7 +572,7 @@ export function RemoteMachineSshRow({
         !installing && !isUninstalling && !checkingInstall && !showNotInstalled && status.state === 'failed'
     );
     const showUpdateAvailable = Boolean(
-        status.state === 'connected' && !updating && !isUninstalling && updateCheck?.available
+        !managedUpdate && status.state === 'connected' && !updating && !isUninstalling && updateCheck?.available
     );
     const showNotice = Boolean(
         !installing &&
@@ -702,16 +716,25 @@ export function RemoteMachineSshRow({
                                         isDisabled={running === 'disconnect'}
                                     />
                                 )}
-                                {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
-                                    <MenuItem
-                                        id="update"
-                                        text={
-                                            updateCheck?.available
-                                                ? m.desktop_connections_update_server()
-                                                : m.desktop_connections_check_for_server_updates()
-                                        }
-                                        icon={<Refresh />}
-                                        isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
+                                {!managedUpdate &&
+                                    environment.transport !== 'direct' &&
+                                    status.state === 'connected' &&
+                                    !isUpdating && (
+                                        <MenuItem
+                                            id="update"
+                                            text={
+                                                updateCheck?.available
+                                                    ? m.desktop_connections_update_server()
+                                                    : m.desktop_connections_check_for_server_updates()
+                                            }
+                                            icon={<Refresh />}
+                                            isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
+                                        />
+                                    )}
+                                {managedUpdate && (
+                                    <ServerUpdateMenuSection
+                                        targetKey={`device:${environment.id}:${status.state}`}
+                                        request={managedUpdate}
                                     />
                                 )}
                                 {autoUpdate && !isInstalling && !isUpdating && !isUninstalling && (

@@ -739,109 +739,26 @@ describe('installations, updates, and lifecycle', () => {
         expect(service.state().statuses[id]).toMatchObject({ state: 'connected', serverVersion: '1' });
     });
 
-    test.each(['complete', 'cancel'] as const)('updates and reconnects: %s', async outcome => {
-        const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
-            privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-            publicKeyEncoding: { type: 'spki', format: 'pem' },
-        });
-        const archive = Buffer.from('verified package');
-        const entry = (arch: string) => ({
-            name: `clowdy-server-42-linux-${arch}.tar.gz`,
-            size: archive.length,
-            sha256: sha256(archive),
-        });
-        const manifest = signServerManifest(
-            { version: 42, protocol: 7, archives: { x64: entry('x64'), arm64: entry('arm64') } },
-            privateKey
-        );
-        const commands: string[] = [];
-        const sshRunner: SshRunner = {
-            ...runner,
-            run: async (_program, args, options) => {
-                if (args.includes('-G'))
-                    return { code: 0, signal: null, stderr: '', stdout: 'hostname build\nport 22\n' };
-                commands.push(args.at(-1)!);
-                return { code: 0, signal: null, stderr: '', stdout: options.input ? '' : 'x64 41' };
-            },
-        };
-        const { service, known, connections, states, scripts } = await setup({}, sshRunner, 0);
-        const { id } = await addEnvironment(service, 'build');
-        await known.add('build', shownKey, id);
-        await service.connect(id);
-        service.setPackageSource({
-            repo: 'example/repo',
-            shellVersion: '1.0.0',
-            bundleVersion: 42,
-            protocol: 7,
-            publicKey,
-            fetch: async url => new Response(url.endsWith('.json') ? manifest : archive),
-        });
-        if (outcome === 'cancel') scripts.build = { outcome: 'hang' };
-        const update = service.update(id);
-        if (outcome === 'cancel') {
-            await vi.waitFor(() => expect(connections).toHaveLength(2));
-            const disconnect = service.disconnect(id);
-            await expect(update).rejects.toThrow();
-            await disconnect;
-            expect(service.state().statuses[id]).toBeUndefined();
-            expect(service.state().updateResult).toEqual(expect.objectContaining({ id, failed: true }));
-            return;
+    test('legacy update dispatches the selected host candidate without pushing a package', async () => {
+        const { service } = await setup({ build: { outcome: 'connected', port: 51000 } });
+        const env = await service.save({ host: 'build' });
+        await service.connect(env.id);
+        const request = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                Response.json({ supported: true, installedVersion: 41, availableVersion: 42, operation: null })
+            )
+            .mockResolvedValueOnce(Response.json({ id: 'op', version: 42, status: 'running', startedAt: 1 }));
+        try {
+            await service.update(env.id);
+            expect(request).toHaveBeenLastCalledWith(
+                `http://127.0.0.1:51000${ROUTES.serverUpdate}`,
+                expect.objectContaining({ method: 'POST', body: JSON.stringify({ version: 42 }) })
+            );
+            expect(request).toHaveBeenCalledTimes(2);
+        } finally {
+            request.mockRestore();
         }
-        await update;
-        expect(commands.at(-1)).toContain('--update-only');
-        expect(connections).toHaveLength(2);
-        expect(states.some(state => state.updatingId === id && state.statuses[id]?.state === 'connecting')).toBe(true);
-        expect(service.state()).toMatchObject({
-            updateResult: { id, failed: false },
-        });
-        expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
-    });
-
-    test('does not download an update when the server is already current', async () => {
-        const sshRunner: SshRunner = {
-            ...runner,
-            run: async (_program, args) => ({
-                code: 0,
-                signal: null,
-                stderr: '',
-                stdout: args.includes('-G') ? 'hostname build\nport 22\n' : 'x64 42',
-            }),
-        };
-        const { service, known } = await setup({}, sshRunner, 0);
-        const { id } = await addEnvironment(service, 'build');
-        await known.add('build', shownKey, id);
-        await service.connect(id);
-        const fetch = vi.fn();
-        service.setPackageSource({
-            repo: 'example/repo',
-            shellVersion: '1.0.0',
-            bundleVersion: 42,
-            protocol: 7,
-            publicKey: 'key',
-            fetch,
-        });
-        await expect(service.update(id)).rejects.toThrow();
-        expect(fetch).not.toHaveBeenCalled();
-    });
-
-    test.each([undefined, 2])('refuses an update when health is unavailable or chats are active: %s', async health => {
-        const { service } = await setup({}, runner, health);
-        const { id } = await addEnvironment(service, 'build');
-        await service.connect(id);
-        service.setPackageSource({
-            repo: 'example/repo',
-            shellVersion: '1.0.0',
-            bundleVersion: 42,
-            protocol: 7,
-            publicKey: 'key',
-            fetch: async () => {
-                throw new Error('must not download');
-            },
-        });
-        await expect(service.update(id)).rejects.toThrow(
-            health === undefined ? 'health is unavailable' : 'Chats are active'
-        );
-        expect(service.state().updatingId).toBeUndefined();
     });
 
     test('dispose ends the connection without waiting', async () => {
@@ -1176,67 +1093,50 @@ test('setRemoteMachineIds emits updated state on change and skips redundant emit
     expect(listener).toHaveBeenCalledTimes(1);
 });
 
-test('remove aborts an in-progress server update instead of waiting for it to finish', async () => {
-    const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
-        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-        publicKeyEncoding: { type: 'spki', format: 'pem' },
+test('reads persisted updater outcomes after reconnect and uses only the selected authenticated tunnel', async () => {
+    const { service } = await setup({
+        build: { outcome: 'connected', port: 51000, token: 'token-build' },
+        lab: { outcome: 'connected', port: 51001, token: 'token-lab' },
     });
-    const bytes = Buffer.from('server archive');
-    const entry = (arch: string) => ({
-        name: `clowdy-server-42-linux-${arch}.tar.gz`,
-        size: bytes.length,
-        sha256: sha256(bytes),
-    });
-    const signed = signServerManifest(
-        { version: 42, protocol: 1, archives: { x64: entry('x64'), arm64: entry('arm64') } },
-        privateKey
-    );
-
-    const scripts: Record<string, Script> = {
-        build: { outcome: 'connected', port: 51000 },
-    };
-    let installStarted = false;
-    let aborted = false;
-    const { service, known } = await setup(
-        scripts,
-        {
-            ...runner,
-            run: (_program, args, options) => {
-                if (args.includes('-G'))
-                    return Promise.resolve({ code: 0, signal: null, stdout: 'hostname build\nport 22\n', stderr: '' });
-                const cmd = args.at(-1)!;
-                if (cmd.includes('readlink')) {
-                    return Promise.resolve({ code: 0, signal: null, stdout: 'x64 41', stderr: '' });
-                }
-                installStarted = true;
-                return new Promise(resolve => {
-                    options?.signal?.addEventListener('abort', () => {
-                        aborted = true;
-                        resolve({ code: null, signal: 'SIGTERM', stdout: '', stderr: '' });
-                    });
-                });
-            },
-        },
-        0
-    );
-    service.setPackageSource({
-        repo: 'example/repo',
-        shellVersion: '1.0.0',
-        bundleVersion: 42,
-        protocol: 1,
-        publicKey,
-        fetch: async url => new Response(url.endsWith('.json') ? signed : bytes),
-    });
-    const env = await service.save({ host: 'build' });
-    await known.add('build', shownKey, env.id);
-    await service.connect(env.id);
-
-    const updateOutcome = expect(service.update(env.id)).rejects.toThrow();
-    await vi.waitFor(() => expect(installStarted).toBe(true));
-
-    await service.remove(env.id);
-    await updateOutcome;
-    expect(aborted).toBe(true);
-    expect(service.state().environments).toHaveLength(0);
-    expect(service.state().updatingId).toBeUndefined();
+    const build = await service.save({ host: 'build' });
+    const lab = await service.save({ host: 'lab' });
+    await service.connect(build.id);
+    await service.connect(lab.id);
+    const running = { id: 'op', version: 42, status: 'running', startedAt: 1 };
+    const completed = { ...running, status: 'successful', finishedAt: 2 };
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(running));
+    try {
+        await expect(service.applyServerUpdate(lab.id, 0)).rejects.toThrow(RemoteInputError);
+        await expect(service.applyServerUpdate(lab.id, '42')).rejects.toThrow(RemoteInputError);
+        await expect(service.applyServerUpdate(lab.id, 42)).resolves.toEqual(running);
+        expect(request).toHaveBeenCalledExactlyOnceWith(
+            `http://127.0.0.1:51001${ROUTES.serverUpdate}`,
+            expect.objectContaining({
+                method: 'POST',
+                body: JSON.stringify({ version: 42 }),
+                headers: expect.objectContaining({ authorization: 'Bearer token-lab' }),
+            })
+        );
+        await service.disconnect(lab.id);
+        await expect(service.checkServerUpdate(lab.id)).rejects.toThrow(RemoteInputError);
+        await expect(service.applyServerUpdate(lab.id, 42)).rejects.toThrow(RemoteInputError);
+        expect(request).toHaveBeenCalledTimes(1);
+        await service.connect(lab.id);
+        request.mockResolvedValue(
+            Response.json({ supported: true, installedVersion: 42, availableVersion: null, operation: completed })
+        );
+        await expect(service.checkServerUpdate(lab.id)).resolves.toMatchObject({
+            installedVersion: 42,
+            operation: completed,
+        });
+        expect(request).toHaveBeenLastCalledWith(
+            `http://127.0.0.1:51001${ROUTES.serverUpdate}`,
+            expect.objectContaining({
+                method: 'GET',
+                headers: expect.objectContaining({ authorization: 'Bearer token-lab' }),
+            })
+        );
+    } finally {
+        request.mockRestore();
+    }
 });

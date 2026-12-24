@@ -4338,5 +4338,7 @@
         }
     ],
     "desktop_settings_release_channel": "Release channel",
-    "desktop_settings_release_channel_description": "Updates apply when Clowdy restarts. Stable may wait until it catches up with Dev"
+    "desktop_settings_release_channel_description": "Updates apply when Clowdy restarts. Stable may wait until it catches up with Dev",
+    "desktop_connections_server_versions": "Installed {current}, available {available}",
+    "desktop_connections_server_operation": "Update {version}: {status}"
 }
