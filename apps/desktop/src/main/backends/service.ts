@@ -428,13 +428,31 @@ export class BackendService implements BackendsBridge {
     }
 
     #directTargetFor(selection: Readonly<WorkspaceSelection>): DaemonAddress | undefined {
-        for (const entry of this.#sshDaemons.values()) {
-            if (
-                (selection.backendId === this.#local.backendId && entry.localMachineId === selection.machineId) ||
-                entry.remoteMachineIds[selection.backendId] === selection.machineId
-            ) {
-                return entry.address;
+        // Direct SSH only resolves for this desktop user's own SSH-enrolled machines (never shared non-owner spaces).
+        if (selection.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
+            if (selection.backendId !== this.#local.backendId || this.#local.user?.id !== selection.userId) {
+                return undefined;
             }
+            for (const entry of this.#sshDaemons.values()) {
+                if (entry.localMachineId === selection.machineId) return entry.address;
+            }
+            return undefined;
+        }
+        const stored =
+            selection.connectionId === CLOUD_BACKEND_CONNECTION_ID
+                ? this.#cloudStored()
+                : this.#store.get(selection.connectionId);
+        if (
+            !stored ||
+            stored.identityRejected ||
+            this.#blocked.has(selection.connectionId) ||
+            stored.backendId !== selection.backendId ||
+            stored.userId !== selection.userId
+        ) {
+            return undefined;
+        }
+        for (const entry of this.#sshDaemons.values()) {
+            if (entry.remoteMachineIds[selection.backendId] === selection.machineId) return entry.address;
         }
         return undefined;
     }
@@ -821,6 +839,7 @@ export class BackendService implements BackendsBridge {
             const connection = new WorkspaceConnection({
                 selection: selected,
                 requiredOperations,
+                probeBackend: (target, call) => this.#call(target, { ...call, lane: 'background' }),
                 resolveDirect: candidate => this.#directTargetFor(candidate),
                 status: next => {
                     if (

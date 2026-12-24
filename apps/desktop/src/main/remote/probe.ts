@@ -12,11 +12,19 @@ export type ProbeAnswer =
     | { kind: 'closed' }
     | { kind: 'timeout' };
 
-/** One GET to `127.0.0.1:<port>`: plain `node:http` to the loopback address, so no proxy of the system or the environment is involved. */
+export interface LoopbackGetOptions {
+    host?: string;
+    headers?: Record<string, string>;
+    timeoutMs: number;
+    signal?: AbortSignal;
+    maxBytes?: number;
+}
+
+/** One GET to a loopback address (`127.0.0.1` by default): plain `node:http`, so no proxy of the system or the environment is involved. */
 export function getLoopback(
     port: number,
     route: string,
-    { headers, timeoutMs }: { headers?: Record<string, string>; timeoutMs: number }
+    { host = '127.0.0.1', headers, timeoutMs, signal, maxBytes = MAX_BODY_BYTES }: LoopbackGetOptions
 ): Promise<ProbeAnswer> {
     return new Promise(resolve => {
         let settled = false;
@@ -26,22 +34,26 @@ export function getLoopback(
             settled = true;
             resolve(answer);
         };
-        const req = request(
-            { host: '127.0.0.1', port, path: route, agent: false, headers, signal: AbortSignal.timeout(timeoutMs) },
-            response => {
-                let body = '';
+        const effectiveSignal = signal
+            ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+            : AbortSignal.timeout(timeoutMs);
+        const req = request({ host, port, path: route, agent: false, headers, signal: effectiveSignal }, response => {
+            let body = '';
 
-                response.setEncoding('utf8');
-                response.on('data', (chunk: string) => {
-                    body += chunk;
+            response.setEncoding('utf8');
+            response.on('data', (chunk: string) => {
+                body += chunk;
 
-                    if (body.length > MAX_BODY_BYTES) req.destroy();
-                });
-                response.on('end', () => finish({ kind: 'answer', status: response.statusCode ?? 0, body }));
-                response.on('error', () => finish({ kind: 'closed' }));
-                response.on('close', () => finish({ kind: 'closed' }));
-            }
-        );
+                // A body that arrived in one chunk would still reach 'end' after destroy: settle first.
+                if (body.length > maxBytes) {
+                    finish({ kind: 'closed' });
+                    req.destroy();
+                }
+            });
+            response.on('end', () => finish({ kind: 'answer', status: response.statusCode ?? 0, body }));
+            response.on('error', () => finish({ kind: 'closed' }));
+            response.on('close', () => finish({ kind: 'closed' }));
+        });
 
         req.on('error', (error: NodeJS.ErrnoException) => {
             if (error.name === 'AbortError' || error.name === 'TimeoutError') finish({ kind: 'timeout' });

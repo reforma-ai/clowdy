@@ -1,10 +1,8 @@
-import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { type DaemonInfo, type Health, PROTOCOL_HEADER, ROUTES } from '@clowdy/protocol';
 
 import { probeHealth } from './daemonProbe';
+import { type DetachedProcessExit, launchDetachedProcess } from './localProcess';
 import { loginShellPath } from './loginShell';
 
 export const HEALTH_TIMEOUT_MS = 800;
@@ -24,10 +22,7 @@ export interface DaemonLaunch {
 }
 
 /** How a launched daemon process ended. `error` is set when it could not be started at all. */
-export interface DaemonExit {
-    code: number | null;
-    error?: string;
-}
+export type DaemonExit = DetachedProcessExit;
 
 /** Everything `ensureDaemon` needs from the machine, so tests can replace it. */
 export interface DaemonHost {
@@ -69,25 +64,7 @@ async function readLogTail(file: string): Promise<string> {
 }
 
 function launch({ bun, entry, cwd, env, logPath }: DaemonLaunch): Promise<DaemonExit> {
-    mkdirSync(path.dirname(logPath), { recursive: true });
-
-    const log = openSync(logPath, 'a');
-
-    try {
-        writeSync(log, `\n--- ${new Date().toISOString()} Clowdy starts the daemon: ${bun} ${entry}\n`);
-
-        // A process of its own (setsid on POSIX), hidden on Windows, with no handle that keeps the app alive.
-        const child = spawn(bun, [entry], { cwd, env, detached: true, stdio: ['ignore', log, log], windowsHide: true });
-
-        child.unref();
-
-        return new Promise(resolve => {
-            child.once('error', error => resolve({ code: null, error: error.message }));
-            child.once('exit', code => resolve({ code }));
-        });
-    } finally {
-        closeSync(log);
-    }
+    return launchDetachedProcess({ command: bun, args: [entry], cwd, env, logPath, label: 'daemon' });
 }
 
 /**

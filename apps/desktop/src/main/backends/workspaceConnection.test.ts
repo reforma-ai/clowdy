@@ -1,6 +1,11 @@
 import { createServer, type Server } from 'node:http';
-import { MAX_BACKEND_WORKSPACE_JSON_BYTES } from '@clowdy/protocol';
+import {
+    MAX_BACKEND_WORKSPACE_JSON_BYTES,
+    MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    PROTOCOL_VERSION,
+} from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WebSocket, WebSocketServer } from 'ws';
 
 import { WorkspaceConnection } from './workspaceConnection';
 
@@ -571,6 +576,12 @@ it('prefers a healthy direct loopback SSH tunnel over backend relay and falls ba
             auth: req.headers.authorization,
             protocol: String(req.headers['x-clowdy-protocol'] ?? ''),
         });
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
         res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct-ssh"}');
     });
     await Promise.all([
@@ -624,4 +635,407 @@ it('prefers a healthy direct loopback SSH tunnel over backend relay and falls ba
         expect(await res.json()).toEqual({ via: 'relay' });
     });
     expect(relayCalls).toContain('/v1/machines/m_ssh/daemon/v1/snapshot');
+});
+
+it('serves direct SSH while Cloud backend is offline and validates protocol and machine identity', async () => {
+    let directHealth: Record<string, unknown> = {
+        ok: true,
+        protocol: PROTOCOL_VERSION,
+        machineId: 'm_ssh',
+        backendId: 'b_cloud',
+    };
+    const directServer: Server = createServer((req, res) => {
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(directHealth));
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct-offline-cloud"}');
+    });
+    await new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve));
+    cleanup.push(async () => {
+        directServer.closeAllConnections();
+        await new Promise<void>(resolve => directServer.close(() => resolve()));
+    });
+    const directPort = (directServer.address() as { port: number }).port;
+
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => {
+            throw new Error('Cloud backend offline');
+        },
+        resolveDirect: () => ({ url: `http://127.0.0.1:${directPort}`, token: 'ssh-direct-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+
+    expect(connection.status).toBe('connected');
+    const snap = await fetch(`${local.url}/v1/snapshot`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect([snap.status, await snap.json()]).toEqual([200, { via: 'direct-offline-cloud' }]);
+
+    // Interactive probe succeeds with 426 (upgrade required) while direct SSH is healthy.
+    const probe = await fetch(`${local.url}/v1/interactive`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect(probe.status).toBe(426);
+
+    // Mismatched protocol is rejected by #probeDirect().
+    directHealth = { ok: true, protocol: PROTOCOL_VERSION + 1, machineId: 'm_ssh' };
+    connection.refreshDirect();
+    await vi.waitFor(() => expect(connection.status).toBe('offline'));
+
+    // Mismatched machineId is rejected by #probeDirect().
+    directHealth = { ok: true, protocol: PROTOCOL_VERSION, machineId: 'other-machine' };
+    await connection.reconnect();
+    expect(connection.status).toBe('offline');
+
+    // Valid health restores connected state over direct SSH.
+    directHealth = { ok: true, protocol: PROTOCOL_VERSION, machineId: 'm_ssh', backendId: 'b_cloud' };
+    await connection.reconnect();
+    expect(connection.status).toBe('connected');
+});
+
+it('preserves healthy streams across route switches and only aborts streams on dead routes', async () => {
+    let relayOffline = false;
+    const relayServer: Server = createServer((req, res) => {
+        if (relayOffline) {
+            res.writeHead(503).end();
+            return;
+        }
+        if (req.url?.endsWith('/health')) {
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+            return;
+        }
+        if (req.url?.includes('/events')) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write('id: 1\ndata: relay-open\n\n');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"relay"}');
+    });
+    const directServer: Server = createServer((req, res) => {
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
+        if (req.url?.includes('/events')) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write('id: 1\ndata: direct-open\n\n');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct"}');
+    });
+    await Promise.all([
+        new Promise<void>(resolve => relayServer.listen(0, '127.0.0.1', resolve)),
+        new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    cleanup.push(async () => {
+        relayServer.closeAllConnections();
+        directServer.closeAllConnections();
+        await Promise.all([
+            new Promise<void>(resolve => relayServer.close(() => resolve())),
+            new Promise<void>(resolve => directServer.close(() => resolve())),
+        ]);
+    });
+
+    const relayPort = (relayServer.address() as { port: number }).port;
+    const directPort = (directServer.address() as { port: number }).port;
+    let directAddress: { url: string; token: string } | undefined;
+
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => ({ url: `http://127.0.0.1:${relayPort}`, token: 'cloud-tok' }),
+        resolveDirect: () => directAddress,
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+
+    // 1. Open SSE stream on Cloud relay, then bring direct SSH online: relay stream must stay alive!
+    const relayStream = await fetch(`${local.url}/v1/events`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    const relayReader = relayStream.body!.getReader();
+    expect(new TextDecoder().decode((await relayReader.read()).value)).toContain('relay-open');
+    let relayEnded = false;
+    const relayDone = relayReader
+        .read()
+        .then(() => {
+            relayEnded = true;
+        })
+        .catch(() => {
+            relayEnded = true;
+        });
+
+    directAddress = { url: `http://127.0.0.1:${directPort}`, token: 'ssh-tok' };
+    connection.refreshDirect();
+    await vi.waitFor(async () => {
+        const res = await fetch(`${local.url}/v1/snapshot`, {
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        });
+        expect(await res.json()).toEqual({ via: 'direct' });
+    });
+    expect(relayEnded).toBe(false);
+
+    // 2. Open SSE stream on direct SSH, then take Cloud relay offline: direct stream stays alive, relay stream aborts.
+    const directStream = await fetch(`${local.url}/v1/events`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    const directReader = directStream.body!.getReader();
+    expect(new TextDecoder().decode((await directReader.read()).value)).toContain('direct-open');
+    let directEnded = false;
+    void directReader
+        .read()
+        .then(() => {
+            directEnded = true;
+        })
+        .catch(() => {
+            directEnded = true;
+        });
+
+    relayOffline = true;
+    connection.refreshDirect();
+    await vi.waitFor(() => expect(relayEnded).toBe(true));
+    await relayDone;
+    expect(connection.status).toBe('connected');
+    expect(directEnded).toBe(false);
+});
+
+it('allows >8 MiB fs-write and skips relay-only operation caps on direct SSH', async () => {
+    let receivedBytes = 0;
+    const directServer: Server = createServer(async (req, res) => {
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
+        let total = 0;
+        for await (const chunk of req) total += (chunk as Buffer).length;
+        receivedBytes = total;
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ bytes: total }));
+    });
+    const relayServer: Server = createServer((_req, res) => {
+        // Relay advertises a restricted subset of operations.
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+            JSON.stringify({
+                ok: true,
+                workspace: { operations: ['health', 'snapshot', 'interactive', 'workspace-command'], revision: 1 },
+            })
+        );
+    });
+    await Promise.all([
+        new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve)),
+        new Promise<void>(resolve => relayServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    cleanup.push(async () => {
+        directServer.closeAllConnections();
+        relayServer.closeAllConnections();
+        await Promise.all([
+            new Promise<void>(resolve => directServer.close(() => resolve())),
+            new Promise<void>(resolve => relayServer.close(() => resolve())),
+        ]);
+    });
+    const directPort = (directServer.address() as { port: number }).port;
+    const relayPort = (relayServer.address() as { port: number }).port;
+
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => ({ url: `http://127.0.0.1:${relayPort}`, token: 'cloud-tok' }),
+        resolveDirect: () => ({ url: `http://127.0.0.1:${directPort}`, token: 'ssh-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+
+    // 9 MiB exceeds the 8 MiB relay cap (`MAX_BACKEND_WORKSPACE_WRITE_BYTES`) and `fs-write` is absent from relay's operations.
+    const payloadSize = MAX_BACKEND_WORKSPACE_WRITE_BYTES + 1024 * 1024;
+    const payload = Buffer.alloc(payloadSize, 0x61);
+    const res = await fetch(`${local.url}/v1/projects/project/fs/file?folderId=folder&path=large.bin`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        body: payload,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ bytes: payloadSize });
+    expect(receivedBytes).toBe(payloadSize);
+});
+
+it('clears direct SSH immediately on ECONNRESET and fails over seamlessly to Cloud relay for HTTP and WebSocket', async () => {
+    let resetDirect = false;
+    const relayServer: Server = createServer((req, res) => {
+        if (req.url?.endsWith('/health')) {
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"relay-fallback"}');
+    });
+    const relayWs = new WebSocketServer({ noServer: true });
+    relayServer.on('upgrade', (req, socket, head) => {
+        relayWs.handleUpgrade(req, socket, head, client => {
+            client.send(JSON.stringify({ via: 'relay-ws' }));
+        });
+    });
+
+    const directServer: Server = createServer((req, res) => {
+        if (req.url === '/v1/health') {
+            if (resetDirect) {
+                req.socket.resetAndDestroy();
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
+        if (resetDirect) {
+            req.socket.resetAndDestroy();
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct"}');
+    });
+    directServer.on('upgrade', (_req, socket) => {
+        socket.destroy();
+    });
+
+    await Promise.all([
+        new Promise<void>(resolve => relayServer.listen(0, '127.0.0.1', resolve)),
+        new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    cleanup.push(async () => {
+        for (const client of relayWs.clients) client.terminate();
+        relayWs.close();
+        relayServer.closeAllConnections();
+        directServer.closeAllConnections();
+        await Promise.all([
+            new Promise<void>(resolve => relayServer.close(() => resolve())),
+            new Promise<void>(resolve => directServer.close(() => resolve())),
+        ]);
+    });
+
+    const relayPort = (relayServer.address() as { port: number }).port;
+    const directPort = (directServer.address() as { port: number }).port;
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => ({ url: `http://127.0.0.1:${relayPort}`, token: 'cloud-tok' }),
+        resolveDirect: () => ({ url: `http://127.0.0.1:${directPort}`, token: 'ssh-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+
+    // Trigger ECONNRESET on direct SSH; GET /v1/snapshot seamlessly falls back to Cloud relay.
+    resetDirect = true;
+    const res = await fetch(`${local.url}/v1/snapshot`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect([res.status, await res.json()]).toEqual([200, { via: 'relay-fallback' }]);
+
+    // Re-enable direct health, then fail only the WebSocket upgrade on direct SSH -> falls back to relay WS.
+    resetDirect = false;
+    connection.refreshDirect();
+    await vi.waitFor(async () => {
+        const probe = await fetch(`${local.url}/v1/snapshot`, {
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        });
+        expect(await probe.json()).toEqual({ via: 'direct' });
+    });
+
+    const ws = new WebSocket(`${local.url.replace('http', 'ws')}/v1/interactive`, ['clowdy.interactive.v1'], {
+        origin: 'app://clowdy',
+        headers: { authorization: `Bearer ${local.token}` },
+    });
+    cleanup.push(async () => {
+        ws.terminate();
+    });
+    const firstFrame = await new Promise<string>((resolve, reject) => {
+        ws.once('message', data => resolve(Buffer.from(data as Buffer).toString('utf8')));
+        ws.once('error', reject);
+    });
+    expect(JSON.parse(firstFrame)).toEqual({ via: 'relay-ws' });
+});
+
+it('separates relay persistent stream limits from HTTP calls, uses pooled probeBackend, and emits daemonFailureEnvelope', async () => {
+    const probedLanes: Array<string | undefined> = [];
+    const server: Server = createServer((req, res) => {
+        if (req.url?.includes('/events')) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write('id: 1\ndata: ok\n\n');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    cleanup.push(async () => {
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+    });
+    const { port } = server.address() as { port: number };
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_1' },
+        resolve: async () => ({ url: `http://127.0.0.1:${port}`, token: 'tok' }),
+        probeBackend: async (_target, call) => {
+            probedLanes.push(call.lane);
+            return {
+                ok: true,
+                status: 200,
+                body: {
+                    ok: true,
+                    workspace: {
+                        operations: ['health', 'snapshot', 'events', 'interactive', 'workspace-command'],
+                        revision: 1,
+                    },
+                },
+            };
+        },
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    expect(probedLanes).toEqual(['background']);
+
+    const local = connection.address!;
+    const req = (path: string, init: RequestInit = {}) =>
+        fetch(`${local.url}${path}`, {
+            ...init,
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy', ...init.headers },
+        });
+
+    // Proxy-generated 400 and 501 return daemonFailureEnvelope JSON.
+    const badRoute = await req('/v1/commands');
+    expect([badRoute.status, badRoute.headers.get('content-type')]).toEqual([400, 'application/json']);
+    expect(await badRoute.json()).toMatchObject({ ok: false, error: { code: 'invalid' } });
+
+    const unsupported = await req('/v1/projects/project/path/resolve?folderId=folder&path=a');
+    expect([unsupported.status, unsupported.headers.get('content-type')]).toEqual([501, 'application/json']);
+    expect(await unsupported.json()).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable', details: { reason: 'unsupported' } },
+    });
+
+    // Open 16 persistent SSE streams on relay; 17th SSE gets 429 envelope while normal HTTP still succeeds.
+    const controllers: AbortController[] = [];
+    for (let i = 0; i < 16; i++) {
+        const controller = new AbortController();
+        controllers.push(controller);
+        const sse = await req('/v1/events', { signal: controller.signal });
+        expect(sse.status).toBe(200);
+        await sse.body!.getReader().read();
+    }
+
+    const seventeenth = await req('/v1/events');
+    expect([seventeenth.status, seventeenth.headers.get('content-type')]).toEqual([429, 'application/json']);
+    expect(await seventeenth.json()).toMatchObject({
+        ok: false,
+        error: { code: 'unavailable', details: { reason: 'busy' } },
+    });
+
+    // Normal transient HTTP calls are NOT starved by 16 persistent relay streams.
+    const httpOk = await req('/v1/snapshot');
+    expect(httpOk.status).toBe(200);
+
+    for (const c of controllers) c.abort();
 });

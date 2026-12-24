@@ -1,10 +1,16 @@
 import { existsSync } from 'node:fs';
-import { request } from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { BACKEND_PROTOCOL_VERSION, type BackendIdentity, backendDataDir, PROTOCOL_HEADER } from '@clowdy/protocol';
 
 import { type DaemonExit, type DaemonHost, type DaemonLaunch, nodeHost } from '../daemonHost';
+import {
+    launchDetachedProcess,
+    parseJsonObject,
+    probeLoopbackJson,
+    sanitizeSpawnEnv,
+    waitForDetachedStart,
+} from '../localProcess';
 
 import type { BackendResponse } from '../../shared/backends';
 import type { BackendCall } from './client';
@@ -72,26 +78,12 @@ export type LocalBackendResult =
     | { kind: 'unavailable'; detail: string }
     | { kind: 'failed'; detail: string };
 
-function parseJson(text: string | undefined): Record<string, unknown> | undefined {
-    if (text === undefined) return undefined;
-
-    try {
-        const value: unknown = JSON.parse(text);
-
-        return typeof value === 'object' && value !== null && !Array.isArray(value)
-            ? (value as Record<string, unknown>)
-            : undefined;
-    } catch {
-        return undefined;
-    }
-}
-
 const isPort = (value: unknown): value is number =>
     Number.isInteger(value) && (value as number) > 0 && (value as number) <= 65535;
 
 /** The contents of `endpoint.json`; a loopback address only, since this app starts the backend itself. */
 export function parseEndpoint(text: string | undefined): BackendEndpoint | undefined {
-    const raw = parseJson(text);
+    const raw = parseJsonObject(text);
 
     if (!raw) return undefined;
 
@@ -135,7 +127,7 @@ export function parseEndpoint(text: string | undefined): BackendEndpoint | undef
 
 /** The member credential of `local-credentials.json`. The administrative one is read by nobody here. */
 export function parseLocalCredentials(text: string | undefined): LocalCredentials | undefined {
-    const raw = parseJson(text);
+    const raw = parseJsonObject(text);
 
     if (!raw) return undefined;
 
@@ -181,19 +173,8 @@ export function backendEntry(daemonEntry: string): string {
 
 /** The environment of the backend: the app's own minus what only makes sense inside Electron, with the data folder pinned. */
 export function backendEnvironment(env: NodeJS.ProcessEnv, dataDir: string): Record<string, string> {
-    const result: Record<string, string> = {};
-
-    for (const [name, value] of Object.entries(env)) {
-        const upper = name.toUpperCase();
-
-        // The daemon's data folder and port are not the backend's; its address and TLS settings come from its own variables only.
-        if (
-            value !== undefined &&
-            !upper.startsWith('ELECTRON_') &&
-            !['CHROME_DESKTOP', 'CHROME_CRASHPAD_PIPE_NAME'].includes(upper)
-        )
-            result[name] = value;
-    }
+    // The daemon's data folder and port are not the backend's; its address and TLS settings come from its own variables only.
+    const result = sanitizeSpawnEnv(env);
 
     result.CLOWDY_BACKEND_DATA_DIR = dataDir;
     result.CLOWDY_BACKEND_LOCAL = '1';
@@ -309,22 +290,19 @@ export async function ensureLocalBackend(context: LocalBackendContext): Promise<
         return failure(`The backend could not be started (${error instanceof Error ? error.message : String(error)})`);
     }
 
-    let deadline = host.now() + START_TIMEOUT_MS;
-    let exit: DaemonExit | undefined;
-
-    void exited.then(result => {
-        exit = result;
-        // A process that never started cannot have lost the race for the lock.
-        deadline = Math.min(deadline, host.now() + (result.error ? 0 : EXIT_GRACE_MS));
+    const outcome = await waitForDetachedStart({
+        exited,
+        check: () => findRunningBackend(context),
+        now: () => host.now(),
+        sleep: ms => host.sleep(ms),
+        timeoutMs: START_TIMEOUT_MS,
+        pollIntervalMs: POLL_INTERVAL_MS,
+        exitGraceMs: EXIT_GRACE_MS,
     });
 
-    while (host.now() < deadline) {
-        const found = await findRunningBackend(context);
+    if (outcome.kind === 'ready') return { kind: 'running', ...outcome.value, launched: true };
 
-        if (found) return { kind: 'running', ...found, launched: true };
-
-        await host.sleep(POLL_INTERVAL_MS);
-    }
+    const { exit } = outcome;
 
     // Exited because another process holds the lock, and no backend of ours answers: nothing this app may stop.
     if (exit && !exit.error && (await lockHeld(context))) return { kind: 'unavailable', detail: LOCK_HELD_DETAIL };
@@ -340,51 +318,22 @@ export async function ensureLocalBackend(context: LocalBackendContext): Promise<
 
 /** `GET /v1/identity` of the backend on a loopback port, over plain `node:http` (no system proxy). `undefined` for any failure. */
 export function probeIdentity(endpoint: BackendEndpoint, token: string): Promise<BackendIdentity | undefined> {
-    return new Promise(resolve => {
-        const req = request(
-            {
-                host: '127.0.0.1',
-                port: endpoint.port,
-                path: '/v1/identity',
-                agent: false,
-                headers: {
-                    authorization: `Bearer ${token}`,
-                    'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-                },
-                signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-            },
-            response => {
-                if (response.statusCode !== 200) {
-                    response.resume();
-                    resolve(undefined);
+    return probeLoopbackJson({
+        port: endpoint.port,
+        path: '/v1/identity',
+        headers: {
+            authorization: `Bearer ${token}`,
+            'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+        },
+        timeoutMs: PROBE_TIMEOUT_MS,
+        maxBytes: MAX_IDENTITY_BYTES,
+        parse: raw => {
+            const principal = raw.principal as { kind?: unknown } | undefined;
 
-                    return;
-                }
-
-                let body = '';
-
-                response.setEncoding('utf8');
-                response.on('data', (chunk: string) => {
-                    body += chunk;
-
-                    if (body.length > MAX_IDENTITY_BYTES) req.destroy();
-                });
-                response.on('end', () => {
-                    const raw = parseJson(body);
-                    const principal = raw?.principal as { kind?: unknown } | undefined;
-
-                    resolve(
-                        raw && typeof raw.backendId === 'string' && typeof principal?.kind === 'string'
-                            ? (raw as unknown as BackendIdentity)
-                            : undefined
-                    );
-                });
-                response.on('close', () => resolve(undefined));
-            }
-        );
-
-        req.on('error', () => resolve(undefined));
-        req.end();
+            return typeof raw.backendId === 'string' && typeof principal?.kind === 'string'
+                ? (raw as unknown as BackendIdentity)
+                : undefined;
+        },
     });
 }
 
@@ -396,7 +345,8 @@ export const nodeBackendHost: BackendHost = {
     now: nodeHost.now,
     exists: file => existsSync(file),
     probe: probeIdentity,
-    launch: nodeHost.launch,
+    launch: ({ bun, entry, cwd, env, logPath }) =>
+        launchDetachedProcess({ command: bun, args: [entry], cwd, env, logPath, label: 'backend' }),
     terminate: pid => {
         try {
             process.kill(pid, 'SIGTERM');

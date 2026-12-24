@@ -1,19 +1,12 @@
 import { SSH_FINGERPRINT_PROMPT } from '../../shared/backends';
 import { isValidRemoteHost, isValidRemotePort, isValidRemoteUser } from '../../shared/remote';
-import { resolveHost } from '../remote/connection';
 import { freeLoopbackPort, getLoopback } from '../remote/probe';
-import {
-    classifySsh,
-    closeControlMaster,
-    nodeSshRunner,
-    sshControlDir,
-    sshPaths,
-    tunnelArguments,
-} from '../remote/ssh';
-import { confirmHostKey, KnownHosts, scanHostKeys } from '../remote/trust';
+import { classifySsh, nodeSshRunner, sshControlDir, sshPaths } from '../remote/ssh';
+import { ensureSshHostTrusted, ManagedSshTunnel, resolveHost } from '../remote/tunnel';
 
 import type { BackendSsh } from '../../shared/backends';
-import type { SshPaths, SshProcess, SshRunner } from '../remote/ssh';
+import type { SshRunner } from '../remote/ssh';
+import type { KnownHosts } from '../remote/trust';
 
 export function checkBackendSsh(value: BackendSsh): BackendSsh {
     if (
@@ -37,21 +30,12 @@ export function checkBackendSsh(value: BackendSsh): BackendSsh {
 
 /** Backend-only tunnels. No daemon discovery, credential storage, shell commands or window switching. */
 export class BackendTunnels {
-    readonly #active = new Map<
-        string,
-        {
-            process: SshProcess;
-            url: string;
-            alive: boolean;
-            abort: AbortController;
-            target: BackendSsh;
-            paths: SshPaths;
-        }
-    >();
+    readonly #active = new Map<string, ManagedSshTunnel>();
     readonly #pending = new Map<string, Promise<string>>();
     readonly #versions = new Map<string, number>();
     readonly #controlDir = sshControlDir();
     #closed = false;
+
     constructor(
         readonly known: KnownHosts,
         readonly runner: SshRunner = nodeSshRunner()
@@ -89,76 +73,64 @@ export class BackendTunnels {
         if (!isValidRemotePort(port)) throw new Error('Enter a valid backend port');
         const paths = sshPaths(this.known.file, undefined, this.#controlDir);
         const host = await resolveHost(this.runner, paths, target, 15000);
-        if (!(await this.known.has(host.name))) {
-            if (host.config.proxied)
-                throw new Error(
+        const trust = await ensureSshHostTrusted({
+            runner: this.runner,
+            known: this.known,
+            host,
+            label: target.host,
+            proxiedError: () =>
+                new Error(
                     'First-contact host key discovery requires direct SSH reachability; jump-only hosts cannot be added yet'
-                );
-            if (!fingerprint) {
-                const scan = await scanHostKeys(this.runner, host.config.hostname, host.config.port);
-                throw new Error(`${SSH_FINGERPRINT_PROMPT}: ${scan.best.fingerprint}`);
-            }
-            await confirmHostKey(
-                this.runner,
-                this.known,
-                {
-                    name: host.name,
-                    hostname: host.config.hostname,
-                    port: host.config.port,
-                    environmentId: id,
-                    label: target.host,
-                },
-                fingerprint
-            );
+                ),
+            fingerprint,
+            environmentId: id,
+        });
+        if (trust.kind === 'untrusted') {
+            throw new Error(`${SSH_FINGERPRINT_PROMPT}: ${trust.best.fingerprint}`);
         }
         if (this.#closed) throw new Error('Backend connections are shutting down');
         const localPort = await freeLoopbackPort();
         if (this.#closed || (this.#versions.get(id) ?? 0) !== version) throw new Error('SSH connection cancelled');
-        const process = this.runner.start(tunnelArguments(target, paths, localPort, port));
-        const entry = {
-            process,
-            url: `http://127.0.0.1:${localPort}`,
-            alive: true,
-            abort: new AbortController(),
-            target,
+        const tunnel = new ManagedSshTunnel({
+            runner: this.runner,
             paths,
-        };
-        this.#active.set(id, entry);
-        let problem = 'The SSH tunnel closed';
-        void process.exited.then(exit => {
-            entry.alive = false;
-            entry.abort.abort();
-            problem = classifySsh(exit, target.host, target.user).message;
+            target,
+            localPort,
+            remotePort: port,
         });
+        this.#active.set(id, tunnel);
         try {
             for (let attempt = 0; attempt < 40; attempt++) {
-                if (!entry.alive || this.#closed) throw new Error(problem);
+                if (!tunnel.alive || this.#closed) {
+                    const problem = tunnel.lastExit
+                        ? classifySsh(tunnel.lastExit, target.host, target.user).message
+                        : 'The SSH tunnel closed';
+                    throw new Error(problem);
+                }
                 const answer = await getLoopback(localPort, '/v1/identity', { timeoutMs: 500 });
-                if (answer.kind === 'answer' && entry.alive) return entry.url;
+                if (answer.kind === 'answer' && tunnel.alive) return tunnel.url;
                 await new Promise(resolve => setTimeout(resolve, 50));
             }
             throw new Error('The backend did not answer through SSH');
         } catch (error) {
-            if (this.#active.get(id) === entry) this.close(id);
+            if (this.#active.get(id) === tunnel) this.close(id);
             throw error;
         }
     }
 
     signal(id: string): AbortSignal {
-        const entry = this.#active.get(id);
-        if (!entry?.alive) return AbortSignal.abort();
-        return entry.abort.signal;
+        const tunnel = this.#active.get(id);
+        if (!tunnel?.alive) return AbortSignal.abort();
+        return tunnel.signal;
     }
 
     close(id: string): void {
         this.#versions.set(id, (this.#versions.get(id) ?? 0) + 1);
         this.#pending.delete(id);
-        const entry = this.#active.get(id);
-        if (entry) {
-            entry.alive = false;
-            entry.abort.abort();
-            entry.process.kill();
-            void closeControlMaster(this.runner, entry.target, entry.paths);
+        const tunnel = this.#active.get(id);
+        if (tunnel) {
+            tunnel.kill();
+            void tunnel.closeControlMaster();
             this.#active.delete(id);
         }
     }

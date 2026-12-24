@@ -5,6 +5,7 @@ import { type DaemonInfo, daemonDataDir, type Health, PROTOCOL_VERSION } from '@
 
 import { type DaemonExit, type DaemonHost, nodeHost } from './daemonHost';
 import { parseDaemonInfo } from './daemonProbe';
+import { sanitizeSpawnEnv, waitForDetachedStart } from './localProcess';
 import { isMinimalPath, mergePaths } from './loginShell';
 
 import type { DesktopBridge } from '../shared/bridge';
@@ -109,8 +110,6 @@ export function tailLines(text: string, count = LOG_TAIL_LINES): string {
     return text.trimEnd().split(/\r?\n/).slice(-count).join('\n');
 }
 
-const ELECTRON_VARIABLES = new Set(['CHROME_DESKTOP', 'CHROME_CRASHPAD_PIPE_NAME']);
-
 /**
  * The environment of the daemon, and of the agents it starts: the app's own, minus what only makes sense inside
  * Electron (`ELECTRON_RUN_AS_NODE` would turn a child into plain Node), with the data folder pinned and, when the
@@ -125,14 +124,7 @@ export function daemonEnvironment(
     rg?: string,
     rtk?: string
 ): Record<string, string> {
-    const result: Record<string, string> = {};
-
-    for (const [name, value] of Object.entries(env)) {
-        const upper = name.toUpperCase();
-
-        if (value !== undefined && !upper.startsWith('ELECTRON_') && !ELECTRON_VARIABLES.has(upper))
-            result[name] = value;
-    }
+    const result = sanitizeSpawnEnv(env);
 
     result.CLOWDY_DATA_DIR = dataDir;
 
@@ -212,22 +204,19 @@ async function startDaemon(context: DaemonContext): Promise<DaemonInfo> {
         );
     }
 
-    let deadline = host.now() + START_TIMEOUT_MS;
-    let exit: DaemonExit | undefined;
-
-    void exited.then(result => {
-        exit = result;
-        // A process that never started cannot have lost the race for the lock.
-        deadline = Math.min(deadline, host.now() + (result.error ? 0 : EXIT_GRACE_MS));
+    const outcome = await waitForDetachedStart({
+        exited,
+        check: () => findRunning(context),
+        now: () => host.now(),
+        sleep: ms => host.sleep(ms),
+        timeoutMs: START_TIMEOUT_MS,
+        pollIntervalMs: POLL_INTERVAL_MS,
+        exitGraceMs: EXIT_GRACE_MS,
     });
 
-    while (host.now() < deadline) {
-        const running = await findRunning(context);
+    if (outcome.kind === 'ready') return acceptable(outcome.value);
 
-        if (running) return acceptable(running);
-
-        await host.sleep(POLL_INTERVAL_MS);
-    }
-
-    throw await failure(exit ? exitReason(exit) : m.main_daemon_timeout({ seconds: START_TIMEOUT_MS / 1000 }));
+    throw await failure(
+        outcome.exit ? exitReason(outcome.exit) : m.main_daemon_timeout({ seconds: START_TIMEOUT_MS / 1000 })
+    );
 }
