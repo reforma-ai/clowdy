@@ -1775,7 +1775,11 @@ describe('the context row', () => {
 
         expect(row).not.toBeNull();
         expect(row.hasAttribute('disabled') || row.getAttribute('aria-disabled') === 'true').toBe(true);
-        expect(text('Context usage')).toContain('Summary queued');
+        expect(text('Context usage')).not.toContain('Summary queued');
+
+        const action = block('Context usage').querySelector<HTMLElement>('[role="button"][aria-disabled="true"]')!;
+        await act(async () => action.focus());
+        await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Summary queued'));
 
         await press(row);
 

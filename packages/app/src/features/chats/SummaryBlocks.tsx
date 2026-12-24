@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { Meter, ProgressBar } from '@clowdy/components/ProgressBar';
-import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { Collapse } from '@clowdy/icons/14';
@@ -39,20 +38,23 @@ export function SummaryContext({
             title={m.desktop_conversation_context_usage()}
             summary={
                 compacts.available ? (
-                    <Button
-                        size="xs"
-                        variant="filling"
-                        color="secondary"
-                        iconOnly
-                        className={styles.compact}
-                        aria-label={m.desktop_conversation_compact_context()}
-                        tooltip={compacts.hint}
-                        isDisabled={!fill || compacts.queued}
-                        isPending={isPending}
-                        onPress={() => void compact()}
-                    >
-                        <Collapse />
-                    </Button>
+                    <span className={styles.compact}>
+                        <Button
+                            size="xs"
+                            variant="filling"
+                            color="secondary"
+                            iconOnly
+                            fullWidth
+                            aria-label={m.desktop_conversation_compact_context()}
+                            tooltip={m.desktop_conversation_summarize()}
+                            disabledReason={compacts.disabledReason}
+                            isDisabled={!fill || compacts.queued}
+                            isPending={isPending}
+                            onPress={() => void compact()}
+                        >
+                            <Collapse />
+                        </Button>
+                    </span>
                 ) : undefined
             }
         >
@@ -82,11 +84,6 @@ export function SummaryContext({
                             />
                         ) : (
                             <ProgressBar className={styles.meter} aria-label={m.desktop_updating()} isIndeterminate />
-                        )}
-                        {compacts.queued && compacts.hint && (
-                            <Text variant="xs" className={styles.note}>
-                                {compacts.hint}
-                            </Text>
                         )}
                     </div>
                 }
