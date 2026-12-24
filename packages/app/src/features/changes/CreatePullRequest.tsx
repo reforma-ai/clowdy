@@ -368,7 +368,13 @@ export function CreatePullRequest({
         </>
     );
 
-    if (inline) return rows;
+    if (inline) {
+        return (
+            <Menu size="sm" aria-label={m.desktop_git_request_actions({ request: words.Request })} autoFocus={false}>
+                {rows}
+            </Menu>
+        );
+    }
 
     return (
         <SubmenuTrigger>

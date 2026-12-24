@@ -123,17 +123,21 @@ async function openMenu() {
     await settle();
 }
 
-async function requestAction(label: string) {
+async function openRequestMenu() {
     const trigger = dropdown();
-    if (!trigger || trigger.disabled) return undefined;
+    if (!trigger || trigger.disabled) return;
     if (trigger.getAttribute('aria-expanded') !== 'true') await openMenu();
-    const create = items().find(candidate => candidate.dataset.key === 'create-pull-request');
+    const create = items().find(candidate => ['github', 'create-pull-request'].includes(candidate.dataset.key ?? ''));
     if (create && create.getAttribute('aria-expanded') !== 'true') {
         await act(async () => {
             create.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
         });
         await settle();
     }
+}
+
+async function requestAction(label: string) {
+    await openRequestMenu();
     return items().find(candidate => {
         const name = candidate.getAttribute('aria-label') ?? candidate.textContent;
         return name === label || name?.startsWith(`${label},`);
@@ -372,16 +376,22 @@ describe('the sync button in the sidebar', () => {
     it('chooses GitHub access in the source control menu and refreshes the grant card', async () => {
         await start({ gitWrites: { github: 'not_signed_in' } });
         const change = vi.spyOn(transport, 'setGitHubRepositoryAccessMode');
-        await openMenu();
+        await openRequestMenu();
+        const github = item('GitHub');
+        const popup = document.getElementById(github.getAttribute('aria-controls')!)!;
+        expect(github.getAttribute('aria-haspopup')).toBe('dialog');
+        expect(popup.getAttribute('role')).toBe('dialog');
+        expect(popup.querySelector('[role="menu"]')).toBeNull();
+        expect(document.activeElement).toBe(popup);
         const choice = (label: string) =>
-            document.querySelector<HTMLElement>(`[role="menu"] [role="menuitemradio"][aria-label="${label}"]`)!;
+            popup.querySelector<HTMLElement>(`[role="radiogroup"] [role="radio"][aria-label="${label}"]`)!;
         expect(choice('GitHub CLI').getAttribute('aria-checked')).toBe('true');
         expect(choice('GitHub CLI').textContent).toBe('CLI');
         expect(choice('GitHub App').textContent).toBe('App');
         await act(async () => {
             const cli = choice('GitHub CLI');
             cli.focus();
-            cli.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+            cli.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
         });
         expect(document.activeElement).toBe(choice('GitHub App'));
         await act(async () => {
@@ -397,6 +407,7 @@ describe('the sync button in the sidebar', () => {
             expect.objectContaining({ owner: 'acme', name: 'car-rental' })
         );
         expect(dropdown().getAttribute('aria-expanded')).toBe('true');
+        expect(item('GitHub').getAttribute('aria-expanded')).toBe('true');
         expect(choice('GitHub App').getAttribute('aria-checked')).toBe('true');
         expect(container.textContent).toContain('Connect GitHub App');
     });
@@ -407,22 +418,25 @@ describe('the sync button in the sidebar', () => {
         const pending = Promise.withResolvers<Awaited<ReturnType<FixtureTransport['setGitHubRepositoryAccessMode']>>>();
         vi.spyOn(transport, 'setGitHubRepositoryAccessMode').mockReturnValueOnce(pending.promise);
 
-        await openMenu();
+        await openRequestMenu();
         const choice = (label: string) =>
-            document.querySelector<HTMLElement>(`[role="menu"] [role="menuitemradio"][aria-label="${label}"]`)!;
+            document.querySelector<HTMLElement>(`[role="radiogroup"] [role="radio"][aria-label="${label}"]`)!;
+        const submenu = choice('GitHub CLI').closest('[data-trigger="SubmenuTrigger"]')!;
         expect(isOff('Generate PR')).toBe(false);
         expect(isOff('Create PR on GitHub')).toBe(false);
+        await act(async () => choice('GitHub App').focus());
         await press(choice('GitHub App'));
 
+        expect(document.activeElement).toBe(choice('GitHub App'));
+        expect(choice('GitHub App').closest('[aria-busy]')?.getAttribute('aria-busy')).toBe('true');
         expect(isOff('Generate PR')).toBe(true);
         expect(isOff('Create PR on GitHub')).toBe(true);
-        expect(document.querySelector('[role="menu"] [role="status"]')?.textContent).toBe('Saving…');
+        expect(submenu.querySelector('[role="status"]')?.textContent).toBe('Saving…');
 
         await act(async () => pending.reject(new Error('Could not change GitHub access')));
-        expect(document.querySelector('[role="menu"] [role="alert"]')?.textContent).toBe(
-            'Could not change GitHub access'
-        );
+        expect(submenu.querySelector('[role="alert"]')?.textContent).toBe('Could not change GitHub access');
         expect(choice('GitHub CLI').getAttribute('aria-checked')).toBe('true');
+        expect(document.activeElement).toBe(choice('GitHub App'));
         expect(isOff('Generate PR')).toBe(false);
         expect(isOff('Create PR on GitHub')).toBe(false);
     });
@@ -439,9 +453,10 @@ describe('the sync button in the sidebar', () => {
             'Fetch origin',
             'Pull origin',
             'Push origin',
+            'GitHub',
             ...mergeLabels,
         ]);
-        expect(item('Fetch origin').previousElementSibling?.getAttribute('role')).toBe('separator');
+        expect(item('GitHub').nextElementSibling?.getAttribute('role')).toBe('separator');
         expect(isOff('Fetch origin')).toBe(false);
         expect(isOff('Pull origin')).toBe(true);
         await press(dropdown());
@@ -1954,11 +1969,13 @@ describe('Pull request actions in Sync', () => {
         const commits = m.desktop_settings_git_commit_count({ count: 2 });
         expect(sidebar().textContent).not.toContain('Generate PR');
         await openMenu();
-        const generate = item('Generate PR');
+        expect(item('Push origin').nextElementSibling?.textContent).toBe('GitHub');
+        expect(items().some(candidate => candidate.dataset.key === 'generate-pull-request')).toBe(false);
+        const generate = (await generatePR())!;
         expect(generate.textContent).toBe(`Generate PR${commits}`);
         expect(generate.getAttribute('aria-label')).toBe(`Generate PR, ${commits}`);
         expect(generate.querySelector('svg')).not.toBeNull();
-        expect(generate.nextElementSibling?.getAttribute('role')).toBe('separator');
+        expect(generate.closest('[role="dialog"]')?.getAttribute('aria-label')).toBe('GitHub');
         expect(items().some(candidate => candidate.dataset.key === 'create-pull-request')).toBe(false);
         await press(dropdown());
         await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
