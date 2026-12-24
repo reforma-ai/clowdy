@@ -13,6 +13,12 @@ export function openNewChat(
     folderId?: FolderId,
     daemonId: string | null = null
 ): void {
+    if (folderId === undefined && ui.checkout) {
+        const { folder, workspace, daemonId } = ui.checkout;
+        if (project?.project.folders.some(candidate => candidate.id === folder.id))
+            openNewChatIn(project, ui, folder, workspace, daemonId);
+        return;
+    }
     if (!project) {
         if (ui.draft && folderId === undefined) ui.showChat();
         else

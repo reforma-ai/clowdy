@@ -259,6 +259,8 @@ export class BackendService implements BackendsBridge {
     readonly #signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     /** Saving a signed-in credential and signing out run one at a time. */
     #closed = false;
+    #remoteWorkspaceRevision = 0;
+    #remoteWorkspacesPaused = false;
     #revision = 0;
     readonly #abort = new AbortController();
     #credentialQueue: Promise<unknown> = Promise.resolve();
@@ -426,13 +428,31 @@ export class BackendService implements BackendsBridge {
     }
 
     #directTargetFor(selection: Readonly<WorkspaceSelection>): DaemonAddress | undefined {
-        for (const entry of this.#sshDaemons.values()) {
-            if (
-                (selection.backendId === this.#local.backendId && entry.localMachineId === selection.machineId) ||
-                entry.remoteMachineIds[selection.backendId] === selection.machineId
-            ) {
-                return entry.address;
+        // Direct SSH only resolves for this desktop user's own SSH-enrolled machines (never shared non-owner spaces).
+        if (selection.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
+            if (selection.backendId !== this.#local.backendId || this.#local.user?.id !== selection.userId) {
+                return undefined;
             }
+            for (const entry of this.#sshDaemons.values()) {
+                if (entry.localMachineId === selection.machineId) return entry.address;
+            }
+            return undefined;
+        }
+        const stored =
+            selection.connectionId === CLOUD_BACKEND_CONNECTION_ID
+                ? this.#cloudStored()
+                : this.#store.get(selection.connectionId);
+        if (
+            !stored ||
+            stored.identityRejected ||
+            this.#blocked.has(selection.connectionId) ||
+            stored.backendId !== selection.backendId ||
+            stored.userId !== selection.userId
+        ) {
+            return undefined;
+        }
+        for (const entry of this.#sshDaemons.values()) {
+            if (entry.remoteMachineIds[selection.backendId] === selection.machineId) return entry.address;
         }
         return undefined;
     }
@@ -540,6 +560,7 @@ export class BackendService implements BackendsBridge {
                 .catch(() => undefined);
         }
 
+        if (this.#sshDaemons.get(entry.environmentId) !== entry) return;
         const changed = entry.remoteMachineIds[backendId] !== machineId;
         entry.remoteMachineIds[backendId] = machineId;
         if (changed) await this.#onSshRemoteMachineIds?.(entry.environmentId, { ...entry.remoteMachineIds });
@@ -691,6 +712,12 @@ export class BackendService implements BackendsBridge {
     /** Idempotently opens or reuses a per-machine loopback proxy (`enrolled:<connectionId>:<machineId>`). */
     async ensureWorkspace(input: { connectionId: string; machineId: string }): Promise<BackendWorkspaceBinding> {
         this.#assertOpen();
+        const revision = this.#remoteWorkspaceRevision;
+        const assertEnabled = () => {
+            if (this.#remoteWorkspacesPaused || revision !== this.#remoteWorkspaceRevision)
+                throw new BackendInputError('Remote device connections are paused');
+        };
+        assertEnabled();
         if (
             typeof input !== 'object' ||
             input === null ||
@@ -702,8 +729,9 @@ export class BackendService implements BackendsBridge {
         const key = enrolledDaemonId(input.connectionId, input.machineId);
         const existing = this.#workspaces.get(key);
         if (existing?.address && existing.status !== 'revoked') {
-            if (existing.status === 'offline' || existing.status === 'connecting') {
+            if (existing.status !== 'connected') {
                 await existing.reconnect();
+                assertEnabled();
             }
             if (existing.address) {
                 return {
@@ -711,6 +739,7 @@ export class BackendService implements BackendsBridge {
                     url: existing.address.url,
                     token: existing.address.token,
                     status: existing.status,
+                    ...(existing.capabilities && { capabilities: existing.capabilities }),
                 };
             }
             this.#assertOpen();
@@ -722,6 +751,7 @@ export class BackendService implements BackendsBridge {
             if (input.connectionId === LOCAL_BACKEND_CONNECTION_ID && !this.#local.backendId) {
                 await this.prepareLocalWorkspace();
             }
+            assertEnabled();
             this.#assertOpen();
             const local = input.connectionId === LOCAL_BACKEND_CONNECTION_ID;
             const backendId = local ? this.#local.backendId : this.#remote(input.connectionId).backendId;
@@ -739,6 +769,7 @@ export class BackendService implements BackendsBridge {
                 },
                 status => this.#emitWorkspaceStatus(key, status)
             );
+            assertEnabled();
             const address = connection.address;
             if (!address) throw new BackendInputError('The workspace proxy stopped before connecting');
             return {
@@ -746,12 +777,26 @@ export class BackendService implements BackendsBridge {
                 url: address.url,
                 token: address.token,
                 status: connection.status,
+                ...(connection.capabilities && { capabilities: connection.capabilities }),
             };
         })().finally(() => {
             if (this.#ensuringWorkspaces.get(key) === opening) this.#ensuringWorkspaces.delete(key);
         });
         this.#ensuringWorkspaces.set(key, opening);
         return opening;
+    }
+
+    setRemoteWorkspacesPaused(paused: boolean): void {
+        if (paused === this.#remoteWorkspacesPaused) return;
+        this.#remoteWorkspacesPaused = paused;
+        this.#remoteWorkspaceRevision++;
+        if (!paused) return;
+        this.#ensuringWorkspaces.clear();
+        for (const key of this.#workspaceOwners.keys()) {
+            if (typeof key === 'string' && parseEnrolledDaemonId(key)) {
+                void this.#stopWorkspaceContext(key).catch(() => undefined);
+            }
+        }
     }
 
     /** Main-only composition seam; no bridge/IPC exposes this incomplete workspace transport. */
@@ -794,6 +839,7 @@ export class BackendService implements BackendsBridge {
             const connection = new WorkspaceConnection({
                 selection: selected,
                 requiredOperations,
+                probeBackend: (target, call) => this.#call(target, { ...call, lane: 'background' }),
                 resolveDirect: candidate => this.#directTargetFor(candidate),
                 status: next => {
                     if (
@@ -1217,6 +1263,20 @@ export class BackendService implements BackendsBridge {
 
     async retry(id: string): Promise<BackendConnection> {
         return this.#concurrent(() => this.#retry(id));
+    }
+
+    /** Revalidates open workspace tunnels and retries unreachable backends immediately after wake. */
+    wake(): void {
+        if (this.#closed) return;
+        for (const workspace of this.#workspaces.values()) workspace.refreshDirect();
+        for (const id of [...this.#retryTimers.keys()]) {
+            this.#clearRetryTimer(id);
+            const task =
+                id === LOCAL_BACKEND_CONNECTION_ID
+                    ? this.#concurrent(() => this.#runLocal())
+                    : this.#concurrent(() => this.#check(id));
+            void task.catch(() => undefined);
+        }
     }
 
     async #retry(id: string): Promise<BackendConnection> {

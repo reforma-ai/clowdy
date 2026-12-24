@@ -36,8 +36,8 @@ export interface ShellAction {
     after?: ShellOperator;
     /** This invocation asks rg for its ordinary path:line:content output. */
     numberedMatches?: boolean;
-    /** One file path without options or an inferred current directory. */
-    path?: string;
+    /** Literal file operands, without options or line ranges. */
+    paths?: readonly string[];
 }
 
 export interface ShellActivity {
@@ -190,6 +190,10 @@ function directCheck([program, operation, ...args]: string[]): ShellAction | und
     return undefined;
 }
 
+function fileReadTitle(count: number): string {
+    return count === 1 ? m.desktop_tool_verb_read_file() : m.desktop_tool_verb_read_files({ count });
+}
+
 function fileCommand(program: string, args: readonly string[]): ShellAction | undefined {
     const [first, expression, file] = args;
     if (
@@ -204,7 +208,7 @@ function fileCommand(program: string, args: readonly string[]): ShellAction | un
             kind: 'read',
             title: m.desktop_tool_verb_read_file(),
             target: `${file}:${expression.slice(0, -1).replace(',', '-')}`,
-            path: file,
+            paths: [file],
         };
     }
     if (program === 'sed') return undefined;
@@ -228,9 +232,9 @@ function fileCommand(program: string, args: readonly string[]): ShellAction | un
         return undefined;
     return {
         kind: 'read',
-        title: m.desktop_tool_verb_read_file(),
+        title: fileReadTitle(new Set(operands).size),
         target: operands.join(' '),
-        path: operands.length === 1 ? operands[0] : undefined,
+        paths: operands,
     };
 }
 
@@ -290,9 +294,41 @@ export function shellActivity(name: string, input: unknown): ShellActivity | und
     return recognized ? { actions } : undefined;
 }
 
+const joinsPipeOrFallback = (operator?: ShellOperator) => operator === '|' || operator === '||';
+
 export function shellActivityLabel(activity: ShellActivity, providerTitle?: string): string {
-    if (providerTitle && activity.actions.length === 1 && !activity.actions[0].gitIcon) return providerTitle;
-    return activity.actions
-        .map(({ title, after }) => title + (after === ';' ? after : after ? ` ${after}` : ''))
-        .join(' ');
+    const { actions } = activity;
+    if (actions.length === 1) {
+        const { title, gitIcon } = actions[0];
+        return (!gitIcon && providerTitle) || title;
+    }
+    const labels: string[] = [];
+    for (let start = 0; start < actions.length; ) {
+        const first = actions[start];
+        let end = start;
+        // Keep each operand of a pipe or fallback separate from neighboring steps.
+        const followsPipeOrFallback = joinsPipeOrFallback(actions[start - 1]?.after);
+        while (!followsPipeOrFallback && (actions[end].after === ';' || actions[end].after === '&&')) {
+            const next = actions[end + 1];
+            if (
+                !next ||
+                joinsPipeOrFallback(next.after) ||
+                next.kind !== first.kind ||
+                (next.title !== first.title && !(first.paths && next.paths))
+            )
+                break;
+            end++;
+        }
+        const count = end - start + 1;
+        let title = first.title;
+        if (count > 1) {
+            title = first.paths
+                ? fileReadTitle(new Set(actions.slice(start, end + 1).flatMap(action => action.paths ?? [])).size)
+                : `${title} ×${count}`;
+        }
+        const { after } = actions[end];
+        labels.push(title + (after === ';' ? after : after ? ` ${after}` : ''));
+        start = end + 1;
+    }
+    return labels.join(' ');
 }

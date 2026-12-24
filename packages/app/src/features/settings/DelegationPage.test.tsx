@@ -460,7 +460,7 @@ describe('delegation settings', () => {
         const trigger = document.querySelector('[aria-label^="Code: Add model"]')!;
         await press(trigger);
         const dialog = document.querySelector('[role="dialog"][aria-label="Model and reasoning effort"]')!;
-        const list = dialog.querySelector<HTMLElement>('[class*="listLayer"]')!;
+        const list = dialog.querySelector<HTMLElement>('[class*="models"]')!;
         expect(list.hasAttribute('inert')).toBe(false);
         expect(dialog.querySelector('[role="slider"]')!.getAttribute('aria-disabled')).toBe('true');
         const alternatives = [...list.querySelectorAll('[role="option"][data-alternative]')];

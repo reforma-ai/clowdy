@@ -2686,11 +2686,9 @@ export class FixtureTransport implements Transport {
         draftId: string
     ): Promise<import('./transport').AnnotationDraftState> {
         this.#project(projectId);
-        return structuredClone(
-            this.#annotationDraftStates.get(
-                JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId])
-            ) ?? { revision: 0, annotations: [] }
-        );
+        const boundChatId = this.#annotationBindings.get(JSON.stringify([projectId, draftId]));
+        const state = this.#annotationDraftStates.get(JSON.stringify([projectId, boundChatId ?? draftId]));
+        return structuredClone({ ...(state ?? { revision: 0, annotations: [] }), ...(boundChatId && { boundChatId }) });
     }
 
     async replaceAnnotationDraftState(
@@ -2699,7 +2697,8 @@ export class FixtureTransport implements Transport {
         state: import('./transport').AnnotationDraftState
     ): Promise<import('./transport').AnnotationDraftState> {
         this.#project(projectId);
-        const key = JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId]);
+        const boundChatId = this.#annotationBindings.get(JSON.stringify([projectId, draftId]));
+        const key = JSON.stringify([projectId, boundChatId ?? draftId]);
         const current = this.#annotationDraftStates.get(key);
         if ((current?.revision ?? 0) !== state.revision) throw new TransportError('Draft changed', 409);
         const next = structuredClone({ ...state, revision: state.revision + 1 });
@@ -2709,16 +2708,22 @@ export class FixtureTransport implements Transport {
 
     async deleteAnnotationDraft(projectId: ProjectId, draftId: string): Promise<void> {
         this.#project(projectId);
-        if ((await this.getAnnotationDraftState(projectId, draftId)).annotations.length)
-            throw new TransportError('This draft has browser comments', 409);
+        const state = await this.getAnnotationDraftState(projectId, draftId);
+        if (state.boundChatId) throw new TransportError('This draft belongs to a chat', 409);
+        if (state.annotations.length) throw new TransportError('This draft has browser comments', 409);
         const prefix = `${projectId}\0${draftId}\0`;
         if ([...this.#annotationPins].some(([key, state]) => key.startsWith(prefix) && state === 'active'))
             throw new TransportError('A capture is still in progress', 409);
         this.#discardedAnnotationDrafts.add(`${projectId}\0${draftId}`);
     }
 
-    async getAnnotationDraft(projectId: ProjectId, draftId: string): Promise<{ state: 'unbound' | 'discarded' }> {
+    async getAnnotationDraft(
+        projectId: ProjectId,
+        draftId: string
+    ): Promise<import('./transport').AnnotationDraftStatus> {
         this.#project(projectId);
+        const chatId = this.#annotationBindings.get(JSON.stringify([projectId, draftId]));
+        if (chatId) return { state: 'bound', chatId };
         return { state: this.#discardedAnnotationDrafts.has(`${projectId}\0${draftId}`) ? 'discarded' : 'unbound' };
     }
 
@@ -3918,6 +3923,7 @@ export class FixtureTransport implements Transport {
                         head: data.git[folder.path],
                         known,
                         edits: data.worktreeEdits?.[folder.path],
+                        found: data.worktrees?.[folder.path],
                     }
                 );
 
@@ -3992,6 +3998,7 @@ export class FixtureTransport implements Transport {
                             ...[...this.#opened.values()].map(entry => entry.workspace),
                         ],
                         edits: data.worktreeEdits?.[folder.path],
+                        found: data.worktrees?.[folder.path],
                     });
 
                     if ('error' in made) return fail('invalid', made.error);
@@ -4056,7 +4063,7 @@ export class FixtureTransport implements Transport {
                     const draft = command.annotationDraft.draftId;
                     const key = JSON.stringify([chat.projectId, draft]);
                     const state = this.#annotationDraftStates.get(key);
-                    this.#annotationBindings.set(draft, id);
+                    this.#annotationBindings.set(key, id);
                     if (state)
                         this.#annotationDraftStates.set(JSON.stringify([chat.projectId, id]), {
                             revision: state.revision + 1,
@@ -4273,12 +4280,10 @@ export class FixtureTransport implements Transport {
 
                 if (!run) return fail('invalid', 'This chat has no conversation to compact yet');
 
-                // Only these agents have a command of their own to compact the conversation.
-                if (run.engine !== 'claude' && run.engine !== 'codex') {
-                    return fail(
-                        'invalid',
-                        `${data.agents.find(agent => agent.id === run.engine)?.name ?? run.engine} has no command to compact its conversation`
-                    );
+                const agent = data.agents.find(candidate => candidate.id === run.engine);
+
+                if (agent && (!agent.enabled || agent.status === 'disabled')) {
+                    return fail('unavailable', `${agent.name} is switched off in Clowdy`);
                 }
 
                 // While the orchestrator works, Compact waits in the queue until it has finished; asking again changes nothing.
@@ -4289,7 +4294,7 @@ export class FixtureTransport implements Transport {
                             mode: 'queue',
                             command: 'compact',
                             text: COMPACT_TEXT,
-                            content: '/compact',
+                            content: agent?.canCompact ? '/compact' : COMPACT_TEXT,
                             createdAt: Date.now(),
                         });
                         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
@@ -4307,7 +4312,7 @@ export class FixtureTransport implements Transport {
                     this.#emit(chat.projectId, { type: 'chat.upserted', chat });
                 }
 
-                this.#startCompact(chat, run);
+                this.#resetCompact(chat, run);
 
                 return ok({ chatId: chat.id, runId: run.id });
             }
@@ -5387,6 +5392,29 @@ export class FixtureTransport implements Transport {
         this.#settleQueue(chat);
     }
 
+    #resetCompact(chat: Chat, run: Run): void {
+        const agent = this.#data.agents.find(candidate => candidate.id === run.engine);
+
+        if (agent?.canCompact) {
+            this.#startCompact(chat, run);
+            return;
+        }
+
+        delete run.context;
+        delete run.failureCode;
+        delete run.error;
+        delete run.statusReason;
+        delete run.statusReasonMessage;
+        run.status = 'succeeded';
+        this.#saveRun(run);
+        this.#appendItem(run, {
+            kind: 'session-handoff',
+            reason: 'compact',
+            engine: run.engine,
+            providerName: agent?.name ?? run.engine,
+        });
+    }
+
     /**
      * A compact turn: the agent's compaction call, running, then done with what it saved and a lower reading (Claude's report), and the end of the turn,
      * after which the queue gives the next one. No bubble: the person wrote nothing.
@@ -5464,8 +5492,14 @@ export class FixtureTransport implements Transport {
         delete chat.queuePaused;
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });
 
-        if (isCompact(item)) this.#startCompact(chat, run);
-        else this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : REPLY);
+        if (isCompact(item)) {
+            const agent = this.#data.agents.find(candidate => candidate.id === run.engine);
+
+            this.#resetCompact(chat, run);
+            if (!agent?.canCompact && chat.queue?.length) {
+                this.#settleQueue(chat);
+            }
+        } else this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : REPLY);
     }
 
     /** The agent took a steer: it leaves the queue, and its bubble goes where the agent got it. */

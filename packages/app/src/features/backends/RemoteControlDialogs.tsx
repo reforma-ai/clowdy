@@ -14,6 +14,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { useNow } from '../../shared/useNow';
+import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { CopyField } from '../remote/CopyField';
 import { EnvironmentFormFields, SetupGuide, useEnvironmentForm } from '../remote/EnvironmentDialog';
 import { reasonOf } from '../remote/remoteActions';
@@ -29,8 +30,6 @@ import type { BackendMachineView, BackendPairing } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { RemoteBridge } from '../../bridge/remote';
 import type { Backends } from './backendsStore';
-
-const LINUX_INSTALL_COMMAND = 'curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash';
 
 export type ConnectTab = 'desktop' | 'linux' | 'ssh';
 
@@ -222,6 +221,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
               ? 'desktop'
               : 'ssh';
     const [activeTab, setActiveTab] = useState<ConnectTab>(defaultTab);
+    const update = useUpdateStatus();
     const [wantsLegacyCodeOnLinux, setUseCodeOnLinux] = useState(false);
     const [trustBackend, setTrustBackend] = useState<{ key: string; supported: boolean }>();
     const [code, setCode] = useState('');
@@ -624,10 +624,18 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                         <Text variant="sm" weight="medium">
                                             {m.desktop_pairing_guide_linux_step_install()}
                                         </Text>
-                                        <CopyField
-                                            label={m.desktop_connections_install_server()}
-                                            value={LINUX_INSTALL_COMMAND}
-                                        />
+                                        {update === undefined ? (
+                                            <Spinner size="xs" aria-label={m.desktop_settings_checking()} />
+                                        ) : update === null && window.desktop?.setReleaseChannel ? (
+                                            <Text variant="sm" color="secondary">
+                                                {m.desktop_connections_could_not_read_release_channel()}
+                                            </Text>
+                                        ) : (
+                                            <CopyField
+                                                label={m.desktop_connections_install_server()}
+                                                value={`curl -fsSL https://reforma-ai.github.io/clowdy/${update?.channel === 'dev' ? 'install-dev.sh' : 'install.sh'} | bash`}
+                                            />
+                                        )}
                                     </div>
 
                                     {useCodeOnLinux ? (

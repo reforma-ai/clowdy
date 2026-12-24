@@ -74,22 +74,30 @@ export const GitLabSection = observer(function GitLabSection() {
                                 ready: gitlab.status === 'ready' && !!gitlab.setup,
                             }),
                         }}
-                        rows={setup.hosts.map(host => (
-                            <GitLabHostRow key={host.host} setup={setup} host={host} commands={commands} />
-                        ))}
+                        rows={
+                            setup.glab.installed &&
+                            setup.hosts.map(host => (
+                                <GitLabHostRow key={host.host} setup={setup} host={host} commands={commands} />
+                            ))
+                        }
                     />
-                    <SettingsLayout.ListActions>
-                        <Button
-                            color="contrast"
-                            size="sm"
-                            isDisabled={commands.pending.has('addHost')}
-                            onPress={() =>
-                                openFormDialog({ width: 440, component: <AddHostForm addHost={commands.addHost} /> })
-                            }
-                        >
-                            <Plus aria-hidden="true" /> {m.desktop_gitlab_add_host()}
-                        </Button>
-                    </SettingsLayout.ListActions>
+                    {setup.glab.installed && (
+                        <SettingsLayout.ListActions>
+                            <Button
+                                color="contrast"
+                                size="sm"
+                                isDisabled={commands.pending.has('addHost')}
+                                onPress={() =>
+                                    openFormDialog({
+                                        width: 440,
+                                        component: <AddHostForm addHost={commands.addHost} />,
+                                    })
+                                }
+                            >
+                                <Plus aria-hidden="true" /> {m.desktop_gitlab_add_host()}
+                            </Button>
+                        </SettingsLayout.ListActions>
+                    )}
                 </>
             )}
         </SettingsLayout.Section>
@@ -98,7 +106,7 @@ export const GitLabSection = observer(function GitLabSection() {
 
 /** One host: its name and who `glab` is signed in as there, Sign in or Sign in again, Remove for a host the user added, and the sign-in that runs for it. */
 function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: GitLabHost; commands: GitLabCommands }) {
-    const line = gitLabHostLine(setup, host);
+    const line = gitLabHostLine(host);
     const signedIn = isGitLabHostSignedIn(host);
     const session = setup.signInSession?.host === host.host ? setup.signInSession : undefined;
     const terminal = setup.terminalSignIn?.host === host.host ? setup.terminalSignIn.maintenance : undefined;
@@ -106,7 +114,7 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
     const failure =
         session?.step === 'failed' ? (session.message ?? m.desktop_settings_git_sign_in_failed()) : undefined;
     const name = gitLabHostName(host.host);
-    const signIn = setup.glab.installed && !running && (
+    const signIn = !running && (
         <Button
             variant={signedIn ? 'bordered' : 'filled'}
             color={signedIn ? 'secondary' : 'contrast'}

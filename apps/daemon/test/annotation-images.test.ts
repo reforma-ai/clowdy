@@ -658,7 +658,11 @@ test('draft revisions reject stale writes and protect referenced images across c
         annotationDraft: { draftId, screenshotIds: [image.id] },
     }).chat;
     const bound = { ...annotation, owner: { projectId: project.id, draftId: chat.id } };
-    expect(store.annotationDraftState(project.id, draftId)).toEqual({ revision: 2, annotations: [bound] });
+    expect(store.annotationDraftState(project.id, draftId)).toEqual({
+        revision: 2,
+        annotations: [bound],
+        boundChatId: chat.id,
+    });
     expect(() => store.replaceAnnotationDraft(project.id, draftId, 1, [])).toThrow();
     expect(store.replaceAnnotationDraft(project.id, chat.id, 2, [])).toEqual({ revision: 3, annotations: [] });
     expect(() => store.readAnnotation(project.id, chat.id, image.id)).toThrow();

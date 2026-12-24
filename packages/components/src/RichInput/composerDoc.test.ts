@@ -63,4 +63,27 @@ describe('docToPlainText', () => {
     it('should keep an empty doc empty', () => {
         expect(docToPlainText(emptyComposerDoc())).toBe('');
     });
+
+    it('should separate adjacent mentions and backtick-adjacent mentions with a space', () => {
+        const doc: ComposerDoc = {
+            type: 'doc',
+            content: [
+                {
+                    type: 'paragraph',
+                    content: [
+                        { type: 'text', text: 'Look: ' },
+                        { type: 'composerMention', attrs: { id: 'a1', label: 'Image 1', kind: 'attachment' } },
+                        { type: 'composerMention', attrs: { id: 'a2', label: 'Image 2', kind: 'attachment' } },
+                        { type: 'text', text: 'code', marks: [{ type: 'code' }] },
+                        { type: 'composerMention', attrs: { id: 'a3', label: 'Image 3', kind: 'attachment' } },
+                        { type: 'text', text: ',' },
+                    ],
+                },
+            ],
+        };
+
+        const plain = docToPlainText(doc, mention => `\`attachment:${mention.id}:${mention.label}\``);
+
+        expect(plain).toBe('Look: `attachment:a1:Image 1` `attachment:a2:Image 2` `code` `attachment:a3:Image 3`,');
+    });
 });

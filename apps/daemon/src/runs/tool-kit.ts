@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import type { ThreadLimitKey } from '../db/appSettings';
 import type { ToolDefinition } from '../engine/types';
 import type { GitRemote } from '../git/remote';
+import type { GitNetwork } from '../github/gitTransport';
 import type { McpService } from '../mcp/service';
 import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
@@ -22,6 +23,7 @@ export interface AskQuestionPayload {
 
 export interface ToolDeps {
     browser?: BrowserBroker;
+    gitNetwork?: GitNetwork;
     gitRemote?: Pick<GitRemote, 'push'>;
     mcp?: McpService;
     store: Store;
@@ -39,6 +41,8 @@ export interface ToolDeps {
         | 'workflowCallTimeoutMs'
         | 'systemSkillsDir'
         | 'dataDir'
+        | 'workspacesDir'
+        | 'timings'
     >;
     directQuestionDefault?: boolean;
     pauseQuestion?: (runId: string, question: AskQuestionPayload) => void;

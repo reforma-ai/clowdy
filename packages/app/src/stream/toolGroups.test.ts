@@ -54,8 +54,7 @@ describe('summarizeTools', () => {
         expect(
             summarizeTools([
                 read('a.ts'),
-                read('b.ts'),
-                read('a.ts'),
+                run('cat a.ts b.ts'),
                 call('Grep', { pattern: 'x' }),
                 call('Glob', { pattern: '*' }),
                 call('ls', { path: 'src' }),

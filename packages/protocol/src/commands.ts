@@ -189,6 +189,7 @@ export const DELEGATION_TOOL_CATEGORIES = [
             'thread_spawn',
             'thread_tell',
             'thread_stop',
+            'thread_archive',
             'thread_wait',
             'thread_output',
             'thread_log',

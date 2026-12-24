@@ -1,3 +1,4 @@
+import { openManifest } from '../bundleManifest';
 import {
     openServerManifest,
     type ServerArchitecture,
@@ -6,18 +7,18 @@ import {
 } from '../serverManifest';
 
 const MANIFEST_LIMIT = 128 * 1024;
+const ANNOUNCEMENT_LIMIT = 4 * 1024 * 1024;
 const ARCHIVE_LIMIT = 1024 * 1024 * 1024;
 
 /** Fixed release locations and the running bundle are supplied by the main process, never by the renderer. */
 export interface PackageSource {
     repo: string;
+    channel?: 'stable' | 'dev';
     shellVersion: string;
     bundleVersion: number;
     protocol: number;
     publicKey: string;
     fetch: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
-    /** Development checkouts without a signed release manifest build the server package directly from source. */
-    buildLocalPackage?: (arch: ServerArchitecture, signal?: AbortSignal) => Promise<Uint8Array>;
 }
 
 async function readLimited(response: Response, limit: number): Promise<Uint8Array> {
@@ -61,13 +62,28 @@ export async function downloadServerPackage(
     ) {
         throw new Error('Server packages are unavailable in this build');
     }
-    const name = serverManifestName(bundleVersion);
+    let version = bundleVersion;
     const root = `https://github.com/${repo}/releases/download`;
     const timeout = AbortSignal.timeout(300_000);
     const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
-    let base = `${root}/server-${bundleVersion}`;
+    if (source.channel === 'dev') {
+        const announcement = openManifest(
+            new TextDecoder().decode(
+                await readLimited(
+                    await source.fetch(`${root}/server-dev/manifest.json`, { signal }),
+                    ANNOUNCEMENT_LIMIT
+                )
+            ),
+            publicKey
+        );
+        if (announcement.protocol !== protocol || announcement.version < bundleVersion)
+            throw new Error('No compatible Dev server package is available');
+        version = announcement.version;
+    }
+    const name = serverManifestName(version);
+    let base = `${root}/${source.channel === 'dev' ? 'server-dev' : 'server'}-${version}`;
     let response = await source.fetch(`${base}/${name}`, { signal });
-    if (response.status === 404) {
+    if (response.status === 404 && source.channel !== 'dev') {
         base = `${root}/v${shellVersion}`;
         response = await source.fetch(`${base}/${name}`, { signal });
     }
@@ -76,7 +92,7 @@ export async function downloadServerPackage(
             'No server package is published for this app bundle. Update Clowdy or use the manual setup guide'
         );
     const manifestBytes = await readLimited(response, MANIFEST_LIMIT);
-    const manifest = openServerManifest(new TextDecoder().decode(manifestBytes), publicKey, bundleVersion, protocol);
+    const manifest = openServerManifest(new TextDecoder().decode(manifestBytes), publicKey, version, protocol);
     const archive = manifest.archives[arch];
     if (archive.size > ARCHIVE_LIMIT) throw new Error('The server package is too large');
     const bytes = await readLimited(await source.fetch(`${base}/${archive.name}`, { signal }), archive.size);

@@ -1,28 +1,31 @@
 import { type DaemonInfo, type Health, PROTOCOL_HEADER, PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 
-import { isValidRemoteHost, type RemoteEnvironment, type RemoteFailure, type RemoteStatus } from '../../shared/remote';
+import { type RemoteEnvironment, type RemoteFailure, type RemoteStatus } from '../../shared/remote';
 import { parseDaemonInfo, parseHealth } from '../daemonProbe';
 import { type PortHolder, type ProbeAnswer } from './probe';
 import {
-    cancelControlForwards,
     classifySsh,
     closeControlMaster,
-    configArguments,
     discoveryArguments,
     discoveryInput,
-    type EffectiveConfig,
     hostKeyChanged,
-    knownHostsName,
-    parseEffectiveConfig,
     RemoteError,
     type SshExit,
     type SshPaths,
     type SshProcess,
     type SshRunner,
-    type SshTarget,
-    tunnelArguments,
 } from './ssh';
-import { type KnownHosts, scanHostKeys } from './trust';
+import { type KnownHosts } from './trust';
+import {
+    ensureSshHostTrusted,
+    type HostTarget,
+    LoopbackPortHold,
+    ManagedSshTunnel,
+    NeedsTrust,
+    resolveHost,
+} from './tunnel';
+
+export { type HostTarget, NeedsTrust, resolveHost };
 
 /** Where the app reaches the daemon: the tunnel's local end, the daemon token, and any reverse relay to the local backend. */
 export interface DaemonAddress {
@@ -89,23 +92,6 @@ export interface ConnectionListener {
     address: (address: DaemonAddress) => void;
 }
 
-/** The host's key is not trusted yet: `key` is what the host shows now. */
-export class NeedsTrust extends Error {
-    constructor(
-        readonly keyType: string,
-        readonly fingerprint: string
-    ) {
-        super('The host key is not trusted yet');
-    }
-}
-
-/** What the app knows about a host after `ssh -G`: the name its key is filed under, and where to scan it. */
-export interface HostTarget {
-    config: EffectiveConfig;
-    /** The name known_hosts files its key under. */
-    name: string;
-}
-
 /** What a bearer token may be to travel in a header: printable ASCII without a space, of a sane length. */
 const TOKEN = /^[\x21-\x7e]{1,512}$/;
 
@@ -114,47 +100,6 @@ function readDaemonInfo(text: string): DaemonInfo | undefined {
     const info = parseDaemonInfo(text);
 
     return info && TOKEN.test(info.token) ? info : undefined;
-}
-
-/** What `ssh` makes of the environment's host (an alias of the person's config, a `HostName`, a `Port`). Throws `RemoteError`. */
-export async function resolveHost(
-    runner: SshRunner,
-    paths: SshPaths,
-    target: SshTarget,
-    timeoutMs: number,
-    signal?: AbortSignal
-): Promise<HostTarget> {
-    const exit = await runner.run('ssh', configArguments(target, paths), { timeoutMs, signal });
-    const config = exit.code === 0 ? parseEffectiveConfig(exit.stdout) : undefined;
-
-    if (!config) throw problemFrom(exit, target);
-
-    // The name a key is filed under (known_hosts) is the host name, or the alias the config gives it: both must be one that file can hold.
-    if (
-        !isValidRemoteHost(config.hostname) ||
-        (config.hostKeyAlias !== undefined && !isValidRemoteHost(config.hostKeyAlias))
-    ) {
-        throw new RemoteError('unknown', `The SSH settings for ${target.host} name a host that cannot be used`);
-    }
-
-    // The config's own forwards would run beside ours, and `ClearAllForwardings` would clear ours with them.
-    if (config.forwards.length > 0) {
-        throw new RemoteError(
-            'unknown',
-            `Your SSH settings for ${target.host} add port forwards. Clowdy runs its own tunnel and will not add them: use another host entry for it.`
-        );
-    }
-
-    return { config, name: knownHostsName(config) };
-}
-
-function problemFrom(exit: SshExit, target: SshTarget): RemoteError {
-    const problem = classifySsh(exit, target.host, target.user);
-
-    return new RemoteError(
-        problem.failure === 'host-key-unknown' || problem.failure === 'bind' ? 'unknown' : problem.failure,
-        problem.message
-    );
 }
 
 /** Failures that retrying cannot fix: the person has to act. */
@@ -171,7 +116,7 @@ interface Adopted {
     localPort: number;
     relayPort?: number;
     reverseLocalPort?: number;
-    tunnel: SshProcess;
+    tunnel: ManagedSshTunnel;
 }
 
 const RELAY_PORT_BASE = 43_000;
@@ -201,13 +146,10 @@ export class RemoteConnection {
     readonly #abort = new AbortController();
     readonly #processes = new Set<SshProcess>();
     readonly #sleepers = new Set<() => void>();
+    readonly #portHold: LoopbackPortHold;
     #status: RemoteStatus = { state: 'idle' };
     #published?: DaemonAddress;
     #adopted?: Adopted;
-    /** The window's address while the tunnel is down: kept here so no other process answers its retries. */
-    #holder?: PortHolder;
-    /** Settles when every port this connection held has been given back. */
-    #released: Promise<unknown> = Promise.resolve();
     #adoptedAt = 0;
     /** Set when the daemon on the host was restarted since the window last saw it connected. */
     #daemonRestarted = false;
@@ -223,6 +165,7 @@ export class RemoteConnection {
         private readonly listener: ConnectionListener
     ) {
         this.#timings = { ...DEFAULT_TIMINGS, ...deps.timings };
+        this.#portHold = new LoopbackPortHold(deps.hold);
     }
 
     get status(): RemoteStatus {
@@ -237,6 +180,13 @@ export class RemoteConnection {
     /** Whether the daemon on the host was restarted during this connection, which interrupted the runs that were in progress. */
     get daemonRestarted(): boolean {
         return this.#daemonRestarted;
+    }
+
+    /** Cuts short any pending reconnect backoff after OS sleep or a network change. */
+    reconnectNow(): void {
+        if (this.#stopped || !this.#reconnecting) return;
+        this.#attempts = 0;
+        for (const wake of [...this.#sleepers]) wake();
     }
 
     /** Makes the first connection. Resolves with the status it settled on: connected, needs-trust or failed. Never rejects. */
@@ -268,22 +218,11 @@ export class RemoteConnection {
         this.dispose();
 
         await Promise.race([
-            Promise.all([...processes.map(process => process.exited), this.#released]),
+            Promise.all([...processes.map(process => process.exited), this.#portHold.released]),
             new Promise(resolve => setTimeout(resolve, 4000).unref()),
         ]);
 
-        if (adopted) {
-            await cancelControlForwards(
-                this.deps.runner,
-                this.environment,
-                this.deps.paths,
-                adopted.localPort,
-                adopted.info.port,
-                adopted.relayPort !== undefined && adopted.reverseLocalPort !== undefined
-                    ? { remotePort: adopted.relayPort, localPort: adopted.reverseLocalPort }
-                    : undefined
-            );
-        }
+        if (adopted) await adopted.tunnel.cancelForwards();
 
         if (this.#status.state !== 'idle') this.#set({ state: 'idle' });
     }
@@ -300,28 +239,7 @@ export class RemoteConnection {
 
         for (const process of this.#processes) process.kill();
 
-        this.#released = Promise.all([this.#released, this.#unhold()]);
-    }
-
-    /** Holds `port` for the window's retries; nothing happens when it is held already, when the connection ended, or when the port is taken. */
-    async #hold(port: number | undefined): Promise<void> {
-        if (port === undefined || this.#holder || this.#stopped || !this.deps.hold) return;
-
-        const holder = await this.deps.hold(port);
-
-        if (!holder) return;
-
-        if (this.#stopped || this.#holder) await holder.release();
-        else this.#holder = holder;
-    }
-
-    /** Gives the held port up, for ssh to bind it or for the end of the connection. */
-    async #unhold(): Promise<void> {
-        const holder = this.#holder;
-
-        this.#holder = undefined;
-
-        await holder?.release();
+        this.#portHold.dispose();
     }
 
     #set(status: RemoteStatus): void {
@@ -368,7 +286,20 @@ export class RemoteConnection {
 
         this.#running();
 
-        if (!(await known.has(host.name))) throw await this.#askToTrust(host);
+        const trust = await ensureSshHostTrusted({
+            runner,
+            known,
+            host,
+            label: target.host,
+            proxiedError: () =>
+                new RemoteError(
+                    'unknown',
+                    `${target.host} is reached through a proxy, and its host key cannot be checked from here yet. Connect to it once with ssh in a terminal, then add its key to the app's known hosts.`
+                ),
+            signal,
+        });
+
+        if (trust.kind === 'untrusted') throw new NeedsTrust(trust.best.keyType, trust.best.fingerprint);
 
         const exit = await runner.run('ssh', discoveryArguments(target, paths), {
             input: discoveryInput(target.dataDir),
@@ -402,7 +333,7 @@ export class RemoteConnection {
         if (info.protocol !== PROTOCOL_VERSION) throw this.#protocolMismatch(info.protocol);
 
         // Everything that could fail without a tunnel is behind us: the port is given back for ssh to bind it.
-        await this.#unhold();
+        await this.#portHold.unhold();
 
         for (let attempt = 0; attempt < 4; attempt++) {
             const localPort = await this.deps.freePort(attempt === 0 ? preferredPort : undefined);
@@ -412,23 +343,23 @@ export class RemoteConnection {
 
             this.#running();
 
-            const tunnel = runner.start(
-                tunnelArguments(
-                    target,
-                    paths,
-                    localPort,
-                    info.port,
-                    relayPort !== undefined && reverseLocalPort !== undefined
-                        ? { remotePort: relayPort, localPort: reverseLocalPort }
-                        : undefined
-                )
-            );
+            const tunnel = new ManagedSshTunnel({
+                runner,
+                paths,
+                target,
+                localPort,
+                remotePort: info.port,
+                ...(relayPort !== undefined &&
+                    reverseLocalPort !== undefined && {
+                        reverse: { remotePort: relayPort, localPort: reverseLocalPort },
+                    }),
+            });
 
-            this.#processes.add(tunnel);
-            void tunnel.exited.then(() => this.#processes.delete(tunnel));
+            this.#processes.add(tunnel.process);
+            void tunnel.process.exited.then(() => this.#processes.delete(tunnel.process));
 
             // Whatever goes wrong while waiting for the daemon, this tunnel ends with it: nothing else holds it.
-            const outcome = await this.#serving(tunnel, localPort, info, host).catch(
+            const outcome = await this.#serving(tunnel.process, localPort, info, host).catch(
                 (error: unknown): { kind: 'failed'; error: Error } => ({
                     kind: 'failed',
                     error: error instanceof Error ? error : new Error('The connection failed'),
@@ -438,18 +369,7 @@ export class RemoteConnection {
             if (outcome.kind === 'ready')
                 return { info, health: outcome.health, localPort, relayPort, reverseLocalPort, tunnel };
 
-            tunnel.kill();
-            await tunnel.exited;
-            await cancelControlForwards(
-                runner,
-                target,
-                paths,
-                localPort,
-                info.port,
-                relayPort !== undefined && reverseLocalPort !== undefined
-                    ? { remotePort: relayPort, localPort: reverseLocalPort }
-                    : undefined
-            );
+            await tunnel.teardown('cancel-forwards');
 
             // The port was taken between looking and binding: another one.
             if (outcome.kind !== 'bind') throw outcome.error;
@@ -470,22 +390,22 @@ export class RemoteConnection {
     }
 
     async #askToTrust(host: HostTarget): Promise<NeedsTrust> {
-        if (host.config.proxied) {
-            throw new RemoteError(
-                'unknown',
-                `${this.environment.host} is reached through a proxy, and its host key cannot be checked from here yet. Connect to it once with ssh in a terminal, then add its key to the app's known hosts.`
-            );
-        }
+        const trust = await ensureSshHostTrusted({
+            runner: this.deps.runner,
+            known: this.deps.known,
+            host,
+            label: this.environment.host,
+            proxiedError: () =>
+                new RemoteError(
+                    'unknown',
+                    `${this.environment.host} is reached through a proxy, and its host key cannot be checked from here yet. Connect to it once with ssh in a terminal, then add its key to the app's known hosts.`
+                ),
+            signal: this.#abort.signal,
+        });
 
-        const { best } = await scanHostKeys(
-            this.deps.runner,
-            host.config.hostname,
-            host.config.port,
-            this.environment.host,
-            this.#abort.signal
-        );
+        if (trust.kind === 'untrusted') return new NeedsTrust(trust.best.keyType, trust.best.fingerprint);
 
-        return new NeedsTrust(best.keyType, best.fingerprint);
+        throw new RemoteError('host-key-changed', hostKeyChanged(this.environment.host).message);
     }
 
     /**
@@ -660,7 +580,7 @@ export class RemoteConnection {
 
         if (moved) this.listener.address(address);
 
-        void adopted.tunnel.exited.then(() => {
+        void adopted.tunnel.process.exited.then(() => {
             if (this.#epoch === epoch)
                 this.#lost(`The SSH connection to ${this.environment.host} closed. Work on the host keeps running.`);
         });
@@ -725,17 +645,17 @@ export class RemoteConnection {
         const { backoffMinMs, backoffMaxMs } = this.#timings;
 
         if (lost) {
-            lost.tunnel.kill();
-            await lost.tunnel.exited;
+            await lost.tunnel.teardown('close-master');
+        } else {
+            await closeControlMaster(this.deps.runner, this.environment, this.deps.paths);
         }
-        await closeControlMaster(this.deps.runner, this.environment, this.deps.paths);
 
         // The port the window knows stays the address to come back to, and no one else answers there meanwhile.
         const preferred = lost?.localPort;
         const preferredRelay = lost?.relayPort;
         let reason = firstReason;
 
-        await this.#hold(preferred);
+        await this.#portHold.hold(preferred);
 
         while (!this.#stopped) {
             await this.#sleep(Math.min(backoffMaxMs, backoffMinMs * 2 ** this.#attempts));
@@ -759,7 +679,7 @@ export class RemoteConnection {
                 if (this.#stopped) return;
 
                 // The attempt may have given the port up for its tunnel.
-                await this.#hold(preferred);
+                await this.#portHold.hold(preferred);
 
                 if (
                     error instanceof NeedsTrust ||

@@ -12,8 +12,6 @@ export interface CompactState {
     queued: boolean;
     /** The words of the hint under the reading: what a press does, or that it is queued. None while the agent cannot compact. */
     hint?: string;
-    /** Why a press does nothing, while the agent cannot compact. */
-    reason?: string;
 }
 
 /** Whether Compact is available for the chat and what it says, the one answer the ring and the summary's Context row go by. */
@@ -27,5 +25,5 @@ export function compactState(chat: Chat, run: Run | undefined, agents: readonly 
               queued,
               hint: queued ? m.desktop_conversation_summary_queued() : m.desktop_conversation_summarize(),
           }
-        : { available, queued, reason: m.desktop_conversation_compaction_unavailable() };
+        : { available, queued };
 }

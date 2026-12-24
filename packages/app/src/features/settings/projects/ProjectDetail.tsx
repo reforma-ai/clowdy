@@ -13,7 +13,6 @@ import { useProjectIcon, useRootStore } from '../../../stores';
 import { SpaceBackendSection, SpaceSyncRow } from '../../backends';
 import { LinkedPreferences } from '../../backends/LinkedPreferences';
 import { SpaceTaskStorage } from '../../backends/SpaceTaskStorage';
-import { isRemoteDaemon } from '../../remote/useRemoteMode';
 import { useDraftField } from '../useDraftField';
 import { SpaceAiMembers } from './AiMembersSection';
 import styles from './ProjectDetail.module.css';
@@ -168,8 +167,9 @@ function RemoveRow({ project, info }: { project: Project; info: ProjectInfo | un
     const root = useRootStore();
     const [pending, setPending] = useState(false);
     const working = (info?.activeRuns ?? 0) > 0;
+    const binding = root.workspaceBindingFor(project.id);
     const offersTrash =
-        window.desktop?.confirmSpaceFolderRemoval && !isRemoteDaemon(root.transportFor({ projectId: project.id }));
+        window.desktop?.confirmSpaceFolderRemoval && (binding.capabilities?.localFilesystem ?? binding.isLocal);
     const description = offersTrash
         ? m.desktop_settings_project_remove({ name: project.name })
         : project.folders.length === 1

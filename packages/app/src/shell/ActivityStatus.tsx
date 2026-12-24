@@ -198,7 +198,7 @@ function ActivityPopover() {
 
     return (
         <Popover
-            placement="bottom start"
+            placement="bottom"
             spacing="none"
             aria-label={m.desktop_settings_copy_agent_activity()}
             className={styles.popover}

@@ -2,7 +2,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PROTOCOL_VERSION } from '@clowdy/protocol';
+import { PROTOCOL_VERSION, ROUTES } from '@clowdy/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { sha256 } from '../bundleManifest';
@@ -518,21 +518,57 @@ describe('disconnecting, changing and removing', () => {
         expect(service.state().statuses[first.id]).toMatchObject({ state: 'connected' });
     });
 
-    test('renaming a connected environment keeps the connection; changing where it connects ends it and its trust', async () => {
-        const { service, known } = await setup();
+    test('reconnects an edited SSH target with fresh trust and keeps the connection on rename', async () => {
+        const { service, known, connections } = await setup({ other: { outcome: 'needs-trust' } });
         const { id } = await addEnvironment(service, 'build');
 
         await known.add('build', shownKey, id);
         await service.connect(id);
+        await service.setRemoteMachineIds(id, { cloud: 'machine_build' });
         await service.save({ id, name: 'Renamed', host: 'build' });
 
         expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
+        expect(connections).toHaveLength(1);
 
-        await service.save({ id, name: 'Renamed', host: 'build', port: 2200 });
+        const withNewKey = await service.save({
+            id,
+            name: 'Build with new key',
+            host: 'build',
+            identityFile: '/keys/new',
+        });
+        expect(connections[1]?.environment).toEqual(withNewKey);
+        expect(withNewKey.remoteMachineIds).toEqual({ cloud: 'machine_build' });
+        expect(await known.has('build')).toBe(true);
 
-        expect(service.state().statuses[id]).toBeUndefined();
+        const saved = await service.save({ id, name: 'Renamed', host: 'other', port: 2200 });
+
+        expect(connections[0]?.stopped).toBe(true);
+        expect(connections[1]?.stopped).toBe(true);
+        expect(connections[2]?.environment).toEqual(saved);
+        expect(saved.remoteMachineIds).toBeUndefined();
+        expect(service.state().statuses[id]).toMatchObject({ state: 'needs-trust' });
         expect(await known.has('build')).toBe(false);
     });
+
+    test.each(['settings', 'trust'] as const)(
+        'restores the previous SSH target if writing %s fails during an edit',
+        async failure => {
+            const { service, store, known, connections } = await setup();
+            const { id } = await addEnvironment(service, 'build');
+            await known.add('build', shownKey, id);
+            await service.connect(id);
+            const error = new Error('Could not write the file');
+            if (failure === 'settings') vi.spyOn(store, 'save').mockRejectedValueOnce(error);
+            else vi.spyOn(known, 'removeEnvironment').mockRejectedValueOnce(error);
+
+            await expect(service.save({ id, host: 'other' })).rejects.toThrow(error);
+
+            expect(store.get(id)?.host).toBe('build');
+            expect(connections[1]?.environment.host).toBe('build');
+            expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
+            expect(await known.has('build')).toBe(true);
+        }
+    );
 
     test('refuses an environment with a hostile field, and stores nothing of it', async () => {
         const { service, store } = await setup();
@@ -703,109 +739,26 @@ describe('installations, updates, and lifecycle', () => {
         expect(service.state().statuses[id]).toMatchObject({ state: 'connected', serverVersion: '1' });
     });
 
-    test.each(['complete', 'cancel'] as const)('updates and reconnects: %s', async outcome => {
-        const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
-            privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-            publicKeyEncoding: { type: 'spki', format: 'pem' },
-        });
-        const archive = Buffer.from('verified package');
-        const entry = (arch: string) => ({
-            name: `clowdy-server-42-linux-${arch}.tar.gz`,
-            size: archive.length,
-            sha256: sha256(archive),
-        });
-        const manifest = signServerManifest(
-            { version: 42, protocol: 7, archives: { x64: entry('x64'), arm64: entry('arm64') } },
-            privateKey
-        );
-        const commands: string[] = [];
-        const sshRunner: SshRunner = {
-            ...runner,
-            run: async (_program, args, options) => {
-                if (args.includes('-G'))
-                    return { code: 0, signal: null, stderr: '', stdout: 'hostname build\nport 22\n' };
-                commands.push(args.at(-1)!);
-                return { code: 0, signal: null, stderr: '', stdout: options.input ? '' : 'x64 41' };
-            },
-        };
-        const { service, known, connections, states, scripts } = await setup({}, sshRunner, 0);
-        const { id } = await addEnvironment(service, 'build');
-        await known.add('build', shownKey, id);
-        await service.connect(id);
-        service.setPackageSource({
-            repo: 'example/repo',
-            shellVersion: '1.0.0',
-            bundleVersion: 42,
-            protocol: 7,
-            publicKey,
-            fetch: async url => new Response(url.endsWith('.json') ? manifest : archive),
-        });
-        if (outcome === 'cancel') scripts.build = { outcome: 'hang' };
-        const update = service.update(id);
-        if (outcome === 'cancel') {
-            await vi.waitFor(() => expect(connections).toHaveLength(2));
-            const disconnect = service.disconnect(id);
-            await expect(update).rejects.toThrow();
-            await disconnect;
-            expect(service.state().statuses[id]).toBeUndefined();
-            expect(service.state().updateResult).toEqual(expect.objectContaining({ id, failed: true }));
-            return;
+    test('legacy update dispatches the selected host candidate without pushing a package', async () => {
+        const { service } = await setup({ build: { outcome: 'connected', port: 51000 } });
+        const env = await service.save({ host: 'build' });
+        await service.connect(env.id);
+        const request = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                Response.json({ supported: true, installedVersion: 41, availableVersion: 42, operation: null })
+            )
+            .mockResolvedValueOnce(Response.json({ id: 'op', version: 42, status: 'running', startedAt: 1 }));
+        try {
+            await service.update(env.id);
+            expect(request).toHaveBeenLastCalledWith(
+                `http://127.0.0.1:51000${ROUTES.serverUpdate}`,
+                expect.objectContaining({ method: 'POST', body: JSON.stringify({ version: 42 }) })
+            );
+            expect(request).toHaveBeenCalledTimes(2);
+        } finally {
+            request.mockRestore();
         }
-        await update;
-        expect(commands.at(-1)).toContain('--update-only');
-        expect(connections).toHaveLength(2);
-        expect(states.some(state => state.updatingId === id && state.statuses[id]?.state === 'connecting')).toBe(true);
-        expect(service.state()).toMatchObject({
-            updateResult: { id, failed: false },
-        });
-        expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
-    });
-
-    test('does not download an update when the server is already current', async () => {
-        const sshRunner: SshRunner = {
-            ...runner,
-            run: async (_program, args) => ({
-                code: 0,
-                signal: null,
-                stderr: '',
-                stdout: args.includes('-G') ? 'hostname build\nport 22\n' : 'x64 42',
-            }),
-        };
-        const { service, known } = await setup({}, sshRunner, 0);
-        const { id } = await addEnvironment(service, 'build');
-        await known.add('build', shownKey, id);
-        await service.connect(id);
-        const fetch = vi.fn();
-        service.setPackageSource({
-            repo: 'example/repo',
-            shellVersion: '1.0.0',
-            bundleVersion: 42,
-            protocol: 7,
-            publicKey: 'key',
-            fetch,
-        });
-        await expect(service.update(id)).rejects.toThrow();
-        expect(fetch).not.toHaveBeenCalled();
-    });
-
-    test.each([undefined, 2])('refuses an update when health is unavailable or chats are active: %s', async health => {
-        const { service } = await setup({}, runner, health);
-        const { id } = await addEnvironment(service, 'build');
-        await service.connect(id);
-        service.setPackageSource({
-            repo: 'example/repo',
-            shellVersion: '1.0.0',
-            bundleVersion: 42,
-            protocol: 7,
-            publicKey: 'key',
-            fetch: async () => {
-                throw new Error('must not download');
-            },
-        });
-        await expect(service.update(id)).rejects.toThrow(
-            health === undefined ? 'health is unavailable' : 'Chats are active'
-        );
-        expect(service.state().updatingId).toBeUndefined();
     });
 
     test('dispose ends the connection without waiting', async () => {
@@ -877,7 +830,8 @@ test('pairs connected SSH environments into the local backend and revokes remove
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
     expect(pairDaemon).toHaveBeenCalledWith(
         expect.objectContaining({ id: env.id, name: 'Build GPU' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 })
+        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 }),
+        expect.any(Function)
     );
 
     // Local backend restarting on a new port re-wires the SSH tunnel and re-pairs it.
@@ -907,7 +861,8 @@ test('calls pairDaemon without a relayPort when no local backend is running, the
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
     expect(pairDaemon).toHaveBeenCalledWith(
         expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.not.objectContaining({ relayPort: expect.any(Number) })
+        expect.not.objectContaining({ relayPort: expect.any(Number) }),
+        expect.any(Function)
     );
 
     backendPort = 5600;
@@ -917,57 +872,58 @@ test('calls pairDaemon without a relayPort when no local backend is running, the
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
     expect(pairDaemon).toHaveBeenLastCalledWith(
         expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 })
+        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 }),
+        expect.any(Function)
     );
 });
 
-test('supports local dev package builds without a publicKey for install and update', async () => {
-    const scripts: Record<string, Script> = {
-        build: { outcome: 'no-daemon' },
-    };
-    const commands: string[] = [];
-    const buildLocalPackage = vi.fn(async () => Buffer.from('dev-tarball'));
-    const { service, known } = await setup(
-        scripts,
-        {
-            ...runner,
-            run: async (_program, args) => {
-                if (args.includes('-G'))
-                    return { code: 0, signal: null, stdout: 'hostname build\nport 22\n', stderr: '' };
-                const cmd = args.at(-1)!;
-                commands.push(cmd);
-                return {
-                    code: 0,
-                    signal: null,
-                    stdout: cmd.includes('readlink') ? 'x64 41' : 'x64',
-                    stderr: '',
-                };
-            },
-        },
-        0
-    );
+test('sets automatic updates through the specified authenticated SSH tunnel only', async () => {
+    const { service } = await setup({
+        build: { outcome: 'connected', port: 51000, token: 'token-build' },
+        lab: { outcome: 'connected', port: 51001, token: 'token-lab' },
+    });
+    const build = await service.save({ host: 'build' });
+    const lab = await service.save({ host: 'lab' });
+    await service.connect(build.id);
+    await service.connect(lab.id);
+
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ enabled: false }));
+    try {
+        await expect(service.serverAutoUpdate(lab.id, 'false')).rejects.toThrow(RemoteInputError);
+        await expect(service.serverAutoUpdate(lab.id, false)).resolves.toEqual({ enabled: false });
+        expect(request).toHaveBeenCalledExactlyOnceWith(
+            `http://127.0.0.1:51001${ROUTES.serverAutoUpdate}`,
+            expect.objectContaining({
+                method: 'POST',
+                headers: expect.objectContaining({ authorization: 'Bearer token-lab' }),
+                body: JSON.stringify({ enabled: false }),
+            })
+        );
+        await service.disconnect(lab.id);
+        await expect(service.serverAutoUpdate(lab.id, true)).rejects.toThrow(RemoteInputError);
+        expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+        request.mockRestore();
+    }
+});
+
+test('reports source checkouts without a trusted release key as unavailable', async () => {
+    const { service, known } = await setup({ build: { outcome: 'no-daemon' } });
+    const fetch = vi.fn(async () => new Response('unexpected'));
     service.setPackageSource({
         repo: 'example/repo',
         shellVersion: '1.0.0',
         bundleVersion: 42,
         protocol: 1,
         publicKey: '',
-        fetch: async () => new Response('unexpected'),
-        buildLocalPackage,
+        fetch,
     });
     const env = await service.save({ host: 'build' });
     await known.add('build', shownKey, env.id);
     await service.connect(env.id);
-
-    scripts.build = { outcome: 'connected', port: 51000 };
-    await service.install(env.id);
-    expect(buildLocalPackage).toHaveBeenCalledWith('x64', expect.any(AbortSignal));
-    expect(service.state().statuses[env.id]?.state).toBe('connected');
-
-    await expect(service.checkUpdate(env.id)).resolves.toEqual({ version: 41, available: true });
-    await service.update(env.id);
-    expect(buildLocalPackage).toHaveBeenCalledTimes(2);
-    expect(commands.some(cmd => cmd.includes('--update-only'))).toBe(true);
+    await expect(service.install(env.id)).rejects.toThrow();
+    await expect(service.update(env.id)).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
 });
 
 test('uninstalls the server over SSH, clears local pairing, and leaves the host saved as no-daemon', async () => {
@@ -1032,6 +988,71 @@ test('connectAuto connects active SSH hosts on startup, skips explicitly disconn
     expect(service.state().statuses[beta.id]?.state).toBe('connected');
 });
 
+test('pauses saved SSH tunnels and resumes only hosts with auto-connect enabled', async () => {
+    const { service } = await setup({
+        alpha: { outcome: 'connected', port: 51000 },
+        beta: { outcome: 'connected', port: 51001 },
+    });
+    const alpha = await service.save({ host: 'alpha' });
+    const beta = await service.save({ host: 'beta' });
+    await service.disconnect(beta.id);
+    await service.connectAuto();
+    expect(service.address(alpha.id)).toBeDefined();
+
+    service.setPaused(true);
+    await service.connectAuto();
+    await expect(service.connect(alpha.id)).rejects.toThrow('paused');
+    expect(service.address(alpha.id)).toBeUndefined();
+    expect(service.state().environments.map(({ id, autoConnect }) => [id, autoConnect])).toEqual([
+        [alpha.id, undefined],
+        [beta.id, false],
+    ]);
+
+    service.setPaused(false);
+    await vi.waitFor(() => expect(service.state().statuses[alpha.id]?.state).toBe('connected'));
+    expect(service.address(beta.id)).toBeUndefined();
+});
+
+test('pausing closes an SSH control master even while its tunnel is being replaced', async () => {
+    const run = vi.fn(runner.run);
+    const { service, connections } = await setup({}, { ...runner, run }, undefined, {
+        paths: sshPaths('/tmp/test-known-hosts', 'linux', '/tmp/test-clowdy-ssh'),
+    });
+    const host = await service.save({ host: 'build' });
+    await service.connect(host.id);
+    const stopping = Promise.withResolvers<void>();
+    const connection = connections[0]!;
+    const stop = connection.stop.bind(connection);
+    const stopStarted = vi.spyOn(connection, 'stop').mockImplementationOnce(async () => {
+        await stopping.promise;
+        await stop();
+    });
+    const replacing = service.connect(host.id);
+    await vi.waitFor(() => expect(stopStarted).toHaveBeenCalled());
+
+    service.setPaused(true);
+    stopping.resolve();
+    await replacing;
+    await vi.waitFor(() =>
+        expect(run.mock.calls.some(([program, args]) => program === 'ssh' && args.includes('exit'))).toBe(true)
+    );
+    expect(service.address(host.id)).toBeUndefined();
+});
+
+test('resuming leaves an SSH device disconnected when a manual disconnect is queued', async () => {
+    const { service } = await setup();
+    const host = await service.save({ host: 'build' });
+    service.setPaused(true);
+
+    const disconnecting = service.disconnect(host.id);
+    service.setPaused(false);
+    await disconnecting;
+    await service.connectAuto();
+
+    expect(service.state().environments[0]?.autoConnect).toBe(false);
+    expect(service.address(host.id)).toBeUndefined();
+});
+
 test('persists detected distro from connected health, preserves it on rename, and clears it when host changes', async () => {
     const scripts: Record<string, Script> = {
         build: { outcome: 'connected', port: 51000, distro: 'ubuntu' },
@@ -1055,4 +1076,67 @@ test('persists detected distro from connected health, preserves it on rename, an
     // Changing the host clears the previous host's detected distro.
     await service.save({ id: env.id, host: 'other-host', name: 'Other build' });
     expect(store.get(env.id)?.distro).toBeUndefined();
+    expect(service.state().statuses[env.id]).toBeUndefined();
+});
+
+test('setRemoteMachineIds emits updated state on change and skips redundant emits', async () => {
+    const { service } = await setup({});
+    const env = await service.save({ host: 'build', name: 'Build' });
+    const listener = vi.fn();
+    service.onChange(listener);
+
+    await service.setRemoteMachineIds(env.id, { backend_cloud: 'machine_1' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(service.state().environments[0]?.remoteMachineIds).toEqual({ backend_cloud: 'machine_1' });
+
+    await service.setRemoteMachineIds(env.id, { backend_cloud: 'machine_1' });
+    expect(listener).toHaveBeenCalledTimes(1);
+});
+
+test('reads persisted updater outcomes after reconnect and uses only the selected authenticated tunnel', async () => {
+    const { service } = await setup({
+        build: { outcome: 'connected', port: 51000, token: 'token-build' },
+        lab: { outcome: 'connected', port: 51001, token: 'token-lab' },
+    });
+    const build = await service.save({ host: 'build' });
+    const lab = await service.save({ host: 'lab' });
+    await service.connect(build.id);
+    await service.connect(lab.id);
+    const running = { id: 'op', version: 42, status: 'running', startedAt: 1 };
+    const completed = { ...running, status: 'successful', finishedAt: 2 };
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(running));
+    try {
+        await expect(service.applyServerUpdate(lab.id, 0)).rejects.toThrow(RemoteInputError);
+        await expect(service.applyServerUpdate(lab.id, '42')).rejects.toThrow(RemoteInputError);
+        await expect(service.applyServerUpdate(lab.id, 42)).resolves.toEqual(running);
+        expect(request).toHaveBeenCalledExactlyOnceWith(
+            `http://127.0.0.1:51001${ROUTES.serverUpdate}`,
+            expect.objectContaining({
+                method: 'POST',
+                body: JSON.stringify({ version: 42 }),
+                headers: expect.objectContaining({ authorization: 'Bearer token-lab' }),
+            })
+        );
+        await service.disconnect(lab.id);
+        await expect(service.checkServerUpdate(lab.id)).rejects.toThrow(RemoteInputError);
+        await expect(service.applyServerUpdate(lab.id, 42)).rejects.toThrow(RemoteInputError);
+        expect(request).toHaveBeenCalledTimes(1);
+        await service.connect(lab.id);
+        request.mockResolvedValue(
+            Response.json({ supported: true, installedVersion: 42, availableVersion: null, operation: completed })
+        );
+        await expect(service.checkServerUpdate(lab.id)).resolves.toMatchObject({
+            installedVersion: 42,
+            operation: completed,
+        });
+        expect(request).toHaveBeenLastCalledWith(
+            `http://127.0.0.1:51001${ROUTES.serverUpdate}`,
+            expect.objectContaining({
+                method: 'GET',
+                headers: expect.objectContaining({ authorization: 'Bearer token-lab' }),
+            })
+        );
+    } finally {
+        request.mockRestore();
+    }
 });

@@ -68,6 +68,20 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
     // A non-owner teammate (even with an approved client) gets 404 on every tunnel route.
     expect((await f.remote(bob.credential.token, 'health')).status).toBe(404);
     expect((await f.remote(bob.credential.token, 'snapshot')).status).toBe(404);
+    expect((await f.remote(bob.credential.token, 'server-auto-update')).status).toBe(404);
+    expect(
+        (
+            await f.remote(bob.credential.token, 'server-auto-update', 'POST', {
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ enabled: false }),
+            })
+        ).status
+    ).toBe(404);
+    expect((await f.remote(bob.credential.token, 'server-update')).status).toBe(404);
+    expect((await f.remote(f.client.token, 'server-update')).status).toBe(200);
+    const unsupportedUpdates = await f.remote(f.client.token, 'server-auto-update');
+    expect(unsupportedUpdates.status).toBe(200);
+    expect(await unsupportedUpdates.json()).toBeNull();
 
     // Owner has local unlinked project + Space-linked project.
     const secretLocal = openFolder(f.h, { 'secret.txt': 'owner only' });
@@ -575,15 +589,25 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
                 type: 'ready',
                 backendId: f.backendId,
                 machineId: f.machine.id,
-                operations: ['health'],
+                operations: ['snapshot', 'future-workspace-op'],
             })
         );
         await waitFor(() => peer.data.ready, 'tunnel ready');
-        const reqPromise = tunnel.request(
+        expect(peer.data.operations).toEqual(['snapshot']);
+        const health = await tunnel.request(
             f.client.token,
             f.machine.id,
             new Request('http://127.0.0.1/v1/health'),
             'health',
+            '',
+            () => {}
+        );
+        expect([health.status, await health.json()]).toEqual([409, { error: 'incompatible' }]);
+        const reqPromise = tunnel.request(
+            f.client.token,
+            f.machine.id,
+            new Request('http://127.0.0.1/v1/snapshot'),
+            'snapshot',
             '',
             () => {}
         );

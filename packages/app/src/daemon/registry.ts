@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
@@ -5,6 +6,7 @@ import { createUnavailableTransport } from './config';
 import { HttpTransport } from './httpTransport';
 
 import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
+import type { DaemonSession } from '../stores/DaemonSession';
 import type { Transport } from './transport';
 
 export type DaemonEntryKind = 'local' | 'enrolled';
@@ -23,6 +25,7 @@ export interface DaemonEntry {
 
 export interface DaemonRegistryOptions {
     primaryId?: string;
+    registerPrimary?: boolean;
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
     wrapTransport?: (transport: Transport) => Transport;
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
@@ -44,12 +47,18 @@ function statusMessage(status: DaemonEntryStatus, error?: string): string {
     }
 }
 
+function entryStatus(status: BackendWorkspaceStatus): DaemonEntryStatus {
+    if (status === 'incompatible') return 'failed';
+    return status === 'idle' ? 'connecting' : status;
+}
+
 /**
  * Pool of daemon transports in the renderer, keyed by canonical daemon ID (`local`, `enrolled:<connectionId>:<machineId>`).
  * Enrolled daemons never silently fall back to the local daemon when offline, revoked, or unregistered.
  */
 export class DaemonRegistry {
     readonly entries = observable.map<string, DaemonEntry>({}, { deep: false });
+    readonly sessions = observable.map<string, DaemonSession>({}, { deep: false });
     readonly primaryId: string;
     readonly primary: Transport;
     readonly #ensureWorkspace?: DaemonRegistryOptions['ensureWorkspace'];
@@ -59,6 +68,8 @@ export class DaemonRegistry {
     readonly #unavailable = new Map<string, { message: string; transport: Transport }>();
     readonly #unavailableOwners = new WeakMap<Transport, string>();
     #disposed = false;
+    #enrolledPaused = false;
+    #enrolledRevision = 0;
 
     constructor(primary: Transport, options: DaemonRegistryOptions = {}) {
         const primaryId = options.primaryId ?? LOCAL_DAEMON_ID;
@@ -74,17 +85,21 @@ export class DaemonRegistry {
                     token: binding.token,
                     isLocal: false,
                     ...(binding.backendTunnel && { backendTunnel: true }),
+                    ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
                 }));
-        this.entries.set(primaryId, {
-            daemonId: primaryId,
-            kind: 'local',
-            transport: primary,
-            status: 'connected',
-        });
+        if (options.registerPrimary !== false) {
+            this.entries.set(primaryId, {
+                daemonId: primaryId,
+                kind: 'local',
+                transport: primary,
+                status: 'connected',
+            });
+        }
         makeAutoObservable<DaemonRegistry, 'primary' | 'primaryId'>(this, {
             primary: false,
             primaryId: false,
             entries: observable,
+            sessions: observable,
         });
     }
 
@@ -110,10 +125,25 @@ export class DaemonRegistry {
     daemonIdOf(transport: Transport | undefined): string | undefined {
         if (!transport) return undefined;
         if (transport === this.primary) return this.primaryId;
+        for (const session of this.sessions.values()) {
+            if (session.gatedTransport === transport) return session.daemonId;
+        }
         for (const [daemonId, entry] of this.entries) {
             if (entry.transport === transport) return daemonId;
         }
         return this.#unavailableOwners.get(transport);
+    }
+
+    registerSession(session: DaemonSession): void {
+        this.sessions.set(session.daemonId, session);
+    }
+
+    unregisterSession(session: DaemonSession): void {
+        if (this.sessions.get(session.daemonId) === session) this.sessions.delete(session.daemonId);
+    }
+
+    sessionForTransport(transport: Transport | undefined): DaemonSession | undefined {
+        return this.sessions.get(transport ? (this.daemonIdOf(transport) ?? '') : this.primaryId);
     }
 
     register(entry: DaemonEntry): DaemonEntry {
@@ -131,6 +161,7 @@ export class DaemonRegistry {
         machineId: string;
         backendId?: string;
     }): Promise<DaemonEntry> {
+        if (this.#enrolledPaused) return Promise.reject(new Error('Remote device connections are paused'));
         const daemonId = enrolledDaemonId(connectionId, machineId);
         const existing = this.entries.get(daemonId);
         if (existing && existing.status === 'connected') {
@@ -155,30 +186,51 @@ export class DaemonRegistry {
         if (!this.#ensureWorkspace) {
             throw new Error('Enrolled daemon transport bridge is unavailable');
         }
+        const revision = this.#enrolledRevision;
         const binding = await this.#ensureWorkspace({ connectionId, machineId });
         if (this.#disposed) throw new Error('DaemonRegistry is disposed');
-        const transport = this.#wrap(this.#createEnrolledTransport(binding));
-        const status: DaemonEntryStatus =
-            binding.status === 'connected'
-                ? 'connected'
-                : binding.status === 'revoked'
-                  ? 'revoked'
-                  : binding.status === 'offline'
-                    ? 'offline'
-                    : 'connecting';
+        if (revision !== this.#enrolledRevision) throw new Error('The remote device connection changed');
+        const status = entryStatus(binding.status);
+        const resolvedDaemonId = binding.daemonId || daemonId;
+        const previous = this.entries.get(resolvedDaemonId);
+        // Reuse the existing enrolled transport while non-connected so failed probes neither leak HttpTransport listeners nor replace live peer sessions.
+        const transport =
+            status !== 'connected' && previous?.kind === 'enrolled' && !this.#unavailableOwners.has(previous.transport)
+                ? previous.transport
+                : this.#wrap(this.#createEnrolledTransport(binding));
         const entry: DaemonEntry = {
-            daemonId: binding.daemonId || daemonId,
+            daemonId: resolvedDaemonId,
             kind: 'enrolled',
             connectionId,
             machineId,
             ...(backendId && { backendId }),
             transport,
             status,
+            ...(binding.status === 'incompatible' && {
+                error: m.desktop_conversation_workspace_connection_requires_update(),
+            }),
         };
+        if (previous && previous.kind === 'enrolled' && previous.transport !== transport) {
+            previous.transport.close?.();
+        }
         runInAction(() => {
             this.entries.set(entry.daemonId, entry);
         });
         return entry;
+    }
+
+    setEnrolledPaused(paused: boolean): void {
+        if (paused === this.#enrolledPaused) return;
+        this.#enrolledPaused = paused;
+        this.#enrolledRevision++;
+        if (!paused) return;
+        this.#pending.clear();
+        for (const [id, entry] of this.entries) {
+            if (entry.kind !== 'enrolled') continue;
+            entry.transport.close?.();
+            this.entries.delete(id);
+            this.#unavailable.delete(id);
+        }
     }
 
     /** Updates an existing daemon's loopback address (e.g., daemon replacement or reconnect) without reloading the window. */
@@ -186,9 +238,12 @@ export class DaemonRegistry {
         const key = payload.daemonId ?? this.primaryId;
         const entry = this.entries.get(key);
         if (!entry) return;
-        const raw = entry.transport;
-        if (raw instanceof HttpTransport) {
+        const raw = entry.transport as Transport & { setUrl?: (url: string) => void };
+        if (typeof raw.setAddress === 'function') {
             raw.setAddress({ url: payload.url, token: payload.token });
+        } else {
+            if (typeof raw.setUrl === 'function') raw.setUrl(payload.url);
+            if (typeof raw.setToken === 'function') raw.setToken(payload.token);
         }
         if (entry.status !== 'connected') {
             runInAction(() => {
@@ -202,7 +257,7 @@ export class DaemonRegistry {
         if (!token) return;
         for (const entry of this.entries.values()) {
             if (entry.kind !== 'enrolled' || entry.connectionId !== connectionId) continue;
-            if (entry.transport instanceof HttpTransport) entry.transport.setToken(token);
+            if (typeof entry.transport.setToken === 'function') entry.transport.setToken(token);
         }
     }
 
@@ -216,16 +271,11 @@ export class DaemonRegistry {
         status: BackendWorkspaceStatus;
         error?: string;
     }): void {
+        if (this.#enrolledPaused) return;
         const entry = this.entries.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
-        const mapped: DaemonEntryStatus =
-            status === 'connected'
-                ? 'connected'
-                : status === 'revoked'
-                  ? 'revoked'
-                  : status === 'offline'
-                    ? 'offline'
-                    : 'connecting';
+        const mapped = entryStatus(status);
+        error ??= status === 'incompatible' ? m.desktop_conversation_workspace_connection_requires_update() : undefined;
         runInAction(() => {
             if (entry) {
                 this.entries.set(daemonId, { ...entry, status: mapped, error });
@@ -257,7 +307,11 @@ export class DaemonRegistry {
 
     dispose(): void {
         this.#disposed = true;
+        for (const entry of this.entries.values()) {
+            entry.transport.close?.();
+        }
         this.#pending.clear();
         this.#unavailable.clear();
+        this.sessions.clear();
     }
 }

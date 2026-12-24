@@ -6,8 +6,10 @@ import {
     backendWorkspaceDeadlineMs,
     backendWorkspaceMaxBodyBytes,
     classifyBackendWorkspaceRoute,
+    daemonFailureEnvelope,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
+    WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 
 import {
@@ -25,6 +27,7 @@ import {
     RESPONSE_HEADERS,
     readCapped,
 } from '../workspace/wire';
+import { startSocketHeartbeat } from './heartbeat';
 
 import type { SpaceEnsurePayload } from './spaceEnsure';
 import type { WorkerMembership } from './store';
@@ -81,6 +84,7 @@ export function connectWorkspace(
     let stopped = false;
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let stopHeartbeat: (() => void) | undefined;
     const active = new Map<string, Active>();
     const cancelAll = () => {
         for (const a of active.values()) {
@@ -97,6 +101,9 @@ export function connectWorkspace(
         } as unknown as string[]);
         socket.binaryType = 'arraybuffer';
         const current = socket;
+        stopHeartbeat?.();
+        const heartbeat = startSocketHeartbeat(current as unknown as Parameters<typeof startSocketHeartbeat>[0]);
+        stopHeartbeat = heartbeat.stop;
         let bound = false;
         let operations: readonly BackendWorkspaceLiveOperation[] = [];
         const send = (frame: string | Uint8Array<ArrayBuffer>) => {
@@ -118,17 +125,22 @@ export function connectWorkspace(
             const deadline = setTimeout(() => entry.abort.abort(), backendWorkspaceDeadlineMs(route.operation));
             try {
                 if (route.ownerOnly && !actor.owner) {
+                    const denied = Response.json(
+                        daemonFailureEnvelope('unauthorized', 'Only the machine owner can access this endpoint'),
+                        { status: 403 }
+                    );
                     send(
                         JSON.stringify({
                             type: 'response',
                             id,
                             backendId: m.backendId,
                             machineId: m.machineId,
-                            status: 403,
-                            headers: { 'content-type': 'application/json' },
+                            status: denied.status,
+                            headers: pickHeaders(denied.headers, RESPONSE_HEADERS),
                         })
                     );
-                    finish(id, 'end');
+                    const sent = denied.body ? await pump(denied.body, entry.credit, frame => send(frame), id) : 'done';
+                    if (!entry.abort.signal.aborted) finish(id, sent === 'done' ? 'end' : 'error');
                     return;
                 }
                 let body: ReadableStream<Uint8Array> | string | undefined = entry.upload?.stream;
@@ -223,7 +235,15 @@ export function connectWorkspace(
                 bound = true;
                 delay = baseDelay;
                 operations = negotiateBackendWorkspaceOperations(msg.operations);
-                send(JSON.stringify({ type: 'ready', backendId: m.backendId, machineId: m.machineId, operations }));
+                send(
+                    JSON.stringify({
+                        type: 'ready',
+                        backendId: m.backendId,
+                        machineId: m.machineId,
+                        operations,
+                        workspaceRevision: WORKSPACE_CONTRACT_REVISION,
+                    })
+                );
                 return;
             }
             if (!bound || !isRequestId(msg.id)) throw new Error();
@@ -288,7 +308,11 @@ export function connectWorkspace(
             active.set(id, next);
             void serve(id, route, pickHeaders(msg.headers, REQUEST_HEADERS), actor);
         };
+        socket.onopen = () => {
+            heartbeat.activity();
+        };
         socket.onmessage = event => {
+            heartbeat.activity();
             try {
                 if (typeof event.data === 'string') {
                     if (event.data.length > (bound ? MAX_ENSURE_CONTROL : MAX_CONTROL)) throw new Error();
@@ -307,6 +331,8 @@ export function connectWorkspace(
             }
         };
         socket.onclose = () => {
+            if (stopHeartbeat === heartbeat.stop) stopHeartbeat = undefined;
+            heartbeat.stop();
             cancelAll();
             if (!stopped) {
                 retry = setTimeout(open, delay);
@@ -317,6 +343,8 @@ export function connectWorkspace(
     open();
     return () => {
         stopped = true;
+        stopHeartbeat?.();
+        stopHeartbeat = undefined;
         clearTimeout(retry);
         cancelAll();
         socket.close(1001);

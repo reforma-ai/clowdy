@@ -1,0 +1,48 @@
+import { PROTOCOL_VERSION } from './api';
+import {
+    BACKEND_WORKSPACE_LIVE_OPERATIONS,
+    type BackendWorkspaceLiveOperation,
+    negotiateBackendWorkspaceOperations,
+} from './backendWorkspace';
+
+/** Revision 1 accepts project-scoped new draft references throughout the annotation API. */
+export const WORKSPACE_CONTRACT_REVISION = 1;
+export const WORKSPACE_INCOMPATIBLE_ERROR = 'incompatible';
+
+export interface WorkspaceCapabilities {
+    operations: BackendWorkspaceLiveOperation[];
+    revision: number;
+}
+
+export function workspaceContractRevision(value: unknown): number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+        ? Math.min(WORKSPACE_CONTRACT_REVISION, value)
+        : 0;
+}
+
+/** Older relays return native health without workspace capabilities. */
+export function workspaceCapabilitiesOf(health: unknown): WorkspaceCapabilities | undefined {
+    if (!health || typeof health !== 'object' || !('workspace' in health)) return undefined;
+    const workspace = health.workspace;
+    if (!workspace || typeof workspace !== 'object') return { operations: [], revision: 0 };
+    return {
+        operations: negotiateBackendWorkspaceOperations('operations' in workspace ? workspace.operations : undefined),
+        revision: workspaceContractRevision('revision' in workspace ? workspace.revision : undefined),
+    };
+}
+
+export function supportsWorkspace(
+    health: unknown,
+    required: readonly string[] = [],
+    capabilities = workspaceCapabilitiesOf(health)
+): boolean {
+    if (!health || typeof health !== 'object' || Array.isArray(health)) return false;
+    const record = health as Record<string, unknown>;
+    if ('protocol' in record && record.protocol !== PROTOCOL_VERSION) return false;
+    if ('ok' in record && record.ok !== true) return false;
+    if (record.protocol !== PROTOCOL_VERSION && record.ok !== true) return false;
+    // A legacy relay does not tell us the revision. An explicit old revision lacks the current draft contract.
+    if (capabilities && capabilities.revision < WORKSPACE_CONTRACT_REVISION) return false;
+    const operations: readonly string[] = capabilities?.operations ?? BACKEND_WORKSPACE_LIVE_OPERATIONS;
+    return ['health', 'snapshot', 'interactive', 'workspace-command', ...required].every(op => operations.includes(op));
+}

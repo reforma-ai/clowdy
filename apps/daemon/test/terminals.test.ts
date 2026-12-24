@@ -5,7 +5,7 @@ import { TERMINAL_SCROLLBACK, TERMINAL_SUBPROTOCOL, terminalTokenProtocol } from
 import { Terminal } from '@xterm/headless';
 
 import { SocketClient } from '../src/http/terminals';
-import { spawnPty } from '../src/terminals/pty';
+import { parseForegroundBusy, spawnPty } from '../src/terminals/pty';
 import { TerminalService } from '../src/terminals/service';
 import { TerminalSession } from '../src/terminals/session';
 import { resolveShell, terminalEnvironment } from '../src/terminals/shell';
@@ -1098,5 +1098,140 @@ describe.skipIf(!posix)('the terminal routes', () => {
             6000
         );
         h = await startHarness();
+    });
+
+    test('reports busy when a foreground command runs in a shell and clears it when the command finishes', async () => {
+        if (!posix) return;
+
+        const info = await create();
+        const stream = await connect(info.id);
+
+        await stream.until('$ ');
+        expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBeUndefined();
+
+        stream.send('sleep 1\r');
+        await waitFor(
+            () => stream.messages.some(message => message.type === 'busy' && message.busy),
+            'busy to become true',
+            6000
+        );
+        expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBe(true);
+
+        await waitFor(
+            () => stream.messages.some(message => message.type === 'busy' && !message.busy),
+            'busy to return to false',
+            6000
+        );
+        expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBeUndefined();
+        stream.close();
+    });
+
+    test('reports busy when exec replaces the shell with a launched command', async () => {
+        if (!posix) return;
+
+        const info = await create();
+        const stream = await connect(info.id);
+
+        await stream.until('$ ');
+        stream.send("exec sh -c 'sleep 1; echo done'\r");
+        await waitFor(
+            () => stream.messages.some(message => message.type === 'busy' && message.busy),
+            'exec command to report busy',
+            6000
+        );
+        expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBe(true);
+
+        await waitFor(() => stream.messages.some(message => message.type === 'exit'), 'exec command to exit', 6000);
+        expect(((await (await h.fetch('/v1/terminals')).json()) as TerminalInfo[])[0]?.busy).toBeUndefined();
+        stream.close();
+    });
+});
+
+describe('foreground command detection', () => {
+    test('parses pgid, tpgid, stat, and exec command replacements from ps', () => {
+        const zsh = { file: '/bin/zsh', args: ['-l'], name: 'zsh' };
+        const bash = { file: '/bin/bash', args: [], name: 'bash' };
+
+        expect(parseForegroundBusy('100 100')).toBe(false);
+        expect(parseForegroundBusy('100 205')).toBe(true);
+        expect(parseForegroundBusy('  100   0\n')).toBe(false);
+        expect(parseForegroundBusy('')).toBe(false);
+        expect(parseForegroundBusy('100 100 Ss+ /bin/zsh -l', zsh)).toBe(false);
+        expect(parseForegroundBusy('100 100 Ss+ -zsh', zsh)).toBe(false);
+        expect(parseForegroundBusy('100 100 Z+ ssh -- host', zsh)).toBe(false);
+        expect(parseForegroundBusy('100 100 Ss+ ssh -- root@max.flexbe.dev deploy', zsh)).toBe(true);
+        expect(parseForegroundBusy('100 100 Ss+ bash -c sleep 5', bash)).toBe(true);
+        expect(parseForegroundBusy('100 100 Ss+ /bin/bash', bash)).toBe(false);
+    });
+
+    test('tracks busy transitions via probeBusy while a listener is attached', async () => {
+        let busy = false;
+        const { session: created } = session({
+            probeBusy: () => busy,
+            busyPollMs: 10,
+        });
+        const events: boolean[] = [];
+        const listener: TerminalListener = {
+            ...quiet,
+            screen: message => {
+                if (message.busy !== undefined) events.push(message.busy);
+            },
+            busy: value => events.push(value),
+        };
+
+        expect(created.info().busy).toBeUndefined();
+        busy = true;
+        await created.refreshBusy();
+        expect(created.info().busy).toBe(true);
+
+        busy = false;
+        await created.refreshBusy();
+        await created.attach(listener);
+        expect(events).toEqual([]);
+
+        busy = true;
+        await waitFor(() => events.length === 1, 'busy true notification', 1000);
+        expect(events).toEqual([true]);
+
+        // Refreshing via info/list route also notifies attached listeners instead of swallowing the transition.
+        busy = false;
+        await created.refreshBusy();
+        expect(events).toEqual([true, false]);
+
+        created.detach(listener);
+        created.dispose();
+    });
+
+    test('delivers a busy transition that arrives while attach is sending the screen', async () => {
+        let busy = false;
+        const { session: created, pty } = session({
+            probeBusy: () => busy,
+            busyPollMs: 5,
+        });
+        const events: string[] = [];
+        let onScreenDone: (() => void) | undefined;
+        const listener: TerminalListener = {
+            ...quiet,
+            screen: message => {
+                events.push(`screen:${Boolean(message.busy)}`);
+                onScreenDone?.();
+            },
+            busy: value => events.push(`busy:${value}`),
+        };
+
+        pty.emit('hello');
+        busy = false;
+        const screenSent = new Promise<void>(resolve => {
+            onScreenDone = resolve;
+        });
+        const attaching = created.attach(listener);
+        await screenSent;
+        busy = true;
+        await created.refreshBusy();
+        await attaching;
+
+        expect(events).toEqual(['screen:false', 'busy:true']);
+        created.detach(listener);
+        created.dispose();
     });
 });

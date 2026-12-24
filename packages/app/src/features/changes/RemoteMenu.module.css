@@ -78,3 +78,17 @@
     min-width: 0;
     font-weight: 400;
 }
+
+.githubAccess {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-4);
+    padding: var(--spacing-8) var(--spacing-lg) var(--spacing-4);
+}
+
+.githubAccessRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-8);
+}

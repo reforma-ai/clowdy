@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { GITHUB_URL, LICENSE_URL, LICENSES_URL, RELEASES_URL } from '@clowdy/constants';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,10 +32,11 @@ const sections = () => [...container.querySelectorAll('section')].map(nameOf).fi
 const link = (name: string) =>
     [...container.querySelectorAll<HTMLAnchorElement>('a')].find(anchor => anchor.textContent?.trim() === name)!;
 const daemon = () => container.querySelector('[role="status"]')?.textContent;
-const rows = () => [...container.querySelectorAll('[aria-label="Local"] > *')].map(row => row.textContent);
+const updates = () => [...container.querySelectorAll('section')].find(section => nameOf(section) === 'Updates')!;
+const button = (name: string) => [...container.querySelectorAll('button')].find(button => button.textContent === name);
 const press = (name: string) =>
     act(async () => {
-        [...container.querySelectorAll('button')].find(button => button.textContent === name)!.click();
+        button(name)!.click();
     });
 
 const STATUS: UpdateStatus = { shell: '0.1.2', bundle: 250, ready: null, daemonWaiting: false };
@@ -42,6 +44,7 @@ const STATUS: UpdateStatus = { shell: '0.1.2', bundle: 250, ready: null, daemonW
 /** A bridge whose status is `status` now, and `change` sends a new one to the page. */
 function fakeDesktop(status: UpdateStatus) {
     let listener: ((status: UpdateStatus) => void) | undefined;
+    let daemonChange: Parameters<DesktopBridge['onDaemonChange']>[0] | undefined;
     const stop = vi.fn(() => {
         listener = undefined;
     });
@@ -52,13 +55,26 @@ function fakeDesktop(status: UpdateStatus) {
 
             return stop;
         }),
+        onDaemonChange: (next: Parameters<DesktopBridge['onDaemonChange']>[0]) => {
+            daemonChange = next;
+            return () => {
+                daemonChange = undefined;
+            };
+        },
+        setReleaseChannel: vi.fn(async () => undefined),
         restartToUpdate: vi.fn(async () => undefined),
         replaceDaemon: vi.fn(async () => undefined),
+        checkForUpdates: vi.fn<() => Promise<void>>(async () => undefined),
     };
 
     window.desktop = bridge as unknown as DesktopBridge;
 
-    return { bridge, stop, change: (next: UpdateStatus) => act(async () => listener?.(next)) };
+    return {
+        bridge,
+        stop,
+        change: (next: UpdateStatus) => act(async () => listener?.(next)),
+        daemonReplaced: () => act(async () => daemonChange?.({ url: 'http://localhost:5273', token: 'token' })),
+    };
 }
 
 beforeEach(() => {
@@ -78,10 +94,18 @@ afterEach(() => {
 });
 
 describe('AboutPage', () => {
-    it('has the Clowdy, Updates, Maintenance and Credits sections, in that order, and a card for the host inside Updates', async () => {
+    it('has the Clowdy, Updates, Maintenance and Credits sections in that order', async () => {
         await draw();
 
-        expect(sections()).toEqual(['Clowdy', 'Updates', 'Local', 'Maintenance', 'Credits']);
+        expect(sections()).toEqual(['Clowdy', 'Updates', 'Maintenance', 'Credits']);
+    });
+
+    it('shows the selected release channel and follows pushed changes', async () => {
+        const desktop = fakeDesktop({ ...STATUS, channel: 'dev' });
+        await draw();
+        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Dev');
+        await desktop.change({ ...STATUS, channel: 'stable' });
+        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Stable');
     });
 
     it('leaves archived-chat retention to Chat settings', async () => {
@@ -116,13 +140,12 @@ describe('AboutPage', () => {
         ).toEqual(['_blank', '_blank', '_blank', '_blank']);
     });
 
-    it('shows the Local host with the version its daemon reports', async () => {
+    it('shows the background service bundle directly under Updates', async () => {
+        vi.spyOn(transport, 'getHealth').mockResolvedValue({ ...(await transport.getHealth()), version: '249' });
         await draw();
 
-        const card = container.querySelector('[aria-label="Local"]')!;
-
-        expect(card.textContent).toContain('This computer');
-        expect(daemon()).toBe((await transport.getHealth()).version);
+        expect(updates().textContent).not.toContain('This computer');
+        expect(daemon()).toBe('Bundle 249');
     });
 
     it('says it is checking until the daemon answers', async () => {
@@ -136,7 +159,7 @@ describe('AboutPage', () => {
         fakeDesktop(STATUS);
         await draw();
 
-        expect(rows().some(text => text?.includes('Clowdy app') && text.includes('0.1.2 (bundle 250)'))).toBe(true);
+        expect(updates().textContent).toContain('0.1.2 (Bundle 250)');
         expect(container.textContent).not.toContain('Update ready');
         expect(container.textContent).not.toContain('Background service update');
     });
@@ -148,12 +171,29 @@ describe('AboutPage', () => {
         expect(container.textContent).not.toContain('Update ready');
     });
 
-    it('leaves out the bundle for a build that runs without one', async () => {
-        fakeDesktop({ ...STATUS, bundle: 0 });
+    it('shows the development revision and identifies a service running from source', async () => {
+        fakeDesktop({ ...STATUS, bundle: 0, devRevision: 'abcdef12', canCheck: false });
+        vi.spyOn(transport, 'getHealth').mockResolvedValue({ ...(await transport.getHealth()), version: '0.0.1' });
         await draw();
 
-        expect(container.textContent).toContain('0.1.2');
-        expect(container.textContent).not.toContain('bundle');
+        expect(updates().textContent).toContain('0.1.2 (Dev abcdef12)');
+        expect(daemon()).toBe('Development build');
+        expect(button(m.main_check_for_updates())?.disabled).toBe(true);
+    });
+
+    it('checks for updates on request and keeps the action pending until the check settles', async () => {
+        const { bridge } = fakeDesktop({ ...STATUS, canCheck: true });
+        const pending = Promise.withResolvers<void>();
+        bridge.checkForUpdates.mockReturnValueOnce(pending.promise);
+        await draw();
+
+        const check = m.main_check_for_updates();
+        await press(check);
+        expect(bridge.checkForUpdates).toHaveBeenCalledOnce();
+        expect(button(check)?.hasAttribute('data-pending')).toBe(true);
+
+        await act(async () => pending.resolve());
+        expect(button(check)?.hasAttribute('data-pending')).toBe(false);
     });
 
     it('offers a restart once an update is installed, and restarts on it', async () => {
@@ -171,19 +211,25 @@ describe('AboutPage', () => {
     });
 
     it('says when the daemon waits for agent runs, and replaces it on request', async () => {
-        const { bridge, change } = fakeDesktop({ ...STATUS, daemonWaiting: true });
+        const { bridge, change, daemonReplaced } = fakeDesktop({ ...STATUS, daemonWaiting: true });
+        const health = await transport.getHealth();
+        const getHealth = vi.spyOn(transport, 'getHealth').mockResolvedValue({ ...health, version: '0.0.1' });
 
         await draw();
 
         expect(container.textContent).toContain('Background service update');
+        expect(daemon()).toBe('Development build');
 
         await press('Restart now');
 
         expect(bridge.replaceDaemon).toHaveBeenCalledOnce();
 
         await change({ ...STATUS, daemonWaiting: false });
+        getHealth.mockResolvedValue({ ...health, version: '250' });
+        await daemonReplaced();
 
         expect(container.textContent).not.toContain('Background service update');
+        expect(daemon()).toBe('Bundle 250');
     });
 
     it('takes a change that arrives before the first answer as the newer one', async () => {

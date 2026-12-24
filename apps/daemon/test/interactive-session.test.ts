@@ -71,7 +71,8 @@ function harness(
             },
         },
         host,
-        'ses_test'
+        'ses_test',
+        'local-loopback'
     );
     return {
         session,
@@ -262,6 +263,8 @@ describe('requests', () => {
             expect(entries()).toContainEqual(
                 expect.objectContaining({
                     event: 'slow',
+                    sessionId: 'ses_test',
+                    transport: 'local-loopback',
                     route: '/v1/projects/:id/git/changes',
                     phase: 'queued',
                     lane: 'interactive',
@@ -537,6 +540,51 @@ describe('requests', () => {
         expect(h.calls.map(call => call.path)).toEqual(['/v1/read/a']);
     });
 
+    test('reserves half high-water headroom for control and interactive over background, subscriptions, and queued frames', async () => {
+        const source = arrayFeed();
+        source.add(1);
+        const h = harness({ feed: source.feed });
+        // Above 512 KiB (half high-water) but below 1 MiB (full high-water): foreground keeps headroom.
+        h.setBuffered(INTERACTIVE_HIGH_WATER_BYTES / 2 + 1);
+
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 'sub', cursor: 0 }));
+        h.request('bg', '/v1/read/bg', { lane: 'background' });
+        h.request('fg', '/v1/read/fg', { lane: 'interactive' });
+        h.request('ctrl', '/v1/read/ctrl', { lane: 'control' });
+        await settle();
+
+        // Foreground control & interactive start immediately; background and subscription events pause.
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/fg', '/v1/read/ctrl']);
+        expect(h.frames.filter(frame => frame.type === 'event')).toEqual([]);
+        // `request-state: 'queued'` frames are skipped while over half high-water.
+        expect(h.frames.filter(frame => frame.type === 'request-state' && frame.state === 'queued')).toEqual([]);
+
+        // Draining below half high-water resumes background requests and subscription batches.
+        h.setBuffered(0);
+        h.session.drain();
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/fg', '/v1/read/ctrl', '/v1/read/bg']);
+        expect(h.frames.filter(frame => frame.type === 'event').map(frame => frame.event.cursor)).toEqual([1]);
+    });
+
+    test('skips request-state queued frames while socket is backpressured', async () => {
+        let backpressured = true;
+        const h = harness({
+            onSend: () => (backpressured ? -1 : 10),
+        });
+        h.session.open();
+        h.request('a', '/v1/read/a', { lane: 'interactive' });
+        await settle();
+        expect(h.calls).toEqual([]);
+        expect(h.frames.filter(frame => frame.type === 'request-state' && frame.state === 'queued')).toEqual([]);
+
+        backpressured = false;
+        h.session.drain();
+        await settle();
+        expect(h.calls.map(call => call.path)).toEqual(['/v1/read/a']);
+        expect(h.frames.filter(frame => frame.type === 'request-state' && frame.state === 'started')).toHaveLength(1);
+    });
+
     test('closes a client that does not read once the buffer passes its bound', async () => {
         const h = harness();
         h.request('a', '/v1/read/a');
@@ -727,3 +775,93 @@ describe('subscriptions', () => {
         ]);
     });
 });
+
+test('backpressure logs one sanitized transition pair and rate limits repeated stalls', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    const h = harness({
+        diagnostics: { describeRoute: describeInteractiveRoute },
+        onSend: setBuffered => {
+            setBuffered(123);
+            return -1;
+        },
+    });
+    try {
+        h.session.open();
+        h.request('secret-id', '/v1/read/secret');
+        h.request('secret-id2', '/v1/read/secret');
+        expect(warn.mock.calls.length).toBe(1);
+        h.setBuffered(0);
+        h.session.drain();
+        const entries = warn.mock.calls.map(([line]) =>
+            JSON.parse(String(line).slice('[clowdy] interactive socket '.length))
+        );
+        expect(entries).toEqual([
+            expect.objectContaining({
+                event: 'backpressured',
+                sessionId: 'ses_test',
+                transport: 'local-loopback',
+                bufferedBytes: 123,
+            }),
+            expect.objectContaining({
+                event: 'drained',
+                sessionId: 'ses_test',
+                transport: 'local-loopback',
+                bufferedBytes: 0,
+                backpressuredMs: expect.any(Number),
+            }),
+        ]);
+        expect(JSON.stringify(entries)).not.toContain('secret');
+        h.request('again', '/v1/read/again');
+        h.session.drain();
+        expect(warn.mock.calls.length).toBe(2);
+    } finally {
+        h.session.closedBySocket();
+        warn.mockRestore();
+    }
+});
+
+test.each(['local-loopback', 'backend-tunnel', 'backend-socket'] as const)(
+    'timeout logs identify the %s session',
+    async transport => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const session = new InteractiveSession(
+            { send: () => -1, bufferedAmount: () => 12, close: () => undefined },
+            {
+                protocol: 2,
+                admit: admitInteractive,
+                dispatch: async () => Response.json(null),
+                diagnostics: { describeRoute: describeInteractiveRoute },
+            },
+            'ses_label',
+            transport
+        );
+        try {
+            session.open();
+            session.message(
+                JSON.stringify({
+                    v: 1,
+                    type: 'request',
+                    id: 'request',
+                    method: 'GET',
+                    lane: 'background',
+                    path: '/v1/projects/private/worktrees',
+                    timeoutMs: 10,
+                })
+            );
+            await Bun.sleep(30);
+            const line = warn.mock.calls
+                .map(([line]) => String(line))
+                .find(line => line.startsWith('[clowdy] interactive request '));
+            expect(line).toBeDefined();
+            expect(JSON.parse(line!.slice('[clowdy] interactive request '.length))).toMatchObject({
+                event: 'timeout',
+                sessionId: 'ses_label',
+                transport,
+            });
+            expect(line).not.toContain('private');
+        } finally {
+            session.closedBySocket();
+            warn.mockRestore();
+        }
+    }
+);

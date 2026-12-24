@@ -16,7 +16,14 @@ import { Signup } from './Signup';
 import { SocialButtons, socialErrorMessage } from './SocialAuth';
 import { WebWorkspace } from './WebWorkspace';
 
-import type { BackendAuthCapabilities, BackendBrowserDirectory, BackendProfileAvatar } from '@clowdy/protocol';
+import type {
+    BackendAuthCapabilities,
+    BackendBrowserDirectory,
+    BackendProfileAvatar,
+    BackendSocialProviderId,
+} from '@clowdy/protocol';
+
+type AuthAction = { kind: 'password' | 'other' } | { kind: 'social'; provider: BackendSocialProviderId };
 
 /** Chrome compiles `pattern` with the `v` flag, where a bare `-` at the end of a class is a syntax error: escape it. */
 export const LOGIN_PATTERN = '[a-zA-Z0-9._\\-]+';
@@ -152,7 +159,8 @@ export function AppContent() {
     );
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
-    const [pending, setPending] = useState(true);
+    const [pendingAction, setPendingAction] = useState<AuthAction | null>({ kind: 'other' });
+    const pending = pendingAction !== null;
     const [loaded, setLoaded] = useState(false);
     const busy = useRef(false);
     const epoch = useRef(0);
@@ -204,11 +212,11 @@ export function AppContent() {
         }
     }
     const refresh = () => checkSession();
-    async function run(action: () => Promise<void>) {
+    async function run(action: () => Promise<void>, step: AuthAction = { kind: 'other' }) {
         if (busy.current) return;
         busy.current = true;
         ++epoch.current;
-        setPending(true);
+        setPendingAction(step);
         setError('');
         setNotice('');
         try {
@@ -221,7 +229,7 @@ export function AppContent() {
             }
         } finally {
             busy.current = false;
-            setPending(false);
+            setPendingAction(null);
             setLoaded(true);
             if (recheck.current) {
                 recheck.current = false;
@@ -245,7 +253,7 @@ export function AppContent() {
         [accountChanged]
     );
     const handleFocus = useCallback(() => {
-        if (busy.current) return;
+        if (busy.current || desktopKeyRef.current) return;
         // Revalidate quietly on focus so switching back from Clowdy never flashes the sign-in form.
         void checkSession().catch(() => undefined);
     }, []);
@@ -406,7 +414,8 @@ export function AppContent() {
             intent={intent}
             desktop={desktop}
             pending={pending}
-            start={action => void run(action)}
+            pendingProvider={pendingAction?.kind === 'social' ? pendingAction.provider : undefined}
+            start={(provider, action) => void run(action, { kind: 'social', provider })}
         />
     );
     if ((route === '/reset-password' && !entryFlow) || (route === '/desktop-authorize' && !desktop && !finished))
@@ -447,7 +456,6 @@ export function AppContent() {
                 signedIn={async current => {
                     setFreshSignIn(true);
                     applySession(current);
-                    await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
             />
@@ -479,7 +487,6 @@ export function AppContent() {
                 signedIn={async current => {
                     setFreshSignIn(true);
                     applySession(current);
-                    await refresh();
                     navigate(desktop ? '/desktop-authorize' : returnPage.current);
                 }}
             />
@@ -599,23 +606,26 @@ export function AppContent() {
                         className={authStyles.form}
                         onSubmit={event => {
                             event.preventDefault();
-                            void run(async () => {
-                                try {
-                                    if (token) {
-                                        await auth('setup', { token, login, password });
-                                        setToken('');
-                                        entry.token = '';
-                                        applySession(null);
-                                        setNotice(m.web_password_saved_sign_in_to_continue());
-                                    } else {
-                                        setFreshSignIn(true);
-                                        applySession(await auth<Session>('login', { login, password }));
-                                        await refresh();
+                            void run(
+                                async () => {
+                                    try {
+                                        if (token) {
+                                            await auth('setup', { token, login, password });
+                                            setToken('');
+                                            entry.token = '';
+                                            applySession(null);
+                                            setNotice(m.web_password_saved_sign_in_to_continue());
+                                        } else {
+                                            const current = await auth<Session>('login', { login, password });
+                                            setFreshSignIn(true);
+                                            applySession(current);
+                                        }
+                                    } finally {
+                                        setPassword('');
                                     }
-                                } finally {
-                                    setPassword('');
-                                }
-                            });
+                                },
+                                { kind: 'password' }
+                            );
                         }}
                     >
                         <AuthField
@@ -663,7 +673,14 @@ export function AppContent() {
                             </a>
                         )}
                         <div className={authStyles.actions}>
-                            <Button size="lg" type="submit" color="primary" fullWidth isPending={pending}>
+                            <Button
+                                size="lg"
+                                type="submit"
+                                color="primary"
+                                fullWidth
+                                isPending={pendingAction?.kind === 'password'}
+                                isDisabled={pending && pendingAction.kind !== 'password'}
+                            >
                                 {setup ? m.web_save_password() : m.web_sign_in()}
                             </Button>
                             {setup && (

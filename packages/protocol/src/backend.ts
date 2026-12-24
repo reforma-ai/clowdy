@@ -17,6 +17,8 @@ export interface BackendClientTrustRequest {
     clientId: string;
     name: string;
     expiresAt: number;
+    /** Changes when an existing code is replaced. */
+    codeRevision?: string;
     /** Present during number matching. The number is visible only to the requesting client. */
     numberMatch?: { number?: string };
 }
@@ -766,7 +768,10 @@ export interface BackendRoutes {
         body: { name?: string; numberMatch?: boolean };
         response: BackendClientTrustRequest;
     };
-    'POST /v1/client-trust/code': { body: { requestId: string }; response: { code: string; expiresAt: number } };
+    'POST /v1/client-trust/code': {
+        body: { requestId: string; ifUnissued?: boolean };
+        response: { code: string; expiresAt: number; codeRevision?: string };
+    };
     'POST /v1/client-trust/confirm': { body: { requestId: string; code: string }; response: { ok: true } };
     'POST /v1/client-trust/approve': { body: { requestId: string; number: string }; response: { ok: true } };
     'POST /v1/client-trust/recovery': { body: { requestId: string }; response: { ok: true; expiresAt: number } };
@@ -775,8 +780,8 @@ export interface BackendRoutes {
         response: { requests: BackendClientTrustRequest[]; available?: boolean };
     };
     'POST /v1/client-trust/physical-code': {
-        body: { requestId: string };
-        response: { code: string; expiresAt: number };
+        body: { requestId: string; ifUnissued?: boolean };
+        response: { code: string; expiresAt: number; codeRevision?: string };
     };
     'POST /v1/client-trust/physical-confirm-desktop': {
         body: { desktopToken: string; name: string };

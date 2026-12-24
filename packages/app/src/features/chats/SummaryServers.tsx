@@ -142,9 +142,8 @@ export function SummaryServers({ place }: { place: Place }) {
                     <CommandsEditTrigger place={place} servers={servers} actions={actions} isEmpty={servers.isEmpty}>
                         <Button
                             size="xs"
-                            variant="transparent"
+                            variant="filling"
                             color="secondary"
-                            className={styles.textAction}
                             aria-label={m.desktop_workspace_edit_commands_and_links()}
                         >
                             {m.desktop_conversation_edit()}

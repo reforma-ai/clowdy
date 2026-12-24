@@ -32,6 +32,7 @@ export function SocialButtons({
     intent,
     desktop,
     pending,
+    pendingProvider,
     start,
 }: {
     providers: BackendSocialProviderId[];
@@ -39,7 +40,8 @@ export function SocialButtons({
     intent: 'sign-in' | 'register';
     desktop: DesktopRequest | null;
     pending: boolean;
-    start: (action: () => Promise<void>) => void;
+    pendingProvider?: BackendSocialProviderId;
+    start: (provider: BackendSocialProviderId, action: () => Promise<void>) => void;
 }) {
     return (
         <div className={authStyles.social}>
@@ -50,9 +52,14 @@ export function SocialButtons({
                     variant="bordered"
                     color="secondary"
                     fullWidth
-                    isDisabled={pending}
+                    isPending={pendingProvider === provider}
+                    isDisabled={pending && pendingProvider !== provider}
+                    aria-label={m.web_social_button({
+                        action: intent === 'register' ? m.web_sign_up() : m.web_continue(),
+                        name: names[provider],
+                    })}
                     onPress={() =>
-                        start(async () => {
+                        start(provider, async () => {
                             const result = await auth<{ url: string }>('social/start', {
                                 provider,
                                 intent,
@@ -74,10 +81,7 @@ export function SocialButtons({
                         src={provider === 'google' ? google : github}
                         alt=""
                     />
-                    {m.web_social_button({
-                        action: intent === 'register' ? m.web_sign_up() : m.web_continue(),
-                        name: names[provider],
-                    })}
+                    {names[provider]}
                 </Button>
             ))}
         </div>

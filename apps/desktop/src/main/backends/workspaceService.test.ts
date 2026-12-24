@@ -104,7 +104,7 @@ async function fixture(
                 res.writeHead(200, { 'content-type': 'text/event-stream' });
                 res.write('id: 1\ndata: live\n\n');
             } else {
-                res.end(JSON.stringify({ machine: machineId }));
+                res.end(JSON.stringify({ ok: true, machine: machineId }));
             }
         } else if (req.url === '/v1/session/revoke') {
             releases++;
@@ -238,7 +238,7 @@ it('opens the selected saved workspace and reads through its local credential', 
     const workspace = await f.service.openWorkspace(f.selection);
     const address = workspace.address!;
     const result = await fetch(`${address.url}/v1/health`, { headers: { authorization: `Bearer ${address.token}` } });
-    expect([workspace.status, await result.json()]).toEqual(['connected', { machine: 'machine' }]);
+    expect([workspace.status, await result.json()]).toEqual(['connected', { ok: true, machine: 'machine' }]);
 });
 
 it.each(['remove', 'signOut'] as const)('stops an active stream immediately on %s', async operation => {
@@ -327,7 +327,7 @@ it('connects a remote machine through this computer backend with trusted status 
     const workspace = await f.service.openWorkspace(f.selection, state => states.push(state));
     const address = workspace.address!;
     const response = await fetch(`${address.url}/v1/health`, { headers: { authorization: `Bearer ${address.token}` } });
-    expect([states, await response.json()]).toEqual([['connecting', 'connected'], { machine: 'machine' }]);
+    expect([states, await response.json()]).toEqual([['connecting', 'connected'], { ok: true, machine: 'machine' }]);
     f.revoke();
     await fetch(`${address.url}/v1/health`, { headers: { authorization: `Bearer ${address.token}` } });
     await vi.waitFor(() => expect(states.at(-1)).toBe('revoked'));
@@ -435,14 +435,14 @@ it('keeps parallel machines and same-machine contexts independent of legacy repl
     expect(oldLegacy.address).toBeUndefined();
     expect(new Set([a.address?.url, b.address?.url, c.address?.url, legacy.address?.url]).size).toBe(4);
     expect(await Promise.all([readMachine(a), readMachine(b), readMachine(c)])).toEqual([
-        { machine: 'machine' },
-        { machine: 'second' },
-        { machine: 'machine' },
+        { ok: true, machine: 'machine' },
+        { ok: true, machine: 'second' },
+        { ok: true, machine: 'machine' },
     ]);
     await first.stop();
     expect(a.address).toBeUndefined();
-    expect(await readMachine(b)).toEqual({ machine: 'second' });
-    expect(await readMachine(c)).toEqual({ machine: 'machine' });
+    expect(await readMachine(b)).toEqual({ ok: true, machine: 'second' });
+    expect(await readMachine(c)).toEqual({ ok: true, machine: 'machine' });
     await f.service.stopWorkspace(f.selection.connectionId);
     expect([b.address, c.address, legacy.address]).toEqual([undefined, undefined, undefined]);
 });
@@ -459,8 +459,8 @@ it('replaces only its own context and refuses a superseded in-flight open', asyn
     paused.resume();
     await rejected;
     const current = await replacement;
-    expect(await readMachine(current)).toEqual({ machine: 'second' });
-    expect(await readMachine(sibling)).toEqual({ machine: 'machine' });
+    expect(await readMachine(current)).toEqual({ ok: true, machine: 'second' });
+    expect(await readMachine(sibling)).toEqual({ ok: true, machine: 'machine' });
 });
 
 it.each(['signOut', 'remove'] as const)(
@@ -495,7 +495,7 @@ it('keeps sibling operations independent across repeated context stops', async (
     const sibling = f.service.createWorkspaceContext();
     await first.open(f.selection);
     const [workspace] = await Promise.all([sibling.open(f.selection), first.stop(), first.stop()]);
-    expect(await readMachine(workspace)).toEqual({ machine: 'machine' });
+    expect(await readMachine(workspace)).toEqual({ ok: true, machine: 'machine' });
     await sibling.stop();
 });
 
@@ -522,4 +522,19 @@ it('ensureWorkspace idempotently reuses an active enrolled proxy per machine and
     } finally {
         off();
     }
+});
+
+it('pauses outgoing enrolled workspaces and opens a fresh proxy after resuming', async () => {
+    const { service, selection } = await fixture();
+    const target = { connectionId: selection.connectionId, machineId: selection.machineId };
+    const first = await service.ensureWorkspace(target);
+
+    service.setRemoteWorkspacesPaused(true);
+    expect(service.workspaceAddress(first.daemonId)).toBeUndefined();
+    await expect(service.ensureWorkspace(target)).rejects.toThrow('paused');
+
+    service.setRemoteWorkspacesPaused(false);
+    const resumed = await service.ensureWorkspace(target);
+    expect(resumed).toMatchObject({ daemonId: first.daemonId, status: 'connected' });
+    expect(resumed.token).not.toBe(first.token);
 });

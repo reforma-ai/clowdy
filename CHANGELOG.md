@@ -4,6 +4,10 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-23
 
+- An agent can keep using a browser tab it already controls when you switch to another Space, and the tab is there when you return (awaiting integration).
+- Choose Stable or Dev in Settings → About. Dev checks for signed desktop updates built daily from `next` and applies compatible updates on relaunch (awaiting integration and a compatible desktop shell release).
+- Managed Linux devices share manual update checks, selected-version installation and automatic-update preferences in Settings → Cloud & Devices over SSH or authorized Cloud. Updates use the host’s verified release channel and report persisted outcomes after reconnect; initial SSH setup uses published signed packages (awaiting integration; SSH host controls require an updated native shell).
+- Pause outgoing Cloud and SSH device connections in Settings → Cloud & Devices while working locally. Resume them anytime with the same saved devices (awaiting integration).
 - Space settings can automatically archive completed and canceled tasks after 14 days and delete them after 30 days in the archive. Existing Spaces have to enable automatic deletion and see a preview before saving. Clowdy Cloud limits task attachment storage to 1 GiB per personal or shared Organization and stops accepting uploads when the server reaches its disk reserve.
 
 ## 2026-12-22

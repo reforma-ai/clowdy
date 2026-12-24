@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { release } from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import {
     nativeImage,
     nativeTheme,
     net,
+    powerMonitor,
     protocol,
     safeStorage,
     session,
@@ -77,7 +78,7 @@ import { attachDaemon, currentContext, daemonAddress, findRunning } from './daem
 import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
-import { connectDaemon, daemonRuntime, startKeeper } from './daemonLifecycle';
+import { connectDaemon, daemonRuntime, forwardConnectionLogs, startKeeper } from './daemonLifecycle';
 import { registerIpc } from './ipc';
 import { initLocale } from './locale';
 import { createMcpOAuthBroker } from './mcpOAuth';
@@ -87,9 +88,9 @@ import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
+import { readReleaseChannel, writeReleaseChannel } from './releaseChannel';
 import { releaseConfig } from './releaseConfig';
 import { createRemoteService, KnownHosts } from './remote';
-import { buildDevServerPackage, devCheckoutVersion } from './remote/devPackage';
 import {
     APP_ORIGIN,
     APP_SCHEME,
@@ -234,7 +235,17 @@ const openWith = createOpenWith(
 const clipboardFiles = createClipboardFiles(systemClipboardFilesDeps(clipboard, ClipboardItem));
 
 /** What the app knows about its updates, which Settings > About reads; every window is told when it changes. */
-const updateStatus: UpdateStatus = { shell: app.getVersion(), bundle: 0, ready: null, daemonWaiting: false };
+declare const __CLOWDY_DEV_REVISION__: string | undefined;
+const updateStatus: UpdateStatus = {
+    shell: app.getVersion(),
+    bundle: 0,
+    ready: null,
+    daemonWaiting: false,
+    canCheck: false,
+    ...(!app.isPackaged && {
+        devRevision: typeof __CLOWDY_DEV_REVISION__ === 'string' ? __CLOWDY_DEV_REVISION__ : null,
+    }),
+};
 
 function changeUpdateStatus(change: Partial<UpdateStatus>): void {
     Object.assign(updateStatus, change);
@@ -684,7 +695,13 @@ function start(): void {
         });
         refreshAppMenu();
 
-        const release = releaseConfig(app.isPackaged, process.env);
+        const channelFile = path.join(app.getPath('userData'), 'release-channel.json');
+        const stableRelease = releaseConfig(app.isPackaged, process.env, 'stable');
+        const devRelease = releaseConfig(app.isPackaged, process.env, 'dev');
+        const canSelectDev = app.isPackaged && Boolean(devRelease.otaFeed && devRelease.otaPublicKey);
+        const selectedChannel = canSelectDev ? await readReleaseChannel(channelFile) : 'stable';
+        let release = selectedChannel === 'dev' ? devRelease : stableRelease;
+        if (canSelectDev) changeUpdateStatus({ channel: release.channel });
         const knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'remote', 'known_hosts'));
         let backendsRef: BackendService | undefined;
         let lastLocalBackendPort: number | undefined;
@@ -700,7 +717,7 @@ function start(): void {
                 daemonDisconnected: environmentId => {
                     backendsRef?.unregisterSshDaemon(environmentId);
                 },
-                pairDaemon: async (environment, address) => {
+                pairDaemon: async (environment, address, isCurrent) => {
                     if (!backendsRef) return;
                     const sshDaemon = daemonCaller({
                         port: Number(new URL(address.url).port),
@@ -717,6 +734,7 @@ function start(): void {
                         if (result.kind === 'failed') throw new Error(result.detail);
                         localMachineId = result.machineId;
                     }
+                    if (!isCurrent()) return;
                     await backendsRef.enrollSshDaemon({
                         environmentId: environment.id,
                         name: environment.name,
@@ -751,11 +769,13 @@ function start(): void {
             // Bundle 308 introduced the per-machine SSH state exposed by the preload.
             minBundleVersion: 308,
             protocol: PROTOCOL_VERSION,
+            trustedPublicKeys: [stableRelease.otaPublicKey, devRelease.otaPublicKey].filter(Boolean),
             publicKey: release.otaPublicKey,
             feed: release.otaFeed,
-            bootstrapFeed: release.repo
-                ? `https://github.com/${release.repo}/releases/download/v${app.getVersion()}`
-                : '',
+            bootstrapFeed:
+                release.channel === 'stable' && release.repo
+                    ? `https://github.com/${release.repo}/releases/download/v${app.getVersion()}`
+                    : '',
             fetch: (url, init) => net.fetch(url, init),
             daemonVersion: async () => {
                 const context = currentContext();
@@ -831,7 +851,7 @@ function start(): void {
                     }
                 }
             }
-        } else if (!app.isPackaged && (await ota.catchUp(fraction => (boot ??= showBootWindow()).progress(fraction)))) {
+        } else if (await ota.catchUp(fraction => (boot ??= showBootWindow()).progress(fraction))) {
             bundle = await ota.choose();
         }
 
@@ -850,25 +870,18 @@ function start(): void {
 
             return undefined;
         });
-        const devRepoRoot = !app.isPackaged ? path.resolve(app.getAppPath(), '../..') : undefined;
-        const devVersion =
-            devRepoRoot && (!release.otaPublicKey || !bundle.version)
-                ? await devCheckoutVersion(devRepoRoot)
-                : undefined;
-
-        remote.setPackageSource({
-            repo: release.repo,
-            shellVersion: app.getVersion(),
-            bundleVersion: bundle.version || devVersion || 0,
-            protocol: PROTOCOL_VERSION,
-            publicKey: release.otaPublicKey,
-            fetch: (url, init) => net.fetch(url, init),
-            ...(devRepoRoot &&
-                devVersion && {
-                    buildLocalPackage: (arch, signal) =>
-                        buildDevServerPackage(devRepoRoot, devVersion, arch, { bun: runtime?.bun, signal }),
-                }),
-        });
+        let channelChange: Promise<unknown> = Promise.resolve();
+        const setPackageSource = () =>
+            remote.setPackageSource({
+                repo: release.repo,
+                channel: release.channel,
+                shellVersion: app.getVersion(),
+                bundleVersion: bundle.version,
+                protocol: PROTOCOL_VERSION,
+                publicKey: release.otaPublicKey,
+                fetch: (url, init) => net.fetch(url, init),
+            });
+        setPackageSource();
         const context = currentContext(runtime);
         // The collaboration backends: saved remote ones now, the local one once the daemon is looked for (below).
         const backends = await createBackendService({
@@ -902,7 +915,10 @@ function start(): void {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
-        void remote.connectAuto();
+        const remotePauseFile = path.join(app.getPath('userData'), 'remote-devices-paused');
+        let remoteDevicesPaused = existsSync(remotePauseFile);
+        backends.setRemoteWorkspacesPaused(remoteDevicesPaused);
+        remote.setPaused(remoteDevicesPaused);
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const trustedAppWindows = () =>
@@ -1050,7 +1066,31 @@ function start(): void {
             },
             ready: () => ota.ready(),
             restartToUpdate: () => ota.restart(),
+            checkForUpdates: () => menuOptions.updateCheck?.start(),
             getUpdateStatus: () => ({ ...updateStatus }),
+            setReleaseChannel: channel => {
+                if (!canSelectDev) throw new Error('The Dev release channel is unavailable in this build');
+                const change = channelChange
+                    .catch(() => undefined)
+                    .then(async () => {
+                        const next = channel === 'dev' ? devRelease : stableRelease;
+                        await writeReleaseChannel(channelFile, channel);
+                        await ota.setChannel({
+                            publicKey: next.otaPublicKey,
+                            feed: next.otaFeed,
+                            bootstrapFeed:
+                                channel === 'stable' && next.repo
+                                    ? `https://github.com/${next.repo}/releases/download/v${app.getVersion()}`
+                                    : '',
+                        });
+                        release = next;
+                        setPackageSource();
+                        changeUpdateStatus({ channel, ready: null, canCheck: Boolean(release.repo || ota.enabled) });
+                        await ota.check();
+                    });
+                channelChange = change;
+                return change;
+            },
             replaceDaemon: async () => void (await keeper?.replaceNow()),
             listOpenApps: openWith.listApps,
             openPath: openWith.openPath,
@@ -1059,6 +1099,22 @@ function start(): void {
             pasteClipboardFiles: clipboardFiles.paste,
             remote,
             backends,
+            remoteDeviceConnections: {
+                paused: () => remoteDevicesPaused,
+                setPaused: paused => {
+                    if (paused === remoteDevicesPaused) return;
+                    if (paused) {
+                        remote.assertCanPause();
+                        writeFileSync(remotePauseFile, '', { mode: 0o600 });
+                    } else {
+                        rmSync(remotePauseFile, { force: true });
+                    }
+                    remoteDevicesPaused = paused;
+                    toAppWindows(BACKEND_CHANNELS.remoteDevicesPausedChanged, paused);
+                    backends.setRemoteWorkspacesPaused(paused);
+                    remote.setPaused(paused);
+                },
+            },
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
             mcpOAuth,
         });
@@ -1090,6 +1146,7 @@ function start(): void {
             }
         };
         const firstWindow = Promise.withResolvers<BrowserWindow>();
+        forwardConnectionLogs(trustedOrigin);
         keeper = startKeeper(context, bundle, {
             onWaitingChange: waiting => changeUpdateStatus({ daemonWaiting: waiting }),
             onReplaced: () =>
@@ -1106,8 +1163,23 @@ function start(): void {
             void daemonUp(ours).catch((error: unknown) => console.warn('After the daemon came up:', error));
         }
 
+        const onResume = () => {
+            backends.wake();
+            remote.reconnectNow();
+            void refreshControl();
+            void keeper?.checkNow();
+            toAppWindows(IPC_CHANNELS.resume, undefined);
+        };
+        powerMonitor.on('resume', onResume);
+        app.on('will-quit', () => powerMonitor.off('resume', onResume));
+
         // Pair the local backend after the initial daemon startup or replacement, without delaying the window.
+        // Wait for local backend readiness before auto-connecting SSH tunnels so `-R` is included on the first connect.
+        const localBackendReady = backends.prepareLocalWorkspace().catch(() => undefined);
         void backends.start();
+        void localBackendReady.finally(() => {
+            void remote.connectAuto();
+        });
 
         const window = openWindow();
 
@@ -1134,6 +1206,7 @@ function start(): void {
                 version => changeUpdateStatus({ ready: version }),
                 check => {
                     menuOptions = { updateCheck: createUpdateMenuState(check, refreshAppMenu) };
+                    changeUpdateStatus({ canCheck: true });
                     refreshAppMenu();
                 }
             )

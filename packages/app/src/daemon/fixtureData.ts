@@ -1571,6 +1571,7 @@ export function fixtureChatWorkspace(
         head,
         known,
         edits,
+        found = [],
     }: {
         projectName: string;
         folder: ProjectFolder;
@@ -1578,6 +1579,7 @@ export function fixtureChatWorkspace(
         head: FixtureData['git'][string] | undefined;
         known: readonly ChatWorkspace[];
         edits?: FixtureWorktreeEdits;
+        found?: readonly FixtureWorktree[];
     }
 ): { workspace: ChatWorkspace } | { error: string } {
     const repository = fixtureFolderGit(folder.path, head, undefined, edits);
@@ -1611,7 +1613,12 @@ export function fixtureChatWorkspace(
         };
     }
 
-    const worktree = repository.worktrees.find(candidate => !candidate.main && candidate.path === choice.path);
+    const worktree =
+        repository.worktrees.find(candidate => !candidate.main && candidate.path === choice.path) ??
+        found.find(
+            candidate =>
+                candidate.path === choice.path && !candidate.missing && !edits?.removed.includes(candidate.path)
+        );
 
     if (!worktree) return { error: `${choice.path} is not a worktree of ${folder.path}` };
 

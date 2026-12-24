@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    cloudMachineDescription,
     connectionName,
     connectionNextStep,
     connectionStatus,
     expiryLabel,
     isThisComputer,
-    machineDescription,
     pairCommand,
     remotePairCommand,
 } from './backendsView';
@@ -74,12 +74,12 @@ describe('this computer', () => {
 describe('wording', () => {
     const NOW = Date.UTC(2026, 11, 8, 12);
 
-    it('names the platform, and when an offline machine was last seen', () => {
-        expect(machineDescription({ platform: 'darwin', online: true, lastSeenAt: NOW }, NOW)).toBe('macOS');
-        expect(machineDescription({ platform: 'linux', online: false, lastSeenAt: NOW - 2 * 3_600_000 }, NOW)).toBe(
-            'Linux, last seen 2 hours ago'
+    it('describes Cloud connectivity and when an offline machine was last seen', () => {
+        expect(cloudMachineDescription({ online: true, lastSeenAt: NOW }, NOW)).toBe('Connected with Cloud');
+        expect(cloudMachineDescription({ online: false, lastSeenAt: NOW - 2 * 3_600_000 }, NOW)).toBe(
+            'Via Cloud, last seen 2 hours ago'
         );
-        expect(machineDescription({ platform: 'windows', online: false, lastSeenAt: null }, NOW)).toBe('Windows');
+        expect(cloudMachineDescription({ online: false, lastSeenAt: null }, NOW)).toBe('Via Cloud');
     });
 
     it('counts the minutes a code has left', () => {

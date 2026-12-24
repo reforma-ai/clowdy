@@ -49,6 +49,8 @@ The installer downloads the latest release and checks its checksum. You can also
 
 Open Clowdy, install or sign in to a supported agent, add a Space with your project folders, and start a chat. Choose a worktree and an agent mode in the composer.
 
+The **Release channel** setting in **About** lets you choose Stable or daily Dev updates from `next`. Compatible desktop updates apply on relaunch (awaiting release integration).
+
 ## What makes Clowdy different
 
 ### One goal. A whole team of agents.
@@ -125,7 +127,7 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
 - **Folders:** Add, clone, remove or reorder folders together in the space's folder editor. Manage each repository's branches and worktrees independently.
 - **Commands and links:** Keep commands, preview servers, and links for a repository. Add scripts from `package.json` in Info and configure commands to ask for arguments before starting.
-- **Worktree groups:** Chats are grouped by the folder and worktree they run in. By default, the side panel remembers whether it's open and which tab you're using for each checkout. Leave Files open in one worktree and Changes in another, or remember the panel by Space, by chat or across the app.
+- **Worktree groups:** Chats are grouped by the folder and worktree they run in. Select a group heading to see its path, open Files or Terminal, browse archived chats, and manage that checkout even if it has no active chats. Use the chevron to fold the group. By default, the side panel remembers whether it's open and which tab you're using for each checkout. Leave Files open in one worktree and Changes in another, or remember the panel by Space, by chat or across the app.
 - **Worktree setup and cleanup:** When Clowdy creates a worktree, it can copy local files such as `.env` and run setup commands such as `bun install`. Share these defaults in your repository. Remove worktrees from Settings or let Clowdy clean them up once their changes are merged, their checkouts are clean, and their chats have been archived long enough. [Configure worktree setup](./docs/worktree-setup.md).
 - **Move chats between checkouts:** Drag an idle chat onto a folder or worktree heading in the same Space and on the same machine, or use its worktree menu to choose a checkout or create one. The next turn uses the destination and keeps the chat history.
 
@@ -175,7 +177,7 @@ Clowdy brings the developer tools and the conversation together:
 - **Quick Search:** Jump to chats, documents, files or matching lines of code. Browse and edit files and run terminals in the chat's worktree.
 - **Syntax highlighting:** Edit files and review diffs with support for Bash, YAML, SCSS, Python, Go, Rust, SQL and dozens of other languages.
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
-- **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. Manage app approvals in Computer Use settings.
+- **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Background use of tabs the agent already controls while you switch Spaces is awaiting integration. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. Manage app approvals in Computer Use settings.
 - **Preview servers:** Start project commands and development servers, then open their configured URLs. Chat Markdown renders Mermaid diagrams.
 - **Voice dictation:** Speak your prompt with live offline transcription and microphone selection.
 
@@ -184,6 +186,10 @@ Clowdy brings the developer tools and the conversation together:
 ### Never stop coding — even when your laptop is closed
 
 In the remote execution preview, connect to a Linux machine over managed SSH or pair execution machines with your self-hosted collaboration backend. Start a remote chat and use the same Files, Terminal, Changes and project controls from your desktop. Agents can keep working on the server while your laptop is closed. Reconnect to pick up the same chat and worktree. Share Spaces and tasks with your team in the collaboration preview.
+
+Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package; source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
+
+In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.
 

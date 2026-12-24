@@ -1,7 +1,8 @@
 import {
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     type BackendSpaceEnsureResult,
-    isBackendWorkspaceLiveOperation,
+    negotiateBackendWorkspaceOperations,
+    workspaceContractRevision,
 } from '@clowdy/protocol';
 
 import { type TunnelHost, type TunnelPeer, verifyWorkerPeer } from './authorization';
@@ -40,8 +41,11 @@ interface PeerInbox {
  */
 export class BackendDaemonTunnel {
     private peers = new Map<string, TunnelPeer>();
-    private timer = setInterval(() => void this.sweep(), 250);
+    private timer = setInterval(() => {
+        if (!this.sweeping) void this.sweep();
+    }, 250);
     private sweeping: Promise<void> | null = null;
+    private sweepQueued = false;
     private messages = new WeakMap<TunnelPeer, PeerInbox>();
     private stopped = false;
     private readonly host: TunnelHost;
@@ -130,11 +134,13 @@ export class BackendDaemonTunnel {
                 m.backendId !== this.store.backendId ||
                 m.machineId !== peer.data.machineId ||
                 offered.length === 0 ||
-                !offered.every(isBackendWorkspaceLiveOperation) ||
+                offered.length > 256 ||
+                !offered.every(op => typeof op === 'string' && /^[a-z][a-z0-9-]{0,79}$/.test(op)) ||
                 new Set(offered).size !== offered.length
             )
                 throw new Error();
-            peer.data.operations = BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => offered.includes(op));
+            peer.data.operations = negotiateBackendWorkspaceOperations(offered);
+            peer.data.workspaceRevision = workspaceContractRevision(m.workspaceRevision);
             peer.data.ready = true;
             return;
         }
@@ -189,9 +195,23 @@ export class BackendDaemonTunnel {
         );
     }
 
+    invalidateValidationCache(machineId?: string): void {
+        this.requestProxy.invalidateValidationCache(machineId);
+    }
+
     sweep(): Promise<void> {
-        if (this.sweeping) return this.sweeping;
-        const run = this.runSweep();
+        this.requestProxy.invalidateValidationCache();
+        if (this.stopped) return Promise.resolve();
+        if (this.sweeping) {
+            this.sweepQueued = true;
+            return this.sweeping;
+        }
+        const run = (async () => {
+            do {
+                this.sweepQueued = false;
+                await this.runSweep();
+            } while (this.sweepQueued && !this.stopped);
+        })();
         this.sweeping = run.finally(() => {
             this.sweeping = null;
         });

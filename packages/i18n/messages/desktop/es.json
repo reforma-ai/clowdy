@@ -284,10 +284,11 @@
     "desktop_conversation_cancel": "Cancelar",
     "desktop_conversation_cancel_pending_captures": "Cancelar capturas pendientes",
     "desktop_conversation_changed_files": "Archivos modificados",
+    "desktop_conversation_uncommitted_files": "Archivos sin commit",
     "desktop_conversation_changes_from_the_last_run": "Cambios de la última ejecución",
     "desktop_conversation_changes_in_this_chat": "Cambios en este chat",
     "desktop_conversation_chat_actions": "Acciones del chat",
-    "desktop_conversation_chat_summary": "Resumen del chat",
+    "desktop_conversation_info": "Información",
     "desktop_conversation_chat_tasks": "Tareas del chat",
     "desktop_conversation_chat_title": "Título del chat",
     "desktop_conversation_chat_unavailable": "Chat no disponible",
@@ -345,12 +346,14 @@
     "desktop_conversation_model": "Modelo",
     "desktop_conversation_model_and_reasoning_effort": "Model and reasoning effort",
     "desktop_conversation_more": "Más",
+    "desktop_conversation_send_in_new_chat": "Enviar en un chat nuevo",
     "desktop_conversation_new_chat": "Nuevo chat",
     "desktop_conversation_new_or_reopen_chat": "Crear o reabrir chat",
     "desktop_conversation_next": "Siguiente",
     "desktop_conversation_next_question": "Siguiente pregunta",
     "desktop_conversation_no_available_provider": "No hay proveedores disponibles",
     "desktop_conversation_no_branch_commits": "La rama todavía no tiene commits",
+    "desktop_conversation_chats_unavailable": "Chats no disponibles",
     "desktop_conversation_no_chats": "No hay chats",
     "desktop_conversation_not_a_repository": "No es un repositorio",
     "desktop_conversation_open_page": "Abrir página",
@@ -379,6 +382,7 @@
     "desktop_conversation_selected_text": "Texto seleccionado",
     "desktop_conversation_send": "Enviar",
     "desktop_conversation_several_files_match": "Coinciden varios archivos",
+    "desktop_conversation_show_all_files": "Mostrar los {count} archivos",
     "desktop_conversation_show_first_files": "Mostrar los primeros {count} archivos",
     "desktop_conversation_space_menu": "Menú del Space",
     "desktop_conversation_spaces": "Spaces",
@@ -473,6 +477,7 @@
     "desktop_conversation_waiting_for_background_work": "Esperando a que termine el trabajo en segundo plano",
     "desktop_conversation_waiting_for_a_free_slot": "Esperando un turno disponible",
     "desktop_conversation_context_compacted": "Contexto compactado",
+    "desktop_conversation_context_compacted_in_fresh_session": "Contexto compactado en una sesión nueva",
     "desktop_conversation_context_refreshed_after_inactivity": "El chat continúa en una sesión nueva",
     "desktop_conversation_handed_off_to_provider": "Chat transferido a {provider}",
     "desktop_conversation_wait_to_switch_providers": "Espera a que termine la respuesta actual para cambiar de proveedor",
@@ -523,6 +528,7 @@
     "desktop_conversation_no_changes_until_the_worktree_is_made": "No habrá cambios hasta crear el worktree",
     "desktop_conversation_reading_the_changes": "Leyendo los cambios",
     "desktop_conversation_there_is_no_base_branch_to_compare_with_yet": "Aún no hay una rama base para comparar",
+    "desktop_conversation_checkout_overview": "Vista de la copia de trabajo",
     "desktop_conversation_worktree": "Worktree",
     "desktop_conversation_main_worktree": "Worktree principal",
     "desktop_conversation_recent_models_are_not_available": "Los modelos recientes no están disponibles",
@@ -590,6 +596,7 @@
     "desktop_conversation_this_folder_no_longer_exists": "Esta carpeta ya no existe",
     "desktop_conversation_open_folder": "Abrir carpeta",
     "desktop_conversation_workspace_access_was_revoked": "Se revocó el acceso al espacio de trabajo",
+    "desktop_conversation_workspace_connection_requires_update": "Actualiza Clowdy en ambos dispositivos y vuelve a intentarlo",
     "desktop_conversation_offline": "Sin conexión",
     "desktop_conversation_couldn_t_prepare_this_machine": "No se pudo preparar este equipo",
     "desktop_conversation_sub_agent": "Subagente",
@@ -727,6 +734,7 @@
     "desktop_workspace_github_cli_setup": "Configurar la CLI de GitHub",
     "desktop_workspace_back_to_the_branches": "Volver a las ramas",
     "desktop_workspace_create_a_branch": "Crear una rama",
+    "desktop_git_access_label": "Acceso",
     "desktop_workspace_github_access": "Acceso a GitHub",
     "desktop_workspace_merge_mode": "Modo de fusión",
     "desktop_workspace_filter_branches": "Filtrar ramas",
@@ -1165,8 +1173,13 @@
     "desktop_connections_connect": "Conectar",
     "desktop_connections_disconnect": "Desconectar",
     "desktop_connections_update_server": "Actualizar servidor",
+    "desktop_connections_automatic_updates": "Actualizaciones automáticas",
+    "desktop_connections_automatic_updates_description": "Instala nuevas versiones de Clowdy y reinicia el servicio del dispositivo cuando no haya ejecuciones activas",
+    "desktop_connections_automatic_updates_unavailable": "Requiere una versión firmada del servidor",
+    "desktop_connections_could_not_read_automatic_updates": "No se pudo leer el ajuste de actualizaciones automáticas",
     "desktop_connections_check_for_server_updates": "Buscar actualizaciones del servidor",
     "desktop_connections_updating_server": "Actualizando servidor…",
+    "desktop_connections_server_installed": "Servidor instalado",
     "desktop_connections_server_updated": "Servidor actualizado",
     "desktop_connections_check_again": "Comprobar de nuevo",
     "desktop_connections_installing_server": "Instalando servidor…",
@@ -1225,6 +1238,7 @@
     "desktop_connections_use_a_member_credential_instead": "Usar una credencial de miembro",
     "desktop_connections_sign_in_with_browser_instead": "Iniciar sesión con el navegador",
     "desktop_connections_edit_ssh_server": "Editar servidor SSH",
+    "desktop_connections_edit_ssh_connection": "Editar conexión SSH",
     "desktop_connections_rename_server": "Renombrar servidor",
     "desktop_connections_leave_empty_to_keep_the_saved_credential": "Déjalo vacío para conservar la credencial guardada",
     "desktop_connections_backend": "Servidor",
@@ -1263,6 +1277,9 @@
     "desktop_connections_pair_device": "Vincular dispositivo",
     "desktop_connections_revoke_access": "Revocar acceso",
     "desktop_connections_remote_machines": "Dispositivos remotos",
+    "desktop_connections_connect_to_remote_devices": "Conectarse a dispositivos remotos",
+    "desktop_connections_connect_to_remote_devices_description": "Usa dispositivos de Cloud y SSH en esta aplicación. Desactiva la opción para trabajar en local y conservar los dispositivos guardados",
+    "desktop_connections_remote_devices_paused": "Las conexiones a dispositivos remotos están en pausa",
     "desktop_connections_connect_machine": "Conectar dispositivo",
     "desktop_connections_ssh_connection": "Conexión SSH",
     "desktop_connections_connect_to_a_machine": "Conectar con un dispositivo",
@@ -1430,6 +1447,12 @@
     "desktop_connections_unavailable_member_v0": "Miembro no disponible ({v0})",
     "desktop_connections_trust_v0_with_v1": "¿Confiar {v1} a {v0}?",
     "desktop_connections_connected_to_v0": "Conectado a {v0}",
+    "desktop_connections_connected_with_cloud": "Conectado a través de Cloud",
+    "desktop_connections_connected_with_ssh_v0": "Conectado por SSH ({v0})",
+    "desktop_connections_connected_with_cloud_and_ssh_v0": "Conectado a través de Cloud y SSH ({v0})",
+    "desktop_connections_via_cloud": "A través de Cloud",
+    "desktop_connections_cloud_and_ssh_v0": "Cloud y SSH ({v0})",
+    "desktop_connections_ssh_address_v0": "SSH ({v0})",
     "desktop_connections__v0_last_seen_v1": "{v0}, última conexión {v1}",
     "desktop_connections_opens_v0_in_your_browser": "Abre {v0} en tu navegador",
     "desktop_connections_now_using_v0": "Ahora se usa {v0}",
@@ -1594,7 +1617,6 @@
     "desktop_connections_revoke_workspace_member": "Revocar el acceso de {name} al entorno de trabajo",
     "desktop_connections_read_server_file": "No se pudo leer {file}",
     "desktop_connections_import_storage_plain": "{summary}. Se importaron {count} entradas de almacenamiento de sitios.",
-    "desktop_connections_disconnect_to_edit": "Desconecta para editar",
     "desktop_connections_can_t_reach_v0_v1": "No se puede conectar a {v0}{v1}",
     "desktop_connections_ssh_host_key_changed": "{v0} presentó una clave diferente de aquella en la que confiaste, por lo que Clowdy rechaza la conexión. Puede que se haya reinstalado el servidor o que alguien esté interceptando la conexión. Verifica la nueva clave con quien gestione el servidor. Para confiar en ella, elimina este entorno y vuelve a añadirlo.",
     "desktop_connections_couldn_t_confirm_machine_sharing_refresh_machine_settings": "No se pudo confirmar con quién se comparte el equipo. Actualiza sus ajustes.",
@@ -1664,7 +1686,6 @@
     "desktop_settings_extra_the_installers_of_the_latest_release": "Instaladores de la última versión",
     "desktop_settings_extra_open_releases": "Abrir",
     "desktop_settings_extra_clowdy_is_open_source_under_the_apache_license_2_0": "Clowdy es de código abierto bajo la licencia Apache 2.0",
-    "desktop_settings_extra_the_versions_running_on_your_hosts": "Versiones de Clowdy en tus dispositivos",
     "desktop_settings_extra_keeping_what_clowdy_stores_on_this_computer_small": "Reduce el espacio que usa Clowdy para guardar datos en este equipo",
     "desktop_settings_extra_the_libraries_fonts_and_icons_clowdy_is_built_with": "Bibliotecas, fuentes e iconos que usa Clowdy",
     "desktop_settings_extra_open_licenses": "Abrir licencias",
@@ -1886,6 +1907,7 @@
     "desktop_settings_activity_mark_completion": "Marcar como vista la finalización de {title}",
     "desktop_settings_command_show_shortcuts": "Mostrar atajos de teclado",
     "desktop_settings_command_open_settings": "Abrir ajustes",
+    "desktop_settings_command_close": "Cerrar pestaña, panel o chat",
     "desktop_settings_command_reopen_browser_tab": "Reabrir pestaña cerrada del navegador",
     "desktop_settings_command_toggle_ask": "Mostrar u ocultar Preguntar",
     "desktop_settings_command_toggle_panel": "Mostrar u ocultar el panel lateral",
@@ -2431,6 +2453,10 @@
     "desktop_settings_about_restart": "Reiniciar",
     "desktop_settings_about_restart_now": "Reiniciar ahora",
     "desktop_settings_about_open_github": "Abrir en GitHub",
+    "desktop_settings_about_bundle": "Paquete {version}",
+    "desktop_settings_about_dev_revision": "Dev {revision}",
+    "desktop_settings_about_development_build": "Compilación de desarrollo",
+    "desktop_settings_about_updates_unavailable": "Esta compilación no admite la búsqueda de actualizaciones",
     "desktop_settings_about_daemon": "Servicio en segundo plano",
     "desktop_settings_database_size_failed": "No se pudo consultar el tamaño de la base de datos",
     "desktop_settings_database_size_pending": "Consultando el tamaño de la base de datos",
@@ -2780,6 +2806,7 @@
     "desktop_thread_started": "Hilo iniciado",
     "desktop_thread_stopped": "Hilo detenido",
     "desktop_thread_stop_failed": "El hilo sigue en ejecución",
+    "desktop_thread_archived": "Hilo archivado",
     "desktop_thread_waited": "Esperó al hilo",
     "desktop_thread_log_read": "Leyó el registro del hilo",
     "desktop_thread_output_read": "Leyó la salida del hilo",
@@ -3049,6 +3076,7 @@
     "desktop_git_request_open_to_create": "Abrir {site} para crear {request}",
     "desktop_git_request_stop_generation": "Detener la generación de {request}",
     "desktop_git_request_generate": "Generar {request}",
+    "desktop_git_generate": "Generar",
     "desktop_git_request_ai_help": "La IA redacta el título y la descripción y crea la {request}",
     "desktop_git_request_more": "Más acciones de {request}",
     "desktop_git_request_actions": "Acciones de {request}",
@@ -3116,7 +3144,6 @@
     "desktop_git_not_installed": "Git no está instalado",
     "desktop_install_git_and_github_cli": "Instalar Git y GitHub CLI",
     "desktop_install_git_only": "Instalar solo Git",
-    "desktop_needs_gitlab_cli_first": "Requiere GitLab CLI primero",
     "desktop_signed_in": "Sesión iniciada",
     "desktop_sign_in_status_unavailable": "Estado de sesión no disponible",
     "desktop_not_signed_in": "Sesión no iniciada",
@@ -3224,6 +3251,7 @@
     "desktop_tool_verb_workspace_prepared": "Espacio de trabajo preparado",
     "desktop_tool_verb_call": "Llamando a una herramienta",
     "desktop_tool_verb_read_file": "Leyendo un archivo",
+    "desktop_tool_verb_read_files": "Leyendo {count} archivos",
     "desktop_tool_verb_write_file": "Escribiendo un archivo",
     "desktop_tool_verb_edit_file": "Editando un archivo",
     "desktop_tool_verb_fetch_page": "Cargando una página",
@@ -3387,6 +3415,16 @@
             "match": {
                 "category=one": "detuvo {count} hilo",
                 "category=*": "detuvo {count} hilos"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_archive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "archivó {count} hilo",
+                "category=*": "archivó {count} hilos"
             }
         }
     ],
@@ -4137,9 +4175,11 @@
     "desktop_workspace_scope_commit": "Commit {sha}",
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Rama de comparación: {current} está {ahead} delante de {base}",
-    "desktop_workspace_comparison_relation_ahead": "está {commits} delante de",
-    "desktop_workspace_comparison_relation_behind": "está {commits} detrás de",
-    "desktop_workspace_comparison_relation_diverged": "{ahead} delante, {behind} detrás de",
+    "desktop_workspace_comparison_count_ahead": "{count} delante",
+    "desktop_workspace_comparison_count_behind": "{count} detrás",
+    "desktop_workspace_comparison_relation_ahead": "está {relation} de",
+    "desktop_workspace_comparison_relation_behind": "está {relation} de",
+    "desktop_workspace_comparison_relation_diverged": "{relation} de",
     "desktop_workspace_comparison_relation_up_to_date": "está al día con",
     "desktop_memory": "Memoria",
     "desktop_memory_description": "Lo que los agentes recuerdan sobre ti y cada Space",
@@ -4205,6 +4245,8 @@
     "desktop_loading_app": "Cargando la aplicación…",
     "desktop_loading_spaces": "Cargando espacios…",
     "desktop_connecting_to_devices": "Conectando con tus dispositivos…",
+    "desktop_syncing_with_devices": "Sincronizando con dispositivos",
+    "desktop_loading_chat": "Cargando chat…",
     "desktop_loading_chats_from_device": "Cargando chats de {machine}…",
     "desktop_loading_chats": "Cargando chats…",
     "desktop_loading_details": "Cargando detalles…",
@@ -4229,5 +4271,81 @@
                 "category=*": "Se archivaron {count} tareas completadas"
             }
         }
-    ]
+    ],
+    "desktop_conversation_notice_finished": "Finalizado",
+    "desktop_conversation_notice_moved": "Movido a los chats principales",
+    "desktop_conversation_show_message": "Mostrar mensaje",
+    "desktop_conversation_hide_message": "Ocultar mensaje",
+    "desktop_git_discard_files_menu": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Descartar {count} archivo…",
+                "category=*": "Descartar {count} archivos…"
+            }
+        }
+    ],
+    "desktop_git_discard_files_button": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Descartar {count} archivo",
+                "category=*": "Descartar {count} archivos"
+            }
+        }
+    ],
+    "desktop_git_discard_files_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "¿Descartar {count} archivo?",
+                "category=*": "¿Descartar {count} archivos?"
+            }
+        }
+    ],
+    "desktop_git_discard_all_changes_menu": "Descartar todos los cambios…",
+    "desktop_git_discard_all_changes_button": "Descartar todos los cambios",
+    "desktop_git_discard_all_changes_question": "¿Descartar todos los cambios?",
+    "desktop_git_discard_files_restore": "Los archivos vuelven al último commit",
+    "desktop_git_discard_files_new": "Los archivos nunca se confirmaron y se eliminarán",
+    "desktop_git_discard_files_mixed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se eliminará {count} archivo nuevo, el resto vuelve al último commit",
+                "category=*": "Se eliminarán {count} archivos nuevos, el resto vuelve al último commit"
+            }
+        }
+    ],
+    "desktop_git_discard_files_more": "y {count} más",
+    "desktop_git_files_discarded": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se descartó {count} archivo",
+                "category=*": "Se descartaron {count} archivos"
+            }
+        }
+    ],
+    "desktop_git_files_partly_discarded": "Se descartaron {done} de {total} archivos",
+    "desktop_terminal_running_commands": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Ejecutando comando",
+                "category=*": "{count} comandos en ejecución"
+            }
+        }
+    ],
+    "desktop_connections_could_not_read_release_channel": "No se pudo leer el canal de actualización",
+    "desktop_settings_release_channel": "Canal de versiones",
+    "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Dev",
+    "desktop_connections_server_versions": "Instalada {current}, disponible {available}",
+    "desktop_connections_server_operation": "Actualización {version}: {status}"
 }

@@ -1,16 +1,10 @@
 import * as m from '@clowdy/i18n/messages';
-import {
-    BACKEND_PROTOCOL_VERSION,
-    INTERACTIVE_SOCKET_PATH,
-    MAX_INTERACTIVE_TIMEOUT_MS,
-    PROTOCOL_HEADER,
-    PROTOCOL_VERSION,
-    ROUTES,
-} from '@clowdy/protocol';
+import { INTERACTIVE_SOCKET_PATH, MAX_INTERACTIVE_TIMEOUT_MS, ROUTES } from '@clowdy/protocol';
 
+import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
 import { HttpFileSystem } from './httpFileSystem';
 import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
-import { type InteractiveAnswer, InteractiveSocket, type OpenSocket } from './interactiveSocket';
+import { InteractiveSocket, type OpenSocket } from './interactiveSocket';
 import { type FetchRequest, scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
 import { TerminalSocket } from './terminalStream';
@@ -154,6 +148,7 @@ import type {
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 export interface HttpTransportOptions {
+    channel?: ChannelConfig;
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
     url: string;
     token: string;
@@ -161,6 +156,8 @@ export interface HttpTransportOptions {
     isLocal?: boolean;
     /** True when requests go through the collaboration backend's `/v1/machines/:id/daemon` tunnel directly. */
     backendTunnel?: boolean;
+    /** Optional single-flight bearer refresh when HTTP or WS auth fails with 401 (used by Web sessions). */
+    refreshToken?: () => Promise<string | null>;
     /** For tests. */
     fetch?: FetchRequest;
     /** For tests: how long a retry waits. */
@@ -180,15 +177,11 @@ const COMMAND_RETRY_MS = 500;
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
 export const COMMUNICATION_DELAY_MS = 10_000;
 
-const BACKEND_PROTOCOL_HEADER = 'x-clowdy-backend-protocol';
-
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-const headersFor = (token: string, backendTunnel = false): Record<string, string> => ({
+const headersFor = (token: string, channel: ChannelConfig): Record<string, string> => ({
     authorization: `Bearer ${token}`,
-    ...(backendTunnel
-        ? { [BACKEND_PROTOCOL_HEADER]: String(BACKEND_PROTOCOL_VERSION) }
-        : { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }),
+    [channel.capabilities.protocolHeader]: String(channel.capabilities.protocolVersion),
 });
 
 function basePathOf(base: string): string {
@@ -238,6 +231,10 @@ const serverRequest = (
 /** A refused request as an error: the daemon's own reason when it gave one, else its status. */
 async function refusal(response: Response, route: string): Promise<TransportError> {
     const body: unknown = await response.json().catch(() => undefined);
+    return refusalBody(body, response.status, route);
+}
+
+function refusalBody(body: unknown, status: number, route: string): TransportError {
     const envelope = body && typeof body === 'object' ? (body as Record<string, unknown>) : undefined;
     const error =
         envelope?.error && typeof envelope.error === 'object' ? (envelope.error as Record<string, unknown>) : envelope;
@@ -246,8 +243,8 @@ async function refusal(response: Response, route: string): Promise<TransportErro
     const hint = typeof details?.hint === 'string' ? details.hint : undefined;
 
     return new TransportError(
-        reason ?? `The daemon answered ${response.status} for ${route}`,
-        response.status,
+        reason ?? `The daemon answered ${status} for ${route}`,
+        status,
         hint,
         details,
         undefined,
@@ -295,15 +292,6 @@ export function monitorBody(
     });
 }
 
-/** A socket answer as the `Response` the route would have given over HTTP: its status and its JSON body. */
-function socketResponse({ status, body }: InteractiveAnswer): Response {
-    const empty = body === null || body === undefined || status === 204 || status === 205 || status === 304;
-    return new Response(empty ? null : JSON.stringify(body), {
-        status,
-        headers: empty ? {} : { 'content-type': 'application/json' },
-    });
-}
-
 function byteLength(text: string): number {
     return text.length * 3 < 64 * 1024 ? text.length : new TextEncoder().encode(text).byteLength;
 }
@@ -323,10 +311,28 @@ function browserSettings(value: unknown): BrowserSettings {
     return { siteAccess: value.siteAccess, enabled, revision: value.revision };
 }
 
+/** Simple endpoints share one typed route strategy; stateful and parameterized operations remain explicit. */
+const ENDPOINTS = {
+    getRootSnapshot: { method: 'GET', path: ROUTES.snapshot },
+    getGitHubAccount: { method: 'GET', path: ROUTES.gitHubAccount, shared: true },
+    getGitHubAppStatus: { method: 'GET', path: ROUTES.githubApp, shared: true },
+    disconnectGitHubApp: { method: 'POST', path: ROUTES.githubAppDisconnect },
+    getGitHubSetup: { method: 'GET', path: ROUTES.github, shared: true },
+    getGitLabSetup: { method: 'GET', path: ROUTES.gitlab, shared: true },
+    getBriefbackStatus: { method: 'GET', path: ROUTES.briefback, shared: true },
+    getPowerSettings: { method: 'GET', path: ROUTES.power },
+    getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
+    getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
+    getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
+    getBackendWorker: { method: 'GET', path: ROUTES.backendWorker, shared: true },
+    getDatabaseInfo: { method: 'GET', path: ROUTES.database },
+    compactDatabase: { method: 'POST', path: ROUTES.databaseCompact },
+    getAgents: { method: 'GET', path: ROUTES.agents },
+} as const satisfies Partial<Record<keyof Transport, { method: InteractiveMethod; path: string; shared?: boolean }>>;
+
 /**
- * The daemon's API, as described by `@clowdy/protocol`. Interactive JSON routes and the change feed go over three lazy persistent sockets
- * (`interactiveSocket.ts`): one for control and general interactive requests, one for background metadata and the feed, and one for
- * Source Control reads. Local Git and remote provider lookups have separate execution permits on the Git socket. Streams, uploads,
+ * The daemon's API, as described by `@clowdy/protocol`. Interactive JSON routes and the change feed go over two lazy persistent sockets
+ * (`interactiveSocket.ts`): one for control and general interactive requests, one for background metadata, the feed and Source Control reads. Local Git and remote provider lookups have separate execution permits on the background socket. Streams, uploads,
  * downloads and the routes `interactiveRoutes.ts` lists stay on HTTP; terminals and folder watches keep their own sockets.
  */
 export class HttpTransport implements Transport {
@@ -334,8 +340,9 @@ export class HttpTransport implements Transport {
     #basePath: string;
     #token: string;
     #headers: Record<string, string>;
-    #isLocal: boolean;
-    #backendTunnel: boolean;
+    #channel: ChannelConfig;
+    readonly #refreshToken?: () => Promise<string | null>;
+    #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
@@ -347,17 +354,22 @@ export class HttpTransport implements Transport {
     readonly #unavailableWatches = new Set<symbol>();
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
-    readonly #underWay = new Map<string, Promise<string>>();
+    readonly #underWay = new Map<string, Promise<unknown>>();
     #omitTasksSupported = true;
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
-    readonly #git: InteractiveSocket;
+    readonly #files = new Set<WeakRef<HttpFileSystem>>();
+    readonly #terminals = new Set<WeakRef<TerminalSocket>>();
+    readonly #diagnose: () => Promise<number | undefined>;
+    readonly #refreshSocketToken?: () => Promise<boolean>;
 
     constructor({
         url,
         token,
+        channel,
         isLocal = true,
         backendTunnel = false,
+        refreshToken,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
         openSocket,
@@ -365,9 +377,9 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
-        this.#backendTunnel = backendTunnel;
-        this.#headers = headersFor(token, backendTunnel);
-        this.#isLocal = isLocal;
+        this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
+        this.#headers = headersFor(token, this.#channel);
+        this.#refreshToken = refreshToken;
         const address = () => ({ url: this.#base, token: this.#token });
         const diagnose = async () => {
             const response = await fetchImpl(this.#base + INTERACTIVE_SOCKET_PATH, {
@@ -377,30 +389,40 @@ export class HttpTransport implements Transport {
             void response.body?.cancel().catch(() => undefined);
             return response.status;
         };
+        this.#diagnose = diagnose;
+        const refreshSocketToken = refreshToken ? async () => Boolean(await this.#refreshBearer()) : undefined;
+        this.#refreshSocketToken = refreshSocketToken;
         this.#foreground = new InteractiveSocket({
             name: 'fg',
             lanes: ['control', 'interactive'],
             address,
             diagnose,
+            ...(refreshSocketToken && { refreshToken: refreshSocketToken }),
             ...(openSocket && { open: openSocket }),
         });
         this.#background = new InteractiveSocket({
             name: 'bg',
-            lanes: ['background'],
-            address,
-            diagnose,
-            ...(openSocket && { open: openSocket }),
-        });
-        this.#git = new InteractiveSocket({
-            name: 'git',
             lanes: ['interactive', 'background'],
             address,
             diagnose,
+            ...(refreshSocketToken && { refreshToken: refreshSocketToken }),
             ...(openSocket && { open: openSocket }),
         });
         // A daemon can redirect to another loopback listener. Never forward its bearer there,
         // including for uploads, event streams and the file system transport.
-        const http: FetchRequest = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
+        const http: FetchRequest = async (input, init) => {
+            const headers = new Headers(init?.headers);
+            const sentAuth = headers.get('authorization');
+            const usedToken = /^Bearer (.*)$/i.exec(sentAuth ?? '')?.[1] ?? this.#token;
+            const response = await fetchImpl(input, { ...init, redirect: 'error' });
+            if (response.status !== 401 || !this.#refreshToken) return response;
+            const nextToken =
+                this.#token && this.#token !== usedToken ? this.#token : await this.#refreshBearer(usedToken);
+            if (!nextToken || nextToken === usedToken) return response;
+            void response.body?.cancel().catch(() => undefined);
+            headers.set('authorization', `Bearer ${nextToken}`);
+            return fetchImpl(input, { ...init, headers, redirect: 'error' });
+        };
         const tracked =
             (
                 send: (
@@ -466,17 +488,11 @@ export class HttpTransport implements Transport {
             };
         // Only HTTP requests are scheduled here now (downloads and uploads): the sockets bound their own requests.
         const overHttp = scheduleMetadataReads(tracked(http), 30_000, response => this.#body(response));
-        const overSocket = tracked((input, init, state) => this.#overSocket(input, init, http, state), true);
         this.#fetch = (input, init) => {
-            const url = new URL(String(input));
-            const routePath = this.#routePath(url.pathname);
-            const method = init?.method ?? 'GET';
-            const accept = new Headers(init?.headers).get('accept');
-            // A read asked after a change is made after it: it does not join one that started before (`#shared`).
-            if (method !== 'GET') this.#underWay.clear();
-            // Streams (clone and sync progress) are expected to stay open. Their connection status has its own indicator.
-            if (accept === 'text/event-stream') return http(input, init);
-            return interactiveLane(method, routePath, accept) ? overSocket(input, init) : overHttp(input, init);
+            if ((init?.method ?? 'GET') !== 'GET') this.#underWay.clear();
+            return new Headers(init?.headers).get('accept') === 'text/event-stream'
+                ? http(input, init)
+                : overHttp(input, init);
         };
         this.#sleep = sleep;
     }
@@ -488,65 +504,123 @@ export class HttpTransport implements Transport {
         return pathname;
     }
 
-    /**
-     * One request on the socket of its lane, answered as the `Response` HTTP would have given. A body that is not JSON or would not fit the
-     * socket's frame goes over HTTP, as does the repeat of a read whose answer was too large for the socket (`completed`): both by the contract.
-     * Every other socket failure is the caller's error, with its outcome; nothing is sent twice.
-     */
-    async #overSocket(
-        input: RequestInfo | URL,
-        init: RequestInit | undefined,
-        http: FetchRequest,
-        onState?: (state: 'sent' | 'queued' | 'started' | 'http') => void
-    ): Promise<Response> {
-        const url = new URL(String(input));
-        const routePath = this.#routePath(url.pathname);
-        const method = (init?.method ?? 'GET') as InteractiveMethod;
-        const lane = interactiveLane(method, routePath) as InteractiveLane;
+    /** JSON requests use their decoded socket answer directly; only contract-approved overflow uses HTTP. */
+    async #answer(
+        method: InteractiveMethod,
+        path: string,
+        options: {
+            body?: unknown;
+            signal?: AbortSignal;
+            headers?: Record<string, string>;
+        } = {}
+    ): Promise<{ status: number; body: unknown }> {
+        if (method !== 'GET') this.#underWay.clear();
+        const routePath = path.split('?')[0]!;
+        const lane = interactiveLane(method, routePath);
         const gitRead = isGitPlaceRead(method, routePath);
+        const socket = gitRead || lane === 'background' ? this.#background : this.#foreground;
+        const serialized = options.body === undefined ? undefined : JSON.stringify(options.body);
+        const http = async () => {
+            const response = await this.#fetch(this.#base + path, {
+                ...(method !== 'GET' && { method }),
+                headers: {
+                    ...(options.headers ?? this.#headers),
+                    ...(serialized !== undefined && { 'content-type': 'application/json' }),
+                },
+                ...(serialized !== undefined && { body: serialized }),
+                ...(options.signal && { signal: options.signal }),
+            });
+            const decoded = this.#body(response).json();
+            const tolerant =
+                response.status >= 400 ||
+                response.status === 204 ||
+                response.status === 205 ||
+                path === ROUTES.commands;
+            return {
+                status: response.status,
+                body: (await (tolerant ? decoded.catch(() => undefined) : decoded)) as unknown,
+            };
+        };
+        if (
+            !lane ||
+            (serialized !== undefined && byteLength(serialized) > socket.limits.maxRequestBytes - ENVELOPE_BYTES)
+        )
+            return http();
         const forgeRead =
             (gitRead && /\/pull-requests?$/.test(routePath)) ||
             (method === 'GET' &&
                 (routePath === ROUTES.gitlab ||
                     routePath === ROUTES.gitLabAccount ||
                     /^\/v1\/projects\/[^/]+\/chats\/[^/]+\/pull-requests$/.test(routePath)));
-        const socket = gitRead ? this.#git : lane === 'background' ? this.#background : this.#foreground;
-        let body: unknown;
-        if (init?.body !== undefined && init.body !== null) {
-            const json = new Headers(init.headers).get('content-type')?.startsWith('application/json');
-            if (
-                typeof init.body !== 'string' ||
-                !json ||
-                byteLength(init.body) > socket.limits.maxRequestBytes - ENVELOPE_BYTES
-            ) {
-                onState?.('http');
-                return http(input, init);
-            }
-            body = JSON.parse(init.body);
-        }
+        const kind = routePath.includes('/git')
+            ? 'git'
+            : routePath === ROUTES.commands || routePath.includes('/messages')
+              ? 'message'
+              : routePath.includes('/fs/')
+                ? 'files'
+                : 'other';
+        const tracker = this.#tracker({
+            kind,
+            method,
+            background: false,
+            operation:
+                kind === 'git'
+                    ? routePath.endsWith('/git/status')
+                        ? 'git-status'
+                        : 'git-operation'
+                    : kind === 'message'
+                      ? 'command'
+                      : kind === 'files'
+                        ? method === 'GET'
+                            ? 'file-read'
+                            : 'file-write'
+                        : 'other',
+        });
+        tracker.begin('client-queue');
         try {
-            return socketResponse(
-                await socket.request({
-                    lane,
-                    onState,
-                    method,
-                    path: routePath + url.search,
-                    ...(body !== undefined && { body }),
-                    timeoutMs: forgeRead
-                        ? FORGE_TIMEOUT_MS
-                        : gitRead || lane === 'background'
-                          ? BACKGROUND_TIMEOUT_MS
-                          : MAX_INTERACTIVE_TIMEOUT_MS,
-                    ...(init?.signal && { signal: init.signal }),
-                })
-            );
+            const answer = await socket.request({
+                lane,
+                method,
+                path,
+                ...(options.body !== undefined && { body: options.body }),
+                timeoutMs: forgeRead
+                    ? FORGE_TIMEOUT_MS
+                    : gitRead || lane === 'background'
+                      ? BACKGROUND_TIMEOUT_MS
+                      : MAX_INTERACTIVE_TIMEOUT_MS,
+                ...(options.signal && { signal: options.signal }),
+                onState: state => {
+                    tracker.end('progress');
+                    if (state !== 'started') tracker.begin(state === 'sent' ? 'admission' : 'server-queue');
+                },
+            });
+            tracker.end('progress');
+            return answer;
         } catch (error) {
-            if (method === 'GET' && error instanceof TransportError && error.outcome === 'completed') {
-                onState?.('http');
-                return http(input, init);
-            }
+            tracker.end(options.signal?.aborted ? 'cancelled' : 'failed');
+            if (
+                method === 'GET' &&
+                error instanceof TransportError &&
+                error.outcome === 'completed' &&
+                error.code === 'response_too_large'
+            )
+                return http();
             throw error;
         }
+    }
+
+    async #rpc<T>(
+        method: InteractiveMethod,
+        path: string,
+        options: {
+            body?: unknown;
+            signal?: AbortSignal;
+            headers?: Record<string, string>;
+        } = {}
+    ): Promise<T> {
+        const answer = await this.#answer(method, path, options);
+        if (answer.status >= 400) throw refusalBody(answer.body, answer.status, path);
+        return answer.body as T;
     }
 
     /** The original response remains native; only the body consumption is observed. */
@@ -626,7 +700,11 @@ export class HttpTransport implements Transport {
      * `unknown`) and open again to the new address; the event feed resumes from its cursor.
      */
     get isLocal(): boolean {
-        return this.#isLocal;
+        return this.#channel.kind === 'local';
+    }
+
+    get capabilities() {
+        return this.#channel.capabilities;
     }
 
     setAddress({
@@ -643,39 +721,78 @@ export class HttpTransport implements Transport {
         this.#base = url.replace(/\/+$/, '');
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
-        if (backendTunnel !== undefined) this.#backendTunnel = backendTunnel;
-        this.#headers = headersFor(token, this.#backendTunnel);
-        if (isLocal !== undefined) this.#isLocal = isLocal;
+        if (isLocal !== undefined || backendTunnel !== undefined)
+            this.#channel = resolveChannelConfig({
+                isLocal: isLocal ?? this.isLocal,
+                backendTunnel: backendTunnel ?? this.#channel.kind === 'cloud-web',
+            });
+        this.#headers = headersFor(token, this.#channel);
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
         this.#omitTasksSupported = true;
         this.#foreground.reset();
         this.#background.reset();
-        this.#git.reset();
     }
 
     /** Updates the bearer token without changing the target URL (e.g. a refreshed browser session token). */
     setToken(token: string): void {
         if (this.#token === token) return;
         this.#token = token;
-        this.#headers = headersFor(token, this.#backendTunnel);
+        this.#headers = headersFor(token, this.#channel);
         this.#underWay.clear();
         this.#omitTasksSupported = true;
-        this.#foreground.reset();
-        this.#background.reset();
-        this.#git.reset();
+        // Keep already-open sockets connected; only revive sockets that stopped after a 401 refusal.
+        this.#foreground.reviveAuth();
+        this.#background.reviveAuth();
+        this.#visitSockets('setToken');
+    }
+
+    async #refreshBearer(staleToken?: string): Promise<string | null> {
+        if (!this.#refreshToken) return null;
+        if (staleToken !== undefined && this.#token && this.#token !== staleToken) return this.#token;
+        if (this.#inflightRefresh) return this.#inflightRefresh;
+        const run = this.#refreshToken()
+            .then(next => {
+                if (next) this.setToken(next);
+                return next;
+            })
+            .catch(() => null)
+            .finally(() => {
+                if (this.#inflightRefresh === run) this.#inflightRefresh = undefined;
+            });
+        this.#inflightRefresh = run;
+        return run;
+    }
+
+    /** Reconnects dropped sockets and probes active ones after sleep or a network change. The window's `RootStore.wake` calls it. */
+    wake(): void {
+        this.#foreground.wake();
+        this.#background.wake();
+        this.#visitSockets('wake');
+    }
+
+    #visitSockets(action: 'wake' | 'setToken' | 'close'): void {
+        for (const sockets of [this.#files, this.#terminals]) {
+            for (const reference of sockets) {
+                const socket = reference.deref();
+                if (socket) socket[action]();
+                else sockets.delete(reference as WeakRef<HttpFileSystem> & WeakRef<TerminalSocket>);
+            }
+        }
     }
 
     /** Closes all sockets for good: the window or the target goes away. */
     close(): void {
         this.#foreground.close();
         this.#background.close();
-        this.#git.close();
+        this.#visitSockets('close');
+        this.#files.clear();
+        this.#terminals.clear();
+        for (const timer of this.#watchTimers.values()) clearTimeout(timer);
+        this.#watchTimers.clear();
     }
 
-    getRootSnapshot(): Promise<RootSnapshot> {
-        return this.#get(ROUTES.snapshot);
-    }
+    getRootSnapshot: Transport['getRootSnapshot'] = this.#endpoint('getRootSnapshot');
 
     getProjectsInfo(projectId?: ProjectId): Promise<ProjectInfo[]> {
         return this.#shared(
@@ -759,22 +876,12 @@ export class HttpTransport implements Transport {
         revision: string
     ): Promise<GitViewedMark> {
         const route = ROUTES.projectGitViewed(projectId);
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify({ ...place, scope, path, revision } satisfies GitViewedSet),
-        });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
-
-        return (await this.#body(response).json()) as GitViewedMark;
+        return this.#rpc('POST', route, { body: { ...place, scope, path, revision } satisfies GitViewedSet });
     }
 
     async clearGitViewed(projectId: ProjectId, place: PlaceRef, scope: GitScope, path: string): Promise<void> {
         const route = `${ROUTES.projectGitViewed(projectId)}?${placeQuery(place, { scope, path })}`;
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     commitGit(
@@ -818,13 +925,9 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitInit(projectId), { ...place } satisfies GitInitRequest);
     }
 
-    getGitHubAccount(): Promise<GitHubAccountResult> {
-        return this.#read(ROUTES.gitHubAccount);
-    }
+    getGitHubAccount: Transport['getGitHubAccount'] = this.#endpoint('getGitHubAccount');
 
-    getGitHubAppStatus(): Promise<GitHubAppStatus> {
-        return this.#read(ROUTES.githubApp);
-    }
+    getGitHubAppStatus: Transport['getGitHubAppStatus'] = this.#endpoint('getGitHubAppStatus');
 
     async startGitHubAppAuthorization(): Promise<void> {
         await this.#write(ROUTES.githubAppAuthorize, {});
@@ -834,9 +937,7 @@ export class HttpTransport implements Transport {
         await this.#write(ROUTES.githubAppAuthorizeCancel, {});
     }
 
-    disconnectGitHubApp(): Promise<GitHubAppDisconnectResult> {
-        return this.#write(ROUTES.githubAppDisconnect, {});
-    }
+    disconnectGitHubApp: Transport['disconnectGitHubApp'] = this.#endpoint('disconnectGitHubApp');
 
     getGitHubRepositoryAccess(projectId: ProjectId, place: PlaceRef): Promise<GitHubRepositoryAccess> {
         return this.#read(`${ROUTES.projectGitGitHubAccess(projectId)}?${placeQuery(place)}`);
@@ -855,9 +956,7 @@ export class HttpTransport implements Transport {
         } satisfies GitHubRepositoryAccessModeRequest);
     }
 
-    getGitHubSetup(): Promise<GitHubSetup> {
-        return this.#read(ROUTES.github);
-    }
+    getGitHubSetup: Transport['getGitHubSetup'] = this.#endpoint('getGitHubSetup');
 
     async installGitHubTool(tool: GitHubToolId): Promise<void> {
         await this.#write(ROUTES.githubInstall, { tool } satisfies GitHubInstallRequest);
@@ -871,9 +970,7 @@ export class HttpTransport implements Transport {
         await this.#write(ROUTES.githubSignInCancel, {});
     }
 
-    getGitLabSetup(): Promise<GitLabSetup> {
-        return this.#read(ROUTES.gitlab);
-    }
+    getGitLabSetup: Transport['getGitLabSetup'] = this.#endpoint('getGitLabSetup');
 
     async installGitLab(): Promise<void> {
         await this.#write(ROUTES.gitlabInstall, {});
@@ -893,11 +990,7 @@ export class HttpTransport implements Transport {
 
     async removeGitLabHost(host: string): Promise<GitLabSetup> {
         const route = `${ROUTES.gitlabHosts}?${new URLSearchParams({ host })}`;
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
-
-        return (await this.#body(response).json()) as GitLabSetup;
+        return this.#rpc('DELETE', route);
     }
 
     getGitLabAccount(host: string): Promise<GitLabAccountResult> {
@@ -1178,9 +1271,7 @@ export class HttpTransport implements Transport {
 
     async unlinkChatPullRequest(projectId: ProjectId, chatId: ChatId, url: string): Promise<{ removed: boolean }> {
         const route = `${ROUTES.projectChatPullRequests(projectId, chatId)}?url=${encodeURIComponent(url)}`;
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as { removed: boolean };
+        return this.#rpc('DELETE', route);
     }
 
     getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {
@@ -1286,7 +1377,11 @@ export class HttpTransport implements Transport {
     }
 
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
-        return new HttpFileSystem({
+        const files = new HttpFileSystem({
+            rpc: (method, path, body, signal) =>
+                this.#rpc(method as InteractiveMethod, path, { body, ...(signal && { signal }) }),
+            diagnose: this.#diagnose,
+            ...(this.#refreshSocketToken && { refreshToken: this.#refreshSocketToken }),
             target: () => ({ base: this.#base, headers: this.#headers }),
             fetch: this.#fetch,
             route: ROUTES.projectFs(projectId),
@@ -1296,6 +1391,8 @@ export class HttpTransport implements Transport {
             watchStatus: (id, status) => this.#watchStatus(id, status),
             observeResponse: response => this.#body(response),
         });
+        this.#files.add(new WeakRef(files));
+        return files;
     }
 
     async uploadTaskAttachment(taskId: TaskId, file: File): Promise<import('@clowdy/protocol').TaskAttachment> {
@@ -1361,9 +1458,7 @@ export class HttpTransport implements Transport {
 
     async deleteAttachment(projectId: ProjectId, attachmentId: string): Promise<void> {
         const route = ROUTES.projectAttachment(projectId, attachmentId);
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     getAnnotationDraftState(
@@ -1379,19 +1474,12 @@ export class HttpTransport implements Transport {
         state: import('./transport').AnnotationDraftState
     ): Promise<import('./transport').AnnotationDraftState> {
         const route = `${ROUTES.projectAnnotationDraftState(projectId)}?draftId=${encodeURIComponent(draftId)}`;
-        const response = await this.#fetch(this.#base + route, {
-            method: 'PUT',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(state),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return response.json();
+        return this.#rpc('PUT', route, { body: state });
     }
 
     async deleteAnnotationDraft(projectId: ProjectId, draftId: string): Promise<void> {
         const route = `${ROUTES.projectAnnotationDrafts(projectId)}?draftId=${encodeURIComponent(draftId)}`;
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     getAnnotationDraft(projectId: ProjectId, draftId: string): Promise<import('./transport').AnnotationDraftStatus> {
@@ -1400,8 +1488,7 @@ export class HttpTransport implements Transport {
 
     async acquireAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
         const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}`;
-        const response = await this.#fetch(this.#base + route, { method: 'PUT', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('PUT', route);
     }
 
     async getAnnotationCaptureStatus(
@@ -1426,14 +1513,12 @@ export class HttpTransport implements Transport {
         discard = false
     ): Promise<void> {
         const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}${discard ? '&discard=1' : ''}`;
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     async cancelAnnotationCapture(projectId: ProjectId, draftId: string, pinId: string): Promise<void> {
         const route = `${ROUTES.projectAnnotationCapturePin(projectId, pinId)}?draftId=${encodeURIComponent(draftId)}&onlyEmpty=1`;
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     async uploadAnnotationImage(projectId: ProjectId, draftId: string, pinId: string, file: File): Promise<Attachment> {
@@ -1502,9 +1587,7 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.mcpOauthSignOut, input);
     }
 
-    getBriefbackStatus(): Promise<import('@clowdy/protocol').BriefbackStatus> {
-        return this.#read(ROUTES.briefback);
-    }
+    getBriefbackStatus: Transport['getBriefbackStatus'] = this.#endpoint('getBriefbackStatus');
 
     checkBriefbackUpdate(fingerprint: string): Promise<import('@clowdy/protocol').BriefbackUpdateStatus> {
         return this.#read(`${ROUTES.briefbackUpdate}?fingerprint=${encodeURIComponent(fingerprint)}`);
@@ -1514,9 +1597,7 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.briefback, { fingerprint });
     }
 
-    getPowerSettings(): Promise<PowerSettings> {
-        return this.#get(ROUTES.power);
-    }
+    getPowerSettings: Transport['getPowerSettings'] = this.#endpoint('getPowerSettings');
 
     async getBrowserSettings(): Promise<BrowserSettings> {
         return browserSettings(await this.#get(ROUTES.browserSettings));
@@ -1532,25 +1613,19 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.power, { sleepMode });
     }
 
-    getGitAutoSync(): Promise<{ enabled: boolean }> {
-        return this.#get(ROUTES.gitAutoSync);
-    }
+    getGitAutoSync: Transport['getGitAutoSync'] = this.#endpoint('getGitAutoSync');
 
     setGitAutoSync(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
         return this.#write(ROUTES.gitAutoSync, { enabled, migrate });
     }
 
-    getPullRequestAttribution(): Promise<{ enabled: boolean }> {
-        return this.#get(ROUTES.pullRequestAttribution);
-    }
+    getPullRequestAttribution: Transport['getPullRequestAttribution'] = this.#endpoint('getPullRequestAttribution');
 
     setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
         return this.#write(ROUTES.pullRequestAttribution, { enabled, migrate });
     }
 
-    getArchiveRetention(): Promise<ArchiveRetentionSettings> {
-        return this.#get(ROUTES.archiveRetention);
-    }
+    getArchiveRetention: Transport['getArchiveRetention'] = this.#endpoint('getArchiveRetention');
 
     setArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionSettings> {
         return this.#write(ROUTES.archiveRetention, { value });
@@ -1560,22 +1635,27 @@ export class HttpTransport implements Transport {
         return this.#get(ROUTES.archiveRetentionPreview(value));
     }
 
-    getBackendWorker(): Promise<WorkerBackendState> {
-        return this.#read(ROUTES.backendWorker);
-    }
+    getBackendWorker: Transport['getBackendWorker'] = this.#endpoint('getBackendWorker');
 
     async listPhysicalClientTrustRequests(backendId: string): Promise<WorkerPhysicalClientTrustRequests> {
         this.#requireLocalClientTrust();
         return this.#read(ROUTES.backendWorkerClientTrust(backendId));
     }
 
-    async showPhysicalClientTrustCode(backendId: string, requestId: string): Promise<WorkerPhysicalClientTrustCode> {
+    async showPhysicalClientTrustCode(
+        backendId: string,
+        requestId: string,
+        ifUnissued?: boolean
+    ): Promise<WorkerPhysicalClientTrustCode> {
         this.#requireLocalClientTrust();
-        return this.#write(ROUTES.backendWorkerClientTrustCode(backendId), { requestId });
+        return this.#write(ROUTES.backendWorkerClientTrustCode(backendId), {
+            requestId,
+            ...(ifUnissued && { ifUnissued }),
+        });
     }
 
     #requireLocalClientTrust(): void {
-        if (!this.#isLocal || this.#backendTunnel) {
+        if (!this.capabilities.localClientTrust) {
             throw new TransportError('Open Clowdy on the enrolled machine to confirm this client', 403);
         }
     }
@@ -1586,30 +1666,17 @@ export class HttpTransport implements Transport {
 
     async leaveBackendWorker(backendId: string): Promise<void> {
         const route = ROUTES.backendWorkerMembership(backendId);
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     async linkProjectToBackend(projectId: string, request: WorkerBackendLinkRequest): Promise<WorkerBackendLink> {
         const route = ROUTES.backendWorkerLink(projectId);
-        const response = await this.#fetch(this.#base + route, {
-            method: 'PUT',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as WorkerBackendLink;
+        return this.#rpc('PUT', route, { body: request });
     }
 
     async updateChatReadState(projectId: ProjectId, update: ChatReadUpdate): Promise<ChatReadState> {
         const route = ROUTES.projectChatRead(projectId);
-        const response = await this.#fetch(this.#base + route, {
-            method: 'PUT',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(update),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as ChatReadState;
+        return this.#rpc('PUT', route, { body: update });
     }
 
     async upsertComposerDraft(
@@ -1618,19 +1685,12 @@ export class HttpTransport implements Transport {
         body: SyncedComposerDraftInput
     ): Promise<SyncedComposerDraft> {
         const route = ROUTES.projectComposerDraft(projectId, draftKey);
-        const response = await this.#fetch(this.#base + route, {
-            method: 'PUT',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as SyncedComposerDraft;
+        return this.#rpc('PUT', route, { body: body });
     }
 
     async deleteComposerDraft(projectId: ProjectId, draftKey: string): Promise<void> {
         const route = ROUTES.projectComposerDraft(projectId, draftKey);
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     async upsertNewChatDraft(
@@ -1639,48 +1699,29 @@ export class HttpTransport implements Transport {
         body: SyncedNewChatDraftInput
     ): Promise<SyncedNewChatDraft> {
         const route = ROUTES.projectNewChatDraft(projectId, draftId);
-        const response = await this.#fetch(this.#base + route, {
-            method: 'PUT',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as SyncedNewChatDraft;
+        return this.#rpc('PUT', route, { body });
     }
 
     async deleteNewChatDraft(projectId: ProjectId, draftId: string): Promise<void> {
         const route = ROUTES.projectNewChatDraft(projectId, draftId);
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-        if (!response.ok) throw await refusal(this.#body(response), route);
+        await this.#rpc('DELETE', route);
     }
 
     async saveProjectUiOrder(projectId: ProjectId, order: ProjectUiOrderInput): Promise<ProjectUiOrder> {
         const route = ROUTES.projectUiOrder(projectId);
-        const response = await this.#fetch(this.#base + route, {
-            method: 'PUT',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(order),
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return (await this.#body(response).json()) as ProjectUiOrder;
+        return this.#rpc('PUT', route, { body: order });
     }
 
-    getDatabaseInfo(): Promise<DatabaseInfo> {
-        return this.#get(ROUTES.database);
-    }
+    getDatabaseInfo: Transport['getDatabaseInfo'] = this.#endpoint('getDatabaseInfo');
 
-    compactDatabase(): Promise<DatabaseCompactResult> {
-        return this.#write(ROUTES.databaseCompact, {});
-    }
+    compactDatabase: Transport['compactDatabase'] = this.#endpoint('compactDatabase');
 
     getHealth(signal?: AbortSignal): Promise<Health> {
         // Sent bare directly to a local daemon so another protocol major can report itself; tunneled requests authenticate with the backend first.
-        return this.#get(ROUTES.health, this.#backendTunnel ? this.#headers : {}, signal);
+        return this.#get(ROUTES.health, this.capabilities.healthRequiresAuth ? this.#headers : {}, signal);
     }
 
-    getAgents(): Promise<AgentInfo[]> {
-        return this.#get(ROUTES.agents);
-    }
+    getAgents: Transport['getAgents'] = this.#endpoint('getAgents');
 
     getAgentModels(agentId: string, probe = false): Promise<AgentModels> {
         return this.#get(`${ROUTES.agentModels(agentId)}${probe ? '?probe=1' : ''}`);
@@ -1695,28 +1736,12 @@ export class HttpTransport implements Transport {
     }
 
     async createTerminal(request: TerminalCreate): Promise<TerminalInfo> {
-        const response = await this.#fetch(this.#base + ROUTES.terminals, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-        });
-
-        if (!response.ok) throw await refusal(this.#body(response), ROUTES.terminals);
-
-        return (await this.#body(response).json()) as TerminalInfo;
+        return this.#rpc('POST', ROUTES.terminals, { body: request });
     }
 
     async createSignInTerminal(agentId: string, size: { cols: number; rows: number }): Promise<TerminalInfo> {
         const route = ROUTES.agentSignInTerminal(agentId);
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(size),
-        });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
-
-        return (await this.#body(response).json()) as TerminalInfo;
+        return this.#rpc('POST', route, { body: size });
     }
 
     listServers(projectId: ProjectId, place: PlaceRef): Promise<ServerList> {
@@ -1738,14 +1763,15 @@ export class HttpTransport implements Transport {
 
     async closeTerminal(terminalId: TerminalId): Promise<void> {
         const route = ROUTES.terminal(terminalId);
-        const response = await this.#fetch(this.#base + route, { method: 'DELETE', headers: this.#headers });
-
+        const answer = await this.#answer('DELETE', route);
         // Closed from elsewhere already: the wish is met.
-        if (!response.ok && response.status !== 404) throw await refusal(this.#body(response), route);
+        if (answer.status >= 400 && answer.status !== 404) throw refusalBody(answer.body, answer.status, route);
     }
 
     openTerminal(terminalId: TerminalId, handlers: TerminalStreamHandlers): TerminalStream {
-        return new TerminalSocket({
+        const terminal = new TerminalSocket({
+            diagnose: this.#diagnose,
+            ...(this.#refreshSocketToken && { refreshToken: this.#refreshSocketToken }),
             handlers,
             address: () => ({
                 url: `${this.#base.replace(/^http/, 'ws')}${ROUTES.terminalStream(terminalId)}`,
@@ -1753,24 +1779,22 @@ export class HttpTransport implements Transport {
             }),
             exists: async () => {
                 try {
-                    const response = await this.#fetch(this.#base + ROUTES.terminals, { headers: this.#headers });
-
-                    return response.ok
-                        ? ((await this.#body(response).json()) as TerminalInfo[]).some(
-                              terminal => terminal.id === terminalId
-                          )
-                        : undefined;
+                    return (await this.#get<TerminalInfo[]>(ROUTES.terminals)).some(
+                        terminal => terminal.id === terminalId
+                    );
                 } catch {
                     return undefined;
                 }
             },
         });
+        this.#terminals.add(new WeakRef(terminal));
+        return terminal;
     }
 
     async command(command: CommandInput): Promise<CommandResult> {
         // One id for the whole user action: a retry after a lost response must not act twice.
         const requestId = command.requestId ?? crypto.randomUUID();
-        const body = JSON.stringify({ ...command, requestId });
+        const body = { ...command, requestId };
         const send = command.type === 'chat.send' ? command : undefined;
         let failure: unknown;
 
@@ -1779,14 +1803,7 @@ export class HttpTransport implements Transport {
             if (attempt > 1) await this.#sleep(COMMAND_RETRY_MS * (attempt - 1));
 
             try {
-                const response = await this.#fetch(this.#base + ROUTES.commands, {
-                    method: 'POST',
-                    headers: { ...this.#headers, 'content-type': 'application/json' },
-                    body,
-                });
-                const result: unknown = await this.#body(response)
-                    .json()
-                    .catch(() => undefined);
+                const { status, body: result } = await this.#answer('POST', ROUTES.commands, { body });
 
                 const error =
                     result && typeof result === 'object' && 'error' in result && typeof result.error === 'object'
@@ -1797,7 +1814,7 @@ export class HttpTransport implements Transport {
                 if (
                     send &&
                     (send.mode === 'handoff' || send.idleContextThreshold !== undefined) &&
-                    response.status === 400 &&
+                    status === 400 &&
                     error &&
                     typeof error === 'object' &&
                     ('code' in error ? error.code === 'invalid' : 'error' in error && error.error === 'invalid') &&
@@ -1817,7 +1834,7 @@ export class HttpTransport implements Transport {
                 // A structured refusal from the daemon is a command result.
                 if (isCommandResult(result)) return result;
 
-                failure = new TransportError(`The daemon answered ${response.status}`, response.status);
+                failure = new TransportError(`The daemon answered ${status}`, status);
             } catch (error) {
                 failure = error;
             }
@@ -1834,66 +1851,62 @@ export class HttpTransport implements Transport {
         return this.#background.subscribe(cursor, onEvent, onStatus);
     }
 
-    /** `#get` for a read whose refusal the app tells the person (git is not there, the folder is gone): the error carries the daemon's own reason. */
-    async #read<T>(route: string, signal?: AbortSignal): Promise<T> {
-        if (!signal) return this.#shared<T>(route);
-        const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
-
-        return (await this.#body(response).json()) as T;
+    #endpoint<K extends keyof typeof ENDPOINTS>(name: K): Transport[K] {
+        const spec: { method: InteractiveMethod; path: string; shared?: boolean } = ENDPOINTS[name];
+        return (() =>
+            spec.shared
+                ? this.#shared(spec.path)
+                : this.#rpc(spec.method, spec.path, spec.method === 'POST' ? { body: {} } : {})) as Transport[K];
     }
 
-    /**
-     * For a read several views ask for at the same focus or event: one asked while the same route is under way gets that request's answer, each its
-     * own parsed copy, so a burst of asks is one request and holds one of the window's few connections. Any write forgets the reads under way (`#fetch`).
-     */
+    #read<T>(route: string, signal?: AbortSignal): Promise<T> {
+        return signal ? this.#rpc('GET', route, { signal }) : this.#shared(route);
+    }
+
+    /** Share in-flight reads, giving each caller its own mutable decoded copy. */
     #shared<T>(route: string): Promise<T> {
-        let body = this.#underWay.get(route);
-
-        if (!body) {
-            const read = (async () => {
-                const response = await this.#fetch(this.#base + route, { headers: this.#headers });
-
-                if (!response.ok) throw await refusal(this.#body(response), route);
-
-                return this.#body(response).text();
-            })();
-
-            body = read;
+        let read = this.#underWay.get(route);
+        if (!read) {
+            read = this.#rpc('GET', route);
             this.#underWay.set(route, read);
-            read.then(
-                () => this.#forgetRead(route, read),
-                () => this.#forgetRead(route, read)
-            );
+            const pending = read;
+            const forget = () => {
+                if (this.#underWay.get(route) === pending) this.#underWay.delete(route);
+            };
+            void read.then(forget, forget);
         }
-
-        return body.then(text => JSON.parse(text) as T);
+        return read.then(body => structuredClone(body) as T);
     }
 
-    #forgetRead(route: string, read: Promise<string>): void {
-        if (this.#underWay.get(route) === read) this.#underWay.delete(route);
+    #write<T>(route: string, body: unknown, signal?: AbortSignal): Promise<T> {
+        return this.#rpc('POST', route, { body, ...(signal && { signal }) });
     }
 
-    /** A write the daemon makes for a person (a commit, a fetch, a pull, a push) or a run it makes for one (a message), as JSON. Sent once, never retried: the daemon's reason is the error. */
-    async #write<T>(route: string, body: unknown, signal?: AbortSignal): Promise<T> {
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-            signal,
-        });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
-
-        return (await this.#body(response).json()) as T;
-    }
-
-    async #get<T>(route: string, headers: Record<string, string> = this.#headers, signal?: AbortSignal): Promise<T> {
-        const response = await this.#fetch(this.#base + route, { headers, signal });
-
-        if (!response.ok) throw await refusal(this.#body(response), route);
-
-        return (await this.#body(response).json()) as T;
+    #get<T>(route: string, headers: Record<string, string> = this.#headers, signal?: AbortSignal): Promise<T> {
+        return this.#rpc('GET', route, { headers, ...(signal && { signal }) });
     }
 }
+
+const NON_ASYNC_TRANSPORT_MEMBERS = new Set([
+    'constructor',
+    'isLocal',
+    'capabilities',
+    'subscribe',
+    'subscribeCommunication',
+    'fileSystem',
+    'openTerminal',
+    'close',
+    'wake',
+    'setToken',
+    'setAddress',
+]);
+
+/** Known async `Transport` RPC methods, derived from `HttpTransport` so proxy stubs ignore meta/reflection lookups. */
+export const ASYNC_TRANSPORT_METHODS: ReadonlySet<string> = new Set([
+    ...Object.keys(ENDPOINTS),
+    ...Object.getOwnPropertyNames(HttpTransport.prototype).filter(
+        name =>
+            !NON_ASYNC_TRANSPORT_MEMBERS.has(name) &&
+            typeof Object.getOwnPropertyDescriptor(HttpTransport.prototype, name)?.value === 'function'
+    ),
+]);

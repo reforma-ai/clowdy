@@ -4,16 +4,17 @@ import { GITHUB_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
+import { observer } from 'mobx-react-lite';
 
 import { useProjectState, useRootStore } from '../../stores';
-import styles from './StarCard.module.css';
+import styles from './SidebarCard.module.css';
 import { starCardDue, starCardPreferences } from './starCardState';
 
 /**
  * The card at the bottom of the chat list that asks for a star on GitHub: once, after the person has been using Clowdy a while (`starCardDue`). The button opens the repository
  * and the cross only shuts the card; both close it for good (`starCardPreferences`).
  */
-export function StarCard() {
+export const StarCard = observer(function StarCard() {
     const root = useRootStore();
     const project = useProjectState();
 
@@ -48,7 +49,7 @@ export function StarCard() {
                 variant="filled"
                 color="contrast"
                 size="sm"
-                className={styles.star}
+                className={styles.action}
                 onPress={() => {
                     // The same way a link opens, through the window's open handler, which hands it to the browser: the card goes with the press, and a link that left with it would not open.
                     window.open(GITHUB_URL, '_blank', 'noreferrer');
@@ -60,4 +61,4 @@ export function StarCard() {
             </Button>
         </section>
     );
-}
+});

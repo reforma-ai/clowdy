@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const script = join(import.meta.dir, 'clowdy-server.sh');
+const ubuntu = 'env_file_get() { if [ "$1" = ID ]; then echo ubuntu; fi; }';
 
 let home: string;
 
@@ -28,7 +29,8 @@ afterEach(() => {
 
 /** Sources the control script (nothing runs) in a `sh` with a throwaway home, runs `body`, and answers what it printed. */
 function sh(body: string, env: Record<string, string> = {}): { out: string; err: string; code: number } {
-    const result = Bun.spawnSync(['sh', '-c', `. "${script}"; ${body}`], {
+    const hostPackages = 'apt_package_installed() { :; }; git() { :; }; ssh() { :; }; curl() { :; }';
+    const result = Bun.spawnSync(['sh', '-c', `. "${script}"; ${hostPackages}; ${body}`], {
         env: {
             PATH: process.env.PATH ?? '',
             HOME: home,
@@ -41,6 +43,57 @@ function sh(body: string, env: Record<string, string> = {}): { out: string; err:
     return { out: result.stdout.toString(), err: result.stderr.toString(), code: result.exitCode };
 }
 
+describe('host packages', () => {
+    const unprivileged = 'id() { if [ "$1" = -u ]; then echo 1000; else echo fixture; fi; }';
+
+    test.each([
+        ['daemon', 'ca-certificates libatomic1'],
+        ['backend', 'ca-certificates'],
+    ])('a fresh %s install asks APT for its missing packages', (role, packages) => {
+        const pkg = join(home, 'package');
+        const serverDir = join(home, 'server');
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        const result = sh(
+            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; }; ${ubuntu}; ${unprivileged};
+             apt_package_installed() { return 1; }
+             sudo() { printf '%s\n' "$*" >>"$HOME/apt.log"; }
+             cmd_install --roles ${role} --no-service`,
+            { CLOWDY_SERVER_DIR: serverDir }
+        );
+
+        expect({ code: result.code, apt: readFileSync(join(home, 'apt.log'), 'utf8') }).toEqual({
+            code: 0,
+            apt: [
+                '-n /usr/bin/apt-get update',
+                `-n /usr/bin/apt-get install -y --no-install-recommends --no-remove ${packages}`,
+                '',
+            ].join('\n'),
+        });
+    });
+
+    test('missing package privileges leave a fresh install ready to retry', () => {
+        const pkg = join(home, 'package');
+        const serverDir = join(home, 'server');
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        const result = sh(
+            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; }; ${ubuntu}; ${unprivileged};
+             apt_package_installed() { [ "$1" != libatomic1 ]; }
+             sudo() { return 1; }
+             cmd_install --no-service`,
+            { CLOWDY_SERVER_DIR: serverDir }
+        );
+
+        expect({ code: result.code, diagnostic: result.err.trim(), files: readdirSync(serverDir) }).toEqual({
+            code: 6,
+            diagnostic:
+                'clowdy-server: install required packages with: sudo apt-get update && sudo apt-get install libatomic1',
+            files: ['.lock'],
+        });
+    });
+});
+
 describe('first install guard', () => {
     test('first-only install accepts an empty installation', () => {
         const serverDir = join(home, 'server');
@@ -48,7 +101,7 @@ describe('first install guard', () => {
         mkdirSync(pkg);
         writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
         const result = sh(
-            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; }; have_systemd() { :; }; sc() { if [ "$4" = LoadState ]; then echo not-found; else echo inactive; fi; }; cmd_install --fresh-only --no-service`,
+            `RELEASE_DIR='${pkg}'; ${ubuntu}; check_release_dir() { :; }; flock() { :; }; have_systemd() { :; }; sc() { if [ "$4" = LoadState ]; then echo not-found; else echo inactive; fi; }; run_apt() { return 1; }; cmd_install --fresh-only --no-service`,
             { CLOWDY_SERVER_DIR: serverDir }
         );
         expect(result.code).toBe(0);
@@ -974,5 +1027,62 @@ describe_backend_failure() { echo 'backend not running'; }
             stop_pid 999999 1
         `);
         expect(res.code).toBe(0);
+    });
+});
+
+describe('explicit server updates', () => {
+    test('busy managed daemons produce a persisted busy result before downloading', () => {
+        const result = sh(`
+            acquire_lock() { :; }
+            current_version() { echo 41; }
+            auto_update_idle() { return 1; }
+            ctl() { printf '%s\\n' "$*" >>"$HOME/update.log"; }
+            cmd_server_update 42 selected 123
+        `);
+        expect({
+            code: result.code,
+            operations: readFileSync(join(home, 'update.log'), 'utf8')
+                .trim()
+                .split('\n')
+                .map(line => line.split(' ').slice(2)),
+        }).toEqual({
+            code: 3,
+            operations: [
+                ['selected', '42', 'running', expect.any(String)],
+                ['selected', '42', 'busy'],
+            ],
+        });
+    });
+    test('installs a selected verified release even when periodic installation is disabled', () => {
+        mkdirSync(join(home, 'server'));
+        const result = sh(
+            `
+            acquire_lock() { :; }
+            current_version() { cat "$HOME/version"; }
+            echo 41 >"$HOME/version"
+            auto_update_idle() { :; }
+            host_arch() { echo x64; }
+            ctl() {
+                case $1 in
+                auto-update-download) printf '%s\\n' "$*" >"$HOME/download.log"; echo '42 1' ;;
+                server-update-state) printf '%s\\n' "$*" >>"$HOME/update.log" ;;
+                *) exit 99 ;;
+                esac
+            }
+            unpack_upgrade() { UNPACKED="$HOME/unpacked"; mkdir "$UNPACKED"; echo 42 >"$UNPACKED/VERSION"; echo 1 >"$UNPACKED/PROTOCOL"; }
+            upgrade_from_dir() { [ "$AUTO_UPGRADE:$MANUAL_UPGRADE" = 1:1 ]; echo 42 >"$HOME/version"; }
+            cmd_server_update 42 selected 123
+        `,
+            { CLOWDY_SERVER_DIR: join(home, 'server') }
+        );
+        expect({
+            code: result.code,
+            final: readFileSync(join(home, 'update.log'), 'utf8').trim().split('\n').at(-1)?.split(' ').slice(2),
+            selected: readFileSync(join(home, 'download.log'), 'utf8').trim().split(' ').at(-1),
+        }).toEqual({
+            code: 0,
+            final: ['selected', '42', 'successful'],
+            selected: '42',
+        });
     });
 });

@@ -696,6 +696,172 @@ export async function createStandaloneWorktree(
     });
 }
 
+/** Best-effort removal of an unused standalone worktree and its branch/row after preparation or commit rollback. */
+export async function discardStandaloneWorktree(
+    store: Store,
+    root: string,
+    workspace: { id: string; path: string; branch?: string },
+    deleteBranch = false
+): Promise<void> {
+    await exclusive(store, `repository:${pathKey(root)}`, undefined, async () => {
+        if (chatsOfWorkspace(store.db, workspace.id).length > 0) return;
+
+        const listed = await listWorktrees(root).catch(() => []);
+        const onDisk = await isThere(workspace.path).catch(() => false);
+        const tracked = listed.some(entry => samePlace(entry.path, workspace.path));
+
+        if (onDisk || tracked) {
+            await runGit(
+                root,
+                ['worktree', 'remove', '--force', '--', workspace.path],
+                { log: () => undefined },
+                FORGET_TIMEOUT_MS
+            ).catch(() => undefined);
+        }
+
+        if (deleteBranch && workspace.branch) {
+            const after = await listWorktrees(root).catch(() => []);
+            if (!after.some(entry => entry.branch === workspace.branch)) {
+                await runGit(
+                    root,
+                    ['branch', '-D', '--', workspace.branch],
+                    { log: () => undefined },
+                    FORGET_TIMEOUT_MS
+                ).catch(() => undefined);
+            }
+        }
+
+        const stillOnDisk = await isThere(workspace.path).catch(() => true);
+        if (!stillOnDisk) {
+            store.tx(() => {
+                if (chatsOfWorkspace(store.db, workspace.id).length === 0) deleteWorkspace(store.db, workspace.id);
+            });
+        }
+    });
+}
+
+/**
+ * Creates a standalone managed worktree and runs `prepareWorkspace` (including `Prepare workspace` stream progress, remote base fetch when needed, and folder setup)
+ * before returning. Cleans up the worktree and its database row if preparation fails so a failed call leaves nothing behind.
+ */
+export async function createPreparedStandaloneWorktree(
+    store: Store,
+    config: Pick<Config, 'workspacesDir' | 'timings'>,
+    project: Project,
+    request: {
+        folderId: string;
+        branchName: string;
+        branchPrefix?: string;
+        base?: string;
+        sourcePath?: string;
+        runId: string;
+        signal?: AbortSignal;
+        network?: GitNetwork;
+    },
+    owner?: ChatOwner
+): Promise<ChatWorkspace> {
+    const problem = branchPrefixProblem(request.branchPrefix) ?? branchNameProblem(request.branchName);
+
+    if (problem) throw invalid(problem);
+
+    const folder = project.folders.find(candidate => candidate.id === request.folderId);
+
+    if (!folder) throw invalid(`Folder ${request.folderId} does not belong to space ${project.id}`);
+
+    const root = await workingTreeRoot(folder.path);
+
+    if (!root) throw invalid('A worktree needs the root of a git repository, and this folder is not one');
+
+    const id = newId('wks');
+    const planned = workspaceLayout(config, project, folder, id, request.branchPrefix, request.branchName);
+    const { branch } = planned;
+    const path = placeOf(planned.path);
+    let branchExisted = false;
+
+    await exclusive(store, `repository:${pathKey(root)}`, request.signal, async () => {
+        const repository = await readRepository(folder, request.base);
+        branchExisted = repository.refs.has(`refs/heads/${branch}`);
+        let base: string | undefined;
+
+        if (request.base !== undefined) {
+            if (hasBase(repository, request.base)) {
+                base = request.base;
+            } else {
+                const remotes =
+                    (await gitOutput(root, ['remote']))
+                        ?.split('\n')
+                        .map(name => name.trim())
+                        .filter(Boolean) ?? [];
+
+                if (!remoteOf(request.base, remotes)) {
+                    throw invalid(`${request.base} is not a branch of this repository`);
+                }
+
+                base = request.base;
+            }
+        } else if (request.sourcePath !== undefined) {
+            base = (await startAtCheckout(store, root, request.sourcePath)).base;
+        } else {
+            base = defaultWorktreeBase(store, repository);
+        }
+
+        if (!base) throw invalid('The repository has no commit to start a worktree from');
+
+        if (await isThere(path)) throw conflict(`${path} already exists`);
+
+        const clash = branchInTheWay(repository.refs, branch);
+
+        if (clash) {
+            throw invalid(`This repository has a branch called ${clash}, so the branch ${branch} cannot be made`);
+        }
+
+        store.tx(() => {
+            const latest = getProject(store.db, project.id)?.folders.find(candidate => candidate.id === folder.id);
+
+            if (!latest || !samePlace(latest.path, folder.path)) {
+                throw conflict('The space folders changed. Try again');
+            }
+
+            if (branchTaken(store, project, folder, repository.refs, branch)) {
+                throw conflict(`The branch name ${branch} is taken`);
+            }
+
+            assertWorkspaceAvailable(store, root);
+            assertWorkspaceAvailable(store, path);
+            insertWorkspace(store.db, {
+                id,
+                projectId: project.id,
+                folderId: folder.id,
+                path,
+                branch,
+                base,
+                managed: true,
+                ready: false,
+                createdAt: Date.now(),
+                ...(owner && { ownerBackendId: owner.backendId, ownerUserId: owner.userId }),
+            });
+        });
+    });
+
+    try {
+        await prepareWorkspace(store, id, {
+            runId: request.runId,
+            ...(request.signal && { signal: request.signal }),
+            setupTimeoutMs: config.timings.setupMs,
+            ...(request.network && { network: request.network }),
+        });
+    } catch (error) {
+        await discardStandaloneWorktree(store, root, { id, path, branch }, !branchExisted);
+        throw error;
+    }
+
+    const created = getWorkspace(store.db, id);
+
+    if (!created) throw conflict('The worktree was removed while it was being prepared');
+
+    return toChatWorkspace(created);
+}
+
 /**
  * Makes the row of the worktree a new chat works in, and nothing on the disk: a new worktree is made by the chat's first turn (`prepareWorkspace`), an existing
  * one is there already. Refuses (`invalid`) a folder that is not the root of a repository, a base that is not a branch of it (a local one, or a remote's as

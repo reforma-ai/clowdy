@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
+import { BACKEND_CHANNELS } from '../shared/backends';
 import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { SPACE_FOLDER_REMOVAL_DIALOG } from '../shared/spaceFolders';
 import { registerIpc } from './ipc';
@@ -81,11 +82,44 @@ function callFrom(frame: { url: string } | null, mainFrame: unknown = frame) {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
+test('only the trusted main frame can request an update check', async () => {
+    const checkForUpdates = vi.fn(async () => undefined);
+    const check = register({ checkForUpdates }).handlers.get(IPC_CHANNELS.checkForUpdates)!;
+    const frame = { url: `${TRUSTED}/` };
+
+    expect(() => check(callFrom(frame, { ...frame }))).toThrow('Untrusted sender');
+    expect(() => check(callFrom({ url: 'https://example.com/' }))).toThrow('Untrusted sender');
+    await expect(check(callFrom(frame))).resolves.toBeUndefined();
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+});
+
 test('the app page cannot apply an isolated folder removal confirmation', async () => {
     const { handlers } = register();
     const event = callFrom({ url: `${TRUSTED}/` });
     const apply = handlers.get(SPACE_FOLDER_REMOVAL_DIALOG.apply)!;
     await expect(apply(event, true)).rejects.toThrow('Untrusted space folder confirmation');
+});
+
+test('only the trusted main frame can change the boolean remote device preference', () => {
+    let paused = false;
+    const { handlers } = register({
+        remoteDeviceConnections: {
+            paused: () => paused,
+            setPaused: next => {
+                paused = next;
+            },
+        },
+    });
+    const set = handlers.get(BACKEND_CHANNELS.setRemoteDevicesPaused)!;
+    const get = handlers.get(BACKEND_CHANNELS.remoteDevicesPaused)!;
+    const frame = { url: `${TRUSTED}/` };
+    const event = callFrom(frame);
+
+    expect(() => set(callFrom(frame, { ...frame }), true)).toThrow('Untrusted sender');
+    expect(() => set(event, 'true')).toThrow('Invalid remote device setting');
+    expect(get(event)).toBe(false);
+    set(event, true);
+    expect(get(event)).toBe(true);
 });
 
 describe('daemon communication diagnostics', () => {
@@ -739,4 +773,14 @@ describe('locale IPC validation', () => {
         const handler = register().handlers.get(IPC_CHANNELS.setLocale)!;
         expect(() => handler(callFrom({ url: `${TRUSTED}/` }), 'fr')).toThrow('Invalid locale choice');
     });
+});
+
+test('only a trusted frame can select a valid release channel', async () => {
+    const setReleaseChannel = vi.fn(async () => undefined);
+    const select = register({ setReleaseChannel }).handlers.get(IPC_CHANNELS.setReleaseChannel)!;
+    const event = callFrom({ url: `${TRUSTED}/` });
+    await expect(select(event, 'dev')).resolves.toBeUndefined();
+    expect(setReleaseChannel).toHaveBeenCalledWith('dev');
+    expect(() => select(event, 'other')).toThrow('Invalid release channel');
+    expect(() => select(callFrom({ url: 'https://example.com/' }), 'stable')).toThrow('Untrusted sender');
 });

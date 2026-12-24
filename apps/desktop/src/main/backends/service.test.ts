@@ -1513,3 +1513,46 @@ test('does not trust an in-flight liveness check started before a request fails 
         instance.dispose();
     }
 });
+
+test('wake() retries an unreachable backend immediately without waiting for the reconnect interval', async () => {
+    const store = new ConnectionStore(dir);
+    await store.load();
+    const secrets = new BackendSecrets(path.join(dir, 'secrets'), storage);
+    let offline = false;
+
+    const instance = new BackendService({
+        store,
+        secrets,
+        daemon: async () => fakeDaemon().call,
+        wait: async () => undefined,
+        startLocal: async () => ({ kind: 'unavailable', detail: 'no local' }),
+        reconnectIntervalMs: 60_000,
+        call: async () =>
+            offline
+                ? { ok: false, status: 0, error: 'unreachable', message: 'connect ECONNREFUSED' }
+                : {
+                      ok: true,
+                      status: 200,
+                      body: {
+                          backendId: 'b_wake',
+                          protocol: 1,
+                          principal: { kind: 'client', userId: 'u1' },
+                          user: { id: 'u1', name: 'Alice' },
+                      },
+                  },
+    });
+    try {
+        const { id } = await instance.addRemote({ name: 'Wake', url: 'https://wake.example', token: CLIENT });
+        offline = true;
+        await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces/a' });
+        expect((await instance.list()).find(c => c.id === id)?.status).toBe('unreachable');
+
+        offline = false;
+        instance.wake();
+        await vi.waitFor(async () => {
+            expect((await instance.list()).find(c => c.id === id)?.status).toBe('connected');
+        });
+    } finally {
+        instance.dispose();
+    }
+});

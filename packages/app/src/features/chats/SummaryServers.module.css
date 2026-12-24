@@ -36,10 +36,3 @@
     margin-inline: var(--spacing-xs);
     padding: var(--spacing-xs) var(--spacing-md);
 }
-
-.textAction {
-    --clowdy-button-padding-inline: 0;
-    --clowdy-button-border-width: 0;
-    --clowdy-button-color: var(--color-secondary-muted-text);
-    --clowdy-button-opacity--hover: 1;
-}

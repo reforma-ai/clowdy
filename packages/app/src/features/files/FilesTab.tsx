@@ -13,6 +13,7 @@ import { useAddToChat } from '../chats/useAddToChat';
 import { chosenPrograms, useFolderGit, useOpenApps } from '../openWith';
 import { absolutePath } from '../openWith/openTarget';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import {
     currentPlace,
@@ -42,6 +43,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     const openCount = manager.tabs.documents.length;
     // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
     const seen = useRef({ manager, openCount });
+    const rootRef = useRef<HTMLDivElement>(null);
     const apps = useOpenApps();
     const git = useFolderGit(project.id, place.folder.id, place.workspace);
     // Add to chat over words selected in the open file's source; the file is read when the words are quoted, since the one editor shows every tab.
@@ -80,54 +82,65 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
 
     useHotkeyScope(FILES_SCOPE);
     useCommands(FILES_SCOPE, filesCommands({ toggleHidden: () => treeLayout.setShowHidden(!treeLayout.showHidden) }));
+    useCloseTarget(rootRef, {
+        canClose: () => !manager.tabs.active,
+        close: () => ui.closeSidePanel(),
+    });
 
     return (
-        <FileManagerView
-            className={styles.view}
-            key={`${project.project.id}/${placeKey(place)}/${variant}`}
-            manager={manager}
-            displayPath={path => absolutePath(placePath(place), path)}
-            scope={variant === 'docs' ? docsScopeOf(manager) : undefined}
-            filterPlaceholder={variant === 'docs' ? m.desktop_workspace_filter_documents_text() : undefined}
-            emptyText={
-                variant === 'docs'
-                    ? m.desktop_workspace_no_documents_yet_text()
-                    : m.desktop_workspace_no_files_yet_text()
-            }
-            editorExtensions={addToChat}
-            menuItems={targets => [
-                ...(canMentionFiles && targets.length > 0
-                    ? [
-                          {
-                              id: 'add-to-chat',
-                              get label() {
-                                  return m.desktop_workspace_add_to_chat();
+        <div ref={rootRef} className={styles.host}>
+            <FileManagerView
+                className={styles.view}
+                key={`${project.project.id}/${placeKey(place)}/${variant}`}
+                manager={manager}
+                displayPath={path => absolutePath(placePath(place), path)}
+                scope={variant === 'docs' ? docsScopeOf(manager) : undefined}
+                filterPlaceholder={variant === 'docs' ? m.desktop_workspace_filter_documents_text() : undefined}
+                emptyText={
+                    variant === 'docs'
+                        ? m.desktop_workspace_no_documents_yet_text()
+                        : m.desktop_workspace_no_files_yet_text()
+                }
+                editorExtensions={addToChat}
+                menuItems={targets => [
+                    ...(canMentionFiles && targets.length > 0
+                        ? [
+                              {
+                                  id: 'add-to-chat',
+                                  get label() {
+                                      return m.desktop_workspace_add_to_chat();
+                                  },
+                                  placement: 'first' as const,
+                                  icon: <Message />,
+                                  onAction: () => {
+                                      if (mentionFilesIntoComposer(fileReferences(place, targets))) ui.showChat();
+                                  },
                               },
-                              placement: 'first' as const,
-                              icon: <Message />,
-                              onAction: () => {
-                                  if (mentionFilesIntoComposer(fileReferences(place, targets))) ui.showChat();
-                              },
-                          },
-                      ]
-                    : []),
-                ...openItems(targets),
-            ]}
-            onEntryDragStart={
-                canMentionFiles
-                    ? (targets, transfer) => {
-                          transfer.setData(FILE_REFERENCE_DRAG_TYPE, JSON.stringify(fileReferences(place, targets)));
-                          transfer.effectAllowed = 'copyMove';
-                      }
-                    : undefined
-            }
-            end={<ClosePanelButton />}
-            onToggleHidden={variant === 'files' ? () => treeLayout.setShowHidden(!treeLayout.showHidden) : undefined}
-            sidebarOpen={treeLayout.open}
-            sidebarWidth={treeLayout.width}
-            onSidebarToggle={() => treeLayout.toggle()}
-            onSidebarWidthChange={width => treeLayout.setWidth(width)}
-        />
+                          ]
+                        : []),
+                    ...openItems(targets),
+                ]}
+                onEntryDragStart={
+                    canMentionFiles
+                        ? (targets, transfer) => {
+                              transfer.setData(
+                                  FILE_REFERENCE_DRAG_TYPE,
+                                  JSON.stringify(fileReferences(place, targets))
+                              );
+                              transfer.effectAllowed = 'copyMove';
+                          }
+                        : undefined
+                }
+                end={<ClosePanelButton />}
+                onToggleHidden={
+                    variant === 'files' ? () => treeLayout.setShowHidden(!treeLayout.showHidden) : undefined
+                }
+                sidebarOpen={treeLayout.open}
+                sidebarWidth={treeLayout.width}
+                onSidebarToggle={() => treeLayout.toggle()}
+                onSidebarWidthChange={width => treeLayout.setWidth(width)}
+            />
+        </div>
     );
 });
 

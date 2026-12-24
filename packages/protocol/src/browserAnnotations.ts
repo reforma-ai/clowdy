@@ -8,6 +8,31 @@ export const MAX_BROWSER_COMMENT_CHARS = 4000;
 export const MAX_BROWSER_COMMENT_IMAGE_BYTES = 3 * 1024 * 1024;
 export const MAX_BROWSER_COMMENT_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024;
 
+const DRAFT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function parseNewChatDraftKey(projectId: string, key: string): { id: string; ask: boolean } | undefined {
+    const ask = key.startsWith(`@new-chat:ask-${projectId}:`);
+    const prefix = `@new-chat:${ask ? 'ask-' : ''}${projectId}:`;
+    if (!projectId || !key.startsWith(prefix)) return undefined;
+    const id = key.slice(prefix.length);
+    return DRAFT_UUID.test(id) ? { id, ask } : undefined;
+}
+
+/** Whether a draft reference names an unstarted chat in this project. */
+export function isNewChatDraftKey(projectId: string, key: string): boolean {
+    return parseNewChatDraftKey(projectId, key) !== undefined;
+}
+
+/** Translate a sidebar draft key into the device project's namespace without changing its identity. */
+export function rebindNewChatDraftKey(
+    draftKey: string,
+    fromProjectId: string,
+    toProjectId: string
+): string | undefined {
+    const draft = parseNewChatDraftKey(fromProjectId, draftKey);
+    return draft && toProjectId ? `@new-chat:${draft.ask ? 'ask-' : ''}${toProjectId}:${draft.id}` : undefined;
+}
+
 const id = z.string().min(1).max(200);
 const coordinate = z.number().finite().min(-1_000_000).max(1_000_000);
 const size = z.number().finite().positive().max(1_000_000);

@@ -50,6 +50,7 @@ const CLOWDY_TOPICS: Record<string, { fallback: ClowdyClause; operations: Record
             spawn: m.desktop_tool_group_thread_spawn,
             tell: m.desktop_tool_group_thread_tell,
             stop: m.desktop_tool_group_thread_stop,
+            archive: m.desktop_tool_group_thread_archive,
             wait: m.desktop_tool_group_thread_wait,
             output: m.desktop_tool_group_thread_output,
             log: m.desktop_tool_group_thread_output,
@@ -148,13 +149,16 @@ const emptyTally = () => ({ files: new Set<string>(), folders: new Set<string>()
 /** A call that names no file counts for itself: reading two unnamed files is two files. */
 const unique = (call: ToolBody, target?: string) => target ?? call.toolCallId;
 
-function classifyActivity(call: ToolBody) {
+function classifyActivity(
+    call: ToolBody,
+    isClowdy: boolean
+): ReturnType<typeof classifyTool> & { paths?: readonly string[] } {
     const classification = classifyTool(call.name, call.input);
-    if (classification.activity !== 'command') return classification;
+    if (isClowdy || classification.activity !== 'command') return classification;
     const shell = shellActivity(call.name, call.input);
     const action = shell?.actions.length === 1 ? shell.actions[0] : undefined;
     if (action?.kind === 'search' || action?.kind === 'find') return { activity: 'search' as const };
-    if (action?.kind === 'read') return { activity: 'read' as const, target: action.path };
+    if (action?.kind === 'read') return { activity: 'read', paths: action.paths };
     return classification;
 }
 
@@ -190,7 +194,7 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
         }
 
         const clowdy = clowdyClause(call);
-        const { activity, target } = clowdy ? classifyTool(call.name, call.input) : classifyActivity(call);
+        const { activity, target, paths } = classifyActivity(call, Boolean(clowdy));
         const clause: Clause = CLAUSE_OF[activity];
         // The commands of the groups with no topic of their own (`board`, `git`) are one clause, `used Clowdy`.
         const key = clowdy ? clowdy : clause;
@@ -203,8 +207,9 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
         tallies.set(key, tally);
         tally.calls++;
 
-        if (activity === 'read' || activity === 'edit') tally.files.add(unique(call, target));
-        else if (activity === 'list') tally.folders.add(unique(call, target));
+        if (activity === 'read' || activity === 'edit') {
+            for (const path of paths ?? [unique(call, target)]) tally.files.add(path);
+        } else if (activity === 'list') tally.folders.add(unique(call, target));
         else if (activity === 'search') tally.searches++;
     }
 

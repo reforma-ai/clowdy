@@ -38,7 +38,7 @@ it('offers only configured providers and passes registration and desktop context
             intent="register"
             desktop={{ id: 'desktop', state: 'state' }}
             pending={false}
-            start={action => {
+            start={(_provider, action) => {
                 void action().catch(() => {});
             }}
         />
@@ -67,7 +67,7 @@ it('saves desktop loopback port locally and strips it from social start payload'
             intent="sign-in"
             desktop={{ id: 'desktop', state: 'state', port: 54321 }}
             pending={false}
-            start={action => {
+            start={(_provider, action) => {
                 void action().catch(() => {});
             }}
         />

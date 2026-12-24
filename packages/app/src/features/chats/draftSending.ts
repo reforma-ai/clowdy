@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
+export function pendingDraftSend<Operation, Message>(draft?: { operation?: Operation; firstMessage?: Message }) {
+    return draft?.operation ?? draft?.firstMessage;
+}
+
 const sending = new Set<string>();
 const listeners = new Set<() => void>();
 

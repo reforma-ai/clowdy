@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs';
 import { folderNames, mainFolder } from '@clowdy/protocol';
 
+import { cachedGitRead } from '../domain/git';
 import { unavailable } from '../errors';
+import { TtlCache } from '../lib/cache';
 import { listProjectFiles } from './list';
 import { searchPaths } from './rank';
 
@@ -13,7 +15,7 @@ const LIST_TTL_MS = 5000;
 
 /** The files of a project that can be mentioned in a message, found by name. */
 export class FilesService {
-    private lists = new Map<string, { at: number; paths: Promise<string[]> }>();
+    private lists = new TtlCache<string[]>();
 
     /**
      * The files of the project's folders whose path contains every word of `query`, best match first, at most `limit`. With several folders a
@@ -57,25 +59,9 @@ export class FilesService {
 
     /** The files of a folder, as paths relative to it, from the cache: one listing per folder every few seconds. */
     list(root: string): Promise<string[]> {
-        const now = Date.now();
-        const known = this.lists.get(root);
-
-        if (known && now - known.at < LIST_TTL_MS) {
-            return known.paths;
-        }
-
-        for (const [path, { at }] of this.lists) {
-            if (now - at >= LIST_TTL_MS) {
-                this.lists.delete(path);
-            }
-        }
-
-        const paths = listProjectFiles(root);
-
-        this.lists.set(root, { at: now, paths });
-        // A failed listing must not be served again for the next few seconds.
-        paths.catch(() => this.lists.delete(root));
-
-        return paths;
+        return cachedGitRead(this.lists, root, async () => ({
+            value: await listProjectFiles(root),
+            keepMs: LIST_TTL_MS,
+        }));
     }
 }

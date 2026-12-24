@@ -11,6 +11,10 @@ export interface Loaded<V> {
 export class TtlCache<V> {
     readonly #kept = new Map<string, { value: V; until: number }>();
     readonly #pending = new Map<string, Promise<V>>();
+    readonly #isolated = new Map<
+        string,
+        { controller: AbortController; promise: Promise<V>; waiters: number; settled: boolean }
+    >();
     readonly #limit: number;
     readonly #now: () => number;
 
@@ -44,6 +48,57 @@ export class TtlCache<V> {
         return pending;
     }
 
+    /** Shares a cancelable load until its last caller leaves; invalidated loads cannot refill the cache. */
+    async getIsolated(key: string, load: (signal: AbortSignal) => Promise<Loaded<V>>, signal: AbortSignal): Promise<V> {
+        signal.throwIfAborted();
+        const kept = this.#fresh(key);
+        if (kept) return kept.value;
+        let shared = this.#isolated.get(key);
+        if (!shared) {
+            const controller = new AbortController();
+            const entry = { controller, promise: undefined as unknown as Promise<V>, waiters: 0, settled: false };
+            entry.promise = Promise.resolve()
+                .then(() => {
+                    controller.signal.throwIfAborted();
+                    return load(controller.signal);
+                })
+                .then(({ value, keepMs }) => {
+                    controller.signal.throwIfAborted();
+                    if (keepMs > 0 && this.#isolated.get(key) === entry) this.set(key, value, keepMs);
+                    return value;
+                })
+                .finally(() => {
+                    entry.settled = true;
+                    if (this.#isolated.get(key) === entry) this.#isolated.delete(key);
+                });
+            this.#isolated.set(key, entry);
+            shared = entry;
+        }
+        const entry = shared;
+        entry.waiters++;
+        return new Promise<V>((resolve, reject) => {
+            let done = false;
+            const finish = (answer: () => void) => {
+                if (done) return;
+                done = true;
+                signal.removeEventListener('abort', abort);
+                entry.waiters--;
+                if (entry.waiters === 0 && !entry.settled) {
+                    if (this.#isolated.get(key) === entry) this.#isolated.delete(key);
+                    entry.controller.abort();
+                }
+                answer();
+            };
+            const abort = () => finish(() => reject(signal.reason));
+            signal.addEventListener('abort', abort, { once: true });
+            entry.promise.then(
+                value => finish(() => resolve(value)),
+                error => finish(() => reject(error))
+            );
+            if (signal.aborted) abort();
+        });
+    }
+
     /** The value kept for `key`, if it is still good. */
     peek(key: string): V | undefined {
         return this.#fresh(key)?.value;
@@ -60,12 +115,14 @@ export class TtlCache<V> {
     delete(key: string): void {
         this.#kept.delete(key);
         this.#pending.delete(key);
+        this.#isolated.delete(key);
     }
 
     /** Forgets every value and every load in flight: a load that was started before is not kept when it ends, so the next ask loads again. */
     clear(): void {
         this.#kept.clear();
         this.#pending.clear();
+        this.#isolated.clear();
     }
 
     /** The entry kept for `key` while it is good; one that has run out is dropped. */

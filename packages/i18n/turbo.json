@@ -8,9 +8,10 @@
                 "project.inlang/*.json",
                 "project.inlang/*.js",
                 "!project.inlang/.meta.json",
-                "!src/generated/**"
+                "!src/generated/**",
+                "!src/daemon-messages.generated.ts"
             ],
-            "outputs": ["src/generated/**"],
+            "outputs": ["src/generated/**", "src/daemon-messages.generated.ts"],
             "outputLogs": "new-only"
         },
         "dev:prepare": {

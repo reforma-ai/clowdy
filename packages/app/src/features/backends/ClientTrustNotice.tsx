@@ -180,23 +180,51 @@ const ActiveClientTrust = observer(function ActiveClientTrust({
     );
 });
 
+const clientTrustCache = new WeakMap<Backends, Map<string, BackendClientTrustStatus | null>>();
+
+function trustCacheKey(store: Backends, connectionId: string): string | undefined {
+    const connection = store.connectionOf(connectionId);
+    if (!connection) return undefined;
+    return `${connection.id}\0${connection.url}\0${connection.backendId ?? ''}\0${connection.user?.id ?? ''}`;
+}
+
+function writeTrustCache(store: Backends, key: string | undefined, value: BackendClientTrustStatus | null) {
+    if (!key) return;
+    let map = clientTrustCache.get(store);
+    if (!map) {
+        map = new Map();
+        clientTrustCache.set(store, map);
+    }
+    map.set(key, value);
+}
+
 function useClientTrustStatus(store: Backends, connectionId: string) {
-    const [status, setStatus] = useState<BackendClientTrustStatus | null>();
+    const key = trustCacheKey(store, connectionId);
+    const [status, setStatus] = useState<BackendClientTrustStatus | null | undefined>(() =>
+        key && store.directories.has(connectionId) ? clientTrustCache.get(store)?.get(key) : undefined
+    );
     const [failed, setFailed] = useState(false);
     const read = useRef(0);
 
     const refresh = useCallback(async () => {
         const attempt = ++read.current;
+        const activeKey = trustCacheKey(store, connectionId);
         try {
             const next = await store.request<BackendClientTrustStatus>(connectionId, 'GET', '/v1/client-trust');
             if (attempt === read.current) {
-                if (next?.id) setStatus(next);
+                if (next?.id) {
+                    writeTrustCache(store, activeKey, next);
+                    setStatus(next);
+                }
                 setFailed(!next?.id);
             }
         } catch (error) {
             if (attempt === read.current) {
                 const unavailable = error instanceof BackendRequestError && error.status === 404;
-                if (unavailable) setStatus(null);
+                if (unavailable) {
+                    writeTrustCache(store, activeKey, null);
+                    setStatus(null);
+                }
                 setFailed(!unavailable);
             }
             throw error;

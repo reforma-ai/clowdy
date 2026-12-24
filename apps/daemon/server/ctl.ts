@@ -13,11 +13,18 @@
  *
  * It reads `daemon.json` for the port and never prints the token; for the backend it reads `endpoint.json` only and sends no credential.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { dirname, join } from 'node:path';
-import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
+import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 
-import { renderBackendUnit, renderUnit } from './unit';
+import { holdsServerInstallLock } from '../src/runs/processes';
+import { discoverAutoUpdate, downloadAutoUpdate } from './auto-update-download';
+import { installedReleaseSource, readAutoUpdateSetting, writeAutoUpdateSetting } from './auto-update-setting';
+import { renderAutoUpdateService, renderAutoUpdateTimer, renderBackendUnit, renderUnit } from './unit';
+
+import type { ServerUpdateOperation } from '@clowdy/protocol';
 
 /** What `GET /v1/health` answers (`Health` in `packages/protocol`), the part this helper reads. */
 export interface HealthInfo {
@@ -370,6 +377,152 @@ export async function main(argv: string[]): Promise<number> {
             );
 
             return 0;
+        }
+        case 'auto-update-service': {
+            const [home, serverDir, envFile] = args;
+            if (!home || !serverDir || !envFile) break;
+            process.stdout.write(renderAutoUpdateService({ home, serverDir, envFile }));
+            return 0;
+        }
+        case 'auto-update-timer':
+            process.stdout.write(renderAutoUpdateTimer());
+            return 0;
+        case 'auto-update-setting': {
+            const [serverDir, choice] = args;
+            if (!serverDir || (choice && choice !== 'on' && choice !== 'off')) break;
+            const setting = choice
+                ? await writeAutoUpdateSetting(serverDir, choice === 'on')
+                : await readAutoUpdateSetting(serverDir);
+            process.stdout.write(setting ? (setting.enabled ? 'on\n' : 'off\n') : 'unsupported\n');
+            return 0;
+        }
+        case 'server-update-discover': {
+            const [serverDir, arch, current] = args;
+            if (!serverDir || (arch !== 'arm64' && arch !== 'x64')) break;
+            const installedVersion = Number(current);
+            if (!Number.isSafeInteger(installedVersion) || installedVersion <= 0) break;
+            const source = await installedReleaseSource(serverDir);
+            if (!source) {
+                process.stdout.write('null\n');
+                return 0;
+            }
+            const update = await discoverAutoUpdate({ source, arch, installedVersion, skipThroughVersion: 0 });
+            process.stdout.write(
+                `${JSON.stringify(update ? { version: update.version, protocol: update.protocol } : null)}\n`
+            );
+            return 0;
+        }
+        case 'server-update-state': {
+            const [serverDir, id, selected, status, updater] = args;
+            const version = Number(selected);
+            if (
+                !serverDir ||
+                !id ||
+                !Number.isSafeInteger(version) ||
+                version <= 0 ||
+                !['running', 'successful', 'failed', 'busy'].includes(status) ||
+                (updater !== undefined && (!Number.isSafeInteger(Number(updater)) || Number(updater) <= 0))
+            )
+                break;
+            const file = join(serverDir, 'server-update.json');
+            const operation: ServerUpdateOperation = JSON.parse(readFileSync(file, 'utf8'));
+            if (operation.id !== id || operation.version !== version) return 1;
+            const next: ServerUpdateOperation = {
+                ...operation,
+                status: status as ServerUpdateOperation['status'],
+                ...(updater ? { updaterPid: Number(updater) } : {}),
+                ...(status === 'running' ? {} : { finishedAt: Date.now() }),
+            };
+            const temporary = `${file}.${randomUUID()}`;
+            try {
+                writeFileSync(temporary, `${JSON.stringify(next)}\n`, { flag: 'wx', mode: 0o600 });
+                renameSync(temporary, file);
+            } finally {
+                rmSync(temporary, { force: true });
+            }
+            return 0;
+        }
+        case 'auto-update-download': {
+            const [serverDir, arch, current, floor, destination, selected] = args;
+            if (!serverDir || (arch !== 'arm64' && arch !== 'x64') || !current || !destination) break;
+            const installedVersion = Number(current);
+            const skipThroughVersion = Number(floor) || 0;
+            if (!Number.isSafeInteger(installedVersion) || installedVersion <= 0) return 0;
+            const source = await installedReleaseSource(serverDir);
+            if (!source) return 0;
+            const update = await downloadAutoUpdate({
+                source,
+                arch,
+                installedVersion,
+                skipThroughVersion,
+                destination,
+                ...(selected ? { expectedVersion: Number(selected) } : {}),
+            });
+            if (update) process.stdout.write(`${update.version} ${update.protocol}\n`);
+            return 0;
+        }
+        case 'prepare-auto-update': {
+            const [serverDir, dataDir, daemon, updater] = args;
+            const daemonPid = Number(daemon);
+            const updaterPid = Number(updater);
+            if (!serverDir || !dataDir || ![daemonPid, updaterPid].every(pid => Number.isSafeInteger(pid) && pid > 0))
+                break;
+            if (process.ppid !== updaterPid || !holdsServerInstallLock(process.pid, join(serverDir, '.lock'))) {
+                console.error('The updater could not prove it holds the installation lock');
+                return 1;
+            }
+            let challengeFile: string | undefined;
+            try {
+                const { pid, port, token } = JSON.parse(readFileSync(join(dataDir, 'daemon.json'), 'utf8'));
+                if (
+                    pid !== daemonPid ||
+                    !Number.isInteger(port) ||
+                    port < 1 ||
+                    port > 65535 ||
+                    typeof token !== 'string' ||
+                    !token
+                )
+                    return 1;
+                // The helper inherited the instance lock from the updater; it can inspect its own descriptors even when
+                // the daemon runs as an unprivileged sibling process with restricted /proc access.
+                const challenge = randomUUID();
+                const path = join(serverDir, `.update-admission-${challenge}`);
+                writeFileSync(path, String(updaterPid), { flag: 'wx', mode: 0o600 });
+                challengeFile = path;
+                const body = JSON.stringify({ daemonPid, updaterPid, challenge });
+                const status = await new Promise<number | undefined>((resolve, reject) => {
+                    const req = request(
+                        {
+                            hostname: '127.0.0.1',
+                            port,
+                            path: '/v1/server-auto-update/prepare',
+                            method: 'POST',
+                            headers: {
+                                [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
+                                authorization: `Bearer ${token}`,
+                                'content-type': 'application/json',
+                                'content-length': Buffer.byteLength(body),
+                            },
+                            agent: false,
+                            signal: AbortSignal.timeout(3000),
+                        },
+                        response => {
+                            resolve(response.statusCode);
+                            response.resume();
+                        }
+                    );
+                    req.once('error', reject);
+                    req.end(body);
+                });
+                if (status === 204) return 0;
+                if (status === 409) return 3;
+                console.error(`Could not reserve an idle daemon for the update (HTTP ${status})`);
+            } catch {
+                console.error('Could not reserve an idle daemon for the update');
+            } finally {
+                if (challengeFile) rmSync(challengeFile, { force: true });
+            }
+            return 1;
         }
         case 'backend-unit': {
             const [home, serverDir, envFile, dataDir] = args;

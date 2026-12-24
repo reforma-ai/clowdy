@@ -321,7 +321,15 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
     );
 }
 
-function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; onOpenSessions: () => void }) {
+function SecuritySection({
+    webAuth,
+    onOpenSessions,
+    showSignOut,
+}: {
+    webAuth: WebAuthBridge;
+    onOpenSessions: () => void;
+    showSignOut: boolean;
+}) {
     const [sessionCount, setSessionCount] = useState<number>();
     useEffect(() => {
         let active = true;
@@ -624,6 +632,24 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                     </div>
                 </GridListItem>
             </GridList>
+            {showSignOut && (
+                <div className={styles.inlineActions}>
+                    <Button
+                        color="danger"
+                        variant="bordered"
+                        size="sm"
+                        isPending={pending}
+                        onPress={() =>
+                            void run(async () => {
+                                await webAuth.request('logout', {});
+                                webAuth.onSignedOut();
+                            })
+                        }
+                    >
+                        {m.web_sign_out()}
+                    </Button>
+                </div>
+            )}
         </SettingsLayout.Section>
     );
 }
@@ -856,6 +882,7 @@ export const AccountPage = observer(function AccountPage() {
                 <ProfileSection webAuth={webAuth} onRefreshBackends={() => void root.backends?.refresh()} />
                 <SecuritySection
                     webAuth={webAuth}
+                    showSignOut={!root.cloudOnly}
                     onOpenSessions={() => push({ id: 'sessions', label: sessionsLabel })}
                 />
             </SettingsLayout.Page>

@@ -99,19 +99,40 @@ export class WorkspaceProvisioner {
         args: string[],
         failureMessage = 'Git could not prepare the workspace'
     ): Promise<string> {
+        const env = inheritedEnv();
         const result = await runProgram('git', ['-c', 'core.hooksPath=', ...args], {
             cwd,
             env: {
-                ...inheritedEnv(),
+                ...env,
                 GIT_ALLOW_PROTOCOL: 'https:ssh',
                 GIT_TERMINAL_PROMPT: '0',
                 GCM_INTERACTIVE: 'never',
+                LC_ALL: 'C',
             },
             timeoutMs: 120_000,
             untilGone: true,
             stopSignal: 'SIGTERM',
         });
         // Do not expose remote URLs, credentials or Git's raw output in routed errors.
+        if (result.error && !Bun.which('git', { PATH: env.PATH ?? '' }))
+            throw new ProvisionError('git_failed', 'Install Git on this machine and try again');
+        if (args[0] === 'clone' && result.code !== null && result.code !== 0) {
+            if (/^Host key verification failed\./m.test(result.stderr))
+                throw new ProvisionError(
+                    'git_failed',
+                    'SSH could not verify the Git server on this machine. Verify its host key for the account running Clowdy and try again.'
+                );
+            if (
+                /^fatal: (?:could not read (?:Username|Password) for .*: terminal prompts disabled|Authentication failed for )/m.test(
+                    result.stderr
+                ) ||
+                /^\S+: Permission denied \(publickey[),]/m.test(result.stderr)
+            )
+                throw new ProvisionError(
+                    'git_failed',
+                    'Git authentication failed on this machine. Configure Git credentials for the account running Clowdy and try again.'
+                );
+        }
         if (result.code !== 0 || result.error || result.timedOut)
             throw new ProvisionError('git_failed', failureMessage);
         return result.stdout.trimEnd();

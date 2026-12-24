@@ -11,6 +11,7 @@ export type TunnelPeer = ServerWebSocket<{
     workspaceToken?: string;
     machineId: string;
     operations?: BackendWorkspaceLiveOperation[];
+    workspaceRevision?: number;
     ready: boolean;
 }>;
 
@@ -20,6 +21,9 @@ export interface TunnelHost {
     getPeer(machineId: string): TunnelPeer | undefined;
     send(peer: TunnelPeer, message: Record<string, unknown>): boolean;
 }
+
+/** Maximum interval before active tunnel chunks/control frames re-check authorization; `sweep()` always re-validates immediately. */
+export const TUNNEL_VALIDATION_CACHE_MS = 250;
 
 async function archivedSpacesFor(
     tx: BackendTransaction,

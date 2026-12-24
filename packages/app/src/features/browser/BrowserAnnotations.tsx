@@ -17,7 +17,7 @@ import {
     addAnnotationReference,
     annotationDraftOf,
     deleteDraftAnnotation,
-    refreshAnnotationDraft,
+    mirrorAnnotationState,
     replaceDraftAnnotations,
     setAnnotationDraft,
     useAnnotations,
@@ -38,7 +38,9 @@ import type {
 } from '../../bridge/browserAnnotation';
 import type { AnnotationDraftState, Transport } from '../../daemon/transport';
 
-type Scope = { projectId: ProjectId; owner: string; tabId: string; sessionId?: string; epoch?: number };
+/** The browser and UI journal use owner; the daemon uses draftId in its own project. */
+type DraftTarget = { projectId: ProjectId; owner: string; draftId?: string };
+type Scope = DraftTarget & { tabId: string; sessionId?: string; epoch?: number };
 type Bridge = (command: BrowserAnnotationCommand) => Promise<BrowserAnnotationResult>;
 type Subscribe = (listener: (event: BrowserAnnotationEvent) => void) => () => void;
 type Pending = { id: string; selection: BrowserAnnotationSelection; tabId: string; epoch?: number };
@@ -47,6 +49,12 @@ export type Retarget = { id: string; selection: BrowserAnnotationSelection; tabI
 const pendingByOwner = new Map<string, Pending>();
 const retargetByOwner = new Map<string, Retarget>();
 let annotationSessionEpoch = 0;
+
+async function refreshBrowserAnnotations(transport: Transport, { projectId, owner, draftId = owner }: DraftTarget) {
+    const state = await transport.getAnnotationDraftState(projectId, draftId);
+    if (state.boundChatId) throw new Error('This draft already belongs to a chat');
+    return mirrorAnnotationState(owner, state, draftId);
+}
 
 export function annotationOwner(
     projectId: string,
@@ -69,12 +77,14 @@ function selectionFile(data: string): File {
     return new File([bytes], 'browser-comment.png', { type: 'image/png' });
 }
 
-function forgetRetarget(transport: Transport, scope: Pick<Scope, 'projectId' | 'owner'>) {
+function forgetRetarget(transport: Transport, scope: DraftTarget) {
     const change = retargetByOwner.get(scope.owner);
     retargetByOwner.delete(scope.owner);
     // An uploaded but unused screenshot is released; an unreachable daemon reclaims it later.
     if (change?.pin)
-        void abandonDraftCapture(transport, scope.projectId, scope.owner, change.pin).catch(() => undefined);
+        void abandonDraftCapture(transport, scope.projectId, scope.owner, change.pin, scope.draftId).catch(
+            () => undefined
+        );
 }
 
 /**
@@ -84,20 +94,20 @@ function forgetRetarget(transport: Transport, scope: Pick<Scope, 'projectId' | '
  */
 export async function saveChangedAnnotation(
     transport: Transport,
-    scope: Pick<Scope, 'projectId' | 'owner'>,
+    scope: DraftTarget,
     displayed: AnnotationDraftState,
     change: Retarget,
     comment: string
 ): Promise<AnnotationDraftState> {
-    const { owner, projectId } = scope;
+    const { owner, projectId, draftId = owner } = scope;
     const stored = displayed.annotations.find(item => item.id === change.id);
     if (!stored) throw new Error('The comment was removed');
     // A retry after an uncertain reply reuses the pin, so the daemon verifies it holds the same image.
     const pin = (change.pin ??= crypto.randomUUID());
-    await acquireDraftCapture(transport, projectId, owner, pin);
+    await acquireDraftCapture(transport, projectId, owner, pin, draftId);
     const image =
-        (await transport.getAnnotationCapture(projectId, owner, pin)) ??
-        (await uploadDraftCapture(transport, projectId, owner, pin, selectionFile(change.selection.image)));
+        (await transport.getAnnotationCapture(projectId, draftId, pin)) ??
+        (await uploadDraftCapture(transport, projectId, owner, pin, selectionFile(change.selection.image), draftId));
     const replaced = browserAnnotationSchema.parse({
         ...stored,
         comment: comment.trim(),
@@ -113,14 +123,15 @@ export async function saveChangedAnnotation(
             projectId,
             owner,
             displayed.revision,
-            displayed.annotations.map(item => (item.id === change.id ? replaced : item))
+            displayed.annotations.map(item => (item.id === change.id ? replaced : item)),
+            draftId
         );
     } catch (error) {
         // The daemon may have applied the replacement and lost the reply. Only an unreferenced upload is released.
-        const fresh = await refreshAnnotationDraft(transport, projectId, owner).catch(() => undefined);
+        const fresh = await refreshBrowserAnnotations(transport, scope).catch(() => undefined);
         if (!fresh?.annotations.some(item => item.id === change.id && item.screenshotId === image.id)) {
             if (fresh)
-                await abandonDraftCapture(transport, projectId, owner, pin).then(
+                await abandonDraftCapture(transport, projectId, owner, pin, draftId).then(
                     () => {
                         change.pin = undefined;
                     },
@@ -131,7 +142,7 @@ export async function saveChangedAnnotation(
         state = fresh;
     }
     // The daemon already deactivated the referenced pin; releasing it only clears the local journal.
-    await transport.releaseAnnotationCapture(projectId, owner, pin).then(
+    await transport.releaseAnnotationCapture(projectId, draftId, pin).then(
         () => {
             const draft = annotationDraftOf(owner);
             setAnnotationDraft(owner, {
@@ -146,11 +157,11 @@ export async function saveChangedAnnotation(
 
 /** All durable mutations retain the scope and revision of the editor which initiated them. */
 export async function saveNewAnnotation(transport: Transport, scope: Scope, pending: Pending, comment: string) {
-    const { owner, projectId } = scope;
+    const { owner, projectId, draftId = owner } = scope;
     const { id, selection } = pending;
     // The previous request may have saved and released the pin but lost its reply.
     // Check the authoritative collection before trying to reacquire a tombstoned pin.
-    const prior = (await refreshAnnotationDraft(transport, projectId, owner)).annotations.find(item => item.id === id);
+    const prior = (await refreshBrowserAnnotations(transport, scope)).annotations.find(item => item.id === id);
     if (prior) {
         const expected = browserAnnotationSchema.parse({
             ...prior,
@@ -161,7 +172,7 @@ export async function saveNewAnnotation(transport: Transport, scope: Scope, pend
         });
         if (JSON.stringify(browserAnnotationSchema.parse(prior)) !== JSON.stringify(expected))
             throw new Error('A different version of this comment was saved');
-        await transport.releaseAnnotationCapture(projectId, owner, id);
+        await transport.releaseAnnotationCapture(projectId, draftId, id);
         const draft = annotationDraftOf(owner);
         if (
             !setAnnotationDraft(owner, {
@@ -173,23 +184,24 @@ export async function saveNewAnnotation(transport: Transport, scope: Scope, pend
         if (draft.annotationCaptures?.includes(id)) addAnnotationReference(owner, prior);
         return prior;
     }
-    await acquireDraftCapture(transport, projectId, owner, id);
+    await acquireDraftCapture(transport, projectId, owner, id, draftId);
     const image =
-        (await transport.getAnnotationCapture(projectId, owner, id)) ??
-        (await uploadDraftCapture(transport, projectId, owner, id, selectionFile(selection.image)));
+        (await transport.getAnnotationCapture(projectId, draftId, id)) ??
+        (await uploadDraftCapture(transport, projectId, owner, id, selectionFile(selection.image), draftId));
     const annotation: BrowserAnnotation = {
         version: 1,
         id,
-        owner: { projectId, draftId: owner },
+        owner: { projectId, draftId },
         comment: comment.trim(),
         page: selection.page,
         viewport: selection.viewport,
         target: selection.target,
         screenshotId: image.id,
     };
-    if (!(await associateDraftCapture(transport, projectId, owner, id, image, annotation)))
+    if (!(await associateDraftCapture(transport, projectId, owner, id, image, annotation, draftId)))
         throw new Error('Could not save the comment');
-    addAnnotationReference(owner, annotation);
+    if (annotationDraftOf(owner).annotations.some(item => item.id === annotation.id))
+        addAnnotationReference(owner, annotation);
     return annotation;
 }
 
@@ -228,6 +240,7 @@ export function useBrowserAnnotations(
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [displayed, setDisplayed] = useState<AnnotationDraftState>();
+    const [boundDraft, setBoundDraft] = useState<string>();
     // Pending and changed selections live outside React state; this re-renders after they change.
     const [, setSelectionVersion] = useState(0);
     const current = useRef({ scope, mode, annotations, editor });
@@ -237,9 +250,11 @@ export function useBrowserAnnotations(
     // A handle released just before Save may still be capturing; Save waits for it to arrive and be accepted.
     const accepting = useRef<Promise<unknown>>(Promise.resolve());
     const settling = useRef(false);
-    const valid = !!scope && !!bridge && !!transport;
     const tabId = scope?.tabId;
     const projectId = scope?.projectId;
+    const draftId = scope?.draftId;
+    const targetKey = JSON.stringify([projectId, draftId ?? owner]);
+    const valid = !!scope && !!bridge && !!transport && boundDraft !== targetKey;
     const edit = editor?.owner === owner ? editor : undefined;
     const capture = pendingByOwner.get(owner);
     const text = annotationDraftOf(owner).annotationEdit?.text ?? '';
@@ -273,7 +288,7 @@ export function useBrowserAnnotations(
         forgetRetarget(transport, bound);
         try {
             await command({ type: 'editor', owner: bound.owner, tabId: bound.tabId, annotationId: id });
-            const state = await refreshAnnotationDraft(transport, bound.projectId, bound.owner);
+            const state = await refreshBrowserAnnotations(transport, bound);
             const fresh = state.annotations.find(annotation => annotation.id === id);
             if (!isActive(bound) || activeSession.current !== epoch) return;
             if (!fresh) {
@@ -310,9 +325,14 @@ export function useBrowserAnnotations(
         setPending(false);
         if (!valid) return;
         let alive = true;
-        void refreshAnnotationDraft(transport!, projectId!, owner)
+        void transport!
+            .getAnnotationDraftState(projectId!, draftId ?? owner)
             .then(state => {
-                if (alive) setDisplayed(state);
+                if (!alive) return;
+                if (state.boundChatId) {
+                    setBoundDraft(targetKey);
+                    setMode(false);
+                } else setDisplayed(mirrorAnnotationState(owner, state, draftId));
             })
             .catch(() => {
                 if (alive) toast.error({ message: m.desktop_connections_could_not_load_browser_comments() });
@@ -320,12 +340,14 @@ export function useBrowserAnnotations(
         return () => {
             alive = false;
         };
-    }, [owner, projectId, valid, transport]);
+    }, [owner, draftId, projectId, targetKey, valid, transport]);
 
     function isActive(bound: Scope): boolean {
         return (
             current.current.mode &&
             current.current.scope?.owner === bound.owner &&
+            current.current.scope.projectId === bound.projectId &&
+            current.current.scope.draftId === bound.draftId &&
             current.current.scope.tabId === bound.tabId &&
             (!bound.sessionId || bound.sessionId === activeSession.current)
         );
@@ -567,6 +589,7 @@ export function useBrowserAnnotations(
             tabId: tabId!,
             owner,
             projectId: projectId!,
+            draftId,
             sessionId: crypto.randomUUID(),
             epoch: ++annotationSessionEpoch,
         };
@@ -637,7 +660,7 @@ export function useBrowserAnnotations(
                 () => undefined
             );
         };
-    }, [valid, mode, tabId, owner, projectId, bridge, transport, subscribe]);
+    }, [valid, mode, tabId, owner, draftId, projectId, bridge, transport, subscribe]);
 
     useEffect(() => {
         if (valid && mode)
@@ -747,7 +770,8 @@ export function useBrowserAnnotations(
                             snapshot.revision,
                             snapshot.annotations.map(item =>
                                 item.id === id ? { ...item, comment: submittedText.trim() } : item
-                            )
+                            ),
+                            bound.draftId
                         );
                 } else {
                     if (!selection) throw new Error('Select the page again');
@@ -767,14 +791,14 @@ export function useBrowserAnnotations(
                 }
             } else if (action === 'delete' && id) {
                 if (!snapshot) throw new Error('Reload the comment before deleting');
-                await deleteDraftAnnotation(transport, bound.projectId, bound.owner, snapshot, id);
+                await deleteDraftAnnotation(transport, bound.projectId, bound.owner, snapshot, id, bound.draftId);
                 forgetRetarget(transport, bound);
             } else if (id) {
                 // Cancel keeps the stored selection and screenshot; the guest returns to them on dismiss.
                 forgetRetarget(transport, bound);
             } else if (!id && selection) {
                 if (annotationDraftOf(bound.owner).annotationCaptures?.includes(selection.id))
-                    await abandonDraftCapture(transport, bound.projectId, bound.owner, selection.id);
+                    await abandonDraftCapture(transport, bound.projectId, bound.owner, selection.id, bound.draftId);
                 pendingByOwner.delete(bound.owner);
             }
             if (
@@ -784,7 +808,7 @@ export function useBrowserAnnotations(
             )
                 await command({ type: 'dismiss', owner: bound.owner, tabId: bound.tabId }).catch(() => undefined);
             finish(bound.owner, id);
-            const next = await refreshAnnotationDraft(transport, bound.projectId, bound.owner);
+            const next = await refreshBrowserAnnotations(transport, bound);
             if (current.current.scope?.owner === bound.owner) setDisplayed(next);
         } catch {
             toast.error({
@@ -804,12 +828,19 @@ export function useBrowserAnnotations(
         setPending(true);
         setMode(false);
         try {
-            const next = await replaceDraftAnnotations(transport, bound.projectId, bound.owner, displayed.revision, []);
+            const next = await replaceDraftAnnotations(
+                transport,
+                bound.projectId,
+                bound.owner,
+                displayed.revision,
+                [],
+                bound.draftId
+            );
             if (current.current.scope?.owner === bound.owner) setDisplayed(next);
         } catch {
             toast.error({ message: m.desktop_connections_could_not_discard_browser_comments_try_again() });
             if (current.current.scope?.owner === bound.owner) {
-                await refreshAnnotationDraft(transport, bound.projectId, bound.owner)
+                await refreshBrowserAnnotations(transport, bound)
                     .then(setDisplayed)
                     .catch(() => undefined);
             }

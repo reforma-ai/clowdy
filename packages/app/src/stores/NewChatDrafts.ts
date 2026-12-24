@@ -144,6 +144,23 @@ export interface NewChatDraft {
     readonly taskId?: string;
 }
 
+/** Uploads and captures belong to the device on which they started. */
+export function hasDeviceDraftContent(draft?: NewChatDraft): boolean {
+    return Boolean(
+        draft?.annotations?.length ||
+            draft?.annotationEdit ||
+            draft?.annotationCaptures?.length ||
+            draft?.files?.length ||
+            draft?.attachments?.length ||
+            draft?.hasFiles
+    );
+}
+
+/** A draft that has already reached a chat or holds content needs a different exit than Close. */
+export function canDiscardNewChatDraft(draft: NewChatDraft): boolean {
+    return !(draft.createdChat || draft.operation || draft.firstMessage || draft.reply || hasDeviceDraftContent(draft));
+}
+
 function sameWorkspace(a: ChatWorkspaceChoice | null, b: ChatWorkspaceChoice | null): boolean {
     if (!a || !b) return a === b;
     if (a.mode !== b.mode) return false;
@@ -1107,19 +1124,8 @@ export class NewChatDrafts {
     /** Persist the intent before the daemon can tombstone the draft, so an uncertain response can be retried. */
     beginDiscard(id: string): boolean {
         const draft = this.get(id);
-        if (!draft || draft.createdChat || draft.operation || draft.firstMessage) return false;
+        if (!draft || !canDiscardNewChatDraft(draft)) return false;
         if (draft.deleting) return true;
-        // A capture or upload may finish after the close button was rendered.
-        if (
-            draft.annotations?.length ||
-            draft.annotationEdit ||
-            draft.annotationCaptures?.length ||
-            draft.files?.length ||
-            draft.attachments?.length ||
-            draft.hasFiles ||
-            draft.reply
-        )
-            return false;
         const previous = this.drafts;
         this.drafts = this.drafts.map(item => (item.id === id ? { ...item, deleting: true } : item));
         if (this.persist()) {

@@ -286,10 +286,11 @@
     "desktop_conversation_cancel": "Отмена",
     "desktop_conversation_cancel_pending_captures": "Отменить снимки в очереди",
     "desktop_conversation_changed_files": "Измененные файлы",
+    "desktop_conversation_uncommitted_files": "Незакоммиченные файлы",
     "desktop_conversation_changes_from_the_last_run": "Изменения за последний запуск",
     "desktop_conversation_changes_in_this_chat": "Изменения в этом чате",
     "desktop_conversation_chat_actions": "Действия с чатом",
-    "desktop_conversation_chat_summary": "Сводка чата",
+    "desktop_conversation_info": "Инфо",
     "desktop_conversation_chat_tasks": "Задачи чата",
     "desktop_conversation_chat_title": "Название чата",
     "desktop_conversation_chat_unavailable": "Чат недоступен",
@@ -350,12 +351,14 @@
     "desktop_conversation_model": "Модель",
     "desktop_conversation_model_and_reasoning_effort": "Model and reasoning effort",
     "desktop_conversation_more": "Ещё",
+    "desktop_conversation_send_in_new_chat": "Отправить в новом чате",
     "desktop_conversation_new_chat": "Новый чат",
     "desktop_conversation_new_or_reopen_chat": "Создать или открыть чат",
     "desktop_conversation_next": "Далее",
     "desktop_conversation_next_question": "Следующий вопрос",
     "desktop_conversation_no_available_provider": "Нет доступных провайдеров",
     "desktop_conversation_no_branch_commits": "В ветке нет коммитов",
+    "desktop_conversation_chats_unavailable": "Чаты недоступны",
     "desktop_conversation_no_chats": "Нет чатов",
     "desktop_conversation_not_a_repository": "Это не репозиторий",
     "desktop_conversation_open_page": "Открыть страницу",
@@ -384,6 +387,7 @@
     "desktop_conversation_selected_text": "Выделенный текст",
     "desktop_conversation_send": "Отправить",
     "desktop_conversation_several_files_match": "Найдено несколько подходящих файлов",
+    "desktop_conversation_show_all_files": "Показать все файлы ({count})",
     "desktop_conversation_show_first_files": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -489,6 +493,7 @@
     "desktop_conversation_waiting_for_background_work": "Ждём завершения фоновых задач",
     "desktop_conversation_waiting_for_a_free_slot": "Ждём свободного слота",
     "desktop_conversation_context_compacted": "Контекст сжат",
+    "desktop_conversation_context_compacted_in_fresh_session": "Контекст сжат в новом сеансе",
     "desktop_conversation_context_refreshed_after_inactivity": "Чат продолжен в новом сеансе",
     "desktop_conversation_the_agent_could_not_compact_its_context": "Агенту не удалось сжать контекст",
     "desktop_conversation_done": "Готово",
@@ -536,6 +541,7 @@
     "desktop_conversation_no_changes_until_the_worktree_is_made": "Изменения появятся после создания worktree",
     "desktop_conversation_reading_the_changes": "Чтение изменений",
     "desktop_conversation_there_is_no_base_branch_to_compare_with_yet": "Пока нет базовой ветки для сравнения",
+    "desktop_conversation_checkout_overview": "Обзор рабочей копии",
     "desktop_conversation_worktree": "Worktree",
     "desktop_conversation_main_worktree": "Основной worktree",
     "desktop_conversation_recent_models_are_not_available": "Недавние модели недоступны",
@@ -603,6 +609,7 @@
     "desktop_conversation_this_folder_no_longer_exists": "Эта папка больше не существует",
     "desktop_conversation_open_folder": "Открыть папку",
     "desktop_conversation_workspace_access_was_revoked": "Доступ к рабочей области отозван",
+    "desktop_conversation_workspace_connection_requires_update": "Обновите Clowdy на обоих устройствах и попробуйте снова",
     "desktop_conversation_offline": "Не в сети",
     "desktop_conversation_couldn_t_prepare_this_machine": "Не удалось подготовить эту машину",
     "desktop_conversation_sub_agent": "Субагент",
@@ -742,6 +749,7 @@
     "desktop_workspace_github_cli_setup": "Настройка GitHub CLI",
     "desktop_workspace_back_to_the_branches": "Назад к веткам",
     "desktop_workspace_create_a_branch": "Создать ветку",
+    "desktop_git_access_label": "Доступ",
     "desktop_workspace_github_access": "Доступ к GitHub",
     "desktop_workspace_merge_mode": "Режим слияния",
     "desktop_workspace_filter_branches": "Фильтр веток",
@@ -1207,8 +1215,13 @@
     "desktop_connections_connect": "Подключить",
     "desktop_connections_disconnect": "Отключить",
     "desktop_connections_update_server": "Обновить сервер",
+    "desktop_connections_automatic_updates": "Автообновление",
+    "desktop_connections_automatic_updates_description": "Устанавливать новые версии Clowdy и перезапускать службу на устройстве, когда нет активных запусков",
+    "desktop_connections_automatic_updates_unavailable": "Нужен подписанный релиз сервера",
+    "desktop_connections_could_not_read_automatic_updates": "Не удалось прочитать настройку автообновления",
     "desktop_connections_check_for_server_updates": "Проверить обновления сервера",
     "desktop_connections_updating_server": "Обновление сервера…",
+    "desktop_connections_server_installed": "Сервер установлен",
     "desktop_connections_server_updated": "Сервер обновлён",
     "desktop_connections_check_again": "Проверить ещё раз",
     "desktop_connections_installing_server": "Установка сервера…",
@@ -1267,6 +1280,7 @@
     "desktop_connections_use_a_member_credential_instead": "Использовать учётные данные участника",
     "desktop_connections_sign_in_with_browser_instead": "Войти через браузер",
     "desktop_connections_edit_ssh_server": "Настроить SSH-сервер",
+    "desktop_connections_edit_ssh_connection": "Изменить SSH-подключение",
     "desktop_connections_rename_server": "Переименовать сервер",
     "desktop_connections_leave_empty_to_keep_the_saved_credential": "Оставьте пустым, чтобы сохранить текущие учётные данные",
     "desktop_connections_backend": "Сервер",
@@ -1305,6 +1319,9 @@
     "desktop_connections_pair_device": "Подключить устройство",
     "desktop_connections_revoke_access": "Отозвать доступ",
     "desktop_connections_remote_machines": "Удалённые устройства",
+    "desktop_connections_connect_to_remote_devices": "Подключаться к удалённым устройствам",
+    "desktop_connections_connect_to_remote_devices_description": "Используйте устройства Cloud и SSH в этом приложении. Выключите, чтобы работать локально и сохранить эти устройства",
+    "desktop_connections_remote_devices_paused": "Подключения к удалённым устройствам приостановлены",
     "desktop_connections_connect_machine": "Подключить устройство",
     "desktop_connections_ssh_connection": "SSH-подключение",
     "desktop_connections_connect_to_a_machine": "Подключиться к устройству",
@@ -1472,6 +1489,12 @@
     "desktop_connections_unavailable_member_v0": "Участник недоступен ({v0})",
     "desktop_connections_trust_v0_with_v1": "Предоставить {v0} доступ к {v1}?",
     "desktop_connections_connected_to_v0": "Подключено к {v0}",
+    "desktop_connections_connected_with_cloud": "Подключено через Cloud",
+    "desktop_connections_connected_with_ssh_v0": "Подключено по SSH ({v0})",
+    "desktop_connections_connected_with_cloud_and_ssh_v0": "Подключено через Cloud и SSH ({v0})",
+    "desktop_connections_via_cloud": "Через Cloud",
+    "desktop_connections_cloud_and_ssh_v0": "Cloud и SSH ({v0})",
+    "desktop_connections_ssh_address_v0": "SSH ({v0})",
     "desktop_connections__v0_last_seen_v1": "{v0}, последнее подключение: {v1}",
     "desktop_connections_opens_v0_in_your_browser": "Открывает {v0} в браузере",
     "desktop_connections_now_using_v0": "Теперь используется {v0}",
@@ -1638,7 +1661,6 @@
     "desktop_connections_revoke_workspace_member": "Отозвать у {name} доступ к рабочей среде",
     "desktop_connections_read_server_file": "Не удалось прочитать {file}",
     "desktop_connections_import_storage_plain": "{summary}. Импортировано записей хранилища сайтов: {count}.",
-    "desktop_connections_disconnect_to_edit": "Отключитесь для изменения",
     "desktop_connections_can_t_reach_v0_v1": "Не удаётся подключиться к {v0}{v1}",
     "desktop_connections_ssh_host_key_changed": "{v0} предоставил другой ключ вместо доверенного, поэтому Clowdy отказывается подключаться. Возможно, сервер переустановлен или кто-то перехватывает соединение. Проверьте новый ключ у администратора сервера. Чтобы доверять ему, удалите окружение и добавьте его снова.",
     "desktop_connections_couldn_t_confirm_machine_sharing_refresh_machine_settings": "Не удалось подтвердить общий доступ; обновите настройки машины",
@@ -1708,7 +1730,6 @@
     "desktop_settings_extra_the_installers_of_the_latest_release": "Установщики последней версии",
     "desktop_settings_extra_open_releases": "Открыть",
     "desktop_settings_extra_clowdy_is_open_source_under_the_apache_license_2_0": "У Clowdy открытый исходный код по лицензии Apache 2.0",
-    "desktop_settings_extra_the_versions_running_on_your_hosts": "Версии Clowdy на ваших устройствах",
     "desktop_settings_extra_keeping_what_clowdy_stores_on_this_computer_small": "Освободите место, которое занимают данные Clowdy",
     "desktop_settings_extra_the_libraries_fonts_and_icons_clowdy_is_built_with": "Библиотеки, шрифты и значки, которые использует Clowdy",
     "desktop_settings_extra_open_licenses": "Открыть лицензии",
@@ -1934,6 +1955,7 @@
     "desktop_settings_activity_mark_completion": "Отметить завершение «{title}» как просмотренное",
     "desktop_settings_command_show_shortcuts": "Показать сочетания клавиш",
     "desktop_settings_command_open_settings": "Открыть настройки",
+    "desktop_settings_command_close": "Закрыть вкладку, панель или чат",
     "desktop_settings_command_reopen_browser_tab": "Восстановить закрытую вкладку браузера",
     "desktop_settings_command_toggle_ask": "Показать или скрыть «Спросить»",
     "desktop_settings_command_toggle_panel": "Показать или скрыть боковую панель",
@@ -2504,6 +2526,10 @@
     "desktop_settings_about_restart": "Перезапустить",
     "desktop_settings_about_restart_now": "Перезапустить сейчас",
     "desktop_settings_about_open_github": "Открыть в GitHub",
+    "desktop_settings_about_bundle": "Сборка {version}",
+    "desktop_settings_about_dev_revision": "Dev {revision}",
+    "desktop_settings_about_development_build": "Сборка для разработки",
+    "desktop_settings_about_updates_unavailable": "Для этой сборки проверка обновлений недоступна",
     "desktop_settings_about_daemon": "Фоновая служба",
     "desktop_settings_database_size_failed": "Не удалось узнать размер базы данных",
     "desktop_settings_database_size_pending": "Определение размера базы данных",
@@ -2862,6 +2888,7 @@
     "desktop_thread_started": "Ветка запущена",
     "desktop_thread_stopped": "Ветка остановлена",
     "desktop_thread_stop_failed": "Ветка не остановлена",
+    "desktop_thread_archived": "Ветка архивирована",
     "desktop_thread_waited": "Дождался ветки",
     "desktop_thread_log_read": "Прочитал журнал ветки",
     "desktop_thread_output_read": "Прочитал вывод ветки",
@@ -3141,6 +3168,7 @@
     "desktop_git_request_open_to_create": "Открыть {site}, чтобы создать {request}",
     "desktop_git_request_stop_generation": "Остановить генерацию {request}",
     "desktop_git_request_generate": "Сгенерировать {request}",
+    "desktop_git_generate": "Сгенерировать",
     "desktop_git_request_ai_help": "ИИ напишет заголовок и описание, затем создаст {request}",
     "desktop_git_request_more": "Дополнительные действия с {request}",
     "desktop_git_request_actions": "Действия с {request}",
@@ -3208,7 +3236,6 @@
     "desktop_git_not_installed": "Git не установлен",
     "desktop_install_git_and_github_cli": "Установить Git и GitHub CLI",
     "desktop_install_git_only": "Установить только Git",
-    "desktop_needs_gitlab_cli_first": "Сначала установите GitLab CLI",
     "desktop_signed_in": "Вход выполнен",
     "desktop_sign_in_status_unavailable": "Статус входа недоступен",
     "desktop_not_signed_in": "Вход не выполнен",
@@ -3316,6 +3343,17 @@
     "desktop_tool_verb_workspace_prepared": "Рабочая папка готова",
     "desktop_tool_verb_call": "Вызов",
     "desktop_tool_verb_read_file": "Чтение файла",
+    "desktop_tool_verb_read_files": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Читаю {count} файл",
+                "category=few": "Читаю {count} файла",
+                "category=*": "Читаю {count} файлов"
+            }
+        }
+    ],
     "desktop_tool_verb_write_file": "Запись файла",
     "desktop_tool_verb_edit_file": "Редактирование файла",
     "desktop_tool_verb_fetch_page": "Загрузка страницы",
@@ -3485,6 +3523,18 @@
                 "category=one": "остановил {count} ветку",
                 "category=few": "остановил {count} ветки",
                 "category=*": "остановил {count} веток"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_archive": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "архивировал {count} ветку",
+                "category=few": "архивировал {count} ветки",
+                "category=many": "архивировал {count} веток",
+                "category=*": "архивировал {count} ветки"
             }
         }
     ],
@@ -4262,9 +4312,11 @@
     "desktop_workspace_scope_commit": "Коммит {sha}",
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Ветка сравнения: {current} опережает {base} на {ahead}",
-    "desktop_workspace_comparison_relation_ahead": "на {commits} впереди",
-    "desktop_workspace_comparison_relation_behind": "на {commits} позади",
-    "desktop_workspace_comparison_relation_diverged": "на {ahead} впереди, {behind} позади",
+    "desktop_workspace_comparison_count_ahead": "{count} впереди",
+    "desktop_workspace_comparison_count_behind": "{count} позади",
+    "desktop_workspace_comparison_relation_ahead": "на {relation}",
+    "desktop_workspace_comparison_relation_behind": "на {relation}",
+    "desktop_workspace_comparison_relation_diverged": "на {relation}",
     "desktop_workspace_comparison_relation_up_to_date": "совпадает с",
     "desktop_memory": "Память",
     "desktop_memory_description": "Что агенты помнят о вас и о каждом Space",
@@ -4331,6 +4383,8 @@
     "desktop_loading_app": "Загрузка приложения…",
     "desktop_loading_spaces": "Загрузка пространств…",
     "desktop_connecting_to_devices": "Подключение к вашим устройствам…",
+    "desktop_syncing_with_devices": "Синхронизация с устройствами",
+    "desktop_loading_chat": "Загрузка чата…",
     "desktop_loading_chats_from_device": "Загрузка чатов с {machine}…",
     "desktop_loading_chats": "Загрузка чатов…",
     "desktop_loading_details": "Загрузка сведений…",
@@ -4357,5 +4411,87 @@
                 "category=*": "Архивировано {count} завершённых задач"
             }
         }
-    ]
+    ],
+    "desktop_conversation_notice_finished": "Завершено",
+    "desktop_conversation_notice_moved": "Перенесено в корневые чаты",
+    "desktop_conversation_show_message": "Показать сообщение",
+    "desktop_conversation_hide_message": "Скрыть сообщение",
+    "desktop_git_discard_files_menu": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Отменить изменения в {count} файле…",
+                "category=few": "Отменить изменения в {count} файлах…",
+                "category=*": "Отменить изменения в {count} файлах…"
+            }
+        }
+    ],
+    "desktop_git_discard_files_button": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Отменить изменения в {count} файле",
+                "category=few": "Отменить изменения в {count} файлах",
+                "category=*": "Отменить изменения в {count} файлах"
+            }
+        }
+    ],
+    "desktop_git_discard_files_question": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Отменить изменения в {count} файле?",
+                "category=few": "Отменить изменения в {count} файлах?",
+                "category=*": "Отменить изменения в {count} файлах?"
+            }
+        }
+    ],
+    "desktop_git_discard_all_changes_menu": "Отменить все изменения…",
+    "desktop_git_discard_all_changes_button": "Отменить все изменения",
+    "desktop_git_discard_all_changes_question": "Отменить все изменения?",
+    "desktop_git_discard_files_restore": "Файлы вернутся к последнему коммиту",
+    "desktop_git_discard_files_new": "Файлы ни разу не были закоммичены и будут удалены",
+    "desktop_git_discard_files_mixed": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} новый файл будет удалён, остальные вернутся к последнему коммиту",
+                "category=few": "{count} новых файла будут удалены, остальные вернутся к последнему коммиту",
+                "category=*": "{count} новых файлов будут удалены, остальные вернутся к последнему коммиту"
+            }
+        }
+    ],
+    "desktop_git_discard_files_more": "и ещё {count}",
+    "desktop_git_files_discarded": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Изменения в {count} файле отменены",
+                "category=few": "Изменения в {count} файлах отменены",
+                "category=*": "Изменения в {count} файлах отменены"
+            }
+        }
+    ],
+    "desktop_git_files_partly_discarded": "Изменения отменены в {done} из {total} файлов",
+    "desktop_terminal_running_commands": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Выполнение команды",
+                "category=few": "Выполняются {count} команды",
+                "category=*": "Выполняется {count} команд"
+            }
+        }
+    ],
+    "desktop_connections_could_not_read_release_channel": "Не удалось прочитать канал обновлений",
+    "desktop_settings_release_channel": "Канал обновлений",
+    "desktop_settings_release_channel_description": "Обновления применяются после перезапуска Clowdy. Stable может ждать, пока догонит Dev",
+    "desktop_connections_server_versions": "Установлена {current}, доступна {available}",
+    "desktop_connections_server_operation": "Обновление {version}: {status}"
 }

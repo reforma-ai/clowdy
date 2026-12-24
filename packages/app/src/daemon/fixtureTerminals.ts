@@ -42,6 +42,7 @@ class FixtureShell {
             ...(server?.exitCode !== undefined && { exitCode: server.exitCode }),
             createdAt,
             ...(server && { server: server.name }),
+            ...(server && server.exitCode === undefined && { busy: true }),
         };
 
         // A server's terminal holds the command that was typed and what it did, not a prompt that waits.
@@ -61,6 +62,7 @@ class FixtureShell {
             rows: this.info.rows,
             state: this.info.state,
             exitCode: this.info.exitCode,
+            ...(this.info.busy && { busy: true }),
         });
 
         if (this.info.state === 'exited') handlers.onExit(this.info.exitCode ?? 0);

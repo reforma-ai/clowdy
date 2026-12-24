@@ -1,9 +1,11 @@
-import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSeparator, SubmenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Refresh } from '@clowdy/icons/14';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, Refresh } from '@clowdy/icons/14';
+import { Github } from '@clowdy/icons/logo';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -11,6 +13,7 @@ import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { branchMergeOptions, openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
 import { cachedBranchListing } from './branchListings';
+import { CreatePullRequest } from './CreatePullRequest';
 import {
     commitsWords,
     createRepositoryButton,
@@ -98,6 +101,7 @@ export function RemoteMenu({
     protectedBranch,
     folderPath,
     github,
+    showPullRequestActions,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
@@ -105,6 +109,7 @@ export function RemoteMenu({
     /** The folder's path, whose last part is the name Publish repository offers for the repository. */
     folderPath: string;
     github?: GitHubAccessController;
+    showPullRequestActions?: boolean;
 }) {
     const root = useRootStore();
     const transport = usePlaceTransport();
@@ -113,6 +118,7 @@ export function RemoteMenu({
     const now = useNow();
     const mergeRequest = useRef<AbortController | undefined>(undefined);
     const detailId = useId();
+    const githubPopoverId = useId();
     const status = facts.status.value;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     const switching = facts.switching;
@@ -179,6 +185,14 @@ export function RemoteMenu({
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
+    const githubAccess = hasOrigin ? github : undefined;
+    const pullRequest = showPullRequestActions && (
+        <CreatePullRequest
+            facts={facts}
+            inline={!!githubAccess}
+            accessSwitching={githubAccess?.switching !== undefined}
+        />
+    );
     const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
     const initializing = repository.creating;
@@ -266,7 +280,7 @@ export function RemoteMenu({
                 }}
                 // Everything in the menu is of a repository: the folder that is none has the one button.
                 showMenu={status?.isRepository === true}
-                isMenuDisabled={creating || facts.changingBase}
+                isMenuDisabled={(creating && !showPullRequestActions) || facts.changingBase}
                 menuLabel="More source control actions"
                 menuTooltip={m.desktop_workspace_source_control_actions()}
                 menuWidth={260}
@@ -298,8 +312,39 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
-                        {github && hasOrigin && (
-                            <GitHubModeMenu controller={github} disabled={remote.busy || creating} />
+                        {githubAccess ? (
+                            <SubmenuTrigger>
+                                <MenuItem
+                                    id="github"
+                                    icon={<Github size={14} aria-hidden="true" />}
+                                    text="GitHub"
+                                    endAffix={<ChevronRight aria-hidden="true" />}
+                                    render={props =>
+                                        'href' in props ? (
+                                            <a {...props} />
+                                        ) : (
+                                            <div
+                                                {...props}
+                                                aria-haspopup="dialog"
+                                                aria-controls={
+                                                    props['aria-expanded'] === 'true' ? githubPopoverId : undefined
+                                                }
+                                            />
+                                        )
+                                    }
+                                />
+                                <Popover
+                                    aria-label="GitHub"
+                                    spacing="xs"
+                                    width={260}
+                                    render={props => <div {...props} id={githubPopoverId} />}
+                                >
+                                    <GitHubModeMenu controller={githubAccess} disabled={remote.busy || creating} />
+                                    {pullRequest}
+                                </Popover>
+                            </SubmenuTrigger>
+                        ) : (
+                            pullRequest
                         )}
                         <MenuSeparator />
                         <MenuItem

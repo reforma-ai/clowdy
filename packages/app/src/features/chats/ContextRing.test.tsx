@@ -167,6 +167,14 @@ const withoutCompact = (agentId: string): ModelStoreOptions => ({
     },
 });
 
+const disabledAgent = (agentId: string): ModelStoreOptions => ({
+    change: data => {
+        const agent = data.agents.find(candidate => candidate.id === agentId)!;
+        agent.enabled = false;
+        agent.status = 'disabled';
+    },
+});
+
 beforeEach(() => {
     localStorage.clear();
     saveDraft(newChatDraftKey('p'), emptyComposerDoc());
@@ -352,7 +360,7 @@ describe('its tooltip', () => {
 });
 
 describe('compaction from the readout', () => {
-    it.each(['claude', 'codex'])('sends chat.compact directly for %s', async engine => {
+    it.each(['claude', 'codex', 'cursor'])('sends chat.compact directly for %s', async engine => {
         const chat = chatOn({ engine });
         await mount({ chat, run: runOf({ engine }) });
         await focusRing();
@@ -363,13 +371,17 @@ describe('compaction from the readout', () => {
         expect(toasts.error).not.toHaveBeenCalled();
     });
 
+    it('sends chat.compact even when an enabled agent has no native compact command', async () => {
+        const chat = chatOn();
+        await mount({ chat, run: runOf() }, withoutCompact('claude'));
+        await focusRing();
+        await press(summarize());
+
+        expect(sent).toEqual([{ type: 'chat.compact', chatId: chat.id }]);
+    });
+
     it.each([
-        {
-            chat: { engine: 'cursor', model: 'default' },
-            run: { engine: 'cursor' },
-            options: {},
-        },
-        { chat: {}, run: {}, options: withoutCompact('claude') },
+        { chat: {}, run: {}, options: disabledAgent('claude') },
         { chat: {}, run: {}, options: { agentsLoading: true } },
     ])('keeps an informational ring when compaction is unavailable', async entry => {
         await mount({ chat: chatOn(entry.chat), run: runOf(entry.run) }, entry.options);
@@ -386,7 +398,7 @@ describe('compaction from the readout', () => {
 
     it("asks the chat's own agent, and the run's for a chat from before chats had one", async () => {
         const chat = chatOn({ engine: undefined });
-        await mount({ chat, run: runOf({ engine: 'codex' }) }, withoutCompact('claude'));
+        await mount({ chat, run: runOf({ engine: 'codex' }) }, disabledAgent('claude'));
         await focusRing();
         await press(summarize());
 

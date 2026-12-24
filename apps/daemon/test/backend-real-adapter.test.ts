@@ -35,6 +35,8 @@ test('actual main adapter reaches disposable enrolled native workspace as owner 
     cleanup.push(() => adapter.stop());
     await adapter.start();
     expect(adapter.status).toBe('connected');
+    expect(adapter.capabilities?.revision).toBe(1);
+    expect(adapter.capabilities?.operations).toContain('path-resolve');
     const address = adapter.address!;
     const request = (path: string, init: RequestInit = {}) =>
         fetch(`${address.url}/v1/${path}`, {
@@ -42,6 +44,24 @@ test('actual main adapter reaches disposable enrolled native workspace as owner 
             headers: { authorization: `Bearer ${address.token}`, origin: 'app://clowdy', ...init.headers },
         });
     const folder = openFolder(f.h, { 'fixture.txt': 'original fixture' });
+    const resolve = `projects/${folder.project.id}/path/resolve?folderId=${folder.folderId}`;
+    const nativePath = await f.h.fetch(`/v1/${resolve}&path=${encodeURIComponent(join(folder.dir, 'fixture.txt'))}`);
+    const remotePath = await request(`${resolve}&path=fixture.txt`);
+    const resolved = await nativePath.json();
+    expect(await remotePath.json()).toEqual(resolved);
+
+    const direct = new WorkspaceConnection({
+        selection: adapter.selection,
+        resolve: async () => ({ url: f.url, token }),
+        resolveDirect: () => ({ url: f.h.url, token: f.h.config.token }),
+    });
+    cleanup.push(() => direct.stop());
+    await direct.start();
+    const directRequest = (path: string) =>
+        fetch(`${direct.address!.url}/v1/${path}`, { headers: { authorization: `Bearer ${direct.address!.token}` } });
+    expect(await (await directRequest('health')).json()).not.toHaveProperty('workspace');
+    expect(await (await directRequest(`${resolve}&path=fixture.txt`)).json()).toEqual(resolved);
+    await direct.stop();
     const snapshot = await request('snapshot');
     expect(snapshot.status).toBe(200);
     const snapshotBody = (await snapshot.json()) as { home?: string; projects: { id: string }[] };

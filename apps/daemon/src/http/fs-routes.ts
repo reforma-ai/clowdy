@@ -2,6 +2,7 @@ import { FS_VERSION_HEADER, MAX_FS_FILE_BYTES } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { assertProjectAccess, requestActor } from '../actor';
+import { withGitReadSignal } from '../domain/git';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { invalid } from '../errors';
@@ -108,7 +109,11 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
                 const { folderId, workspaceId } = target(url);
                 const { project, place } = placed(request, id, folderId, workspaceId);
 
-                return json(await fs.find(project, place, url.searchParams.get('query') ?? ''));
+                return json(
+                    await withGitReadSignal(request.signal, () =>
+                        fs.find(project, place, url.searchParams.get('query') ?? '')
+                    )
+                );
             },
         },
         {
@@ -217,7 +222,9 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
                 // A search may run for a minute with nothing to send; its own time limit ends it, and the client leaving ends it sooner.
                 context.keepOpen(request);
 
-                return json(await fs.search(project, body, request.signal, place));
+                return json(
+                    await withGitReadSignal(request.signal, () => fs.search(project, body, request.signal, place))
+                );
             },
         },
         {

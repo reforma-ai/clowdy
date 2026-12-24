@@ -1,5 +1,7 @@
 import { MAX_TERMINAL_INPUT_BYTES, TERMINAL_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 
+import { ReconnectingSocket } from './reconnectingSocket';
+
 import type { TerminalClientMessage, TerminalScreen, TerminalServerMessage } from '@clowdy/protocol';
 
 /**
@@ -14,6 +16,8 @@ export interface TerminalStreamHandlers {
     onScreen: (screen: TerminalScreen) => void;
     /** What the shell prints after the last screen, in order. */
     onOutput: (data: Uint8Array) => void;
+    /** Whether a foreground command is running inside the shell changed. */
+    onBusy?: (busy: boolean) => void;
     onExit: (exitCode: number) => void;
     onStatus: (status: TerminalStreamStatus) => void;
     /** The daemon no longer has the terminal (it was closed from elsewhere, or the daemon started again): the stream has ended. */
@@ -35,6 +39,8 @@ export interface TerminalSocketOptions {
     /** Whether the daemon still has the terminal: `undefined` when it cannot be told (the daemon is out of reach). Asked after a connection failed. */
     exists: () => Promise<boolean | undefined>;
     handlers: TerminalStreamHandlers;
+    diagnose?: () => Promise<number | undefined>;
+    refreshToken?: () => Promise<boolean>;
     /** For tests. */
     WebSocket?: typeof WebSocket;
     sleep?: (ms: number) => Promise<void>;
@@ -45,8 +51,6 @@ export const RECONNECT_MAX_MS = 5000;
 
 /** A frame of input is at most 64 KiB of bytes; a string of this many UTF-16 units is at most three times that in UTF-8, which stays under it. */
 const INPUT_CHUNK_UNITS = Math.floor(MAX_TERMINAL_INPUT_BYTES / 3);
-
-const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 /** Cuts text into pieces a frame can carry, never between the two halves of a character outside the BMP. */
 export function chunkInput(text: string): string[] {
@@ -76,12 +80,25 @@ export class TerminalSocket implements TerminalStream {
     readonly #encoder = new TextEncoder();
     #socket: WebSocket | undefined;
     #open = false;
-    #closed = false;
+    readonly #lifecycle: ReconnectingSocket;
 
     constructor(options: TerminalSocketOptions) {
         this.#options = options;
         options.handlers.onStatus('connecting');
-        void this.#run();
+        this.#lifecycle = new ReconnectingSocket({
+            connect: () => this.#connect(),
+            disconnected: () => options.handlers.onStatus('reconnecting'),
+            exists: options.exists,
+            gone: () => {
+                options.handlers.onGone();
+            },
+            diagnose: options.diagnose,
+            refreshToken: options.refreshToken,
+            minDelay: RECONNECT_MIN_MS,
+            maxDelay: RECONNECT_MAX_MS,
+            sleep: options.sleep,
+        });
+        void this.#lifecycle.run();
     }
 
     write(data: string): boolean {
@@ -103,44 +120,16 @@ export class TerminalSocket implements TerminalStream {
     }
 
     close(): void {
-        this.#closed = true;
+        this.#lifecycle.close();
         this.#socket?.close();
     }
 
-    async #run(): Promise<void> {
-        const sleep = this.#options.sleep ?? sleepFor;
-        let delay = RECONNECT_MIN_MS;
+    wake(): void {
+        this.#lifecycle.wake();
+    }
 
-        while (!this.#closed) {
-            const opened = await this.#connect();
-
-            if (this.#closed) {
-                return;
-            }
-
-            // A connection that was up resets the pause: the next drop is a new one.
-            delay = opened ? RECONNECT_MIN_MS : delay;
-            this.#options.handlers.onStatus('reconnecting');
-
-            if (!opened) {
-                const exists = await this.#options.exists();
-
-                // Closed while the daemon was being asked: the owner is already done with the stream, and needs no word of it.
-                if (this.#closed) {
-                    return;
-                }
-
-                if (exists === false) {
-                    this.#closed = true;
-                    this.#options.handlers.onGone();
-
-                    return;
-                }
-            }
-
-            await sleep(delay);
-            delay = Math.min(delay * 2, RECONNECT_MAX_MS);
-        }
+    setToken(): void {
+        this.#lifecycle.setToken();
     }
 
     /** One connection, from the attempt to its end. Resolves whether the daemon accepted it. */
@@ -173,6 +162,8 @@ export class TerminalSocket implements TerminalStream {
                         this.#open = true;
                         handlers.onStatus('open');
                         handlers.onScreen(message);
+                    } else if (message?.type === 'busy') {
+                        handlers.onBusy?.(message.busy);
                     } else if (message?.type === 'exit') {
                         handlers.onExit(message.exitCode);
                     }

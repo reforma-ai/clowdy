@@ -1,3 +1,5 @@
+import { readFileSync, readlinkSync, realpathSync } from 'node:fs';
+
 import { processesBelow, signalBelow } from '../engine/process';
 import { killTree } from '../process/kill';
 
@@ -17,6 +19,32 @@ export function isAlive(pid: number): boolean {
     } catch (error) {
         // EPERM: the process exists but belongs to someone else.
         return (error as NodeJS.ErrnoException).code === 'EPERM';
+    }
+}
+
+/** Linux start ticks distinguish the updater from a process that later reuses its PID. */
+export function linuxProcessStart(pid: number): string | undefined {
+    try {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+        const fields = stat
+            .slice(stat.lastIndexOf(')') + 2)
+            .trim()
+            .split(/\s+/);
+        return fields[0] === 'Z' || fields[0] === 'X' ? undefined : fields[19];
+    } catch {
+        return undefined;
+    }
+}
+
+/** The Linux control script holds its installation flock on descriptor 9. */
+export function holdsServerInstallLock(pid: number, file: string): boolean {
+    try {
+        return (
+            readlinkSync(`/proc/${pid}/fd/9`) === realpathSync(file) &&
+            /^lock:.*\bFLOCK\s+ADVISORY\s+WRITE\b/m.test(readFileSync(`/proc/${pid}/fdinfo/9`, 'utf8'))
+        );
+    } catch {
+        return false;
     }
 }
 

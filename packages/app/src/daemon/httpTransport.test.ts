@@ -80,11 +80,21 @@ describe('HttpTransport requests', () => {
             const socket = sockets[0];
             socket.ready();
             const request = socket.sent.find(frame => frame.type === 'request')!;
+            const ackedProbes = new Set<string>();
+            const ackProbes = () => {
+                for (const probe of socket.sent.filter(frame => frame.type === 'subscribe')) {
+                    if (ackedProbes.has(probe.id)) continue;
+                    ackedProbes.add(probe.id);
+                    socket.reply({ type: 'subscribed', id: probe.id, cursor: 0 });
+                }
+            };
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)?.requests[0]?.phase).toBe('admission');
+            ackProbes();
             socket.reply({ type: 'request-state', id: request.id, state: 'queued' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS);
             expect(statuses.at(-1)?.requests[0]?.phase).toBe('server-queue');
+            ackProbes();
             socket.reply({ type: 'request-state', id: request.id, state: 'started' });
             await vi.advanceTimersByTimeAsync(COMMUNICATION_DELAY_MS + 1);
             expect(statuses.at(-1)?.requests).toEqual([]);
@@ -868,10 +878,18 @@ describe('HttpTransport event feed', () => {
         const changes = transport.getGitChanges('p', place, 'all');
 
         try {
-            expect(sockets).toHaveLength(3);
+            expect(sockets).toHaveLength(2);
             for (const socket of sockets) socket.ready();
-            const [background, foreground, git] = sockets as [ScriptedSocket, ScriptedSocket, ScriptedSocket];
-            expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+            const [background, foreground] = sockets as [ScriptedSocket, ScriptedSocket];
+            const git = {
+                sent: background.sent.filter(frame => frame.path?.includes('/git/')),
+                reply: background.reply.bind(background),
+            };
+            expect(
+                background.sent
+                    .filter(frame => !frame.path?.includes('/git/'))
+                    .map(frame => [frame.type, frame.lane, frame.path])
+            ).toEqual([
                 ['subscribe', undefined, undefined],
                 ['request', 'background', '/v1/servers?folderId=f&workspaceId=w&projectId=p'],
                 ['request', 'background', '/v1/projects/p/fs/list?folderId=f&workspaceId=w&path=.clowdy&depth=1'],
@@ -897,11 +915,16 @@ describe('HttpTransport event feed', () => {
             git.reply({ type: 'response', id: git.sent[1]!.id, status: 200, body: { isRepository: false } });
             background.reply({
                 type: 'response',
-                id: background.sent[1]!.id,
+                id: background.sent.find(frame => frame.path?.startsWith('/v1/servers?'))!.id,
                 status: 200,
                 body: { servers: [], problems: [] },
             });
-            background.reply({ type: 'response', id: background.sent[2]!.id, status: 200, body: [] });
+            background.reply({
+                type: 'response',
+                id: background.sent.find(frame => frame.path?.includes('/fs/list?'))!.id,
+                status: 200,
+                body: [],
+            });
             expect(await Promise.all([snapshot, status, changes, servers, files])).toEqual([
                 { cursor: 3, projects: [] },
                 { isRepository: false },
@@ -1093,14 +1116,14 @@ describe('HttpTransport over the interactive socket', () => {
     it('sends physical confirmation requests directly over the local daemon HTTP connection', async () => {
         const { transport, sockets, http } = setup();
         await transport.listPhysicalClientTrustRequests('backend/test');
-        await transport.showPhysicalClientTrustCode('backend/test', 'request-test');
+        await transport.showPhysicalClientTrustCode('backend/test', 'request-test', true);
 
         expect(sockets).toHaveLength(0);
         expect(http.map(call => new URL(call.url).pathname)).toEqual([
             '/v1/backend-worker/client-trust/backend%2Ftest',
             '/v1/backend-worker/client-trust/backend%2Ftest/code',
         ]);
-        expect(http[1]?.init).toMatchObject({ method: 'POST', body: '{"requestId":"request-test"}' });
+        expect(http[1]?.init).toMatchObject({ method: 'POST', body: '{"requestId":"request-test","ifUnissued":true}' });
     });
 
     it.each([{ isLocal: false }, { backendTunnel: true }])(
@@ -1191,21 +1214,102 @@ describe('HttpTransport over backend tunnel', () => {
             expect(await projectsPromise).toEqual([]);
 
             transport.setToken('session-token-2');
+            // Existing background socket stays open instead of being reset on token rotation.
+            expect(sockets[0]!.closedWith).toBeUndefined();
             const gitPromise = transport.getGitStatus('p1', { folderId: 'f1' });
-            expect(sockets).toHaveLength(2);
-            expect(sockets[1]!.protocols).toEqual(['clowdy.interactive.v1', terminalTokenProtocol('session-token-2')]);
-            sockets[1]!.ready();
-            expect(sockets[1]!.sent[0]).toMatchObject({
+            expect(sockets).toHaveLength(1);
+            expect(sockets[0]!.closedWith).toBeUndefined();
+            expect(sockets[0]!.sent[1]).toMatchObject({
                 lane: 'interactive',
                 path: '/v1/projects/p1/git/status?folderId=f1',
             });
-            sockets[1]!.reply({
+            sockets[0]!.reply({
                 type: 'response',
-                id: sockets[1]!.sent[0]!.id,
+                id: sockets[0]!.sent[1]!.id,
                 status: 200,
                 body: { isRepository: false },
             });
             expect(await gitPromise).toEqual({ isRepository: false });
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('refreshes an expired bearer token once on HTTP 401 without dropping open sockets', async () => {
+        const { open, sockets } = scriptedSockets();
+        let activeToken = 'expired-token';
+        const refreshToken = vi.fn(async () => {
+            activeToken = 'fresh-token';
+            return activeToken;
+        });
+        const fetchImpl: typeof fetch = vi.fn(async (_input, init) => {
+            const auth = new Headers(init?.headers).get('authorization');
+            if (auth === 'Bearer expired-token') return new Response(null, { status: 401 });
+            return json({ ok: true, protocol: 2 });
+        });
+        const transport = new TestHttpTransport({
+            url: 'https://cloud.clowdy.app/v1/machines/m_1/daemon',
+            token: activeToken,
+            isLocal: false,
+            backendTunnel: true,
+            refreshToken,
+            fetch: fetchImpl,
+            openSocket: open,
+        });
+
+        try {
+            transport.subscribe(
+                0,
+                () => undefined,
+                () => undefined
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            await expect(transport.getHealth()).resolves.toMatchObject({ ok: true });
+            expect(refreshToken).toHaveBeenCalledTimes(1);
+            expect(sockets[0]!.closedWith).toBeUndefined();
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('skips redundant refreshToken when a late 401 belongs to an already-rotated bearer token', async () => {
+        let releaseLate!: (response: Response) => void;
+        const lateGate = new Promise<Response>(resolve => {
+            releaseLate = resolve;
+        });
+        let firstCall = true;
+        const refreshToken = vi.fn(async () => 'fresh-token');
+        const fetchImpl: typeof fetch = vi.fn(async (_input, init) => {
+            const auth = new Headers(init?.headers).get('authorization');
+            if (auth === 'Bearer expired-token') {
+                if (firstCall) {
+                    firstCall = false;
+                    return new Response(null, { status: 401 });
+                }
+                return lateGate;
+            }
+            return json({ ok: true, protocol: 2 });
+        });
+        const transport = new TestHttpTransport({
+            url: 'https://cloud.clowdy.app/v1/machines/m_1/daemon',
+            token: 'expired-token',
+            isLocal: false,
+            backendTunnel: true,
+            refreshToken,
+            fetch: fetchImpl,
+        });
+
+        try {
+            const first = transport.getHealth();
+            const late = transport.getHealth();
+            await expect(first).resolves.toMatchObject({ ok: true });
+            expect(refreshToken).toHaveBeenCalledTimes(1);
+
+            // Second request started with expired-token and returns 401 after token already rotated to fresh-token.
+            releaseLate(new Response(null, { status: 401 }));
+            await expect(late).resolves.toMatchObject({ ok: true });
+            expect(refreshToken).toHaveBeenCalledTimes(1);
         } finally {
             transport.close();
         }
@@ -1432,6 +1536,72 @@ describe('HttpTransport over backend tunnel', () => {
             await expect(missing).rejects.toMatchObject({ status: 404, message: 'Project not found' });
         } finally {
             transport.close();
+        }
+    });
+
+    it('reconnects a dropped feed subscription immediately when wake() is called', async () => {
+        vi.useFakeTimers();
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: FeedStatus[] = [];
+
+        try {
+            const stop = transport.subscribe(
+                0,
+                () => undefined,
+                status => statuses.push(status)
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            sockets[0]!.reply({ type: 'subscribed', id: sockets[0]!.sent[0]!.id, cursor: 0 });
+            sockets[0]!.drop(1006);
+            expect(statuses).toEqual(['connected', 'reconnecting']);
+
+            transport.wake();
+            expect(sockets).toHaveLength(2);
+            sockets[1]!.ready();
+            sockets[1]!.reply({ type: 'subscribed', id: sockets[1]!.sent[0]!.id, cursor: 0 });
+            expect(statuses).toEqual(['connected', 'reconnecting', 'connected']);
+            stop();
+        } finally {
+            transport.close();
+            vi.useRealTimers();
+        }
+    });
+
+    it('leaves window online and visibilitychange events to the root store wake', () => {
+        const fakeWindow = new EventTarget();
+        const fakeDocument = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+        vi.stubGlobal('window', fakeWindow);
+        vi.stubGlobal('document', fakeDocument);
+
+        const { sockets, open } = scriptedSockets();
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        const statuses: FeedStatus[] = [];
+
+        try {
+            const stop = transport.subscribe(
+                0,
+                () => undefined,
+                status => statuses.push(status)
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            sockets[0]!.reply({ type: 'subscribed', id: sockets[0]!.sent[0]!.id, cursor: 0 });
+            sockets[0]!.drop(1006);
+            expect(statuses).toEqual(['connected', 'reconnecting']);
+
+            // One listener per window (RootStore.wake), not one per transport: the events alone reconnect nothing here.
+            fakeWindow.dispatchEvent(new Event('online'));
+            fakeDocument.dispatchEvent(new Event('visibilitychange'));
+            expect(sockets).toHaveLength(1);
+
+            transport.wake();
+            expect(sockets).toHaveLength(2);
+            stop();
+        } finally {
+            transport.close();
+            vi.unstubAllGlobals();
         }
     });
 });

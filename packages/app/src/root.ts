@@ -3,7 +3,7 @@ import { reaction } from 'mobx';
 
 import { type BackendsBridge, CLOUD_BACKEND_CONNECTION_ID } from './bridge/backends';
 import { TEST_NOTIFICATION_ID } from './bridge/bridge';
-import { createTransport, createUnavailableTransport, resolveDaemonConfig } from './daemon/config';
+import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
 import { dictation } from './features/chats/dictation/dictationStore';
@@ -12,7 +12,7 @@ import { reportNotificationFailure, reportTestNotificationFailure } from './feat
 import { showNotificationToast } from './features/notifications/notificationToast';
 import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
-import { type Notice, RootStore } from './stores/RootStore';
+import { type Notice, RootStore, type WakeReason } from './stores/RootStore';
 import { type InitialProjectUi, initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
 
@@ -24,6 +24,25 @@ const TOAST_KIND = { info: 'info', warn: 'warning', error: 'error' } as const;
 
 export function showNotice({ level, text }: Notice): void {
     toast[TOAST_KIND[level]]({ message: text });
+}
+
+/**
+ * Follows the browser's wake signals: the network coming back, and in a browser tab (`visible`) the tab showing again, which may be the
+ * only sign of a wake from sleep there. Electron has its own resume signal, so its window passes `visible: false`.
+ */
+function attachRootWakeListeners(onWake: (reason: WakeReason) => void, { visible }: { visible: boolean }): () => void {
+    const onVisibility = () => {
+        if (!visible) return;
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') onWake('visible');
+    };
+    const onOnline = () => onWake('online');
+    window.addEventListener('online', onOnline);
+    const doc = typeof document === 'undefined' ? undefined : document;
+    doc?.addEventListener('visibilitychange', onVisibility);
+    return () => {
+        window.removeEventListener('online', onOnline);
+        doc?.removeEventListener('visibilitychange', onVisibility);
+    };
 }
 
 /** Boots the desktop app's single `RootStore` against `window.desktop` or `?fixtures`. */
@@ -46,18 +65,34 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     await remote.loaded;
 
     let windowRoot: RootStore | undefined;
+    // A move announced while the window still boots (the awaits below) is kept, per daemon, and applied once the store exists.
+    const earlyMoves = new Map<string, Parameters<RootStore['applyDaemonChange']>[0]>();
     const transport = await createTransport(config.kind === 'daemon' ? { ...config, isLocal: true } : config);
 
     const stopFollowing = window.desktop?.onDaemonChange(address => {
-        if (windowRoot) {
-            if (config.kind === 'none') location.reload();
-            else windowRoot.applyDaemonChange(address);
-        }
+        if (config.kind === 'none') location.reload();
+        else if (windowRoot) windowRoot.applyDaemonChange(address);
+        else earlyMoves.set(address.daemonId ?? '', address);
     });
+    const stopResume = window.desktop?.onResume?.(() => {
+        windowRoot?.wake('resume');
+    });
+    const stopBrowserWake = attachRootWakeListeners(
+        reason => {
+            windowRoot?.wake(reason);
+        },
+        { visible: !window.desktop }
+    );
 
     const stopUpdates = window.desktop && watchUpdates(window.desktop, transport);
 
     const bridge = desktopBackends();
+    let remoteDevicesPaused: boolean | undefined;
+    const stopRemoteDevicesPaused = bridge?.onRemoteDevicesPausedChange?.(paused => {
+        remoteDevicesPaused = paused;
+        windowRoot?.applyRemoteDevicesPaused(paused);
+    });
+    const initialRemoteDevicesPaused = await bridge?.remoteDevicesPaused?.().catch(() => undefined);
     const root = new RootStore(transport, {
         notify: showNotice,
         activityEvent: notifyActivity,
@@ -65,10 +100,15 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         backends,
         primaryDaemonId: config.kind === 'daemon' ? config.daemonId : undefined,
         ensureWorkspace: bridge?.ensureWorkspace,
+        remoteDevicesPaused: remoteDevicesPaused ?? initialRemoteDevicesPaused,
     });
     const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopWatchingLinks = root.watchLinks();
+    const stopSharedRefresh = root.startSharedRefresh();
     windowRoot = root;
+    // Nothing has been read yet: the store's first load reads from the new address, so only the address changes here.
+    for (const move of earlyMoves.values()) root.daemons.applyDaemonChange(move);
+    earlyMoves.clear();
 
     let fixtureBackendsBridge: BackendsBridge | undefined;
 
@@ -80,10 +120,8 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     let disposed = false;
 
     void backendsStarted.loaded.then(() => {
-        if (!disposed) void backends.refresh();
+        if (!disposed) root.scheduleSharedRefresh({ directory: true });
     });
-
-    let remoteRefreshTimer: ReturnType<typeof setTimeout> | undefined;
     const stopRemoteRefresh = reaction(
         () =>
             Object.entries(remoteEnvironments.state?.statuses ?? {})
@@ -92,9 +130,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
                 .sort()
                 .join(','),
         () => {
-            void backends.refresh();
-            clearTimeout(remoteRefreshTimer);
-            remoteRefreshTimer = setTimeout(() => void backends.refresh(), 2200);
+            root.scheduleSharedRefresh({ directory: true });
         }
     );
 
@@ -132,16 +168,19 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         disposed = true;
         stopNativeActivity();
         stopFollowing?.();
+        stopResume?.();
+        stopBrowserWake();
         stopWorkspaceStatus?.();
+        stopRemoteDevicesPaused?.();
         stopNotificationClicks?.();
         stopNotificationFailures?.();
         stopUpdates?.();
         stopDictation();
         remote.stop();
         backendsStarted.stop();
-        clearTimeout(remoteRefreshTimer);
         stopRemoteRefresh();
         stopWatchingLinks();
+        stopSharedRefresh();
         root.dispose();
     };
 
@@ -164,8 +203,7 @@ export function createWebRoot({
     onTokenChange?: (listener: (token: string) => void) => () => void;
     connectionId?: string;
 }): { root: RootStore; dispose: () => void } {
-    const transport = createUnavailableTransport('No local daemon is running in the browser', false);
-    const root = new RootStore(transport, {
+    const root = new RootStore(undefined, {
         storage,
         notify: showNotice,
         activityEvent: notifyActivity,
@@ -178,6 +216,7 @@ export function createWebRoot({
                 token: binding.token,
                 isLocal: false,
                 ...(binding.backendTunnel && { backendTunnel: true }),
+                ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
             }),
         cloudOnly: true,
         webAuth,
@@ -185,11 +224,18 @@ export function createWebRoot({
     const stopWorkspaceStatus = backendsBridge.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopTokenWatch = onTokenChange?.(token => root.daemons.applyEnrolledToken(connectionId, token));
     const stopWatchingLinks = root.watchLinks();
+    const stopSharedRefresh = root.startSharedRefresh();
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
+    const stopBrowserWake = attachRootWakeListeners(
+        reason => {
+            if (!disposed) root.wake(reason);
+        },
+        { visible: true }
+    );
 
     void backendsStarted.loaded.then(() => {
-        if (!disposed) void backends.refresh();
+        if (!disposed) root.scheduleSharedRefresh({ directory: true });
     });
 
     void root.load();
@@ -200,10 +246,12 @@ export function createWebRoot({
 
     const dispose = () => {
         disposed = true;
+        stopBrowserWake();
         stopWorkspaceStatus?.();
         stopTokenWatch?.();
         backendsStarted.stop();
         stopWatchingLinks();
+        stopSharedRefresh();
         root.dispose();
     };
 

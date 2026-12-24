@@ -19,6 +19,7 @@ beforeEach(() => {
     root = createRoot(container);
 });
 afterEach(() => {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     container.remove();
 });
@@ -95,7 +96,12 @@ it('disconnects the GitHub App and keeps the disconnected state after remount', 
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
     await act(async () => root.render(null));
     await render(base, true);
-    expect(container.textContent).toContain('Connect GitHub App');
+    const connect = [...container.querySelectorAll('button')].find(
+        button => button.textContent === 'Connect GitHub App'
+    );
+    expect(connect).toBeDefined();
+    expect(connect?.getAttribute('data-variant')).toBe('bordered');
+    expect(connect?.getAttribute('data-color')).toBe('secondary');
 });
 
 it('can recheck repository access from the compact connection after authorization', async () => {
@@ -160,4 +166,27 @@ it('follows the current cursor and keeps Connect pending until the code arrives'
     };
     await act(async () => event?.({ cursor: 43, at: 0, projectId: 'test', data: { type: 'github.changed' } }));
     expect(container.textContent).toContain('CODE-1234');
+});
+
+it('loads the Clowdy commit avatar in settings mode with a built-in fallback', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:clowdy-app');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+    let resolveAvatar!: (blob: Blob | undefined) => void;
+    const getGitAvatar = vi.fn(
+        () =>
+            new Promise<Blob | undefined>(done => {
+                resolveAvatar = done;
+            })
+    );
+
+    await render(overrideTransport(new FixtureTransport(), { getGitAvatar }), true);
+    await act(async () => {});
+
+    expect(getGitAvatar).toHaveBeenCalledWith('noreply@clowdy.app');
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('svg')).not.toBeNull();
+
+    await act(async () => resolveAvatar(new Blob(['clowdy'], { type: 'image/png' })));
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:clowdy-app');
 });

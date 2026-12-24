@@ -7,7 +7,6 @@ import { ConfirmModalContent, openConfirmModal, Z_INDEX } from '@clowdy/componen
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Spinner } from '@clowdy/components/Spinner';
-import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -42,7 +41,14 @@ import { addressOf, failureAdvice, type StatusView, statusView } from '../remote
 import styles from './Backends.module.css';
 import { renameMachine, unpairMachine } from './backendActions';
 import { backends } from './backendsStore';
-import { openRenameMachineDialog } from './RenameMachineDialog';
+import { DeviceName } from './DeviceName';
+import { openRenameDeviceDialog, openRenameMachineDialog } from './RenameMachineDialog';
+import {
+    ServerAutoUpdateMenuSection,
+    type ServerAutoUpdateRequest,
+    ServerUpdateMenuSection,
+    type ServerUpdateRequest,
+} from './ServerAutoUpdateMenu';
 
 import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
@@ -89,6 +95,9 @@ export interface RemoteMachineSshRowProps {
     environment: RemoteEnvironment;
     status: RemoteStatus;
     paired?: PairedSshMachine;
+    cloudUpdate?: ServerUpdateRequest;
+    cloudAutoUpdate?: ServerAutoUpdateRequest;
+    cloudAutoUpdateKey?: string;
     unpairTargets?: readonly PairedMachineRef[];
     onConfirmClient?: (connection: BackendConnection) => void;
     isInstalling?: boolean;
@@ -104,14 +113,12 @@ function sshStatusDisplay(
     updating: boolean,
     isUninstalling: boolean,
     checkingUpdate: boolean,
-    checkingInstall: boolean,
-    installChecked: boolean,
     pairedOnline: boolean
 ): StatusView & { busy?: boolean } {
     if (isInstalling) return { label: m.desktop_installing(), tone: 'neutral', busy: true };
     if (isUninstalling) return { label: m.desktop_ssh_uninstalling(), tone: 'neutral', busy: true };
+    if (updating) return { label: m.desktop_updating(), tone: 'neutral', busy: true };
     if (checkingUpdate) return { label: m.desktop_settings_checking(), tone: 'neutral', busy: true };
-    if (updating && status.state !== 'idle') return { label: m.desktop_connections_online(), tone: 'success' };
     if (status.state === 'connected') return { label: m.desktop_connections_online(), tone: 'success' };
     if (status.state === 'idle') {
         return pairedOnline
@@ -122,17 +129,15 @@ function sshStatusDisplay(
         return { label: m.desktop_connections_connecting(), tone: 'neutral', busy: true };
     if (status.state === 'reconnecting')
         return { label: m.desktop_connections_reconnecting(), tone: 'warning', busy: true };
-    if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon') {
-        if (installChecked) return { label: m.desktop_connections_not_installed(), tone: 'neutral' };
-        if (checkingInstall) return { label: m.desktop_settings_checking(), tone: 'neutral', busy: true };
-    }
+    if (environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon')
+        return { label: m.desktop_connections_connected(), tone: 'success' };
     return statusView(status, environment);
 }
 
 function isSshConnected(status: RemoteStatus, environment: RemoteEnvironment): boolean {
     if (environment.transport === 'direct') return false;
     if (status.state === 'connected') return true;
-    return status.state === 'failed' && (status.failure === 'no-daemon' || status.failure === 'protocol-mismatch');
+    return status.state === 'failed' && status.failure === 'no-daemon';
 }
 
 function RemoveMachineModal({
@@ -173,8 +178,7 @@ function RemoveMachineModal({
                             : m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server()}
                     </Text>
                     {canUninstall && (
-                        <Switch
-                            size="sm"
+                        <Checkbox
                             isSelected={uninstall}
                             onChange={selected => {
                                 setUninstall(selected);
@@ -182,7 +186,7 @@ function RemoveMachineModal({
                             }}
                         >
                             {m.desktop_ssh_uninstall_from_server()}
-                        </Switch>
+                        </Checkbox>
                     )}
                     {canUninstall && uninstall && (
                         <>
@@ -240,6 +244,9 @@ export function RemoteMachineSshRow({
     environment,
     status,
     paired,
+    cloudAutoUpdate,
+    cloudUpdate,
+    cloudAutoUpdateKey,
     unpairTargets,
     onConfirmClient,
     isInstalling = false,
@@ -248,6 +255,7 @@ export function RemoteMachineSshRow({
     isInstallationRunning = false,
 }: RemoteMachineSshRowProps) {
     const [running, setRunning] = useState<string>();
+    const installing = isInstalling || running === 'install';
     const useSharedCache = bridge === remoteEnvironments.bridge;
     const cachedUpdate = useSharedCache ? remoteEnvironments.updateCheckOf(environment.id) : undefined;
     const [updateCheck, setUpdateCheck] = useState<{ version: number; available: boolean } | undefined>(
@@ -281,8 +289,17 @@ export function RemoteMachineSshRow({
     const live = status.state === 'connected' || status.state === 'connecting' || status.state === 'reconnecting';
     const needsInstallCheck =
         environment.transport !== 'direct' && status.state === 'failed' && status.failure === 'no-daemon';
-    const needsUpdateCheck = environment.transport !== 'direct' && status.state === 'connected';
+    const managedUpdate =
+        status.state === 'connected' && bridge.checkServerUpdate && bridge.applyServerUpdate
+            ? {
+                  check: () => bridge.checkServerUpdate!(environment.id),
+                  apply: (version: number) => bridge.applyServerUpdate!(environment.id, version),
+              }
+            : cloudUpdate;
+    const needsUpdateCheck = !managedUpdate && environment.transport !== 'direct' && status.state === 'connected';
     const canUninstall =
+        !installing &&
+        !isUpdating &&
         environment.transport !== 'direct' &&
         (status.state === 'connected' ||
             (status.state === 'failed' &&
@@ -290,6 +307,13 @@ export function RemoteMachineSshRow({
     const canRetry = status.state === 'failed' && status.failure !== 'host-key-changed';
 
     const updating = isUpdating || running === 'update';
+    const editBlocked = isUninstalling
+        ? m.desktop_ssh_uninstalling()
+        : updating
+          ? m.desktop_updating()
+          : installing
+            ? m.desktop_installing()
+            : undefined;
 
     useEffect(() => {
         if (!needsUpdateCheck) {
@@ -341,7 +365,7 @@ export function RemoteMachineSshRow({
             return;
         }
         const key = `${environment.id}:${checkAttempt}`;
-        if (isInstalling || checkedKeyRef.current === key) return;
+        if (installing || checkedKeyRef.current === key) return;
         const cached =
             bridgeRef.current === remoteEnvironments.bridge
                 ? remoteEnvironments.installCheckOf(environment.id)
@@ -383,7 +407,7 @@ export function RemoteMachineSshRow({
             current = false;
             if (!settled) checkedKeyRef.current = undefined;
         };
-    }, [environment.id, needsInstallCheck, isInstalling, checkAttempt]);
+    }, [environment.id, needsInstallCheck, installing, checkAttempt]);
 
     const checkAgain = () => {
         if (useSharedCache) remoteEnvironments.setInstallCheck(environment.id, undefined);
@@ -403,6 +427,23 @@ export function RemoteMachineSshRow({
     };
 
     const displayName = paired?.machine.name ?? environment.name;
+    const rename = () => {
+        const saveName = async (name: string) => {
+            const current = useSharedCache
+                ? remoteEnvironments.environments.find(item => item.id === environment.id)
+                : environment;
+            if (!current) throw new Error(m.desktop_connections_couldn_t_read_saved_ssh_machines());
+            await bridge.save({ ...inputOf(fieldsOf(current), current.id), name });
+        };
+        if (paired) {
+            openRenameMachineDialog(backends, paired.connection, paired.machine, {
+                maxLength: NAME_MAX_LENGTH,
+                onRenamed: saveName,
+            });
+        } else {
+            openRenameDeviceDialog(environment.name, saveName, NAME_MAX_LENGTH);
+        }
+    };
     const confirmInstallServer = () => {
         openConfirmModal({
             title: m.desktop_connections_install_clowdy_server_on_v0({ v0: displayName }),
@@ -410,23 +451,20 @@ export function RemoteMachineSshRow({
                 v0: environment.host,
             }),
             confirmLabel: m.desktop_connections_install_server(),
-            errorIn: 'dialog',
-            onConfirm: async () => {
-                setRunning('install');
-                const progress = toast.progress({
-                    title: m.desktop_connections_installing_server(),
-                    total: 1,
-                    initialValue: null,
+            onConfirm: () => {
+                void call('install', async () => {
+                    const progress = toast.progress({
+                        title: m.desktop_connections_installing_server(),
+                        total: 1,
+                        initialValue: null,
+                    });
+                    try {
+                        await bridge.install(environment.id);
+                        toast.success({ message: m.desktop_connections_server_installed() });
+                    } finally {
+                        progress.close();
+                    }
                 });
-                try {
-                    await bridge.install(environment.id);
-                    toast.success({ message: 'Server installed' });
-                } catch (error) {
-                    throw new Error(reasonOf(error));
-                } finally {
-                    progress.close();
-                    setRunning(undefined);
-                }
             },
         });
     };
@@ -443,7 +481,7 @@ export function RemoteMachineSshRow({
                     await bridge.update(environment.id);
                     if (useSharedCache) remoteEnvironments.setUpdateCheck(environment.id, undefined);
                     setUpdateCheck(undefined);
-                    toast.success({ message: m.desktop_connections_server_updated() });
+                    toast.info({ message: m.desktop_connections_updating_server() });
                 } finally {
                     progress.close();
                 }
@@ -510,29 +548,34 @@ export function RemoteMachineSshRow({
     const badge = sshStatusDisplay(
         status,
         environment,
-        isInstalling,
+        installing,
         updating,
         isUninstalling,
         checkingUpdate,
-        checkingInstall,
-        installChecked,
         Boolean(paired?.machine.online)
     );
-    const sshConnected = isSshConnected(status, environment) || updating;
-    const subtitle = [addressOf(environment), paired?.needsCode ? m.web_confirm_this_client() : undefined]
-        .filter(Boolean)
-        .join(', ');
+    const sshConnected = isSshConnected(status, environment);
+    const address = { v0: addressOf(environment) };
+    const viaCloud = paired && !paired.needsCode;
+    const route = viaCloud
+        ? sshConnected && paired.machine.online
+            ? m.desktop_connections_connected_with_cloud_and_ssh_v0(address)
+            : m.desktop_connections_cloud_and_ssh_v0(address)
+        : sshConnected
+          ? m.desktop_connections_connected_with_ssh_v0(address)
+          : m.desktop_connections_ssh_address_v0(address);
+    const subtitle = [route, paired?.needsCode ? m.web_confirm_this_client() : undefined].filter(Boolean).join(', ');
     const showNotInstalled = Boolean(
-        needsInstallCheck && !isInstalling && !isUninstalling && !checkingInstall && installChecked
+        needsInstallCheck && !installing && !isUninstalling && !checkingInstall && installChecked
     );
     const showFailureRow = Boolean(
-        !isInstalling && !isUninstalling && !checkingInstall && !showNotInstalled && status.state === 'failed'
+        !installing && !isUninstalling && !checkingInstall && !showNotInstalled && status.state === 'failed'
     );
     const showUpdateAvailable = Boolean(
-        (status.state === 'connected' || updating) && !isUninstalling && updateCheck?.available
+        !managedUpdate && status.state === 'connected' && !updating && !isUninstalling && updateCheck?.available
     );
     const showNotice = Boolean(
-        !isInstalling &&
+        !installing &&
             !isUninstalling &&
             (status.state === 'needs-trust' ||
                 status.state === 'reconnecting' ||
@@ -551,24 +594,26 @@ export function RemoteMachineSshRow({
         environment.distro ??
         paired?.machine.capabilities?.distro;
     const RowIcon = distro ? linuxDistroIcon(distro) : Server;
+    const sshAutoUpdate =
+        environment.transport !== 'direct' &&
+        status.state === 'connected' &&
+        typeof bridge.serverAutoUpdate === 'function';
+    const autoUpdate = sshAutoUpdate
+        ? (enabled?: boolean) => bridge.serverAutoUpdate(environment.id, enabled)
+        : cloudAutoUpdate;
 
     return (
-        <SettingsLayout.Card as="li" divided className={styles.sshItem} aria-label={displayName}>
+        <SettingsLayout.Card divided className={styles.sshItem} aria-label={displayName}>
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>
                         <RowIcon size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
-                        <div className={styles.pairedNameRow}>
-                            <Text variant="sm" weight="medium" truncate>
-                                {displayName}
-                            </Text>
-                            <Chip size="xs" tone={sshConnected ? 'success' : undefined}>
-                                SSH
-                            </Chip>
-                            {paired && !paired.needsCode && <Chip size="xs">{m.desktop_connections_paired()}</Chip>}
-                        </div>
+                        <DeviceName
+                            name={displayName}
+                            onRename={!paired || (paired.isOwner && !paired.needsCode) ? rename : undefined}
+                        />
                         <Text variant="xs" color="secondary" truncate>
                             {subtitle}
                         </Text>
@@ -622,29 +667,26 @@ export function RemoteMachineSshRow({
                             <Menu
                                 aria-label={`${displayName} actions`}
                                 size="md"
+                                selectionAppearance="control"
                                 onAction={key => {
                                     if (key === 'connect') connect();
                                     else if (key === 'disconnect') {
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
-                                    else if (key === 'rename' && paired) {
-                                        openRenameMachineDialog(backends, paired.connection, paired.machine, {
-                                            maxLength: NAME_MAX_LENGTH,
-                                            onRenamed: async nextName => {
-                                                await bridge.save({
-                                                    ...inputOf(fieldsOf(environment), environment.id),
-                                                    name: nextName,
-                                                });
-                                            },
-                                        });
-                                    } else if (key === 'edit') {
+                                    else if (key === 'auto-update') return;
+                                    else if (key === 'edit') {
                                         openEnvironmentDialog({
                                             bridge,
                                             environment,
                                             ...(paired?.isOwner &&
                                                 !paired.needsCode && {
                                                     onSaved: async saved => {
-                                                        if (saved.name !== paired.machine.name) {
+                                                        if (
+                                                            saved.name !== paired.machine.name &&
+                                                            paired.connection.backendId &&
+                                                            saved.remoteMachineIds?.[paired.connection.backendId] ===
+                                                                paired.machine.id
+                                                        ) {
                                                             await renameMachine(
                                                                 backends,
                                                                 paired.connection,
@@ -674,34 +716,51 @@ export function RemoteMachineSshRow({
                                         isDisabled={running === 'disconnect'}
                                     />
                                 )}
-                                {environment.transport !== 'direct' && status.state === 'connected' && !isUpdating && (
-                                    <MenuItem
-                                        id="update"
-                                        text={
-                                            updateCheck?.available
-                                                ? m.desktop_connections_update_server()
-                                                : m.desktop_connections_check_for_server_updates()
+                                {!managedUpdate &&
+                                    environment.transport !== 'direct' &&
+                                    status.state === 'connected' &&
+                                    !isUpdating && (
+                                        <MenuItem
+                                            id="update"
+                                            text={
+                                                updateCheck?.available
+                                                    ? m.desktop_connections_update_server()
+                                                    : m.desktop_connections_check_for_server_updates()
+                                            }
+                                            icon={<Refresh />}
+                                            isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
+                                        />
+                                    )}
+                                {managedUpdate && (
+                                    <ServerUpdateMenuSection
+                                        targetKey={`device:${environment.id}:${status.state}`}
+                                        request={managedUpdate}
+                                    />
+                                )}
+                                {autoUpdate && !isInstalling && !isUpdating && !isUninstalling && (
+                                    <ServerAutoUpdateMenuSection
+                                        targetKey={
+                                            sshAutoUpdate
+                                                ? `ssh:${environment.id}`
+                                                : `cloud:${cloudAutoUpdateKey ?? paired?.machine.id ?? environment.id}`
                                         }
-                                        icon={<Refresh />}
-                                        isDisabled={isInstallationRunning || checkingUpdate || running === 'update'}
+                                        request={autoUpdate}
                                     />
                                 )}
                                 <MenuItem
                                     id="edit"
-                                    text={m.desktop_settings_copy_edit()}
+                                    text={m.desktop_connections_edit_ssh_connection()}
                                     icon={<EditPen />}
-                                    isDisabled={live || waiting || isUninstalling}
+                                    title={editBlocked}
+                                    isDisabled={Boolean(editBlocked)}
                                 />
-                                {paired && paired.isOwner && !paired.needsCode && (
-                                    <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />
-                                )}
                                 <MenuSeparator />
                                 <MenuItem
                                     id="remove"
                                     text={m.common_remove()}
                                     icon={<Trash />}
                                     isDanger
-                                    isDisabled={isInstalling || isUpdating || isUninstalling}
+                                    isDisabled={isUninstalling}
                                 />
                             </Menu>
                         </Popover>
@@ -710,7 +769,7 @@ export function RemoteMachineSshRow({
             </div>
             {showDetails && (
                 <div className={styles.sshDetails}>
-                    {showUpdateAvailable && updateCheck && (
+                    {showUpdateAvailable && (
                         <div className={styles.sshInstallRow}>
                             <Text variant="sm" color="secondary" className={styles.sshDetailText}>
                                 {m.desktop_settings_ssh_update_available()}
@@ -719,12 +778,10 @@ export function RemoteMachineSshRow({
                                 variant="filled"
                                 color="contrast"
                                 size="sm"
-                                spinnerPlacement="start"
-                                isPending={updating}
-                                isDisabled={isInstallationRunning && !updating}
+                                isDisabled={isInstallationRunning}
                                 onPress={triggerUpdate}
                             >
-                                {updating ? m.desktop_updating() : m.desktop_connections_update_server()}
+                                {m.desktop_connections_update_server()}
                             </Button>
                         </div>
                     )}
@@ -737,14 +794,10 @@ export function RemoteMachineSshRow({
                                 variant="filled"
                                 color="contrast"
                                 size="sm"
-                                spinnerPlacement="start"
-                                isPending={isInstalling || running === 'install'}
-                                isDisabled={running !== undefined && running !== 'install'}
+                                isDisabled={isInstallationRunning || running !== undefined}
                                 onPress={confirmInstallServer}
                             >
-                                {isInstalling || running === 'install'
-                                    ? m.desktop_installing()
-                                    : m.desktop_connections_install_server()}
+                                {m.desktop_connections_install_server()}
                             </Button>
                         </div>
                     )}
@@ -773,7 +826,7 @@ export function RemoteMachineSshRow({
                                         size="sm"
                                         spinnerPlacement="start"
                                         isPending={running === 'connect'}
-                                        isDisabled={isInstalling}
+                                        isDisabled={installing}
                                         onPress={connect}
                                     >
                                         {running === 'connect' ? m.desktop_connections_connecting() : 'Reconnect'}

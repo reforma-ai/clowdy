@@ -5,6 +5,8 @@ import { isTerminalSize, TERMINAL_SCROLLBACK } from '@clowdy/protocol';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Terminal } from '@xterm/headless';
 
+import { type Pty, probeForegroundProcess, type SpawnPty } from './pty';
+
 import type {
     FolderId,
     ProjectId,
@@ -13,7 +15,6 @@ import type {
     TerminalState,
     WorkspaceId,
 } from '@clowdy/protocol';
-import type { Pty, SpawnPty } from './pty';
 import type { Shell } from './shell';
 
 /** Output is passed on once per turn of the event loop, or at once when this much has piled up: a burst becomes few frames, a keystroke's echo waits no longer than a turn. */
@@ -29,6 +30,9 @@ const LOG_DELAY_MS = 1000;
 const PROMPT_QUIET_MS = 150;
 /** The most `typeWhenReady` waits for a shell that prints nothing, or never stops: it types then, and the terminal's own queue holds the line until the shell reads. */
 const PROMPT_MAX_WAIT_MS = 3000;
+
+/** How often attached terminals check whether the shell started or finished a foreground command. */
+const BUSY_POLL_MS = 500;
 
 /** DECSET mouse report encodings (UTF-8, SGR, urxvt, SGR pixels); setting one replaces the other. */
 const MOUSE_ENCODINGS = new Set([1005, 1006, 1015, 1016]);
@@ -52,6 +56,10 @@ export interface TerminalSpec {
     onCancel?: () => void;
     /** A trusted operation may inspect output as well as displaying it. */
     onOutput?: (data: Uint8Array) => void;
+    /** Seam for tests: reports whether a shell `pid` is currently running a foreground command. */
+    probeBusy?: (pid: number) => boolean | Promise<boolean>;
+    /** Seam for tests: how often attached clients poll `probeBusy`. */
+    busyPollMs?: number;
 }
 
 export type ScreenMessage = Extract<TerminalServerMessage, { type: 'screen' }>;
@@ -61,6 +69,7 @@ export interface TerminalListener {
     /** The whole screen, first and again whenever the client has to start over. Output after it continues from exactly there. */
     screen: (message: ScreenMessage) => void;
     output: (data: Uint8Array) => void;
+    busy?: (busy: boolean) => void;
     exit: (exitCode: number) => void;
     /** The terminal was closed: nothing more will come, and attaching again finds it gone. */
     gone: () => void;
@@ -69,6 +78,8 @@ export interface TerminalListener {
 interface Attachment {
     /** Output that came while the screen was being taken, by batch number; `undefined` once the client is up to date. */
     queue: Array<{ seq: number; data: Uint8Array }> | undefined;
+    /** Latest busy transition that arrived while the screen was being taken; delivered right after the screen. */
+    busy?: boolean;
 }
 
 function concat(chunks: Uint8Array[], size: number): Uint8Array {
@@ -119,6 +130,9 @@ export class TerminalSession {
     #logWrites: Promise<void> = Promise.resolve();
     /** A line waiting for the prompt (`typeWhenReady`), with the timers that decide when. */
     #typing: { text: string; quiet?: ReturnType<typeof setTimeout>; limit: ReturnType<typeof setTimeout> } | undefined;
+    #busy = false;
+    #busyTimer: ReturnType<typeof setInterval> | undefined;
+    #busyPromise: Promise<boolean> | undefined;
 
     constructor(
         readonly id: string,
@@ -157,6 +171,10 @@ export class TerminalSession {
         return this.#pty?.pid;
     }
 
+    get isBusy(): boolean {
+        return this.isRunning && this.#busy;
+    }
+
     info(): TerminalInfo {
         const { projectId, folderId, workspaceId, cwd, shell } = this.spec;
 
@@ -173,7 +191,27 @@ export class TerminalSession {
             exitCode: this.#exitCode,
             createdAt: this.createdAt,
             ...(this.spec.logPath !== undefined && { logPath: this.spec.logPath }),
+            ...(this.isBusy && { busy: true }),
         };
+    }
+
+    /** Probes the shell's foreground command state asynchronously and notifies attached listeners if it changed. */
+    refreshBusy(): Promise<boolean> {
+        this.#busyPromise ??= this.#runBusyProbe();
+
+        return this.#busyPromise;
+    }
+
+    async #runBusyProbe(): Promise<boolean> {
+        try {
+            const next = await this.#probeBusyAsync();
+
+            this.#applyBusy(next);
+
+            return this.isBusy;
+        } finally {
+            this.#busyPromise = undefined;
+        }
     }
 
     /** Starts the shell. Throws when the program cannot be started; nothing of the session is left running then. */
@@ -238,6 +276,11 @@ export class TerminalSession {
         const attachment: Attachment = { queue: [] };
 
         this.#clients.set(listener, attachment);
+        await this.refreshBusy();
+
+        if (this.#clients.get(listener) !== attachment) {
+            return;
+        }
 
         const screen = await this.#screen();
 
@@ -248,8 +291,11 @@ export class TerminalSession {
 
         const { message, seq } = screen;
         const queued = attachment.queue ?? [];
+        const pendingBusy = attachment.busy;
 
         attachment.queue = undefined;
+        attachment.busy = undefined;
+        this.#startBusyPoll();
         listener.screen(message);
 
         for (const { seq: batch, data } of queued) {
@@ -258,10 +304,17 @@ export class TerminalSession {
                 listener.output(data);
             }
         }
+
+        if (pendingBusy !== undefined && pendingBusy !== Boolean(message.busy)) {
+            listener.busy?.(pendingBusy);
+        }
     }
 
     detach(listener: TerminalListener): void {
         this.#clients.delete(listener);
+        if (this.#clients.size === 0) {
+            this.#stopBusyPoll();
+        }
     }
 
     /** Kills the shell, frees the mirror and tells the clients the terminal is gone. */
@@ -269,6 +322,8 @@ export class TerminalSession {
         if (this.#disposed) return;
         if (this.isRunning) this.spec.onCancel?.();
         this.#disposed = true;
+        this.#stopBusyPoll();
+        this.#busy = false;
         this.#dropTyping();
         clearTimeout(this.#logTimer);
         this.#removeLog();
@@ -357,6 +412,8 @@ export class TerminalSession {
     }
 
     #ended(exitCode: number): void {
+        this.#stopBusyPoll();
+        this.#busy = false;
         this.#dropTyping();
         this.#flush();
         // What the shell printed last is in the log at once, not a second later.
@@ -400,9 +457,50 @@ export class TerminalSession {
             rows: this.#rows,
             state: this.#state,
             ...(this.#exitCode !== undefined && { exitCode: this.#exitCode }),
+            ...(this.isBusy && { busy: true }),
         };
 
         return { message, seq: this.#seq };
+    }
+
+    async #probeBusyAsync(): Promise<boolean> {
+        if (!this.isRunning || this.#disposed) return false;
+        if (this.spec.shell.name === 'operation') return true;
+        const pid = this.#pty?.pid;
+        if (pid === undefined) return false;
+        if (this.spec.probeBusy) return await this.spec.probeBusy(pid);
+        return await probeForegroundProcess(pid, this.spec.shell);
+    }
+
+    #applyBusy(next: boolean): void {
+        const resolved = this.isRunning && !this.#disposed && next;
+        if (resolved === this.#busy) return;
+
+        this.#busy = resolved;
+
+        for (const [listener, attachment] of this.#clients) {
+            if (attachment.queue) {
+                attachment.busy = resolved;
+            } else {
+                listener.busy?.(resolved);
+            }
+        }
+    }
+
+    #startBusyPoll(): void {
+        if (this.#busyTimer || !this.isRunning || this.#disposed) return;
+        this.#busyTimer = setInterval(() => {
+            if (!this.isRunning || this.#disposed || this.#clients.size === 0) return;
+            void this.refreshBusy();
+        }, this.spec.busyPollMs ?? BUSY_POLL_MS);
+        this.#busyTimer.unref?.();
+    }
+
+    #stopBusyPoll(): void {
+        if (this.#busyTimer) {
+            clearInterval(this.#busyTimer);
+            this.#busyTimer = undefined;
+        }
     }
 
     /** Watches DECSET/DECRST and RIS without consuming them; the mirror still applies each. */

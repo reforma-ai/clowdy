@@ -107,6 +107,7 @@ import type {
     WorkerPhysicalClientTrustRequests,
     WorkspaceId,
 } from '@clowdy/protocol';
+import type { TransportCapabilities } from './channelConfig';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 /** What git said of a clone while it runs: its own line (`Receiving objects`) with its percent when it gave one. */
@@ -182,7 +183,12 @@ export interface ResolvedPath {
     relative: string | null;
 }
 
-export type AnnotationDraftState = { revision: number; annotations: import('@clowdy/protocol').BrowserAnnotation[] };
+export type AnnotationDraftState = {
+    revision: number;
+    annotations: import('@clowdy/protocol').BrowserAnnotation[];
+    /** Present on reads through a saved draft key after it has become a chat. */
+    boundChatId?: ChatId;
+};
 export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
 
 export interface ProjectSnapshotQuery {
@@ -191,10 +197,19 @@ export interface ProjectSnapshotQuery {
 
 /** The only way the UI talks to a daemon. */
 export interface Transport {
+    readonly capabilities?: TransportCapabilities;
     /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
     readonly isLocal?: boolean;
     /** Optional diagnostics for a live HTTP connection. */
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
+    /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
+    wake?: () => void;
+    /** Updates the in-memory bearer token without dropping open sockets. */
+    setToken?: (token: string) => void;
+    /** Updates the target daemon address and bearer token after a move or restart. */
+    setAddress?: (address: { url: string; token: string; isLocal?: boolean; backendTunnel?: boolean }) => void;
+    /** Closes underlying sockets and releases global wake listeners. */
+    close?: () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;
     getProjectSnapshot: (projectId: ProjectId, query?: ProjectSnapshotQuery) => Promise<ProjectSnapshot>;
     /**
@@ -708,7 +723,11 @@ export interface Transport {
     /** Reads pending client confirmation requests from this computer's saved enrollment. */
     listPhysicalClientTrustRequests: (backendId: string) => Promise<WorkerPhysicalClientTrustRequests>;
     /** Issues and displays a confirmation code from this computer's saved enrollment. */
-    showPhysicalClientTrustCode: (backendId: string, requestId: string) => Promise<WorkerPhysicalClientTrustCode>;
+    showPhysicalClientTrustCode: (
+        backendId: string,
+        requestId: string,
+        ifUnissued?: boolean
+    ) => Promise<WorkerPhysicalClientTrustCode>;
     /** Redeems a one-time code a member made on the backend: this daemon becomes a machine of it. Refused with the backend's own reason. */
     pairBackendWorker: (request: WorkerBackendPairRequest) => Promise<WorkerBackendPairResult>;
     /** Leaves a backend on this computer only: its membership and the links to it go; the backend keeps its data. */

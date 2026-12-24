@@ -1,55 +1,39 @@
 import { toast } from '@clowdy/components/Toast';
-import { GITHUB_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
+import { action, observable } from 'mobx';
 
 import type { DesktopBridge } from './bridge/bridge';
 import type { Transport } from './daemon/transport';
 
 /** How often an installed update asks whether the daemon is idle yet. */
 const IDLE_CHECK_MS = 10_000;
-const CHANGELOG_LINK = {
-    get label() {
-        return m.desktop_update_view_changelog();
-    },
-    href: `${GITHUB_URL}/blob/main/CHANGELOG.md`,
-};
+
+type RestartOffer = (() => void) | null;
+export const updateOffer = observable.box<RestartOffer>(null);
+const setUpdateOffer = action((offer: RestartOffer) => updateOffer.set(offer));
+export const dismissUpdateOffer = () => setUpdateOffer(null);
 
 export interface UpdateOfferOptions {
     intervalMs?: number;
-    /** Shows the offer and returns its key; `restart` is what its button does. */
-    show?: (restart: () => void) => string;
-    close?: (key: string) => void;
+    onOffer?: (restart: RestartOffer) => void;
 }
 
-const showToast = (restart: () => void) =>
-    toast.info({
-        title: m.desktop_settings_copy_update_ready(),
-        message: m.desktop_update_restart_description(),
-        timeout: 0,
-        actionLink: CHANGELOG_LINK,
-        action: { label: m.desktop_settings_about_restart(), onPress: restart },
-    });
-
 export function showUpdateApplied(): void {
-    toast.info({ title: m.desktop_update_applied(), timeout: 0, actionLink: CHANGELOG_LINK });
+    toast.info({ title: m.desktop_update_applied(), timeout: 0 });
 }
 
 /**
- * An OTA bundle starts at the next launch, and the app may stay open for weeks. Offers the restart in a toast once one
- * is installed, but only when the daemon has no run in progress (an unknown count is busy): the daemon of the new
- * bundle then replaces it at once, and the new interface never talks to an old one. It asks every few seconds, offers
- * once for each installed bundle, and leaves the toast up until it is answered or closed. Settings > About has the same
- * button at any time. Returns a function that stops it.
+ * Offers a restart in the Chats sidebar once a bundle is installed and the daemon is idle. An unknown run count
+ * counts as busy. Offers once per bundle until dismissed or superseded. Settings > About has the same action at any time.
  */
 export function watchUpdates(
     bridge: Pick<DesktopBridge, 'getUpdateStatus' | 'onUpdateStatus' | 'restartToUpdate'>,
     transport: Pick<Transport, 'getHealth'>,
-    { intervalMs = IDLE_CHECK_MS, show = showToast, close = key => toast.queue.close(key) }: UpdateOfferOptions = {}
+    { intervalMs = IDLE_CHECK_MS, onOffer = setUpdateOffer }: UpdateOfferOptions = {}
 ): () => void {
     /** The installed bundle that waits for a restart, and the one the person was last offered. */
     let ready: number | null = null;
     let offered: number | null = null;
-    let offer: string | undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
     let asking = false;
     let stopped = false;
@@ -75,7 +59,7 @@ export function watchUpdates(
             if (stopped || activeRuns !== 0 || ready !== bundle) return;
 
             offered = bundle;
-            offer = show(() => void bridge.restartToUpdate());
+            onOffer(() => void bridge.restartToUpdate());
             stopAsking();
         } catch {
             // No daemon answers now: it is asked again.
@@ -87,11 +71,8 @@ export function watchUpdates(
     const follow = (next: number | null) => {
         if (next === ready) return;
 
+        if (ready !== null && ready === offered) onOffer(null);
         ready = next;
-
-        if (offer) close(offer);
-
-        offer = undefined;
         stopAsking();
 
         if (next === null) return;
@@ -114,5 +95,6 @@ export function watchUpdates(
         stopped = true;
         stopAsking();
         stopListening();
+        if (ready !== null && ready === offered) onOffer(null);
     };
 }

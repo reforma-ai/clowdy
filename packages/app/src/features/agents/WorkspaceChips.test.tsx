@@ -1450,7 +1450,7 @@ describe('the first message', () => {
         // The place stays, and cannot be changed: the chat was already made in that worktree.
         expect(chip()?.getAttribute('aria-label')).toBe('Where it runs: New worktree from origin/main');
         expect(chip()?.disabled).toBe(true);
-        expect(line()).toContain('Message ready to retry');
+        expect(line()).not.toContain('Message ready to retry');
 
         commands.mockRestore();
         await draw(() => ui().openDraft());
@@ -1467,7 +1467,7 @@ describe('the first message', () => {
         expect(editor().getText()).toBe('First try');
         expect(chip()?.getAttribute('aria-label')).toBe('Where it runs: New worktree from origin/main');
         expect(chip()?.disabled).toBe(true);
-        expect(line()).toContain('Message ready to retry');
+        expect(line()).not.toContain('Message ready to retry');
         await act(async () => {
             field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         });

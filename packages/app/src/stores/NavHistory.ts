@@ -1,8 +1,10 @@
 import { compareStructural, makeAutoObservable, observableShallow, reaction, when } from 'mobx';
 
 import { ancestorRuns, chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
+import { samePath } from '../features/agents/workspaceChoice';
 
-import type { ChatId, Project, ProjectId, TaskId } from '@clowdy/protocol';
+import type { ChatId, FolderId, Project, ProjectId, TaskId, WorkspaceId } from '@clowdy/protocol';
+import type { CheckoutSelection } from '../features/sidePanel/currentPlace';
 import type { ProjectState } from './ProjectState';
 import type { ProjectView, UiStore } from './UiStore';
 
@@ -72,6 +74,39 @@ export class NavHistory {
 
     forward(): void {
         this.#go(1);
+    }
+
+    /** Removes a deleted worktree's overview from both directions of history. */
+    forgetWorktree(
+        projectId: ProjectId,
+        daemonId: string | null,
+        folderId: FolderId,
+        path: string,
+        workspaceId?: WorkspaceId
+    ): void {
+        const matches = (checkout: CheckoutSelection | null | undefined) => {
+            const workspace = checkout?.workspace;
+            return (
+                checkout?.daemonId === daemonId &&
+                workspace?.folderId === folderId &&
+                (workspaceId === undefined ? samePath(workspace.path, path) : workspace.id === workspaceId)
+            );
+        };
+        const ui = this.host.ui.forProject(projectId);
+        if (matches(ui.checkout)) {
+            ui.openChat(null);
+            // Keep later destinations when the removed overview is the current history entry.
+            if (this.host.selectedProjectId === projectId && matches(this.entries[this.index]?.checkout)) {
+                const current = this.#observe();
+                if (current) this.entries[this.index] = current;
+            }
+        }
+        const index = this.index;
+        this.entries = this.entries.filter((entry, at) => {
+            if (entry.projectId !== projectId || !matches(entry.checkout)) return true;
+            if (at <= index) this.index--;
+            return false;
+        });
     }
 
     /** Returns to the last available place in this project after its current draft is closed. */
@@ -192,7 +227,7 @@ export class NavHistory {
 
         const ui = this.host.ui.forProject(projectId);
         const list = visibleChats([...state.chats.values()], ui.chatOrder);
-        const selection = resolveSelection(state.chats, list, state.runs, ui.chatId, ui.runId, ui.draft);
+        const selection = resolveSelection(state.chats, list, state.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
 
         return selection.chat && !selection.run ? { projectId, chatId: selection.chat.id } : undefined;
     }

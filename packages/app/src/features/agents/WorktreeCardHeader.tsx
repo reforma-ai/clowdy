@@ -1,32 +1,71 @@
 import { RowActionButton, RowControls } from '@clowdy/components/List';
-import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
+import { Popover, useRowContextMenu } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, Folder, More, NewChat, WorktreeFolder } from '@clowdy/icons/14';
+import { Archive, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
-import { useEffect, useRef, useState } from 'react';
+import { observer } from 'mobx-react-lite';
+import { useRef, useState } from 'react';
 
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
-import { displayError } from '../../shared/i18nDaemon';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { openInTerminal } from '../terminal/openInTerminal';
+import { terminalsStoreOf, useBusyTerminalCount } from '../terminal/useTerminalsStore';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
+import { beginCheckoutPanelNavigation } from './checkoutPanelNavigation';
 import { GroupHeader } from './GroupHeader';
+import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { samePath, worktreeLabel } from './workspaceChoice';
 
 import type { Chat, ChatWorkspace } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent, ReactNode } from 'react';
+import type { Transport } from '../../daemon/transport';
+import type { ProjectState, ProjectUi, RootStore } from '../../stores';
+import type { Place } from '../sidePanel/currentPlace';
 import type { ThreadsActivity } from './agentTree';
 import type { WorktreeCard } from './worktreeCards';
 
-const placeRequests = new WeakMap<object, number>();
+/** Resolves a `WorktreeCard`'s daemon place, registering an unrecorded existing worktree when opened. */
+async function resolveCardPlace(
+    root: RootStore,
+    ui: ProjectUi,
+    project: ProjectState,
+    card: WorktreeCard,
+    cardTransport: Transport,
+    isCurrent: () => boolean
+): Promise<Place | undefined> {
+    let selected: ChatWorkspace | undefined = card.main ? undefined : card.workspace;
+    if (!card.main && !selected) {
+        try {
+            selected = await openWorktreeWorkspace(cardTransport, project.id, card.folder.id, card.path);
+        } catch (error) {
+            if (isCurrent())
+                toast.error({
+                    message: error instanceof Error ? error.message : m.desktop_conversation_couldn_t_open_this_path(),
+                });
+            return undefined;
+        }
+        if (!isCurrent()) return undefined;
+        if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
+            root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
+        }
+    }
+    if (
+        !isCurrent() ||
+        (!card.main &&
+            (!selected?.ready || selected.folderId !== card.folder.id || !samePath(selected.path, card.path)))
+    )
+        return undefined;
 
-export function WorktreeCardHeader({
+    return selected ? { folder: card.folder, workspace: selected } : { folder: card.folder };
+}
+
+export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     card,
     pullRequestStatus,
     collapsed,
@@ -51,21 +90,54 @@ export function WorktreeCardHeader({
     folderBoundary?: boolean;
     isChatMoveTarget?: boolean;
 }) {
+    const root = useRootStore();
     const contextProject = useProjectState();
     const project = card.projectState ?? contextProject;
     const ui = useProjectUi();
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
-    const [menuOpen, setMenuOpen] = useState(false);
     const [archiveOpen, setArchiveOpen] = useState(false);
-    const actionsRef = useRef<HTMLButtonElement>(null);
+    const rowRef = useRef<HTMLDivElement>(null);
+    const contextMenu = useRowContextMenu({ rowSelector: '[role="row"][data-key]' });
+    const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
+    const draft = ui.draftWorkspaceRow;
+    const workspaceId = card.main
+        ? undefined
+        : (card.workspace?.id ??
+          card.actual?.workspaceId ??
+          (draft && draft.folderId === card.folder.id && samePath(draft.path, card.path) ? draft.id : undefined));
+    const cardAvailable =
+        !card.missing &&
+        !card.pending &&
+        card.workspace?.ready !== false &&
+        card.daemonStatus !== 'offline' &&
+        card.daemonStatus !== 'revoked';
+    const daemonConnected =
+        card.isLocal !== false || card.daemonStatus === undefined || card.daemonStatus === 'connected';
+    const busyTerminalCount = useBusyTerminalCount(
+        cardTransport,
+        project.id,
+        card.folder.id,
+        workspaceId,
+        secondaryReady && cardAvailable && daemonConnected && (card.main || workspaceId !== undefined)
+    );
+    const openBusyTerminal = async () => {
+        if (!cardAvailable || !daemonConnected) return;
+        const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
+        const place = await resolveCardPlace(root, ui, project, card, cardTransport, isCurrent);
+        if (!place) return;
+        const terminals = terminalsStoreOf(cardTransport);
+        const busy = terminals
+            .sessionsOf(project.id, card.folder.id, place.workspace?.id)
+            .find(session => session.isBusy);
+        if (busy) terminals.select(busy);
+        ui.setSidePanelPlace(place);
+        ui.openSidePanelTab('terminal');
+    };
     const openArchive = () => {
         contextMenu.close();
-        setMenuOpen(false);
         setArchiveOpen(true);
     };
-    const contextMenu = useContextMenu();
-    useEffect(() => contextMenu.close, [contextMenu.close]);
     const newChat =
         onNewChat ??
         (() =>
@@ -82,18 +154,13 @@ export function WorktreeCardHeader({
           ? m.desktop_conversation_worktree()
           : worktreeLabel(card);
     const title = branch ? `${card.folderName}, ${branch}` : card.folderName;
-    const status = card.pending
-        ? m.desktop_conversation_worktree_not_prepared_yet()
-        : card.missing
-          ? m.desktop_conversation_worktree_no_longer_exists()
-          : undefined;
     const openContextMenu = (event: MouseEvent) => {
         event.stopPropagation();
-        setMenuOpen(false);
         contextMenu.areaProps.onContextMenu(event);
     };
     return (
         <GroupHeader
+            ref={rowRef}
             id={id ?? card.key}
             text={title}
             collapsed={collapsed}
@@ -121,76 +188,72 @@ export function WorktreeCardHeader({
             className={styles.worktreeHeader}
             data-missing={card.missing || undefined}
             data-pending={card.pending || undefined}
-            data-open={menuOpen || contextMenu.isOpen || archiveOpen || undefined}
+            data-open={contextMenu.isOpen || archiveOpen || undefined}
             onContextMenu={openContextMenu}
+            render={props => <div {...props} onKeyDownCapture={contextMenu.areaProps.onKeyDown} />}
             endAffix={
                 <RowControls className={styles.worktreeActions} onContextMenu={openContextMenu}>
-                    {contextMenu.isOpen && (
-                        <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
-                            <ProjectUiProvider value={ui}>
-                                <ProjectProvider value={project}>
-                                    <PlaceTransportProvider value={cardTransport}>
-                                        <WorktreeCardMenu
-                                            card={card}
-                                            onClose={contextMenu.close}
-                                            onNewChat={newChat}
-                                            onArchive={openArchive}
-                                        />
-                                    </PlaceTransportProvider>
-                                </ProjectProvider>
-                            </ProjectUiProvider>
-                        </Popover>
+                    {(contextMenu.isOpen || archiveOpen) && (
+                        <ProjectUiProvider value={ui}>
+                            <ProjectProvider value={project}>
+                                <PlaceTransportProvider value={cardTransport}>
+                                    {contextMenu.isOpen && (
+                                        <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
+                                            <WorktreeCardMenu
+                                                card={card}
+                                                onClose={contextMenu.close}
+                                                onNewChat={newChat}
+                                                onArchive={openArchive}
+                                            />
+                                        </Popover>
+                                    )}
+                                    {archiveOpen && (
+                                        <Popover
+                                            triggerRef={rowRef}
+                                            isOpen={archiveOpen}
+                                            onOpenChange={setArchiveOpen}
+                                            placement="bottom end"
+                                            spacing="xs"
+                                            width={280}
+                                        >
+                                            <ArchiveList
+                                                chats={archivedChats}
+                                                onClose={() => setArchiveOpen(false)}
+                                                showContext
+                                            />
+                                        </Popover>
+                                    )}
+                                </PlaceTransportProvider>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
                     )}
-                    <span className={styles.worktreeActionButtons}>
-                        <Popover
-                            triggerRef={actionsRef}
-                            isOpen={archiveOpen}
-                            onOpenChange={setArchiveOpen}
-                            placement="bottom end"
-                            spacing="xs"
-                            width={280}
-                        >
-                            <ProjectUiProvider value={ui}>
-                                <ProjectProvider value={project}>
-                                    <PlaceTransportProvider value={cardTransport}>
-                                        <ArchiveList
-                                            chats={archivedChats}
-                                            onClose={() => setArchiveOpen(false)}
-                                            showContext
-                                        />
-                                    </PlaceTransportProvider>
-                                </ProjectProvider>
-                            </ProjectUiProvider>
-                        </Popover>
-                        <PopoverTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
-                            <RowActionButton
-                                ref={actionsRef}
-                                icon={<More />}
-                                label={`Worktree actions: ${title}${status ? ` — ${status}` : ''}`}
-                            />
-                            <Popover placement="bottom end" spacing="xs">
-                                <ProjectUiProvider value={ui}>
-                                    <ProjectProvider value={project}>
-                                        <PlaceTransportProvider value={cardTransport}>
-                                            <WorktreeCardMenu card={card} onNewChat={newChat} onArchive={openArchive} />
-                                        </PlaceTransportProvider>
-                                    </ProjectProvider>
-                                </ProjectUiProvider>
-                            </Popover>
-                        </PopoverTrigger>
+                    <RowActionButton
+                        className={styles.worktreeNewChat}
+                        icon={<NewChat />}
+                        label={m.desktop_chat_new_in_worktree({ title })}
+                        isDisabled={!cardAvailable}
+                        onPress={newChat}
+                    />
+                    {busyTerminalCount > 0 && (
                         <RowActionButton
-                            icon={<NewChat />}
-                            label={m.desktop_chat_new_in_worktree({ title })}
-                            isDisabled={
-                                card.missing ||
-                                card.pending ||
-                                card.workspace?.ready === false ||
-                                card.daemonStatus === 'offline' ||
-                                card.daemonStatus === 'revoked'
+                            className={styles.worktreeTerminal}
+                            icon={
+                                <span className={styles.worktreeTerminalIcon}>
+                                    <Terminal size={12} aria-hidden="true" />
+                                    <StatusDot className={styles.worktreeTerminalDot} size="sm" tone="success" />
+                                </span>
                             }
-                            onPress={newChat}
+                            label={`${m.desktop_terminal_running_commands({ count: busyTerminalCount })}\n${m.desktop_connections_open_in_terminal()}`}
+                            tooltip={
+                                <>
+                                    {m.desktop_terminal_running_commands({ count: busyTerminalCount })}
+                                    <br />
+                                    {m.desktop_connections_open_in_terminal()}
+                                </>
+                            }
+                            onPress={() => void openBusyTerminal()}
                         />
-                    </span>
+                    )}
                     {collapsed && activity && (
                         <span
                             className={styles.worktreeStatus}
@@ -212,7 +275,7 @@ export function WorktreeCardHeader({
             }
         />
     );
-}
+});
 
 /** Shared path menu with guarded worktree actions. */
 function WorktreeCardMenu({
@@ -224,7 +287,7 @@ function WorktreeCardMenu({
     card: WorktreeCard;
     onNewChat: () => void;
     onArchive: () => void;
-    onClose?: () => void;
+    onClose: () => void;
 }) {
     const root = useRootStore();
     const contextProject = useProjectState();
@@ -250,40 +313,9 @@ function WorktreeCardMenu({
     const git = { remoteUrl: folderGit?.remoteUrl, branch: card.branch, detached: card.branch === undefined };
     const openPlace = async (tab: 'files' | 'terminal') => {
         if (card.missing || card.pending || card.workspace?.ready === false) return;
-        const navigation = ui.navigationVersion;
-        const placeVersion = ui.beginSidePanelNavigation();
-        const request = (placeRequests.get(root) ?? 0) + 1;
-        placeRequests.set(root, request);
-        const isCurrent = () =>
-            placeRequests.get(root) === request &&
-            ui.navigationVersion === navigation &&
-            ui.sidePanelPlaceVersion === placeVersion &&
-            root.selectedProject?.id === root.uiProjectIdFor(project.id);
-        let selected = card.main ? undefined : card.workspace;
-        if (!card.main && !selected) {
-            const result = await cardTransport.command({
-                type: 'workspace.open',
-                projectId: project.id,
-                folderId: card.folder.id,
-                path: card.path,
-            });
-            if (!isCurrent()) return;
-            if (!result.ok) {
-                toast.error({ message: displayError(result.error) });
-                return;
-            }
-            selected = (result.data as { workspace: ChatWorkspace }).workspace;
-            if (selected?.id && typeof root.rememberWorkspaceDaemon === 'function') {
-                root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
-            }
-        }
-        if (
-            !isCurrent() ||
-            (!card.main &&
-                (!selected?.ready || selected.folderId !== card.folder.id || !samePath(selected.path, card.path)))
-        )
-            return;
-        const place = selected ? { folder: card.folder, workspace: selected } : { folder: card.folder };
+        const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
+        const place = await resolveCardPlace(root, ui, project, card, cardTransport, isCurrent);
+        if (!place) return;
         if (tab === 'files') {
             if (!(await openInFiles(root, project.id, place, '', { isCurrent })))
                 toast.error({ message: m.desktop_conversation_couldn_t_open_this_path() });

@@ -95,4 +95,30 @@ describe('attachment references', () => {
         expect(docMentions(doc)).toMatchObject([{ id: 'att_first', kind: 'attachment', label: 'Image 1' }]);
         expect(messageOf(doc)).toBe('See `attachment:att_first:Image 1` and `attachment:other:Image 2`');
     });
+
+    it('restores adjacent backticked references separated without spaces', () => {
+        const doc = restoreAttachmentReferences(
+            docOfMessage(
+                'Look `attachment:att_first:Image 1``attachment:att_second:Image 2``attachment:other:Image 3`'
+            ),
+            [first, second]
+        );
+        expect(docMentions(doc)).toMatchObject([
+            { id: 'att_first', kind: 'attachment', label: 'Image 1' },
+            { id: 'att_second', kind: 'attachment', label: 'Image 2' },
+        ]);
+        expect(messageOf(doc)).toBe(
+            'Look `attachment:att_first:Image 1` `attachment:att_second:Image 2` `attachment:other:Image 3`'
+        );
+    });
+
+    it('leaves references inside multi-backtick inline code spans untouched on edit', () => {
+        const doc = restoreAttachmentReferences(
+            docOfMessage(
+                'Keep `` `attachment:att_first:Image 1` `` and ``` `attachment:att_first:Image 1``attachment:att_second:Image 2` ```'
+            ),
+            [first, second]
+        );
+        expect(docMentions(doc)).toEqual([]);
+    });
 });

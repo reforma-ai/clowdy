@@ -25,6 +25,7 @@ import { gunzipSync } from 'node:zlib';
 import { isVersionAheadOf } from '@clowdy/lib/semver';
 import { PROTOCOL_VERSION } from '@clowdy/protocol';
 
+import { validateReleaseSource } from '../../daemon/server/auto-update-setting';
 import {
     type BundleManifest,
     MANIFEST_FILE,
@@ -46,6 +47,7 @@ import {
 import { buildServers, signServers } from './publish-ota-server';
 import { newestShell, shellTag } from './release-shell';
 
+import type { ReleaseSource } from '../../daemon/server/auto-update-setting';
 import type { BundleInfo } from '../src/main/bundle';
 
 const run = promisify(execFile);
@@ -53,7 +55,18 @@ const run = promisify(execFile);
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(desktopRoot, '../..');
 
-const OTA_TAG = 'ota';
+function devChannel(): boolean {
+    const channel = process.env.CLOWDY_RELEASE_CHANNEL;
+    if (channel !== undefined && channel !== 'dev') throw new Error('Invalid release channel');
+    return channel === 'dev';
+}
+
+function otaTag(): string {
+    return devChannel() ? 'ota-dev' : 'ota';
+}
+function serverTag(version: number): string {
+    return `server-${devChannel() ? 'dev-' : ''}${version}`;
+}
 
 /**
  * What the shell ships, relative to the repository: a change here since the shell's release means a bundle built now
@@ -166,11 +179,49 @@ export async function shellChangedSince(tag: string, root = repoRoot): Promise<b
 }
 
 async function publishedVersion(): Promise<number | null> {
-    const signed = await downloadAsset(OTA_TAG, MANIFEST_FILE);
+    const signed = await downloadAsset(otaTag(), MANIFEST_FILE);
 
     if (signed === undefined) return null;
 
     return parseManifest((JSON.parse(signed) as { body: string }).body).version;
+}
+
+/** Authenticate the moving server announcement before deciding whether it may advance. */
+export function shouldAdvanceServerAnnouncement(
+    signed: string | undefined,
+    publicKey: string,
+    version: number,
+    protocol: number
+): boolean {
+    if (signed === undefined) return true;
+    const current = openManifest(signed, publicKey);
+    if (current.version === version && current.protocol !== protocol)
+        throw new Error('Server announcement protocol conflicts with this version');
+    return current.version < version;
+}
+
+/** Called only after committing or byte-verifying all immutable server assets. */
+export async function publishServerAnnouncement(
+    manifestFile: string,
+    publicKey: string,
+    version: number,
+    protocol: number,
+    target: string
+): Promise<void> {
+    const candidate = openManifest(await readFile(manifestFile, 'utf8'), publicKey);
+    if (candidate.version !== version || candidate.protocol !== protocol)
+        throw new Error('Server announcement does not match the prepared release');
+    const tag = 'server-dev';
+    const current = await downloadAsset(tag, MANIFEST_FILE);
+    if (!shouldAdvanceServerAnnouncement(current, publicKey, version, protocol)) return;
+    if ((await releaseAssets(tag)) === undefined)
+        await createPrerelease({
+            tag,
+            title: 'Dev server updates',
+            notes: 'Signed discovery for immutable Dev Linux server packages',
+            target,
+        });
+    await uploadAssets(tag, [manifestFile], true);
 }
 
 /** The private key, checked against the public key the shells carry. */
@@ -238,17 +289,24 @@ export async function verifyBootstrap(dir: string, publicKey: string, shellVersi
     return manifest.archive.name;
 }
 
-async function prepareBootstrap(outdir: string): Promise<void> {
+function releaseSource(): ReleaseSource {
+    const repo = process.env.CLOWDY_RELEASE_REPO;
+    const publicKey = process.env.CLOWDY_OTA_PUBLIC_KEY;
+    if (!repo || !publicKey) throw new Error('CLOWDY_RELEASE_REPO and CLOWDY_OTA_PUBLIC_KEY are required');
+    return validateReleaseSource({ repo, publicKey, ...(devChannel() ? { channel: 'dev' } : {}) });
+}
+
+async function prepareBootstrap(outdir: string, source?: ReleaseSource): Promise<void> {
     if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Build must run without the signing key');
     await mkdir(outdir, { recursive: true });
     const { buildOtaBundle } = await import('./bundle');
     const { manifest } = await buildOtaBundle(outdir);
     await writeFile(path.join(outdir, '.bootstrap-unsigned.json'), JSON.stringify(manifest));
-    await buildServers(outdir, manifest.version, manifest.protocol);
+    await buildServers(outdir, manifest.version, manifest.protocol, source);
 }
 
 async function signBootstrap(outdir: string, testKeys?: { privateKey: string; publicKey: string }): Promise<void> {
-    if (!testKeys && !process.env.CLOWDY_OTA_PUBLIC_KEY) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required');
+    const repo = testKeys ? undefined : releaseSource().repo;
     const keys = testKeys ?? signingKeys();
     if (!keys) throw new Error('CLOWDY_OTA_SIGNING_KEY is required');
     const manifest = parseManifest(await readFile(path.join(outdir, '.bootstrap-unsigned.json'), 'utf8'));
@@ -257,13 +315,20 @@ async function signBootstrap(outdir: string, testKeys?: { privateKey: string; pu
         version: string;
     };
     await verifyBootstrap(outdir, keys.publicKey, version);
-    await signServers(outdir, manifest.version, manifest.protocol, keys.privateKey, keys.publicKey);
+    await signServers(
+        outdir,
+        manifest.version,
+        manifest.protocol,
+        keys.privateKey,
+        keys.publicKey,
+        repo,
+        devChannel() ? 'dev' : undefined
+    );
     console.log(`Verified bootstrap ${manifest.version}`);
 }
 
 async function publish(outdir: string): Promise<void> {
-    const publicKey = process.env.CLOWDY_OTA_PUBLIC_KEY;
-    if (!publicKey) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required');
+    const { publicKey, repo } = releaseSource();
     if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Publishing must run without the signing key');
 
     const { bundleInfo } = await import('./bundle');
@@ -275,7 +340,7 @@ async function publish(outdir: string): Promise<void> {
         published: await publishedVersion(),
     });
 
-    if (result.decision === 'skip') {
+    if (result.decision === 'skip' && !devChannel()) {
         console.log(`::notice title=No OTA bundle::${result.reason}`);
 
         return;
@@ -290,10 +355,18 @@ async function publish(outdir: string): Promise<void> {
     const archive = path.join(outdir, archiveName);
     const manifestFile = path.join(outdir, MANIFEST_FILE);
     const { openServers } = await import('./publish-ota-server');
-    const serverFiles = await openServers(outdir, publicKey, manifest.version, manifest.protocol);
-    const target = process.env.GITHUB_SHA ?? (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    const serverFiles = await openServers(
+        outdir,
+        publicKey,
+        manifest.version,
+        manifest.protocol,
+        repo,
+        devChannel() ? 'dev' : undefined
+    );
+    const target = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    const OTA_TAG = otaTag();
 
-    if ((await releaseAssets(OTA_TAG)) === undefined) {
+    if (result.decision === 'publish' && (await releaseAssets(OTA_TAG)) === undefined) {
         await createPrerelease({
             tag: OTA_TAG,
             title: 'OTA bundles',
@@ -303,17 +376,20 @@ async function publish(outdir: string): Promise<void> {
     }
 
     // One server release per bundle avoids exhausting a single release's asset limit.
-    const serverTag = `server-${manifest.version}`;
-    if ((await releaseAssets(serverTag)) === undefined) {
+    const serverReleaseTag = serverTag(manifest.version);
+    if ((await releaseAssets(serverReleaseTag)) === undefined) {
         await createPrerelease({
-            tag: serverTag,
+            tag: serverReleaseTag,
             title: `Server bundle ${manifest.version}`,
             notes: 'Linux server packages for this desktop bundle.',
             target,
         });
     }
     // Retain versioned assets forever. A retry may reuse only byte-identical files.
-    for (const [tag, file] of [[OTA_TAG, archive] as const, ...serverFiles.map(file => [serverTag, file] as const)]) {
+    for (const [tag, file] of [
+        ...(result.decision === 'publish' ? [[OTA_TAG, archive] as const] : []),
+        ...serverFiles.map(file => [serverReleaseTag, file] as const),
+    ]) {
         if (((await releaseAssets(tag)) ?? []).includes(path.basename(file))) {
             const existing = await mkdtemp(path.join(tmpdir(), 'clowdy-ota-existing-'));
             try {
@@ -326,7 +402,12 @@ async function publish(outdir: string): Promise<void> {
             }
         } else await uploadAssets(tag, [file]);
     }
-    await uploadAssets(OTA_TAG, [manifestFile], true);
+    // Announce only after every immutable Linux asset is uploaded or verified byte-for-byte.
+    // Re-read immediately before advancing: an old or retried run must never lower the server feed.
+    if (devChannel())
+        await publishServerAnnouncement(manifestFile, publicKey, manifest.version, manifest.protocol, target);
+    if (result.decision === 'publish') await uploadAssets(OTA_TAG, [manifestFile], true);
+    else console.log(`Desktop OTA skipped: ${result.reason}`);
 
     console.log(`Published bundle ${bundle.version}`);
 }
@@ -346,7 +427,41 @@ async function dryRun(outdir: string): Promise<void> {
 if (import.meta.main) {
     const [flag, dir] = process.argv.slice(2);
 
-    if (flag === '--prepare-bootstrap' && dir) await prepareBootstrap(path.resolve(dir));
+    if (flag === '--check-dev') {
+        if (!devChannel()) throw new Error('Dev channel required');
+        const version = await (await import('./bundle')).bundleVersion();
+        const tag = serverTag(version);
+        const existing = await releaseAssets(tag);
+        if (existing !== undefined) {
+            const released = await git(['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]);
+            const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+            if (released.code !== 0 || released.stdout.trim() !== head)
+                throw new Error(`Immutable release ${tag} does not target this checkout revision`);
+        }
+        const bundle = await (await import('./bundle')).bundleInfo();
+        const decision = decideOta({
+            bundle,
+            releases: await listReleases(),
+            shellChanged: await shellChangedSince(shellTag(bundle.minShell)),
+            published: await publishedVersion(),
+        });
+        const complete =
+            decision.decision === 'skip' &&
+            !shouldAdvanceServerAnnouncement(
+                await downloadAsset('server-dev', MANIFEST_FILE),
+                releaseSource().publicKey,
+                version,
+                bundle.protocol
+            ) &&
+            existing !== undefined &&
+            [
+                `server-manifest-${version}.json`,
+                `clowdy-server-${version}-linux-x64.tar.gz`,
+                `clowdy-server-${version}-linux-arm64.tar.gz`,
+            ].every(name => existing.includes(name));
+        if (process.env.GITHUB_OUTPUT)
+            await writeFile(process.env.GITHUB_OUTPUT, `build=${!complete}\n`, { flag: 'a' });
+    } else if (flag === '--prepare-bootstrap' && dir) await prepareBootstrap(path.resolve(dir), releaseSource());
     else if (flag === '--sign-bootstrap' && dir) await signBootstrap(path.resolve(dir));
     else if (flag === '--dry-run' && dir) await dryRun(path.resolve(dir));
     else if (flag === '--publish-prepared' && dir) await publish(path.resolve(dir));

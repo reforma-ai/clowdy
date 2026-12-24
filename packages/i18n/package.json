@@ -6,7 +6,7 @@
     "type": "module",
     "exports": {
         ".": "./src/index.ts",
-        "./daemon-messages": "./src/generated/daemon-messages.ts",
+        "./daemon-messages": "./src/daemon-messages.generated.ts",
         "./messages": "./src/generated/messages.js",
         "./react": "./src/react.tsx"
     },

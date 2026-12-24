@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { act, createRef } from 'react';
+import { act, createRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
 import { GridList, GridListItem } from './GridList';
+
+import type { Selection } from 'react-aria-components';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,4 +69,58 @@ it('draws only the rows in view and a few past them when virtualized, and hands 
     await act(async () => root.unmount());
     element.remove();
     vi.restoreAllMocks();
+});
+
+it('keeps the anchor of a controlled selection, so Shift and a press select the range from it', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+
+    function Controlled() {
+        const [selected, setSelected] = useState<Selection>(new Set());
+
+        return (
+            <GridList
+                aria-label="Rows"
+                selectionMode="multiple"
+                selectionBehavior="replace"
+                selectedKeys={selected === 'all' ? undefined : selected}
+                onSelectionChange={setSelected}
+            >
+                {['a', 'b', 'c', 'd'].map(id => (
+                    <GridListItem key={id} id={id} textValue={id}>
+                        {id}
+                    </GridListItem>
+                ))}
+            </GridList>
+        );
+    }
+
+    await act(async () => root.render(<Controlled />));
+
+    const row = (id: string) => element.querySelector(`[data-key="${id}"]`)!;
+    const press = (id: string, shiftKey = false) =>
+        act(async () => {
+            const init = {
+                bubbles: true,
+                cancelable: true,
+                pointerType: 'mouse',
+                button: 0,
+                isPrimary: true,
+                shiftKey,
+            };
+
+            row(id).dispatchEvent(new PointerEvent('pointerdown', init));
+            row(id).dispatchEvent(new PointerEvent('pointerup', init));
+            row(id).dispatchEvent(new MouseEvent('click', init));
+        });
+    const selected = () =>
+        [...element.querySelectorAll('[role="row"][aria-selected="true"]')].map(item => item.getAttribute('data-key'));
+
+    await press('b');
+    await press('d', true);
+
+    expect(selected()).toEqual(['b', 'c', 'd']);
+    await act(async () => root.unmount());
+    element.remove();
 });

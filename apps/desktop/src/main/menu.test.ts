@@ -81,6 +81,12 @@ describe('the View menu', () => {
         expect(owner.setFullScreen).toHaveBeenCalledExactlyOnceWith(true);
     });
 
+    test('does not bind a window-level close role on the main window menu', () => {
+        const windowMenu = items().find(item => item.role === 'windowMenu')?.submenu ?? [];
+
+        expect(windowMenu.some(item => item.role === 'close')).toBe(false);
+    });
+
     test('routes the Window menu and Close Ask shortcut to the owning window', () => {
         const owner = {
             isDestroyed: () => false,
@@ -189,10 +195,11 @@ describe('Check for Updates', () => {
         focusAsk = true;
         refresh();
         expect(findItem('check-for-updates', menu)?.enabled).toBe(false);
-        original.click!();
+        const settingsCheck = state.start();
         await Promise.resolve();
         expect(check).toHaveBeenCalledOnce();
         finish();
+        await settingsCheck;
         await vi.waitFor(() => expect(findItem('check-for-updates', menu)?.enabled).toBe(true));
     });
 });

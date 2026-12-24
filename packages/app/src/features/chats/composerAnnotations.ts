@@ -41,9 +41,11 @@ export function registerNewChatAnnotations(project: string, access: Access): voi
     projects.set(project, access);
 }
 function target(key: string): { access: Access; id: string } | undefined {
-    const match = /^@new-chat:([^:]+):(.+)$/.exec(key);
-    const access = match && projects.get(match[1]!);
-    return match && access ? { access, id: match[2]! } : undefined;
+    const prefix = '@new-chat:';
+    const separator = key.lastIndexOf(':');
+    if (!key.startsWith(prefix) || separator <= prefix.length || separator === key.length - 1) return undefined;
+    const access = projects.get(key.slice(prefix.length, separator));
+    return access ? { access, id: key.slice(separator + 1) } : undefined;
 }
 function changed() {
     revision++;
@@ -208,9 +210,12 @@ export function reconcileAnnotationReferences(
 /** The local journal mirrors the daemon collection; comment-edit text and pending pins stay local. */
 const lastKnown = new Map<string, AnnotationDraftState>();
 /** Ignore an older asynchronous response from the same draft, including after a chat switch. */
-export function mirrorAnnotationState(key: string, state: AnnotationDraftState): AnnotationDraftState {
+export function mirrorAnnotationState(key: string, state: AnnotationDraftState, draftId = key): AnnotationDraftState {
     const resolved = redirect(key);
-    const previous = lastKnown.get(resolved);
+    if (state.boundChatId && state.boundChatId !== resolved) return state;
+    // Revisions from a prior device cannot order responses from the current device.
+    const scope = JSON.stringify([resolved, resolved === key ? draftId : resolved]);
+    const previous = lastKnown.get(scope);
     if (previous && previous.revision > state.revision) return previous;
     const annotations = state.annotations.map(item => ({ ...item, owner: { ...item.owner, draftId: resolved } }));
     const local = annotationDraftOf(resolved);
@@ -220,17 +225,18 @@ export function mirrorAnnotationState(key: string, state: AnnotationDraftState):
     )
         throw new Error('Could not save browser comments');
     updateReferences(resolved, doc => reconcileAnnotationReferences(doc, annotations));
-    lastKnown.set(resolved, state);
+    lastKnown.set(scope, state);
     return state;
 }
 
 export async function refreshAnnotationDraft(
     transport: Pick<Transport, 'getAnnotationDraftState'>,
     projectId: ProjectId,
-    key: string
+    key: string,
+    draftId = key
 ): Promise<AnnotationDraftState> {
-    const state = await transport.getAnnotationDraftState(projectId, key);
-    return mirrorAnnotationState(key, state);
+    const state = await transport.getAnnotationDraftState(projectId, draftId);
+    return mirrorAnnotationState(key, state, draftId);
 }
 
 /** Mutations are based on the revision the editor actually displayed, never an implicit rebase. */
@@ -239,10 +245,18 @@ export async function replaceDraftAnnotations(
     projectId: ProjectId,
     key: string,
     revision: number,
-    annotations: BrowserAnnotation[]
+    annotations: BrowserAnnotation[],
+    draftId = key
 ): Promise<AnnotationDraftState> {
-    const state = await transport.replaceAnnotationDraftState(projectId, key, { revision, annotations });
-    return mirrorAnnotationState(key, state);
+    const state = await transport.replaceAnnotationDraftState(projectId, draftId, {
+        revision,
+        annotations: annotations.map(item =>
+            item.owner.projectId === projectId && item.owner.draftId === key && key !== draftId
+                ? { ...item, owner: { projectId, draftId } }
+                : item
+        ),
+    });
+    return mirrorAnnotationState(key, state, draftId);
 }
 
 /** Deleting a comment must use the revision displayed by the editor. */
@@ -251,13 +265,15 @@ export function deleteDraftAnnotation(
     projectId: ProjectId,
     key: string,
     displayed: AnnotationDraftState,
-    id: string
+    id: string,
+    draftId = key
 ): Promise<AnnotationDraftState> {
     return replaceDraftAnnotations(
         transport,
         projectId,
         key,
         displayed.revision,
-        displayed.annotations.filter(item => item.id !== id)
+        displayed.annotations.filter(item => item.id !== id),
+        draftId
     );
 }

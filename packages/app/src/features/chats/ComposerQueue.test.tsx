@@ -250,6 +250,20 @@ describe('the queue in the composer', () => {
                     }
                 ),
                 queued(
+                    'q-att-adjacent',
+                    'Two `attachment:att_01MAA4RPCB8FP3052WSDP860MF:Image 1``attachment:a-notes:Attachment 1``cht_01MA638H34ZEZ9AB4WXR9ZATBY`',
+                    {
+                        attachments: [screenshot, notes],
+                    }
+                ),
+                queued(
+                    'q-att-adjacent-missing',
+                    'Keep `` `attachment:att_01MAA4RPCB8FP3052WSDP860MF:Image 1` `` and `attachment:missing:Image 1``attachment:missing2:Image 2`',
+                    {
+                        attachments: [screenshot],
+                    }
+                ),
+                queued(
                     'q-chat',
                     'Continue `cht_01MA638H34ZEZ9AB4WXR9ZATBY` with cht_01MA638H34ZEZ9AB4WXR9ZATBY, `cht_blank`, cht_blank, and cht_missing'
                 ),
@@ -271,6 +285,16 @@ describe('the queue in the composer', () => {
         );
 
         expect(previewOf('Check Image 1 and Attachment 1').textContent).toBe('Check Image 1 and Attachment 1');
+        expect(previewOf('Two Image 1 Attachment 1 Provider icon').textContent).toBe(
+            'Two Image 1 Attachment 1 Provider icon'
+        );
+        expect(
+            previewOf(
+                'Keep `` `attachment:att_01MAA4RPCB8FP3052WSDP860MF:Image 1` `` and `attachment:missing:Image 1``attachment:missing2:Image 2`'
+            ).textContent
+        ).toBe(
+            'Keep `` `attachment:att_01MAA4RPCB8FP3052WSDP860MF:Image 1` `` and `attachment:missing:Image 1``attachment:missing2:Image 2`'
+        );
         expect(
             previewOf('Continue Provider icon with Provider icon, `cht_blank`, cht_blank, and cht_missing').textContent
         ).toBe('Continue Provider icon with Provider icon, `cht_blank`, cht_blank, and cht_missing');

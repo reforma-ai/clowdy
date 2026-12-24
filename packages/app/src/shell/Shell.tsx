@@ -17,7 +17,6 @@ import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
-import { CornerMascot } from '../features/sidePanel/CornerMascot';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { ScreenLoader } from '../shared';
@@ -35,23 +34,16 @@ import { Unreachable } from './Unreachable';
 const TasksScreen = lazy(() => import('../features/tasks').then(({ Screen }) => ({ default: Screen })));
 
 /**
- * The right rail spans the window beside the title band and workspace. Below the title band, the optional space switcher
- * on the left shares its rail with the Windows mascot.
+ * The right rail spans the window beside the title band and workspace. The optional vertical space switcher sits below the title band.
  */
 export const Shell = observer(function Shell() {
     useAppLocale();
     const root = useRootStore();
     const panel = useSidePanel();
-    const mascotOnLeft = window.desktop?.platform === 'win32';
-    const hasLeadingRail = mascotOnLeft || spaceSwitcher.mode === 'rail';
+    const mascotInTitleBand = window.desktop?.platform === 'win32';
+    const hasLeadingRail = spaceSwitcher.mode === 'rail';
 
-    useWindowFitsHalf(mascotOnLeft);
-    useEffect(() => {
-        const timer = setInterval(() => {
-            if (document.visibilityState === 'visible') void root.refreshSharedSpaces();
-        }, 3000);
-        return () => clearInterval(timer);
-    }, [root]);
+    useWindowFitsHalf();
     useEffect(() => installDispatcher(hotkeys), []);
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);
@@ -72,12 +64,11 @@ export const Shell = observer(function Shell() {
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window} data-side-rail-compact={!railLabels.shown || undefined}>
-                {(!root.cloudOnly || root.phase === 'ready') && <TitleBand />}
+                {(!root.cloudOnly || root.phase === 'ready') && <TitleBand showMascot={mascotInTitleBand} />}
                 <div className={styles.body} data-leading-rail={showLeadingRail || undefined}>
                     {showLeadingRail && (
                         <div className={styles.leadingRail}>
-                            {mascotOnLeft && <CornerMascot side="left" />}
-                            {spaceSwitcher.mode === 'rail' && <SpaceSwitcher vertical />}
+                            <SpaceSwitcher vertical />
                         </div>
                     )}
                     <SidePanelLayout hasLeadingRail={showLeadingRail}>
@@ -96,7 +87,7 @@ export const Shell = observer(function Shell() {
                     </SidePanelLayout>
                 </div>
             </div>
-            <SidePanelRail showMascot={!mascotOnLeft} />
+            <SidePanelRail showMascot={!mascotInTitleBand} />
             <BrowserLinks />
             <BrowserDownloads />
             <FloatingSideChats />
@@ -160,7 +151,8 @@ const Outlet = observer(function Outlet() {
     if (project.status === 'failed') return <Unreachable message={project.error} onRetry={() => void project.load()} />;
 
     const hasAgentBindings =
-        root.projectBindings(project.id).length > 0 || root.spaceMachineChoices(project.id).length > 0;
+        root.projectBindings(project.id).some(binding => !root.isRemovedDevice(binding.daemonId)) ||
+        root.spaceMachineChoices(project.id).length > 0;
     if (!root.cloudOnly && project.backendOnly && !hasAgentBindings) {
         return (
             <Suspense fallback={<ScreenLoader />}>

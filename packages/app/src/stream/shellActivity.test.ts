@@ -1,7 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { describe, expect, it } from 'vitest';
 
-import { shellActivity } from './shellActivity';
+import { shellActivity, shellActivityLabel } from './shellActivity';
 import { summarizeTools } from './toolGroups';
 
 describe('shell command activity', () => {
@@ -39,7 +39,7 @@ describe('shell command activity', () => {
         ).toMatchObject({
             actions: [
                 { kind: 'git-stat', after: ';' },
-                { kind: 'read', path: 'README.md', after: '&&' },
+                { kind: 'read', paths: ['README.md'], after: '&&' },
                 { kind: 'search', target: 'a;b|c&&d — src', after: '|' },
                 { kind: 'lines', title: m.desktop_shell_first_lines({ count: '4' }) },
             ],
@@ -53,6 +53,16 @@ describe('shell command activity', () => {
                 { kind: 'command', title: 'echo' },
             ],
         });
+    });
+
+    it('keeps repeated searches distinct across a pipeline or fallback', () => {
+        const activity = shellActivity('Bash', {
+            command: 'rg first src; rg second src; rg third src | rg fourth || rg fallback src; rg last src',
+        });
+        const search = m.desktop_shell_search_code();
+        expect(activity && shellActivityLabel(activity)).toBe(
+            `${search} ×2; ${search} | ${search} || ${search}; ${search}`
+        );
     });
 
     it.each([

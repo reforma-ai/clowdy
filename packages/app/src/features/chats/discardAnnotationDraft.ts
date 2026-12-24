@@ -14,17 +14,18 @@ export async function discardAnnotationDraft(
     transport: Pick<Transport, 'deleteAnnotationDraft' | 'getAnnotationDraft'>,
     projectId: ProjectId,
     id: string,
-    key: string
+    key: string,
+    draftId = key
 ): Promise<boolean> {
     if (isDraftSending(key) || !drafts.beginDiscard(id)) return false;
     setDraftSending(key, true);
     try {
-        await transport.deleteAnnotationDraft(projectId, key);
+        await transport.deleteAnnotationDraft(projectId, draftId);
         return drafts.remove(id);
     } catch (error) {
         if (error instanceof TransportError && error.status === 409) {
             try {
-                const binding = await transport.getAnnotationDraft(projectId, key);
+                const binding = await transport.getAnnotationDraft(projectId, draftId);
                 if (binding.state === 'unbound') {
                     if (!drafts.cancelDiscard(id)) throw new Error('Could not save draft');
                     toast.warning({

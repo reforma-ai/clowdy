@@ -22,6 +22,7 @@ export function CommitList({
     wrapContent,
     headingInset,
     empty,
+    uncommitted,
 }: {
     commits: GitCommit[];
     total?: number;
@@ -29,6 +30,7 @@ export function CommitList({
     wrapContent?: (content: ReactNode) => ReactNode;
     headingInset?: boolean;
     empty?: ReactNode;
+    uncommitted?: { count: number; truncated: boolean; onOpen: () => void };
 }) {
     const now = useNow();
     const [all, setAll] = useState(false);
@@ -36,9 +38,34 @@ export function CommitList({
 
     const content = (
         <>
-            {visible.length ? (
+            {visible.length || uncommitted ? (
                 <Collapsible as="Fragment" defaultOpen>
                     <ComposerBannerList label={m.desktop_conversation_branch_commits()}>
+                        {uncommitted && (
+                            <GridListItem
+                                id="uncommitted"
+                                textValue={m.desktop_conversation_uncommitted_files()}
+                                aria-label={m.desktop_git_stage_uncommitted({
+                                    count: uncommitted.count,
+                                    suffix: uncommitted.truncated ? '+' : '',
+                                })}
+                                className={styles.commit}
+                                data-first
+                                data-last={visible.length === 0 || undefined}
+                                onAction={uncommitted.onOpen}
+                                icon={<span className={styles.dot} aria-hidden />}
+                                endAffix={
+                                    <Text variant="xs" color="secondary">
+                                        {uncommitted.count}
+                                        {uncommitted.truncated ? '+' : ''}
+                                    </Text>
+                                }
+                            >
+                                <Text slot="label" variant="xs" truncate>
+                                    {m.desktop_conversation_uncommitted_files()}
+                                </Text>
+                            </GridListItem>
+                        )}
                         {visible.map((commit, index) => (
                             <GridListItem
                                 key={commit.sha}
@@ -50,7 +77,7 @@ export function CommitList({
                                         : commit.subject
                                 }
                                 className={styles.commit}
-                                data-first={index === 0 || undefined}
+                                data-first={(uncommitted === undefined && index === 0) || undefined}
                                 data-last={index === visible.length - 1 || undefined}
                                 onAction={onCommit ? () => onCommit(commit.sha) : undefined}
                                 icon={<span className={styles.dot} aria-hidden />}

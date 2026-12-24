@@ -113,6 +113,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     thread_wait: ['clowdy thread wait <thread> --timeout-seconds 60  # a short wait only'],
     thread_output: ['clowdy thread output <thread>'],
     thread_stop: ['clowdy thread stop <thread>'],
+    thread_archive: ['clowdy thread archive <thread>'],
     workflow_validate: [
         "clowdy workflow validate --script-file - <<'EOF'      # checks a script without running it; errors come with their line",
         '<the script: export const meta = { name, description }; then the body>',
@@ -160,6 +161,10 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     memory_delete: ['clowdy memory delete payments-freeze   # a note that is wrong or no longer useful'],
     worktree_name: [
         'clowdy worktree name fix-login-redirect   # once, before your first commit: the branch of your worktree is renamed where it stands',
+    ],
+    worktree_move: [
+        'clowdy worktree move fix-login-redirect   # creates and prepares a new worktree and moves this chat there; the UI switches right away and your next turn starts in it',
+        'clowdy worktree move --path /abs/path/to/worktree   # moves this chat to an existing worktree of this repository',
     ],
 };
 

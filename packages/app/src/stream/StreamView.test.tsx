@@ -1041,6 +1041,22 @@ describe('StreamView', () => {
         expect(boundary).toBeLessThan(transcript.indexOf('Continue the work'));
     });
 
+    it('labels compact session-handoff boundaries distinctly from idle refresh', async () => {
+        const compact = item(4, {
+            kind: 'session-handoff',
+            reason: 'compact',
+            engine: 'cursor',
+            providerName: 'Cursor',
+        });
+
+        await act(async () => root.render(<StreamView items={[...items, compact]} active />));
+
+        const marker = Array.from(container.querySelectorAll('[role="status"]')).find(
+            element => element.textContent === m.desktop_conversation_context_compacted_in_fresh_session()
+        );
+        expect(marker).toBeDefined();
+    });
+
     it('only renders history from the penultimate completed compaction until expanded', async () => {
         const compact = (n: number, state: 'done' | 'running') =>
             item(n, { kind: 'tool', name: 'compact', toolCallId: `compact-${n}`, input: {}, state });

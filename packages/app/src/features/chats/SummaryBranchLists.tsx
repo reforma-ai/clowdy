@@ -5,12 +5,13 @@ import { PathText } from '@clowdy/components/PathText';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/14';
-import { commitScope } from '@clowdy/protocol';
+import { commitScope, MAX_GIT_STATUS_ENTRIES } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useRootStore } from '../../stores';
 import { ChangeKindGlyph } from '../changes/ChangeKindGlyph';
+import { openScopeInChanges } from '../changes/openRunInChanges';
 import { placeChangesOf } from '../changes/PlaceChanges';
 import { CommitList } from './CommitList';
 import { ComposerBannerList } from './ComposerBanner';
@@ -20,15 +21,12 @@ import { useCloseSummary } from './summaryContext';
 import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
 import type { GitChanges } from '@clowdy/protocol';
-import type { RefObject } from 'react';
 
 export function SummaryBranchLists({
     git,
-    commitsRef,
     changes,
 }: {
     git: SummaryGit;
-    commitsRef: RefObject<HTMLDivElement | null>;
     changes: Extract<GitChanges, { isRepository: true }> | null | undefined;
 }) {
     const root = useRootStore();
@@ -37,11 +35,21 @@ export function SummaryBranchLists({
     const close = useCloseSummary();
     const [allFiles, setAllFiles] = useState(false);
     const state = summaryGitState(git);
-    const base = state.kind === 'repository' ? state.status.base : undefined;
+    const status = state.kind === 'repository' ? state.status : undefined;
     const files = changes ? (allFiles ? changes.files : changes.files.slice(0, 5)) : [];
     const truncated = Boolean(changes && (changes.truncated || changes.files.length < changes.fileCount));
     const incomplete = changes && !changes.statsComplete ? m.desktop_files_not_counted() : undefined;
-    if (!base) return null;
+    if (!status) return null;
+    const { base, entries } = status;
+    const uncommitted = entries.length
+        ? {
+              count: entries.length,
+              truncated: status.truncated === true || entries.length >= MAX_GIT_STATUS_ENTRIES,
+              onOpen: () => {
+                  if (openScopeInChanges(root, project.id, git.place, 'uncommitted')) close();
+              },
+          }
+        : undefined;
     const openChanges = (scope: string, path?: string) => {
         if (!git.facts) return;
         const model = placeChangesOf(transport, git.facts);
@@ -52,10 +60,12 @@ export function SummaryBranchLists({
     };
     return (
         <>
-            {base.state === 'ready' && (
-                <div ref={commitsRef}>
-                    <CommitList commits={base.commits} onCommit={openChanges} />
-                </div>
+            {(base.state === 'ready' || uncommitted) && (
+                <CommitList
+                    commits={base.state === 'ready' ? base.commits : []}
+                    onCommit={openChanges}
+                    uncommitted={uncommitted}
+                />
             )}
             <div>
                 <SummaryGroup
@@ -146,7 +156,9 @@ export function SummaryBranchLists({
                                                   ? m.desktop_conversation_show_first_files({
                                                         count: changes.files.length,
                                                     })
-                                                  : `Show all ${changes.files.length} files`}
+                                                  : m.desktop_conversation_show_all_files({
+                                                        count: changes.files.length,
+                                                    })}
                                         </Text>
                                     </GridListItem>
                                 )}

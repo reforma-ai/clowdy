@@ -316,33 +316,46 @@ describe("the fixture daemon's chat model", () => {
         const orchestrator = (changed: ClowdyEvent['data'][]) =>
             changed.find((data): data is { type: 'run.upserted'; run: Run } => data.type === 'run.upserted')?.run;
 
-        it('refuses a chat that is unknown, has no conversation yet, or has an agent with no compact command, and changes nothing', async () => {
+        it('refuses a chat that is unknown or has no conversation yet, and changes nothing', async () => {
             const { run, chat } = await connected();
             const none = chat((await run({ type: 'chat.create', projectId: FIXTURE_PROJECT_ID })).result)!;
-            const cursor = chat(
-                (await run({ type: 'chat.create', projectId: FIXTURE_PROJECT_ID, engine: 'cursor' })).result
-            )!;
-
-            await run({ type: 'chat.send', chatId: cursor.id, text: 'hello' });
-
             const refusals = await Promise.all([
                 run({ type: 'chat.compact', chatId: 'c-none' }),
                 run({ type: 'chat.compact', chatId: none.id }),
-                run({ type: 'chat.compact', chatId: cursor.id }),
             ]);
 
             expect(refusals.map(refusal => (refusal.result.ok ? 'ok' : refusal.result.error.code))).toEqual([
                 'not_found',
                 'invalid',
-                'invalid',
             ]);
             expect(refusals[1].result).toMatchObject({
                 error: { message: 'This chat has no conversation to compact yet' },
             });
-            expect(refusals[2].result).toMatchObject({
-                error: { message: 'Cursor has no command to compact its conversation' },
-            });
             expect(refusals.flatMap(refusal => refusal.events)).toEqual([]);
+        });
+
+        it('queues a handoff compact request for an agent without a native compact command', async () => {
+            const { run, chat, transport } = await connected();
+            const cursor = chat(
+                (await run({ type: 'chat.create', projectId: FIXTURE_PROJECT_ID, engine: 'cursor' })).result
+            )!;
+            await run({ type: 'chat.send', chatId: cursor.id, text: 'hello' });
+
+            expect((await run({ type: 'chat.compact', chatId: cursor.id })).result).toMatchObject({
+                ok: true,
+                data: { chatId: cursor.id },
+            });
+            const snapshot = await transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
+            expect(snapshot.chats.find(candidate => candidate.id === cursor.id)?.queue).toEqual([
+                {
+                    id: expect.any(String),
+                    mode: 'queue',
+                    command: 'compact',
+                    text: 'Compact the conversation',
+                    content: 'Compact the conversation',
+                    createdAt: expect.any(Number),
+                },
+            ]);
         });
 
         it('plays a compact turn for an orchestrator that has finished: the compaction call, then what it saved and a lower reading', async () => {

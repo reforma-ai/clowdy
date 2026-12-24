@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { For } from '@clowdy/components/For';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { Show } from '@clowdy/components/Show';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
@@ -9,12 +8,14 @@ import * as m from '@clowdy/i18n/messages';
 import { Terminal } from '@clowdy/icons/14';
 import { Plus } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
+import { StatusDot } from '../../shared';
 import { useProjectState, useProjectUi } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
 import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { isPlaceReady, type Place, panelPlace } from '../sidePanel/currentPlace';
 import { PlaceWaiting } from '../sidePanel/PlaceWaiting';
@@ -102,7 +103,7 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
 }
 
 /** The tabs of the place's shells; `onEmptied` is told when closing a shell left the place with none. */
-function TerminalBar({
+const TerminalBar = observer(function TerminalBar({
     projectId,
     folderId,
     workspaceId,
@@ -145,27 +146,31 @@ function TerminalBar({
                 </Button>
             }
         >
-            <For each={sessions}>
-                {(session, index) => (
-                    <Tab
-                        key={session.id}
-                        label={labels[index]}
-                        icon={<Terminal aria-hidden="true" />}
-                        active={session === active}
-                        closeLabel={m.desktop_close_named({ name: labels[index] })}
-                        onSelect={() => store.select(session)}
-                        onClose={() => {
-                            // The shell is gone from the list at once; the daemon is told meanwhile.
-                            void store.close(session);
+            {sessions.map((session, index) => (
+                <Tab
+                    key={session.id}
+                    label={labels[index]}
+                    aria-description={session.isBusy ? m.desktop_conversation_running_command() : undefined}
+                    icon={
+                        <span className={styles.tabIcon}>
+                            <Terminal aria-hidden="true" />
+                            {session.isBusy && <StatusDot className={styles.busyDot} size="sm" tone="success" />}
+                        </span>
+                    }
+                    active={session === active}
+                    closeLabel={m.desktop_close_named({ name: labels[index] })}
+                    onSelect={() => store.select(session)}
+                    onClose={() => {
+                        // The shell is gone from the list at once; the daemon is told meanwhile.
+                        void store.close(session);
 
-                            if (store.sessionsOf(projectId, folderId, workspaceId).length === 0) onEmptied();
-                        }}
-                    />
-                )}
-            </For>
+                        if (store.sessionsOf(projectId, folderId, workspaceId).length === 0) onEmptied();
+                    }}
+                />
+            ))}
         </TabStrip>
     );
-}
+});
 
 /**
  * The side panel's Terminal tab: the shells the daemon runs in the place the window is working in (the folder, or the worktree of the open chat: the same place the Info and
@@ -175,19 +180,22 @@ function TerminalBar({
  * A chat whose worktree is not made yet gets a note, and no shell: there is no place to start one in.
  */
 export default function TerminalTab() {
-    return <ReadyTerminalTab />;
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const place = panelPlace(project, ui);
+
+    return isPlaceReady(place) ? <ReadyTerminalTab place={place} /> : <PlaceWaiting />;
 }
 
-const ReadyTerminalTab = observer(function ReadyTerminalTab() {
+const ReadyTerminalTab = observer(function ReadyTerminalTab({ place }: { place: Place }) {
     const project = useProjectState();
     const ui = useProjectUi();
     const store = useTerminalsStore();
     const projectId = project.project.id;
-    const place = panelPlace(project, ui);
     const folderId = place.folder.id;
     const workspaceId = place.workspace?.id;
-    const ready = isPlaceReady(place);
-    const active = ready ? store.activeOf(projectId, folderId, workspaceId) : undefined;
+    const rootRef = useRef<HTMLDivElement>(null);
+    const active = store.activeOf(projectId, folderId, workspaceId);
     const shutIfEmpty = useCallback(() => {
         if (store.sessionsOf(projectId, folderId, workspaceId).length > 0) return;
         // With the panel kept open the tab is still never open on nothing: a new shell takes the place of the last one.
@@ -195,10 +203,20 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
         else void store.ensureOne(projectId, folderId, workspaceId);
     }, [store, ui, projectId, folderId, workspaceId]);
 
-    useEffect(() => {
-        // A worktree that is not made yet has no place to start a shell in; the tab starts one when it is.
-        if (!ready) return undefined;
+    useCloseTarget(rootRef, {
+        close: () => {
+            const current = store.activeOf(projectId, folderId, workspaceId);
 
+            if (current) {
+                void store.close(current);
+                shutIfEmpty();
+            } else {
+                ui.closeSidePanel();
+            }
+        },
+    });
+
+    useEffect(() => {
         // A tab that went before the shells were read has nothing to start for.
         let current = true;
 
@@ -218,12 +236,12 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab() {
         return () => {
             current = false;
         };
-    }, [store, ui, projectId, folderId, workspaceId, ready]);
+    }, [store, ui, projectId, folderId, workspaceId]);
 
-    if (!ready) return <PlaceWaiting />;
+    useEffect(() => store.observeProject(projectId), [store, projectId]);
 
     return (
-        <div className={styles.root}>
+        <div ref={rootRef} className={styles.root}>
             <TerminalBar
                 projectId={projectId}
                 folderId={folderId}

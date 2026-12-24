@@ -11,7 +11,7 @@ import { displayError } from '../../../shared/i18nDaemon';
 import { PathText } from '../../../shared/PathText';
 import { isConnected } from '../../backends/backendsView';
 import { perform } from '../../chats/commands';
-import { isRemoteDaemon, nativeFolderDialog } from '../../remote/useRemoteMode';
+import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import { newMainMessage, removalMessage } from './projectView';
 import { blobToBinary, dataUrlToBinary } from './spaceIconCodec';
 import { MAX_ICON_SOURCE_BYTES, squareIcon } from './squareIcon';
@@ -56,8 +56,8 @@ export async function setProjectDefaults(
                 if (binary) void root.backends!.uploadBinary(conn.id, 'PUT', path, binary).catch(() => undefined);
             } else if (settings.icon === null) {
                 void root
-                    .transportFor({ projectId: project.id })
-                    .getProjectIcon(project.id)
+                    .workspaceBindingFor(project.id)
+                    .transport.getProjectIcon(project.id)
                     .then(async blob => {
                         if (blob) {
                             await root.backends!.uploadBinary(conn.id, 'PUT', path, await blobToBinary(blob));
@@ -120,7 +120,7 @@ const expectedFoldersOf = (project: Project) => project.folders.map(({ id, path 
 /** Rebase an append-only edit once if another editor added a folder before the command arrived. */
 export async function addFolders(root: RootStore, project: Project, picked: readonly string[]): Promise<void> {
     try {
-        const transport = root.transportFor({ projectId: project.id });
+        const transport = root.workspaceBindingFor(project.id).transport;
         for (let attempt = 0; attempt < 2; attempt++) {
             const { projects } = await transport.getRootSnapshot();
             const current = projects.find(candidate => candidate.id === project.id) ?? root.projectById(project.id);
@@ -196,7 +196,7 @@ async function saveSpaceFolders(
         });
     const observed = root.projectById?.(project.id) ?? root.projects.find(candidate => candidate.id === project.id);
     if (!trashed && !matches(observed)) {
-        const { projects } = await root.transportFor({ projectId: project.id }).getRootSnapshot();
+        const { projects } = await root.workspaceBindingFor(project.id).transport.getRootSnapshot();
         if (!matches(projects.find(candidate => candidate.id === project.id))) {
             throw new Error(m.desktop_settings_space_folders_reopen());
         }
@@ -234,8 +234,9 @@ export async function removeFolder(
 
     const paths = remaining.map(other => other.path);
     const confirmLocal = window.desktop?.confirmSpaceFolderRemoval;
-    const transport = root.transportFor({ projectId: project.id });
-    if (offerTrash && confirmLocal && !isRemoteDaemon(transport)) {
+    const binding = root.workspaceBindingFor(project.id);
+    const transport = binding.transport;
+    if (offerTrash && confirmLocal && (binding.capabilities?.localFilesystem ?? binding.isLocal)) {
         const response = await confirmLocal({ type: 'edit', ...spaceFolderEdit(project, paths) });
         if ('canceled' in response) return false;
         await saveSpaceFolders(root, project, paths, response);
@@ -312,7 +313,7 @@ export async function locateFolder(
     path: string
 ): Promise<boolean> {
     try {
-        const { projects } = await root.transportFor({ projectId: project.id }).getRootSnapshot();
+        const { projects } = await root.workspaceBindingFor(project.id).transport.getRootSnapshot();
         const current = projects.find(candidate => candidate.id === project.id);
         if (!current?.folders.some(other => other.id === folder.id && other.path === folder.path)) {
             throw new Error(m.desktop_settings_space_folders_reopen());
@@ -338,7 +339,7 @@ export async function locateFolder(
  * to whether it was moved: false when the person closed the dialog, the window has none (a page outside the desktop app), or the daemon refused.
  */
 export async function locateFolderByDialog(root: RootStore, project: Project, folder: ProjectFolder): Promise<boolean> {
-    const choose = nativeFolderDialog(root.transportFor?.({ projectId: project.id }) ?? root.transport);
+    const choose = nativeFolderDialog(root.workspaceBindingFor(project.id).transport);
 
     if (!choose) return false;
 
@@ -351,7 +352,8 @@ export async function locateFolderByDialog(root: RootStore, project: Project, fo
 export async function removeProject(root: RootStore, project: Project, info: ProjectInfo | undefined): Promise<void> {
     const confirmLocal = window.desktop?.confirmSpaceFolderRemoval;
     const expectedFolders = expectedFoldersOf(project);
-    if (confirmLocal && !isRemoteDaemon(root.transportFor({ projectId: project.id }))) {
+    const binding = root.workspaceBindingFor(project.id);
+    if (confirmLocal && (binding.capabilities?.localFilesystem ?? binding.isLocal)) {
         try {
             const response = await confirmLocal({ type: 'delete', projectId: project.id, expectedFolders });
             if ('canceled' in response) return;

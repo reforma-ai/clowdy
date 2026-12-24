@@ -1,0 +1,406 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createUnavailableTransport } from '../daemon/config';
+import { FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
+import { FixtureTransport } from '../daemon/fixtureTransport';
+import { overrideTransport } from '../daemon/testing';
+import { Backends } from '../features/backends/backendsStore';
+import { keyOf } from '../features/backends/sharedSpaceDirectory';
+import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { RootStore, WAKE_DEBOUNCE_MS } from './RootStore';
+
+import type { BackendResponse } from '../bridge/backends';
+import type { FeedStatus, Transport } from '../daemon/transport';
+import type { KeyValueStorage } from './storage';
+
+function memoryStorage(): KeyValueStorage {
+    const data: Record<string, string> = {};
+    return {
+        getItem: key => data[key] ?? null,
+        setItem: (key, value) => void (data[key] = value),
+        removeItem: key => void delete data[key],
+    };
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+const unreachable: BackendResponse = { ok: false, status: 0, error: 'unreachable', message: 'timed out' };
+
+const SPACES = [
+    { id: 'spc_1', name: 'Site', teamId: 'team_1', createdAt: 1 },
+    { id: 'spc_2', name: 'Docs', teamId: 'team_2', createdAt: 2 },
+];
+const ORGS = [
+    { id: 'team_1', name: 'Personal', shortId: 'personal', personal: true },
+    { id: 'team_2', name: 'Acme', shortId: 'acme' },
+];
+
+beforeEach(() => {
+    vi.useFakeTimers();
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+});
+
+describe('RootStore shared Spaces on a flaky network', () => {
+    async function setup() {
+        let spaces: BackendResponse = ok(SPACES);
+        let orgs: BackendResponse = ok(ORGS);
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces': () => spaces,
+            'GET /v1/organizations': () => orgs,
+            'GET /v1/teams': () => unreachable,
+            'GET /v1/invitations/mine': ok([]),
+            'GET /v1/machines': ok([]),
+        });
+        const backends = new Backends();
+        await backends.start(bridge, undefined).loaded;
+        const root = new RootStore(createUnavailableTransport('Local unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: true,
+        });
+        await root.load();
+        await root.refreshSharedSpaces(true);
+        await settle();
+        return {
+            root,
+            bridge,
+            fail: () => {
+                spaces = unreachable;
+                orgs = unreachable;
+            },
+            recover: () => {
+                spaces = ok(SPACES);
+                orgs = ok(ORGS);
+            },
+            answerSpaces: (list: typeof SPACES) => {
+                spaces = ok(list);
+            },
+        };
+    }
+
+    it('coalesces simultaneous directory and Space refresh triggers', async () => {
+        const { root, bridge } = await setup();
+        try {
+            bridge.request.mockClear();
+            root.scheduleSharedRefresh({ directory: true });
+            root.scheduleSharedRefresh();
+            root.scheduleSharedRefresh({ directory: true });
+            await vi.advanceTimersByTimeAsync(100);
+            await settle();
+
+            expect(bridge.request.mock.calls.filter(([request]) => request.path === '/v1/spaces')).toHaveLength(1);
+            expect(bridge.request.mock.calls.filter(([request]) => request.path === '/v1/machines')).toHaveLength(1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps the last good Spaces, organization and selection when a read fails', async () => {
+        const { root, fail } = await setup();
+        try {
+            root.setActiveOrganization('team_2');
+            const docs = keyOf({ connection: TEAM_BACKEND, space: SPACES[1]! });
+            root.selectProject(docs, { instant: true });
+            const shared = root.allSharedSpaces;
+            const project = root.navigationProjects.find(candidate => candidate.id === docs);
+
+            fail();
+            await root.refreshSharedSpaces();
+
+            expect(root.allSharedSpaces).toBe(shared);
+            expect(root.organizations.map(org => org.id)).toEqual(['team_1', 'team_2']);
+            expect(root.activeOrganizationId).toBe('team_2');
+            expect(root.selectedProjectId).toBe(docs);
+            expect(root.navigationProjects.find(candidate => candidate.id === docs)).toBe(project);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps the last good Spaces while the connection is only unreachable and drops them once it signs out', async () => {
+        const { root, bridge } = await setup();
+        try {
+            bridge.send([{ ...TEAM_BACKEND, status: 'unreachable', detail: 'timed out' }]);
+            await root.refreshSharedSpaces();
+            expect(root.allSharedSpaces.map(choice => choice.space.id)).toEqual(['spc_1', 'spc_2']);
+
+            bridge.send([{ ...TEAM_BACKEND, status: 'signedOut', user: null, backendId: null }]);
+            await root.refreshSharedSpaces();
+            expect(root.allSharedSpaces).toEqual([]);
+            expect(root.organizations).toEqual([]);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('forgets the Project of a shared Space that is gone', async () => {
+        const { root, answerSpaces } = await setup();
+        try {
+            root.setActiveOrganization('team_2');
+            const docs = keyOf({ connection: TEAM_BACKEND, space: SPACES[1]! });
+            const before = root.navigationProjects.find(project => project.id === docs);
+            expect(before).toBeDefined();
+
+            answerSpaces([SPACES[0]!]);
+            await root.refreshSharedSpaces();
+            expect(root.allSharedSpaces.map(choice => choice.space.id)).toEqual(['spc_1']);
+
+            answerSpaces(SPACES);
+            await root.refreshSharedSpaces();
+            const after = root.navigationProjects.find(project => project.id === docs);
+            expect(after).toEqual(before);
+            expect(after).not.toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('changes nothing observable when a poll answers the same', async () => {
+        const { root, recover, fail } = await setup();
+        try {
+            const shared = root.allSharedSpaces;
+            const organizations = root.organizations;
+            const invitations = root.pendingInvitations;
+            const projects = root.navigationProjects;
+            const rehydrate = vi.spyOn(root.activity, 'rehydratePeerReadStates');
+
+            await root.refreshSharedSpaces();
+            fail();
+            await root.refreshSharedSpaces();
+            recover();
+            await root.refreshSharedSpaces();
+
+            expect(root.allSharedSpaces).toBe(shared);
+            expect(root.organizations).toBe(organizations);
+            expect(root.pendingInvitations).toBe(invitations);
+            expect(root.navigationProjects).toEqual(projects);
+            root.navigationProjects.forEach((project, index) => expect(project).toBe(projects[index]));
+            expect(rehydrate).not.toHaveBeenCalled();
+        } finally {
+            root.dispose();
+        }
+    });
+});
+
+describe('RootStore device recovery', () => {
+    async function setup() {
+        const remoteBase = new FixtureTransport();
+        const remoteRootSnap = await remoteBase.getRootSnapshot();
+        const feeds: Array<(status: FeedStatus) => void> = [];
+        let snapshots = 0;
+        let gate: Promise<void> | undefined;
+        let failing = false;
+        const wakes = vi.fn();
+        const remote: Transport = overrideTransport(remoteBase, {
+            getRootSnapshot: async () => {
+                snapshots++;
+                await gate;
+                if (failing) throw new Error('The tunnel dropped');
+                return {
+                    ...remoteRootSnap,
+                    spaceLinks: [
+                        { projectId: FIXTURE_PROJECT_ID, backendId: TEAM_BACKEND.backendId!, spaceId: 'spc_1' },
+                    ],
+                };
+            },
+            subscribe: (cursor, onEvent, onStatus) => {
+                feeds.push(onStatus);
+                return remoteBase.subscribe(cursor, onEvent, onStatus);
+            },
+            wake: wakes,
+        });
+        const backends = new Backends();
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces': ok([{ id: 'spc_1', name: 'clowdy', teamId: 'team_1', createdAt: 1 }]),
+            'GET /v1/organizations': ok([{ id: 'team_1', name: 'Personal', shortId: 'personal', personal: true }]),
+            'GET /v1/invitations/mine': ok([]),
+            'GET /v1/machines': ok([
+                {
+                    id: 'mach_remote',
+                    name: 'Macbook Pro',
+                    platform: 'darwin',
+                    ownerUserId: 'usr_1',
+                    online: true,
+                    createdAt: 1,
+                    workspace: { access: 'owner' },
+                },
+            ]),
+        });
+        await backends.start(bridge, undefined).loaded;
+        await backends.refresh();
+        const ensures: string[] = [];
+        const root = new RootStore(createUnavailableTransport('Local unavailable', false), {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: true,
+            ensureWorkspace: async ({ machineId }) => {
+                ensures.push(machineId);
+                return {
+                    daemonId: `enrolled:team:${machineId}`,
+                    url: 'https://team.clowdy.app/v1/machines/mach_remote/daemon',
+                    token: 'tkn',
+                    status: 'connected',
+                    backendTunnel: true,
+                };
+            },
+            createEnrolledTransport: () => remote,
+        });
+        await root.load();
+        await root.refreshSharedSpaces(true);
+        const peer = await root.openEnrolledDaemon({
+            connectionId: TEAM_BACKEND.id,
+            machineId: 'mach_remote',
+            backendId: TEAM_BACKEND.backendId!,
+        });
+        await settle();
+        return {
+            root,
+            peer,
+            feeds,
+            wakes,
+            ensures,
+            snapshots: () => snapshots,
+            failSnapshots: (value: boolean) => {
+                failing = value;
+            },
+            hold: () => {
+                let release = () => undefined as void;
+                gate = new Promise(resolve => {
+                    release = resolve;
+                });
+                return () => {
+                    gate = undefined;
+                    release();
+                };
+            },
+        };
+    }
+
+    it('runs one resync per device reconnect however many signals report it', async () => {
+        const { root, peer, feeds, snapshots, hold } = await setup();
+        try {
+            expect(peer.phase).toBe('ready');
+            const before = snapshots();
+            const release = hold();
+
+            // The feed reports a gap, then the status flaps and reports it again while the first resync still reads.
+            feeds.at(-1)!('resync');
+            feeds.at(-1)!('resync');
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect(snapshots()).toBe(before + 1);
+
+            release();
+            await settle();
+            expect(peer.phase).toBe('ready');
+            expect(snapshots()).toBe(before + 1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('starts a new resync after an offline spell cancels the running one', async () => {
+        const { root, peer, feeds, snapshots, hold } = await setup();
+        try {
+            const before = snapshots();
+            const release = hold();
+            feeds.at(-1)!('resync');
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect(snapshots()).toBe(before + 2);
+            release();
+            await settle();
+            expect(peer.phase).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('coalesces wakes and forces device retries at most once per cooldown', async () => {
+        const { root, peer, wakes, ensures } = await setup();
+        try {
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
+            const retry = vi.spyOn(root, 'retryOfflineEnrolledDaemons');
+
+            root.wake('resume');
+            root.wake('online');
+            root.wake('online');
+            const forced = () => retry.mock.calls.filter(([force]) => force).length;
+            expect(wakes).toHaveBeenCalledTimes(1);
+            expect(forced()).toBe(1);
+
+            // The wakes that came within the window run once at its end, without forcing the retry again.
+            await vi.advanceTimersByTimeAsync(WAKE_DEBOUNCE_MS);
+            expect(wakes).toHaveBeenCalledTimes(2);
+            expect(forced()).toBe(1);
+
+            // A quiet window ends without another pass.
+            await vi.advanceTimersByTimeAsync(WAKE_DEBOUNCE_MS);
+            expect(wakes).toHaveBeenCalledTimes(2);
+            expect(ensures.length).toBeGreaterThan(1);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('lets a visible tab probe the sockets once per window without retrying devices', async () => {
+        const { root, peer, wakes } = await setup();
+        try {
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
+            const retry = vi.spyOn(root, 'retryOfflineEnrolledDaemons');
+            root.wake('visible');
+            root.wake('visible');
+            await settle();
+            expect(wakes).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(WAKE_DEBOUNCE_MS);
+            expect(wakes).toHaveBeenCalledTimes(2);
+            // Only the cheap shared-Space refresh runs, whose own cooldown-bound retry is the periodic one.
+            expect(retry).not.toHaveBeenCalledWith(true);
+
+            // A full wake queued behind a visible one still retries the devices at the end of the window.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
+            root.wake('visible');
+            root.wake('online');
+            await vi.advanceTimersByTimeAsync(WAKE_DEBOUNCE_MS);
+            expect(retry).toHaveBeenCalledWith(true);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('retries a resync that joined an open which then failed', async () => {
+        const { root, peer, snapshots, hold, failSnapshots } = await setup();
+        try {
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline', error: 'down' });
+            expect(peer.phase).toBe('unreachable');
+            const release = hold();
+            failSnapshots(true);
+            const opening = root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            await settle();
+            const before = snapshots();
+            // The device reports connected while the open still reads: the resync joins the open.
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+            expect(snapshots()).toBe(before);
+
+            release();
+            await opening;
+            await settle();
+            expect(peer.phase).toBe('unreachable');
+
+            failSnapshots(false);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(snapshots()).toBe(before + 1);
+            expect(peer.phase).toBe('ready');
+        } finally {
+            root.dispose();
+        }
+    });
+});

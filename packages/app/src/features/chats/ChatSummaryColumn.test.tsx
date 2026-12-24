@@ -50,7 +50,6 @@ vi.mock('./SummaryBlocks', async importOriginal => {
     return {
         ...actual,
         SummaryContext: observer(actual.SummaryContext),
-        SummaryPullRequests: observer(actual.SummaryPullRequests),
     };
 });
 
@@ -91,7 +90,7 @@ const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
 // The test build has no MobX observer plugin, so the pages are made observers here, to be drawn again as the store changes.
 const Chat = observer(ChatView);
 const Panel = observer(SidePanel);
-const Rail = observer(SidePanelRail);
+const Rail = typeof SidePanelRail === 'function' ? observer(SidePanelRail) : SidePanelRail;
 const Frame = observer(({ chatId }: { chatId: string }) => {
     const panel = useSidePanel();
     return (
@@ -244,15 +243,15 @@ describe('the column', () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
 
         await vi.waitFor(() => expect(column()!.textContent).toContain('clowdy/ab12cd34'));
-        expect(column()!.textContent).toContain('3 uncommitted files');
+        expect(column()!.querySelector('[role="row"][aria-label="3 uncommitted files"]')).not.toBeNull();
     });
 
     it('returns focus to the comparison row when Escape closes its picker', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
-            expect(column()!.querySelector('[role="row"][aria-label^="Comparison base"]')).not.toBeNull()
+            expect(column()!.querySelector('button[aria-label^="Comparison base:"]')).not.toBeNull()
         );
-        const row = column()!.querySelector<HTMLElement>('[role="row"][aria-label^="Comparison base"]')!;
+        const row = column()!.querySelector<HTMLElement>('button[aria-label^="Comparison base:"]')!;
         await act(async () => {
             setInteractionModality('keyboard');
             row.focus();
@@ -270,17 +269,13 @@ describe('the column', () => {
         expect(column()).not.toBeNull();
     });
 
-    it('scrolls from the comparison to branch commits before opening a file', async () => {
-        const scroll = vi.fn();
-        Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    it('opens a file from Changed files', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
             expect(
                 column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')
             ).not.toBeNull()
         );
-        await press(column()!.querySelector('[role="row"][aria-label^="Compared with main"]')!);
-        expect(scroll).toHaveBeenCalledOnce();
         await press(column()!.querySelector('[role="row"][aria-label^="Open src/booking/price.ts in Changes"]')!);
         expect(ui().sidePanelOpen).toBe(true);
         expect(ui().sidePanelTab).toBe('changes');
@@ -298,7 +293,13 @@ describe('rail navigation', () => {
         await settle();
         expect(column()).not.toBeNull();
         expect(button()).toBeNull();
+        expect(column()?.querySelector('[data-info-header]')).toBeNull();
+        expect(column()?.querySelector('[aria-label="Workspace"]')).toBeNull();
         expect(container.querySelector('button[aria-label="Close panel"]')).toBeNull();
+
+        await changeUi(() => ui().setChatListLayout('simple'));
+        expect(column()?.querySelector('[aria-label="Workspace"] button[aria-haspopup="true"]')).not.toBeNull();
+        expect(column()?.querySelector('[data-info-header]')).toBeNull();
 
         await changeUi(() => ui().openSidePanelTab('terminal'));
         expect(column()).toBeNull();
@@ -321,14 +322,12 @@ describe('rail navigation', () => {
     it('returns to Info after opening a change', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>
-            expect(
-                column()?.querySelector('[role="row"][aria-label^="Open Changes, 3 uncommitted files"]')
-            ).not.toBeNull()
+            expect(column()?.querySelector('[role="row"][aria-label^="3 uncommitted files"]')).not.toBeNull()
         );
-        await press(column()!.querySelector('[role="row"][aria-label^="Open Changes, 3 uncommitted files"]')!);
+        await press(column()!.querySelector('[role="row"][aria-label^="3 uncommitted files"]')!);
         expect([ui().sidePanelOpen, ui().sidePanelTab]).toEqual([true, 'changes']);
         await press(button()!);
-        expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
+        expect(column()?.querySelector('[aria-label="Source control"]')).not.toBeNull();
     });
 });
 
@@ -382,8 +381,9 @@ describe('the git of the summary', () => {
 
 describe('following the active chat', () => {
     it('updates Info when changing chats and for a new chat', async () => {
+        await changeUi(() => ui().setChatListLayout('simple'));
         await chatPage('c-1');
-        expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
+        expect(column()?.querySelector('[aria-label="Source control"]')).not.toBeNull();
         const worktree = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         await changeUi(() => ui().openChat(FIXTURE_WORKSPACE_CHAT_ID));
         await vi.waitFor(() => expect(column()?.textContent).toContain('clowdy/ab12cd34'));
@@ -391,7 +391,7 @@ describe('following the active chat', () => {
         await vi.waitFor(() => {
             expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
             expect(column()?.textContent).not.toContain('clowdy/ab12cd34');
-            expect(column()?.textContent).toContain('~/car-rental');
+            expect(column()?.textContent).toContain('car-rental');
         });
         await changeUi(() => {
             ui().setDraftWorkspace({ mode: 'existing', path: worktree.path });
@@ -404,7 +404,7 @@ describe('following the active chat', () => {
         const errorSpy = vi.spyOn(console, 'error');
         await chatPage('c-1');
         await vi.waitFor(() =>
-            expect(column()?.querySelector('[role="row"][aria-label^="Comparison base"]')).not.toBeNull()
+            expect(column()?.querySelector('button[aria-label^="Comparison base:"]')).not.toBeNull()
         );
         expect(column()?.querySelectorAll('[aria-label="Chat tasks"]').length).toBe(1);
         expect(
@@ -419,6 +419,7 @@ describe('following the active chat', () => {
 
     it('shows the draft place in Info when always-show is off', async () => {
         await changeUi(() => {
+            ui().setChatListLayout('simple');
             alwaysShowInfo.setEnabled(false);
             ui().openDraft();
             ui().openSidePanelTab('info');
@@ -426,7 +427,7 @@ describe('following the active chat', () => {
         await render(<Frame chatId={CHAT_ID} />);
         await settle();
         expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
-        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental'));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental'));
     });
 
     it('follows draft folder changes and new worktree fallback to main checkout', async () => {
@@ -437,15 +438,16 @@ describe('following the active chat', () => {
         );
         await store.load();
         await changeUi(() => {
+            ui().setChatListLayout('simple');
             ui().openDraft([], null, { mode: 'new', base: 'main' });
             ui().openSidePanelTab('info');
         });
         await render(<Frame chatId={CHAT_ID} />);
         await settle();
-        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental'));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental'));
 
         await changeUi(() => ui().setDraftFolder(FIXTURE_API_FOLDER.id));
-        await vi.waitFor(() => expect(column()?.textContent).toContain('~/car-rental-api'));
+        await vi.waitFor(() => expect(column()?.textContent).toContain('car-rental-api'));
     });
 
     it('does not auto-open Info on New chat when the target daemon is unavailable or the project has no folders', async () => {
@@ -533,6 +535,6 @@ describe('commit navigation', () => {
         await press(column()!.querySelector('[role="row"][aria-label^="Open commit "]')!);
         expect([ui().sidePanelOpen, ui().sidePanelTab]).toEqual([true, 'changes']);
         await press(button()!);
-        expect(column()?.querySelector('[aria-label="Workspace"]')).not.toBeNull();
+        expect(column()?.querySelector('[aria-label="Source control"]')).not.toBeNull();
     });
 });

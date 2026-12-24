@@ -2,18 +2,20 @@
 
 The Clowdy daemon as a per-user service on a Linux host you control. It keeps your chats, tasks, agents and terminals running when your laptop is closed. The desktop app reaches it through an SSH tunnel; the daemon listens on `127.0.0.1` by default. Backend enrollment is the primary way to connect machines across computers.
 
-Everything here installs for one account, without root. The package is a tarball with the daemon, the collaboration backend, the Bun they run on, ripgrep, the system skills, an installer and the `clowdy-server` command.
+Clowdy installs for the account running the installer. The package is a tarball with the daemon, the collaboration backend, the Bun they run on, ripgrep, the system skills, an installer and the `clowdy-server` command.
 
 ## Install
 
 See the [installation guide](../../../INSTALL.md#linux) for installing from the Clowdy desktop app over SSH, downloading a Linux release directly on the host, or running `./clowdy server install me@build-host` from a repository checkout.
 
-Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`), `install.sh` installs and starts `clowdy-daemon.service` for your user without root. Verify it with `~/.local/bin/clowdy-server status`. Use an SSH key that works without a password prompt and verify the host fingerprint before trusting it. See [host requirements](#what-the-host-needs).
+Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm64]` (written to `apps/daemon/dist/server`), `install.sh` installs and starts `clowdy-daemon.service` for your user. Verify it with `~/.local/bin/clowdy-server status`. Use an SSH key that works without a password prompt and verify the host fingerprint before trusting it. See [host requirements](#what-the-host-needs).
 
 ## What the host needs
 
 - Linux with glibc: Ubuntu 22.04+ or Debian 12+ on x64 or arm64. A systemd user manager is used when available (including automatic `loginctl enable-linger` bootstrapping for `root`, `docker exec`, `su` and cloud-init shells on systemd hosts). On hosts or containers without a systemd user manager, `clowdy-server` runs the daemon and backend as detached background processes (`setsid` or `nohup`) with logs under `<data>/logs/daemon.log` and `<backend data>/logs/backend.log`. Musl distributions (Alpine) are not tested; `clowdy-server run` starts the daemon in the foreground under whatever supervisor you have.
-- `tar`, `git` and coreutils. Agents (`claude`, `codex` and the rest) are installed, updated and signed in from the app's Providers page, on this host and as the same account (see Agents on the server); you can also install them yourself. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders.
+- `tar`, coreutils, and `flock` from `util-linux` are needed to unpack or install the package. The direct download also needs `curl` and a working HTTPS trust store.
+- On Ubuntu and Debian, a fresh install or adding a role installs missing runtime packages via APT. Both roles need `ca-certificates`. The daemon also needs Git, an OpenSSH client for SSH Git remotes, and `libatomic1` for provider tools that run on Node.js. It installs `curl` when neither `curl` nor `wget` is available for provider setup. APT runs as root or through passwordless `sudo`. If it cannot install the packages, the script prints the package command for an administrator and exits with code 6. Run the installer again under the account that will use Clowdy.
+- Install, update, and sign in to agents (`claude`, `codex` and the rest) from the app's Providers page or on the host as the same account. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders. Private Git repositories use credentials available to the account that runs the daemon.
 - Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
 ## Roles
@@ -79,6 +81,7 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server start`, `stop`, `restart` | Control the systemd service, or the detached background process on hosts without a systemd user manager. `stop` and `restart` warn when runs are active, because they are interrupted. |
 | `clowdy-server logs [-f] [-n <lines>]` | The daemon's output, from `journalctl --user -u clowdy-daemon`, or `<data>/logs/daemon.log` without systemd. |
 | `clowdy-server run` | The daemon in the foreground, with the environment the unit gives it. Refuses while the service runs. |
+| `clowdy-server auto-update status\|on\|off` | Read or change the installation's automatic update setting. The app's device setting uses the same choice. |
 | `clowdy-server upgrade <tarball> [--force]` | Install a newer package beside this one and switch to it. See below. |
 | `clowdy-server rollback [--restore-backup] [--force]` | Switch to the previous release, putting back the pre-upgrade databases with `--restore-backup`. |
 | `clowdy-server backup [<file>]` | A consistent copy of the database (`VACUUM INTO`), while the daemon runs. |
@@ -91,9 +94,21 @@ Commands without a role name act on the daemon, and refuse on a host whose roles
 | `clowdy-server machine client-trust <backend-id> [request-id]` | List pending client confirmations or show the code for one request from this enrolled host. |
 | `clowdy-server --version`, `help` | The version of this package; the command list. |
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
+Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back (with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either, 6 required host packages could not be installed.
 
 ## Upgrade and roll back
+
+### Automatic updates
+
+New managed execution devices installed from an official release follow the stable channel by default. Existing installations stay off when they upgrade. The device setting in Cloud & Devices or `clowdy-server auto-update on` or `off` changes the persisted choice. Hosts that also run the collaboration backend, externally supervised daemons started with `clowdy-server run`, and local packages built from source keep their operator-managed update lifecycle.
+
+The Linux package checks for a higher release number shortly after startup and about once an hour after each check. It uses the release public key packaged with the server to verify the announcement, the versioned server manifest, and the archive for its own architecture before unpacking. A systemd user timer runs the check independently of the daemon. On hosts using Clowdy's background-process launcher, checks run while the daemon is running.
+
+Eligible packages come from the stable OTA channel and the latest stable desktop release. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
+
+The updater skips a stopped daemon or one with active runs. It uses the manual upgrade's database backup, restart, and health checks. A failed or manually rolled-back release is skipped until a newer release is published. Manual upgrades can still install any supported package. Review automatic checks in `journalctl --user -u clowdy-server-update.service` or the daemon log when using the background launcher.
+
+### Manual upgrades
 
 ```sh
 clowdy-server upgrade clowdy-server-<version>-linux-<arch>.tar.gz

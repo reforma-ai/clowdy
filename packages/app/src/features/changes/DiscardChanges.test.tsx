@@ -362,6 +362,384 @@ describe('discarding from the commit checklist', () => {
     });
 });
 
+describe('discarding several files from the commit checklist', () => {
+    const tick = (path: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${path}"]`)!;
+    const row = (path: string) => tick(path).closest<HTMLElement>('[role="row"]')!;
+    const rowPaths = () =>
+        [...container.querySelectorAll<HTMLElement>('[aria-label="Files to commit"] [role="row"]')].map(
+            item => item.dataset.key
+        );
+    const selectedPaths = () =>
+        [...container.querySelectorAll<HTMLElement>('[aria-label="Files to commit"] [role="row"]')]
+            .filter(item => item.getAttribute('aria-selected') === 'true')
+            .map(item => item.dataset.key);
+    const menuItems = () => [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent);
+    const menuItem = (key: string) => document.querySelector<HTMLElement>(`[role="menuitem"][data-key="${key}"]`);
+    const heading = () => container.querySelector<HTMLElement>('[data-changed-files-heading]')!;
+    const rightClick = (target: Element) =>
+        act(async () => {
+            target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+        });
+    /** A press with Cmd and Ctrl both held: React Aria reads Cmd on macOS and Ctrl elsewhere. */
+    const pressWith = (target: Element, keys: { toggle?: boolean; shift?: boolean }) =>
+        act(async () => {
+            const mods = { metaKey: !!keys.toggle, ctrlKey: !!keys.toggle, shiftKey: !!keys.shift };
+            const pointer = { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, isPrimary: true };
+
+            target.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, ...mods }));
+            target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, ...mods }));
+            target.dispatchEvent(new PointerEvent('pointerup', { ...pointer, ...mods }));
+            target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, ...mods }));
+            target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...mods }));
+        });
+
+    it('selects rows apart from the ticks: a press opens the diff and selects the row, Cmd toggles, Shift takes a range, Escape clears', async () => {
+        discardHarness.enabled = false;
+        await start();
+        const show = vi.spyOn(model(), 'showFile');
+        const [first, second, third] = rowPaths() as string[];
+
+        await press(row(first));
+        expect(show).toHaveBeenCalledExactlyOnceWith(first);
+        expect(selectedPaths()).toEqual([first]);
+
+        await pressWith(row(third), { shift: true });
+        expect(selectedPaths()).toEqual([first, second, third]);
+
+        await pressWith(row(second), { toggle: true });
+        expect(selectedPaths()).toEqual([first, third]);
+        // A press with a modifier only selects, and the ticks of the commit stay as they were.
+        expect(show).toHaveBeenCalledOnce();
+        expect([first, second, third].map(path => tick(path).checked)).toEqual([true, true, true]);
+
+        await act(async () => {
+            row(third).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        });
+        expect(selectedPaths()).toEqual([]);
+    });
+
+    it('offers Discard N files for a selection and discards them in one request after the confirmation', async () => {
+        discardHarness.enabled = false;
+        await start();
+        const discard = vi.spyOn(transport, 'discardGit');
+        const paths = rowPaths() as string[];
+
+        await press(row(paths[0]));
+        await pressWith(row(paths[2]), { shift: true });
+        await rightClick(row(paths[1]));
+        await settle();
+
+        expect(menuItems()).toEqual(['Discard 3 files…']);
+        await press(menuItem('discard')!);
+        await settleDialog();
+
+        expect(dialogText()).toContain('Discard 3 files?');
+        for (const path of paths) expect(dialogText()).toContain(path);
+        expect(discard).not.toHaveBeenCalled();
+        await press(dialogButton('Discard 3 files'));
+        await settleDialog();
+        await untilClosed();
+
+        expect(discard).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, paths);
+        expect(rowPaths()).toEqual([]);
+    });
+
+    it('opens the menu of one path on a row outside the selection, and the selection becomes that row', async () => {
+        discardHarness.enabled = false;
+        await start();
+        const [first, second, third] = rowPaths() as string[];
+
+        await press(row(first));
+        await pressWith(row(second), { toggle: true });
+        expect(selectedPaths()).toEqual([first, second]);
+
+        await rightClick(row(third));
+        await settle();
+
+        expect(menuItems()).toContain('Discard changes…');
+        expect(menuItems()).toContain('Copy path');
+        expect(selectedPaths()).toEqual([third]);
+    });
+
+    it('counts only the files of the selection that can be discarded, leaving out conflicts and submodules', async () => {
+        discardHarness.enabled = false;
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (project, place, scope) => {
+                        const answer = await base.getGitChanges(project, place, scope);
+
+                        if (!answer.isRepository || scope !== 'uncommitted') return answer;
+
+                        return {
+                            ...answer,
+                            files: [
+                                ...answer.files,
+                                {
+                                    path: 'vendor/sub',
+                                    kind: 'modified',
+                                    revision: `160000:${'7'.repeat(40)}:160000:${'8'.repeat(40)}`,
+                                },
+                            ],
+                        } satisfies GitChanges;
+                    },
+                }),
+        });
+        const discard = vi.spyOn(transport, 'discardGit');
+        const paths = rowPaths() as string[];
+
+        expect(paths).toContain('vendor/sub');
+        await press(row(paths[0]));
+        await pressWith(row(paths.at(-1)!), { shift: true });
+        expect(selectedPaths()).toEqual(paths);
+
+        await rightClick(row('vendor/sub'));
+        await settle();
+        expect(menuItems()).toEqual(['Discard 3 files…']);
+
+        await press(menuItem('discard')!);
+        await settleDialog();
+        expect(dialogText()).not.toContain('vendor/sub');
+        await press(dialogButton('Discard 3 files'));
+        await settleDialog();
+        await untilClosed();
+
+        expect(discard).toHaveBeenCalledExactlyOnceWith(
+            FIXTURE_PROJECT_ID,
+            PLACE,
+            paths.filter(path => path !== 'vendor/sub')
+        );
+    });
+
+    it('disables Discard N files for a selection with nothing that can be discarded', async () => {
+        discardHarness.enabled = false;
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (project, place, scope) => {
+                        const answer = await base.getGitChanges(project, place, scope);
+
+                        if (!answer.isRepository || scope !== 'uncommitted') return answer;
+
+                        return {
+                            ...answer,
+                            files: ['vendor/a', 'vendor/b'].map(path => ({
+                                path,
+                                kind: 'modified' as const,
+                                revision: `160000:${'7'.repeat(40)}:160000:${'8'.repeat(40)}`,
+                            })),
+                        } satisfies GitChanges;
+                    },
+                }),
+        });
+
+        await press(row('vendor/a'));
+        await pressWith(row('vendor/b'), { toggle: true });
+        await rightClick(row('vendor/b'));
+        await settle();
+
+        expect(menuItems()).toEqual(['Discard 0 files…']);
+        expect(menuItem('discard')?.getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('offers Discard all changes on the heading of the checklist and discards every file in one request', async () => {
+        discardHarness.enabled = false;
+        await start();
+        await chooseScope('branch');
+        const discard = vi.spyOn(transport, 'discardGit');
+        const paths = rowPaths() as string[];
+
+        expect(heading().textContent).toContain(`${paths.length} of ${paths.length}`);
+        await rightClick(heading());
+        await settle();
+
+        expect(menuItems()).toEqual(['Discard all changes…']);
+        await press(menuItem('discard-all')!);
+        await settleDialog();
+
+        expect(dialogText()).toContain('Discard all changes?');
+        for (const path of paths) expect(dialogText()).toContain(path);
+        await press(dialogButton('Discard all changes'));
+        await settleDialog();
+        await untilClosed();
+
+        expect(discard).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, PLACE, paths);
+    });
+
+    it('disables Discard all changes while the branch is being changed', async () => {
+        discardHarness.enabled = false;
+        await start();
+        act(() => {
+            model().facts.switching = true;
+        });
+        await settle();
+
+        await rightClick(heading());
+        await settle();
+
+        expect(menuItem('discard-all')?.getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('counts the files on the heading when some of the list cannot be discarded', async () => {
+        discardHarness.enabled = false;
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (project, place, scope) => {
+                        const answer = await base.getGitChanges(project, place, scope);
+
+                        if (!answer.isRepository || scope !== 'uncommitted') return answer;
+
+                        return {
+                            ...answer,
+                            files: [
+                                ...answer.files,
+                                {
+                                    path: 'vendor/sub',
+                                    kind: 'modified',
+                                    revision: `160000:${'7'.repeat(40)}:160000:${'8'.repeat(40)}`,
+                                },
+                            ],
+                        } satisfies GitChanges;
+                    },
+                }),
+        });
+
+        await rightClick(heading());
+        await settle();
+
+        expect(menuItems()).toEqual(['Discard 3 files…']);
+    });
+
+    it('leaves out a file that stopped being changed while the confirmation was open', async () => {
+        discardHarness.enabled = false;
+        const gone = new Set<string>();
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (project, place, scope) => {
+                        const answer = await base.getGitChanges(project, place, scope);
+
+                        if (!answer.isRepository || scope !== 'uncommitted') return answer;
+
+                        return { ...answer, files: answer.files.filter(file => !gone.has(file.path)) };
+                    },
+                }),
+        });
+        const discard = vi.spyOn(transport, 'discardGit');
+        const paths = rowPaths() as string[];
+
+        await rightClick(heading());
+        await settle();
+        await press(menuItem('discard-all')!);
+        await settleDialog();
+
+        gone.add(paths[1]);
+        act(() => gitFactsOf(transport).refresh(model().facts.key));
+        await settle();
+        await settle();
+        expect(rowPaths()).not.toContain(paths[1]);
+
+        await press(dialogButton('Discard all changes'));
+        await settleDialog();
+        await untilClosed();
+
+        expect(discard).toHaveBeenCalledExactlyOnceWith(
+            FIXTURE_PROJECT_ID,
+            PLACE,
+            paths.filter(path => path !== paths[1])
+        );
+    });
+
+    it('says how many were discarded when a later request fails, and sends only the rest on the next press', async () => {
+        discardHarness.enabled = false;
+        const clean = new Set<string>();
+        const many = Array.from({ length: 55 }, (_, index) => `docs/page-${String(index).padStart(2, '0')}.md`);
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (project, place, scope) => {
+                        const answer = await base.getGitChanges(project, place, scope);
+
+                        if (!answer.isRepository || scope !== 'uncommitted') return answer;
+
+                        return {
+                            ...answer,
+                            files: many
+                                .filter(path => !clean.has(path))
+                                .map(path => ({
+                                    path,
+                                    kind: 'modified' as const,
+                                    revision: `100644:${'1'.repeat(40)}:100644:${'2'.repeat(40)}`,
+                                })),
+                        } satisfies GitChanges;
+                    },
+                }),
+        });
+        let calls = 0;
+        const discard = vi.spyOn(transport, 'discardGit').mockImplementation(async (_project, _place, paths) => {
+            calls += 1;
+            if (calls === 2) throw new TransportError('Resolve the conflict first', 409);
+            for (const path of paths) clean.add(path);
+
+            return { discarded: paths.map(path => ({ path, action: 'restored' as const })) };
+        });
+        const success = vi.spyOn(toast, 'success');
+
+        await rightClick(heading());
+        await settle();
+        await press(menuItem('discard-all')!);
+        await settleDialog();
+        await press(dialogButton('Discard all changes'));
+        await settleDialog();
+        await settle();
+
+        expect(dialogAlert()).toContain('50 of 55 files discarded. Resolve the conflict first');
+        expect(discard.mock.calls.map(call => call[2])).toEqual([many.slice(0, 50), many.slice(50)]);
+
+        await press(dialogButton('Discard all changes'));
+        await settleDialog();
+        await untilClosed();
+
+        expect(discard).toHaveBeenCalledTimes(3);
+        expect(discard.mock.calls[2][2]).toEqual(many.slice(50));
+        expect(success).toHaveBeenCalledWith({ message: '55 files discarded' });
+    });
+
+    it('lists at most ten names in the confirmation, then how many more', async () => {
+        discardHarness.enabled = false;
+        await start({
+            wrap: base =>
+                overrideTransport(base, {
+                    getGitChanges: async (project, place, scope) => {
+                        const answer = await base.getGitChanges(project, place, scope);
+
+                        if (!answer.isRepository || scope !== 'uncommitted') return answer;
+
+                        return {
+                            ...answer,
+                            files: Array.from({ length: 13 }, (_, index) => ({
+                                path: `docs/page-${String(index).padStart(2, '0')}.md`,
+                                kind: 'modified' as const,
+                                revision: `100644:${'1'.repeat(40)}:100644:${'2'.repeat(40)}`,
+                            })),
+                        } satisfies GitChanges;
+                    },
+                }),
+        });
+
+        await rightClick(heading());
+        await settle();
+        await press(menuItem('discard-all')!);
+        await settleDialog();
+
+        const names = [...(dialog()?.querySelectorAll('[data-discard-files] li') ?? [])].map(item => item.textContent);
+        expect(names).toHaveLength(11);
+        expect(names.slice(0, 2)).toEqual(['docs/page-00.md', 'docs/page-01.md']);
+        expect(names.at(-1)).toBe('and 3 more');
+    });
+});
+
 describe('the retained discard trigger in the test harness', () => {
     it('is on the diff cards of the uncommitted files in All changes, and not on the files that are only committed', async () => {
         await start();
@@ -511,8 +889,9 @@ describe('the confirmation', () => {
 
         expect(dialogText()).toContain('Delete notes.md?');
         expect(dialogText()).toContain('The file is not in git and will be deleted');
-        // The path is shown only when the file has a folder to tell.
-        expect(dialog()?.querySelector('[title="notes.md"]')).toBeNull();
+        // The file is in the card of the confirmation, as several files are.
+        expect(dialog()?.querySelectorAll('[data-discard-files] li')).toHaveLength(1);
+        expect(dialog()?.querySelector('[data-discard-files] [title="notes.md"]')).not.toBeNull();
         expect(dialogButton('Discard changes')).toBeDefined();
     });
 

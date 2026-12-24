@@ -1,4 +1,6 @@
-/* What the cards of other work put in their frame (`StreamCard`): a message another thread wrote, a thread that stopped and a sub-agent, running or over. */
+@reference '@clowdy/styles/rulesets';
+
+/* The group of stopped thread notices in the stream, and the link style for `ThreadMessageCard`. */
 .group {
     display: flex;
     flex-direction: column;
@@ -10,31 +12,222 @@
     font-weight: 500;
 }
 
-.report {
+/*
+ * A message sent by another chat or thread (`ThreadMessageCard`): right-aligned like `UserBubble`, with a speech bubble
+ * matching `UserBubble`'s squircle silhouette and the sender's provider icon and chat title below it.
+ */
+.messageRow {
     position: relative;
-    align-self: flex-start;
-    max-width: 100%;
     display: flex;
     flex-direction: column;
+    align-items: flex-end;
     gap: var(--spacing-xs);
-    cursor: auto;
+    padding-left: var(--spacing-10);
+    margin-block: var(--spacing-20) var(--spacing-md);
 }
 
-/* A report with a bar under it is as wide as the card, so the bar can run out to its edges. */
-.report:has([data-clipped='true']) {
-    align-self: stretch;
+.messageRow:first-child,
+.messageRow + .messageRow {
+    margin-block-start: 0;
+}
+
+.messageHead {
+    @ruleset typography-text-xs;
+
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    max-width: 90%;
+    min-width: 0;
+    color: var(--color-secondary-muted-text);
+    line-height: var(--leading-xs);
+}
+
+.messageIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: var(--leading-xs);
+}
+
+.messageTitle {
+    display: inline-flex;
+    align-items: baseline;
+    min-width: 0;
+}
+
+.messagePrefix {
+    flex-shrink: 0;
+    white-space: pre;
+}
+
+.messageTitle .link {
+    min-width: 0;
+    color: var(--color-text);
+    font-size: inherit;
+    line-height: inherit;
+}
+
+.messageTitleText {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.messageBubble {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-sm);
+    max-width: 90%;
+    min-width: 0;
+    padding: var(--spacing-md);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    border-bottom-right-radius: 0;
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-chat-message);
+    color: var(--color-chat-message-content);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    user-select: text;
 }
 
 /*
- * What a thread still has open, at the end of the header. A long command stays on one line and truncates: wrapping it
- * grew the header. It sits above the card's press, like the report, so the full command can be read from its tooltip.
+ * The compact row for stopped threads and sub-agents (`AgentCard`): one tinted row with the icon, title, live activity
+ * or outcome label, and an optional disclosure toggle on the right for the full response under a hairline rule.
  */
-.open {
+.notice {
+    @ruleset typography-text-md;
+
     position: relative;
-    max-width: 50%;
-    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
     overflow: hidden;
-    text-align: end;
+    overflow-wrap: anywhere;
+}
+
+.noticeHead {
+    @ruleset typography-text-sm;
+
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+    min-height: var(--spacing-36);
+    padding: var(--spacing-sm) var(--spacing-lg);
+}
+
+.noticeIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: var(--spacing-20);
+    color: var(--color-secondary-muted-text);
+}
+
+.noticeMain {
+    display: flex;
+    align-items: baseline;
+    gap: var(--spacing-md);
+    flex: 1;
+    min-width: 0;
+}
+
+.noticeTitle,
+.noticeTitleButton {
+    min-width: 0;
+    color: var(--color-text);
+    font-weight: 500;
+    line-height: var(--spacing-20);
+}
+
+.noticeTitle {
+    flex: 0 1 auto;
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.noticeTitleText,
+.noticeShimmer {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.noticeMain:has(.noticeActivity) > .noticeTitle,
+.noticeMain:has(.noticeActivity) > .noticeTitleButton {
+    flex: 0 0 auto;
+    max-width: 65%;
+}
+
+.noticeActivity {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline-start: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-secondary-muted-text);
+    line-height: var(--spacing-20);
+}
+
+.noticeStatus {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+    white-space: nowrap;
+    color: var(--color-secondary-muted-text);
+    line-height: var(--spacing-20);
+}
+
+.noticeStatus[data-outcome='failed'] {
+    color: var(--color-danger-text);
+}
+
+.noticeToggle {
+    --clowdy-button-color: var(--color-secondary-muted-text);
+
+    flex-shrink: 0;
+    margin-inline-end: calc(-1 * var(--spacing-xs));
+}
+
+.noticeCollapse {
+    width: 100%;
+    min-width: 0;
+}
+
+.noticeBody {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md) var(--spacing-lg) var(--spacing-lg);
+    user-select: text;
+}
+
+.noticeBody::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: var(--spacing-md);
+    right: var(--spacing-md);
+    height: 1px;
+    background-color: var(--color-secondary-muted-border);
+}
+
+.noticeMeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-xs) var(--spacing-md);
 }

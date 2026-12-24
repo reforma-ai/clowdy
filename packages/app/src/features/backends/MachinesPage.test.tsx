@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
+import { ROUTES } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { parseRemoteState } from '../../bridge/remoteState';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
 import { Backends } from './backendsStore';
+import { deviceOrder } from './deviceOrder';
 import { MachinesPage } from './MachinesPage';
 import { openConnectMachineDialog } from './RemoteControlDialogs';
 import {
@@ -22,9 +25,11 @@ import {
     mockBackends,
     mockDaemon,
     ok,
+    TEAM_BACKEND,
 } from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
+import type { SortableList as SortableListComponent } from '@clowdy/components/SortableList';
 import type {
     BackendClientTrustRequest,
     BackendMachineView,
@@ -43,11 +48,37 @@ const toasts = vi.hoisted(() => ({
     progress: vi.fn(() => ({ update: vi.fn(), close: progressClose })),
 }));
 const shared = vi.hoisted(() => ({ store: undefined as unknown }));
+const sortables = vi.hoisted(
+    () =>
+        new Map<
+            string,
+            {
+                items: unknown[];
+                onChange: (items: unknown[]) => void;
+            }
+        >()
+);
 
 vi.mock('@clowdy/components/modals', async importOriginal => ({
     ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
     openConfirmModal: confirm,
 }));
+vi.mock('@clowdy/components/SortableList', async importOriginal => {
+    const actual = await importOriginal<{ SortableList: typeof SortableListComponent }>();
+    const { createElement } = await import('react');
+
+    return {
+        ...actual,
+        SortableList: (props: Parameters<typeof actual.SortableList>[0]) => {
+            sortables.set(props['aria-label'], {
+                items: [...props.items],
+                onChange: items => props.onChange(items, { item: items[0], index: 0 }),
+            });
+
+            return createElement(actual.SortableList, props);
+        },
+    };
+});
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 vi.mock('./backendsStore', async importOriginal => {
     const actual = await importOriginal<typeof import('./backendsStore')>();
@@ -155,6 +186,8 @@ beforeEach(() => {
     document.body.append(container);
     root = createRoot(container);
     confirm.mockReset();
+    sortables.clear();
+    deviceOrder.reset();
     toasts.info.mockReset();
     toasts.error.mockReset();
     toasts.success.mockReset();
@@ -172,6 +205,8 @@ afterEach(async () => {
     stop?.();
     stopRemote?.();
     stopRemote = undefined;
+    sortables.clear();
+    deviceOrder.reset();
     container.remove();
     document.body.innerHTML = '';
 });
@@ -496,11 +531,10 @@ describe('Machines page', () => {
         await press(buttonNamed(document.body, 'Connect'));
         await settle();
         expect(toasts.success).toHaveBeenCalledWith({ message: 'Connected to Build box' });
-        const remoteRow = container.querySelector('li[aria-label="Build box"]');
+        const remoteRow = container.querySelector('[role="listitem"] [aria-label="Build box"]');
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
-        expect(text(remoteRow)).toContain('Linux');
-        expect(text(remoteRow)).toContain('Paired');
+        expect(text(remoteRow)).toContain(m.desktop_connections_connected_with_cloud());
     });
 
     it('requires Cloud sign-in before adding a direct SSH connection and opens the form after sign-in', async () => {
@@ -530,7 +564,7 @@ describe('Machines page', () => {
         expect(buttonNamed(document.body, 'Connect')).not.toBeUndefined();
     });
 
-    it('shows Desktop and Linux pairing instructions with ready-to-run Linux commands inside Connect dialog', async () => {
+    it.each(['stable', 'dev'] as const)('shows Linux installation and pairing commands for %s', async channel => {
         const ssh = mockBridge({ environments: [], statuses: {} });
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
@@ -544,6 +578,10 @@ describe('Machines page', () => {
             ]
         );
 
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: { getUpdateStatus: async () => ({ channel }) },
+        });
         await press(buttonNamed(container, 'Connect device'));
         await settle();
         expect(text(document.body)).toContain('Settings > Cloud & Devices');
@@ -552,7 +590,8 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Linux server'));
         await settle();
-        expect(text(document.body)).toContain('curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash');
+        const script = channel === 'dev' ? 'install-dev.sh' : 'install.sh';
+        expect(text(document.body)).toContain(`curl -fsSL https://reforma-ai.github.io/clowdy/${script} | bash`);
         expect(text(document.body)).not.toContain('Skip if already installed');
         expect(text(document.body)).toContain('~/.local/bin/clowdy-server pair --code=K7QX-92MD');
         expect(text(document.body)).not.toContain('Waiting for connection…');
@@ -627,7 +666,7 @@ describe('Machines page', () => {
         await settle();
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(toasts.success).not.toHaveBeenCalled();
-        expect(text(container.querySelector('li[aria-label="Build box"]'))).toContain('Build box');
+        expect(text(container.querySelector('[role="listitem"] [aria-label="Build box"]'))).toContain('Build box');
     });
 
     it('closes the Linux guide when an owned machine enrolls before the client can connect', async () => {
@@ -695,12 +734,13 @@ describe('Machines page', () => {
         const section = [...container.querySelectorAll('section')].find(
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
-        const sshRow = section.querySelector('li[aria-label="Build server"]')!;
-        expect(text(sshRow)).toContain('deploy@build.example.com:22');
-        expect(text(sshRow)).toContain('SSH');
+        const sshRow = section.querySelector('[role="listitem"] [aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain(
+            m.desktop_connections_connected_with_ssh_v0({ v0: 'deploy@build.example.com:22' })
+        );
         expect(text(sshRow)).toContain('Online');
 
-        const remoteRow = section.querySelector('li[aria-label="Office Mac"]')!;
+        const remoteRow = section.querySelector('[role="listitem"] [aria-label="Office Mac"]')!;
         expect(text(remoteRow)).toContain(m.web_confirm_this_client());
         await press(buttonNamed(remoteRow, 'Enter code'));
         await settle();
@@ -782,19 +822,21 @@ describe('Machines page', () => {
                 const gate = m.web_confirm_this_device_to_access_your_machines();
                 const enterCode = m.web_enter_confirmation_code();
                 expect(text(container)).toContain(m.web_couldn_t_check_access_to_your_machines());
-                expect(container.querySelector('li[aria-label="Build box"]')).toBeNull();
+                expect(container.querySelector('[role="listitem"] [aria-label="Build box"]')).toBeNull();
                 checkingFailed = false;
                 await press(buttonNamed(container, m.common_retry()));
                 expect(text(container)).toContain(gate);
                 expect(text(container)).toContain(m.web_find_the_code_on_one_of_your_devices());
                 expect(
-                    container.querySelectorAll('li[aria-label="Build box"], li[aria-label="Studio Mac"]')
+                    container.querySelectorAll(
+                        '[role="listitem"] [aria-label="Build box"], [role="listitem"] [aria-label="Studio Mac"]'
+                    )
                 ).toHaveLength(0);
                 if (cloudOnly) {
                     expect(buttonNamed(container, m.desktop_connections_connect_machine())).toBeUndefined();
                 } else {
                     expect(text(container)).toContain(m.desktop_connections_this_device());
-                    expect(container.querySelector('li[aria-label="Build server"]')).not.toBeNull();
+                    expect(container.querySelector('[role="listitem"] [aria-label="Build server"]')).not.toBeNull();
                     await press(buttonNamed(container, m.desktop_connections_connect_machine()));
                     const dialog = document.body.querySelector('[role="dialog"]')!;
                     expect(dialog.querySelector('input[aria-label="Host"]')).not.toBeNull();
@@ -820,7 +862,9 @@ describe('Machines page', () => {
 
                 expect(text(container)).not.toContain(gate);
                 expect(
-                    container.querySelectorAll('li[aria-label="Build box"], li[aria-label="Studio Mac"]')
+                    container.querySelectorAll(
+                        '[role="listitem"] [aria-label="Build box"], [role="listitem"] [aria-label="Studio Mac"]'
+                    )
                 ).toHaveLength(2);
             } finally {
                 rootStore.dispose();
@@ -842,7 +886,7 @@ describe('Machines page', () => {
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="clowdy-linux-2"]')!;
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="clowdy-linux-2"]')!;
         expect(text(row)).toContain('Offline');
         await press(buttonNamed(row, 'clowdy-linux-2 actions'));
         await settle();
@@ -854,7 +898,7 @@ describe('Machines page', () => {
         await act(async () => modal.onConfirm?.());
         await settle();
 
-        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
     });
 
     it('hides the actions menu for machines owned by another user, including approved controllers', async () => {
@@ -873,9 +917,10 @@ describe('Machines page', () => {
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="Teammate box"]')!;
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Teammate box"]')!;
         expect(row).not.toBeNull();
         expect(buttonNamed(row, 'Teammate box actions')).toBeUndefined();
+        expect(buttonNamed(row, m.common_rename())).toBeUndefined();
     });
 
     it('lets the owner rename a paired remote machine and handles validation, pending state, and errors', async () => {
@@ -911,13 +956,8 @@ describe('Machines page', () => {
         );
 
         const openRename = async () => {
-            const row = container.querySelector<HTMLElement>('li[aria-label="clowdy-linux-2"]')!;
-            await press(buttonNamed(row, 'clowdy-linux-2 actions'));
-            await settle();
-            const renameItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
-                node.textContent?.includes(m.common_rename())
-            );
-            await press(renameItem);
+            const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="clowdy-linux-2"]')!;
+            await press(buttonNamed(row, m.common_rename()));
             await settle();
             return document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         };
@@ -947,7 +987,7 @@ describe('Machines page', () => {
         await press(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
         await settle();
         expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
-        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).not.toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).not.toBeNull();
         await act(async () => {
             dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         });
@@ -986,8 +1026,47 @@ describe('Machines page', () => {
         await settle();
 
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-        expect(container.querySelector('li[aria-label="clowdy-linux-2"]')).toBeNull();
-        expect(container.querySelector('li[aria-label="Docker 2"]')).not.toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 2"]')).not.toBeNull();
+    });
+
+    it('pauses and resumes outgoing connections through the remote devices switch', async () => {
+        await draw([LOCAL, CLOUD_IN], [machine({ id: 'machine_remote', name: 'Build Mac' })]);
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        const rootStore = new RootStore(daemon.transport);
+        const setRemoteDevicesPaused = vi.fn(async (paused: boolean) => rootStore.applyRemoteDevicesPaused(paused));
+        Object.assign(window, { desktop: { backends: { setRemoteDevicesPaused } } });
+        try {
+            act(() =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            await settle();
+            const label = m.desktop_connections_connect_to_remote_devices();
+            const toggle = [...container.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find(input => {
+                const labelId = input.getAttribute('aria-labelledby');
+                return labelId && text(document.getElementById(labelId)) === label;
+            })!;
+            expect(toggle.checked).toBe(true);
+            expect(container.querySelector('[aria-label="Build Mac"]')).not.toBeNull();
+
+            await press(toggle);
+            await settle();
+            expect(setRemoteDevicesPaused).toHaveBeenLastCalledWith(true);
+            expect(toggle.checked).toBe(false);
+            expect(container.querySelector('[aria-label="Build Mac"]')).toBeNull();
+
+            await press(toggle);
+            await settle();
+            expect(setRemoteDevicesPaused).toHaveBeenLastCalledWith(false);
+            expect(toggle.checked).toBe(true);
+            expect(container.querySelector('[aria-label="Build Mac"]')).not.toBeNull();
+        } finally {
+            rootStore.dispose();
+        }
     });
 
     it('shows Keep this Mac awake when remote access is enabled and updates sleepMode', async () => {
@@ -1039,7 +1118,7 @@ describe('Machines page', () => {
         }
     });
 
-    it('lets the enrolled machine show, refresh and copy a confirmation code from its header', async () => {
+    it('shows and copies a code when a request reaches the enrolled machine', async () => {
         await draw(
             [LOCAL, CLOUD_IN],
             [MINE],
@@ -1049,56 +1128,66 @@ describe('Machines page', () => {
         const requests: BackendClientTrustRequest[] = [];
         daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
         daemon.transport.listPhysicalClientTrustRequests = vi.fn(async () => ({ requests, available: true }));
-        const issue = vi
-            .fn()
-            .mockResolvedValueOnce({ code: 'ABCD-EFGH', expiresAt })
-            .mockResolvedValueOnce({ code: 'JKLM-NPQR', expiresAt });
+        const issue = vi.fn(async () => {
+            requests[0] = { ...requests[0]!, codeRevision: 'issued-here' };
+            return { code: 'ABCD-EFGH', expiresAt, codeRevision: 'issued-here' };
+        });
         daemon.transport.showPhysicalClientTrustCode = issue;
         const writeText = vi.fn().mockResolvedValue(undefined);
         vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
 
+        vi.useFakeTimers();
         const rootStore = new RootStore(daemon.transport);
-        try {
-            await act(async () =>
+        const showSettings = () =>
+            act(async () =>
                 root.render(
                     <RootStoreProvider value={rootStore}>
                         <MachinesPage />
                     </RootStoreProvider>
                 )
             );
-            const showCode = buttonNamed(container, m.web_show_confirmation_code());
-            expect(showCode?.getAttribute('data-variant')).toBe('filled');
-            await press(showCode);
+        try {
+            await showSettings();
+            expect(buttonNamed(container, m.web_show_confirmation_code())).toBeUndefined();
+            expect(buttonNamed(container, m.common_copy())).toBeUndefined();
             expect(issue).not.toHaveBeenCalled();
-            expect(toasts.info).toHaveBeenCalledWith({
-                message: m.desktop_connections_request_code_on_the_device_you_want_to_confirm(),
-            });
 
             requests.push({ id: 'request', clientId: 'client', name: 'Requesting device', expiresAt });
-            await press(showCode);
-            expect(issue).toHaveBeenCalledWith('backend_cloud', 'request');
-            expect(text(container)).not.toContain('Requesting device');
-            expect(buttonNamed(container, m.web_hide_sign_in())).toBeUndefined();
-            expect(buttonNamed(container, m.web_show_confirmation_code())).toBeUndefined();
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            expect(text(container)).toContain('ABCD-EFGH');
 
-            const reload = buttonNamed(container, m.common_reload());
-            const code = buttonNamed(container, 'ABCD-EFGH');
-            expect(reload?.getAttribute('data-variant')).toBe('filling');
-            expect(code?.getAttribute('data-variant')).toBe('filled');
-            expect(reload?.nextElementSibling).toBe(code);
-            await press(reload);
-            await press(buttonNamed(container, 'JKLM-NPQR'));
-            expect(issue).toHaveBeenCalledTimes(2);
-            expect(writeText).toHaveBeenCalledExactlyOnceWith('JKLM-NPQR');
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            await act(async () => root.render(null));
+            await showSettings();
+            await press(buttonNamed(container, m.common_copy()));
+            expect(issue).toHaveBeenCalledExactlyOnceWith('backend_cloud', 'request', true);
+            expect(writeText).toHaveBeenCalledExactlyOnceWith('ABCD-EFGH');
+
+            requests[0] = { ...requests[0]!, codeRevision: 'replaced-elsewhere' };
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            expect(text(container)).not.toContain('ABCD-EFGH');
+            expect(buttonNamed(container, m.common_copy())).toBeUndefined();
+            expect(issue).toHaveBeenCalledTimes(1);
         } finally {
             vi.unstubAllGlobals();
+            vi.useRealTimers();
             rootStore.dispose();
         }
     });
 
-    it('keeps Show code available after approval and uses the trusted account to issue a code', async () => {
+    it('automatically issues a code from a trusted account for another client', async () => {
         const expiresAt = Date.now() + 60_000;
-        const requests: BackendClientTrustRequest[] = [];
+        const requests: BackendClientTrustRequest[] = [
+            { id: 'self-request', clientId: 'desktop:current', name: 'This device', expiresAt },
+            {
+                id: 'previous-request',
+                clientId: 'browser:previous',
+                name: 'Previous device',
+                expiresAt,
+                codeRevision: 'issued-elsewhere',
+            },
+            { id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt },
+        ];
         await draw(
             [LOCAL, CLOUD_IN],
             [MINE],
@@ -1120,28 +1209,58 @@ describe('Machines page', () => {
                     </RootStoreProvider>
                 )
             );
-            const showCode = buttonNamed(container, m.web_show_confirmation_code());
-            expect(showCode).toBeDefined();
-
-            requests.push({ id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt });
-            await press(showCode);
             expect(bridge.request).toHaveBeenCalledWith({
                 connectionId: 'cloud',
                 method: 'POST',
                 path: '/v1/client-trust/code',
-                body: { requestId: 'other-request' },
+                body: { requestId: 'other-request', ifUnissued: true },
             });
-            expect(buttonNamed(container, 'ABCD-EFGH')).toBeDefined();
+            expect(text(container)).toContain('ABCD-EFGH');
             expect(listPhysical).not.toHaveBeenCalled();
         } finally {
             rootStore.dispose();
         }
     });
 
-    it.each([
-        { timing: 'already known', initiallyPending: true, action: m.web_review_sign_in() },
-        { timing: 'found on refresh', initiallyPending: false, action: m.web_show_confirmation_code() },
-    ])('opens Active sessions for a number-matching request $timing', async ({ initiallyPending, action }) => {
+    it('lets an older backend issue a code explicitly once a request arrives', async () => {
+        const expiresAt = Date.now() + 60_000;
+        const requests: BackendClientTrustRequest[] = [
+            { id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt },
+        ];
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
+            {
+                'GET /v1/client-trust': () => ok({ id: 'desktop:current', trusted: true, requests, clients: [] }),
+                'POST /v1/client-trust/code': req =>
+                    'ifUnissued' in (req.body as object)
+                        ? { ok: false, status: 400, error: 'invalid', message: 'Unrecognized field' }
+                        : ok({ code: 'ABCD-EFGH', expiresAt }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        vi.useFakeTimers();
+        const rootStore = new RootStore(daemon.transport);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            await act(async () => vi.advanceTimersByTimeAsync(0));
+            expect(text(container)).not.toContain('ABCD-EFGH');
+            await press(buttonNamed(container, m.desktop_connections_new_code()));
+            expect(text(container)).toContain('ABCD-EFGH');
+        } finally {
+            vi.useRealTimers();
+            rootStore.dispose();
+        }
+    });
+
+    it('opens Active sessions when a number-matching request arrives', async () => {
         const expiresAt = Date.now() + 60_000;
         const numberMatch: BackendClientTrustRequest = {
             id: 'number-request',
@@ -1150,7 +1269,7 @@ describe('Machines page', () => {
             expiresAt,
             numberMatch: {},
         };
-        const requests = initiallyPending ? [numberMatch] : [];
+        const requests: BackendClientTrustRequest[] = [];
         const issueCode = vi.fn(() => ok({ code: 'ABCD-EFGH', expiresAt }));
         await draw(
             [LOCAL, CLOUD_IN],
@@ -1162,6 +1281,7 @@ describe('Machines page', () => {
             }
         );
         daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        vi.useFakeTimers();
         const rootStore = new RootStore(daemon.transport);
         try {
             await act(async () =>
@@ -1172,42 +1292,59 @@ describe('Machines page', () => {
                 )
             );
 
-            const review = buttonNamed(container, action);
-            requests[0] = numberMatch;
-            await press(review);
+            requests.push(numberMatch);
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            await press(buttonNamed(container, m.web_review_sign_in()));
 
             expect([rootStore.ui.settingsPage, rootStore.ui.settingsAccountSection]).toEqual(['account', 'sessions']);
             expect(issueCode).not.toHaveBeenCalled();
         } finally {
+            vi.useRealTimers();
             rootStore.dispose();
         }
     });
 
-    it('shows Not installed for unconfigured SSH hosts and confirms before installing', async () => {
+    it('shows the SSH connection and closes the confirmation while server installation runs', async () => {
+        const { openConfirmModal } =
+            await vi.importActual<typeof import('@clowdy/components/modals')>('@clowdy/components/modals');
+        confirm.mockImplementationOnce(openConfirmModal);
+        const installing = Promise.withResolvers<void>();
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'failed', failure: 'no-daemon', message: 'Missing daemon' } },
         });
+        ssh.install.mockReturnValueOnce(installing.promise);
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
-        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
-        expect(sshChip?.getAttribute('data-tone')).toBe('success');
-        expect(text(sshRow)).toContain('Not installed');
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain(
+            m.desktop_connections_connected_with_ssh_v0({ v0: 'deploy@build.example.com:22' })
+        );
+        const connected = [...sshRow.querySelectorAll('[data-shape]')].find(node => text(node) === 'Connected');
+        expect(connected?.getAttribute('data-tone')).toBe('success');
         expect(text(sshRow)).toContain('Install Clowdy server to run Spaces and agents on this machine');
         expect(text(sshRow)).not.toContain('Server unavailable');
         expect(text(sshRow)).not.toContain('Clowdy could not reach the server');
 
         await press(buttonNamed(sshRow, 'Install server'));
         expect(ssh.install).not.toHaveBeenCalled();
-        const modal = confirm.mock.calls[0]?.[0] as OpenConfirmModalOptions;
-        expect(modal.title).toBe('Install Clowdy server on Build server?');
-        expect(modal.confirmLabel).toBe('Install server');
-        await act(async () => modal.onConfirm?.());
+        const dialog = document.querySelector('[role="alertdialog"]')!;
+        expect(text(dialog)).toContain('Install Clowdy server on Build server?');
+        await press(buttonNamed(dialog, 'Install server'));
+        await settle();
+        expect(document.querySelector('[role="alertdialog"]')).toBeNull();
         expect(ssh.install).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+        expect(toasts.progress).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
+        expect(text(sshRow)).toContain(m.desktop_installing());
+        expect(progressClose).not.toHaveBeenCalled();
+
+        installing.resolve();
+        await settle();
+        expect(progressClose).toHaveBeenCalledOnce();
+        expect(toasts.success).toHaveBeenCalledWith({ message: 'Server installed' });
 
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
@@ -1225,14 +1362,28 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
-        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
-        expect(sshChip?.getAttribute('data-tone')).toBeNull();
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
         expect(text(sshRow)).toContain('Key refused');
         expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(1);
         expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
         await press(buttonNamed(sshRow, 'Reconnect'));
         expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
+    });
+
+    it('keeps the version mismatch warning when SSH reaches an incompatible server', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'failed', failure: 'protocol-mismatch', message: 'Incompatible server' } },
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
+        expect(text(sshRow)).toContain('Version mismatch');
+        expect(text(sshRow)).not.toContain('Connected');
     });
 
     it('does not re-run checkInstall or duplicate errors when SSH server install fails', async () => {
@@ -1248,7 +1399,7 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
 
         await press(buttonNamed(sshRow, 'Install server'));
@@ -1266,9 +1417,10 @@ describe('Machines page', () => {
         });
         await settle();
 
-        await expect(act(async () => modal.onConfirm?.())).rejects.toThrow(
-            'Automatic server installation is unavailable in this development build'
-        );
+        await act(async () => modal.onConfirm?.());
+        expect(toasts.error).toHaveBeenCalledExactlyOnceWith({
+            message: 'Automatic server installation is unavailable in this development build',
+        });
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
         expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(0);
     });
@@ -1284,7 +1436,9 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
-        expect(text(container.querySelector('li[aria-label="Build server"]'))).toContain('Check failed');
+        expect(text(container.querySelector('[role="listitem"] [aria-label="Build server"]'))).toContain(
+            'Check failed'
+        );
 
         act(() => {
             root.unmount();
@@ -1294,11 +1448,11 @@ describe('Machines page', () => {
         await settle();
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
 
-        let sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        let sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         await press(buttonNamed(sshRow, 'Check again'));
         await settle();
         expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
-        expect(text(sshRow)).toContain('Not installed');
+        expect(buttonNamed(sshRow, 'Install server')).toBeDefined();
 
         act(() => {
             root.unmount();
@@ -1307,8 +1461,8 @@ describe('Machines page', () => {
         });
         await settle();
         expect(ssh.checkInstall).toHaveBeenCalledTimes(2);
-        sshRow = container.querySelector('li[aria-label="Build server"]')!;
-        expect(text(sshRow)).toContain('Not installed');
+        sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
+        expect(buttonNamed(sshRow, 'Install server')).toBeDefined();
 
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
@@ -1321,7 +1475,7 @@ describe('Machines page', () => {
         expect(ssh.checkInstall).toHaveBeenCalledTimes(3);
     });
 
-    it('auto-checks for server updates when connected, surfaces Update server, and offers Uninstall switch inside Remove', async () => {
+    it('auto-checks for server updates when connected, surfaces Update server, and offers Uninstall checkbox inside Remove', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
@@ -1332,7 +1486,7 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
-        const sshRow = container.querySelector('li[aria-label="Build server"]')!;
+        const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
         expect(text(sshRow)).toContain('A new server version is available');
 
@@ -1344,15 +1498,37 @@ describe('Machines page', () => {
                 })
         );
         await press(buttonNamed(sshRow, 'Update server'));
+        expect(text(sshRow)).toContain(m.desktop_updating());
+        expect(buttonNamed(sshRow, m.desktop_updating())).toBeUndefined();
         ssh.send({
             environments: [BUILD],
-            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '1.0.0', protocol: 1 } },
+            statuses: { [BUILD.id]: { state: 'reconnecting', since: 1000, reason: 'Daemon restarted' } },
             updatingId: BUILD.id,
         });
         await settle();
-        expect(text(sshRow)).toContain('Online');
-        expect(text(sshRow)).toContain('A new server version is available');
-        expect(buttonNamed(sshRow, 'Updating')?.hasAttribute('data-pending')).toBe(true);
+        expect(text(sshRow)).toContain(m.desktop_updating());
+        expect(text(sshRow)).not.toContain('Online');
+        expect(text(sshRow)).not.toContain('A new server version is available');
+        expect(buttonNamed(sshRow, m.desktop_updating())).toBeUndefined();
+
+        // An update blocks Edit and the Uninstall option until it finishes.
+        await press(buttonNamed(sshRow, 'Build server actions'));
+        await settle();
+        const updatingMenu = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+        const editItem = updatingMenu.find(node =>
+            node.textContent?.includes(m.desktop_connections_edit_ssh_connection())
+        );
+        const removeDuringUpdate = updatingMenu.find(node => node.textContent?.includes(m.common_remove()));
+        expect(editItem?.getAttribute('aria-disabled')).toBe('true');
+        expect(editItem?.getAttribute('title')).toBe(m.desktop_updating());
+        expect(editItem?.textContent).toBe(m.desktop_connections_edit_ssh_connection());
+        expect(removeDuringUpdate?.getAttribute('aria-disabled')).not.toBe('true');
+        await press(removeDuringUpdate);
+        await settle();
+        const updatingRemoveDialog = document.body.querySelector('[role="alertdialog"]')!;
+        expect(updatingRemoveDialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+        await press(buttonNamed(updatingRemoveDialog, 'Cancel'));
+        await settle();
 
         finishUpdate();
         ssh.send({
@@ -1366,12 +1542,16 @@ describe('Machines page', () => {
             expect.objectContaining({ title: 'Updating server…', initialValue: null })
         );
         expect(progressClose).toHaveBeenCalled();
-        expect(toasts.success).toHaveBeenCalledWith({ message: 'Server updated' });
+        // Dispatch completion does not prove the host installation succeeded
+        expect(toasts.success).not.toHaveBeenCalled();
         expect(text(sshRow)).not.toContain('Server updated');
 
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
         const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+        expect(
+            menuItems.find(node => node.getAttribute('data-key') === 'edit')?.getAttribute('aria-disabled')
+        ).toBeNull();
         expect(menuItems.some(node => node.textContent?.includes('Uninstall'))).toBe(false);
         const checkItem = menuItems.find(node => node.textContent?.includes('Check for server updates'));
         ssh.checkUpdate.mockResolvedValueOnce({ version: 42, available: false });
@@ -1393,15 +1573,17 @@ describe('Machines page', () => {
 
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
         expect(text(dialog)).toContain('Remove Build server?');
-        const uninstallSwitch = dialog.querySelector('input[role="switch"]') as HTMLInputElement;
-        expect(uninstallSwitch.checked).toBe(false);
-        expect(dialog.querySelector('input[type="checkbox"]:not([role="switch"])')).toBeNull();
+        const uninstallCheckbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
+        expect(uninstallCheckbox.checked).toBe(false);
+        expect(dialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
 
         await act(async () => {
-            uninstallSwitch.click();
+            uninstallCheckbox.click();
         });
-        expect(uninstallSwitch.checked).toBe(true);
-        const purgeCheckbox = dialog.querySelector('input[type="checkbox"]:not([role="switch"])') as HTMLInputElement;
+        expect(uninstallCheckbox.checked).toBe(true);
+        const checkboxes = dialog.querySelectorAll('input[type="checkbox"]');
+        expect(checkboxes).toHaveLength(2);
+        const purgeCheckbox = checkboxes[1] as HTMLInputElement;
         expect(purgeCheckbox.checked).toBe(false);
         await act(async () => {
             purgeCheckbox.click();
@@ -1414,6 +1596,261 @@ describe('Machines page', () => {
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
 
+    it.each(['cloud-only', 'connected-ssh', 'reconnecting-ssh'] as const)(
+        'uses the available authorized host updater route: %s',
+        async route => {
+            const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverUpdate}`;
+            const status = { supported: true as const, installedVersion: 41, availableVersion: 42, operation: null };
+            const operation = { id: 'operation-42', version: 42, status: 'running' as const, startedAt: 1 };
+            const check = vi.fn(async () => status);
+            const apply = vi.fn(async () => operation);
+            if (route !== 'cloud-only') {
+                const environment = { ...BUILD, remoteMachineIds: { [CLOUD_IN.backendId!]: OTHER.id } };
+                const ssh = mockBridge({
+                    environments: [environment],
+                    statuses: {
+                        [BUILD.id]:
+                            route === 'connected-ssh'
+                                ? { state: 'connected', serverVersion: '41', protocol: 2 }
+                                : { state: 'reconnecting', since: 1, reason: 'Restarting' },
+                    },
+                });
+                ssh.checkServerUpdate = check;
+                ssh.applyServerUpdate = apply;
+                const startedRemote = remoteEnvironments.start(ssh);
+                stopRemote = startedRemote.stop;
+                await startedRemote.loaded;
+            }
+            await draw([CLOUD_IN], [{ ...OTHER, workspace: { access: 'owner' } }], [], {
+                [`GET ${path}`]: ok(status),
+                [`POST ${path}`]: ok(operation),
+            });
+            expect(check).not.toHaveBeenCalled();
+            expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ path }));
+            await press(buttonNamed(container, `${OTHER.name} actions`));
+            await settle();
+            const items = document.body.querySelectorAll<HTMLElement>('[role="menuitem"][data-key="server-update"]');
+            expect(items).toHaveLength(1);
+            await press(items[0]);
+            await settle();
+            if (route === 'connected-ssh') {
+                expect(check).toHaveBeenCalledWith(BUILD.id);
+                expect(apply).toHaveBeenCalledExactlyOnceWith(BUILD.id, 42);
+                expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ path }));
+            } else {
+                expect(check).not.toHaveBeenCalled();
+                expect(apply).not.toHaveBeenCalled();
+                expect(bridge.request).toHaveBeenCalledWith({ connectionId: CLOUD_IN.id, method: 'GET', path });
+                expect(bridge.request).toHaveBeenCalledWith({
+                    connectionId: CLOUD_IN.id,
+                    method: 'POST',
+                    path,
+                    body: { version: 42 },
+                });
+            }
+        }
+    );
+
+    it('loads and saves automatic updates in the menu for the selected Cloud device', async () => {
+        const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverAutoUpdate}`;
+        await draw([CLOUD_IN], [{ ...OTHER, workspace: { access: 'owner' } }], [], {
+            [`GET ${path}`]: ok({ enabled: true }),
+            [`POST ${path}`]: request => ok(request.body),
+        });
+
+        expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ path }));
+
+        await press(buttonNamed(container, `${OTHER.name} actions`));
+        await settle();
+
+        const item = () =>
+            document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="auto-update"]')!;
+        expect(item()).not.toBeNull();
+        expect(item().getAttribute('aria-checked')).toBe('true');
+
+        await press(item());
+        await settle();
+        expect(item().getAttribute('aria-checked')).toBe('false');
+        expect(bridge.request).toHaveBeenCalledWith({
+            connectionId: CLOUD_IN.id,
+            method: 'POST',
+            path,
+            body: { enabled: false },
+        });
+    });
+
+    it('maps Cloud 404 automatic update responses to unavailable in the menu', async () => {
+        const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverAutoUpdate}`;
+        await draw([CLOUD_IN], [{ ...OTHER, workspace: { access: 'owner' } }], [], {
+            [`GET ${path}`]: { ok: false, status: 404, error: 'not_found' },
+        });
+
+        await press(buttonNamed(container, `${OTHER.name} actions`));
+        await settle();
+
+        const unavailable = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(unavailable.getAttribute('aria-disabled')).toBe('true');
+        expect(unavailable.getAttribute('title')).toBe(m.desktop_connections_automatic_updates_unavailable());
+    });
+
+    it('shows a loading spinner and an in-flight pending switch while saving automatic updates', async () => {
+        let resolveRead!: (value: { enabled: boolean }) => void;
+        let resolveSave!: (value: { enabled: boolean }) => void;
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
+        });
+        ssh.serverAutoUpdate
+            .mockImplementationOnce(
+                () =>
+                    new Promise(resolve => {
+                        resolveRead = resolve;
+                    })
+            )
+            .mockImplementationOnce(
+                () =>
+                    new Promise(resolve => {
+                        resolveSave = resolve;
+                    })
+            );
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        await press(buttonNamed(container, `${BUILD.name} actions`));
+        const loading = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(loading.querySelector('[role="status"]')).not.toBeNull();
+
+        resolveRead({ enabled: false });
+        await settle();
+
+        const item = () =>
+            document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="auto-update"]')!;
+        await press(item());
+        expect(item().querySelector('[data-switch-indicator][data-pending="true"]')).not.toBeNull();
+
+        await press(item());
+        expect(ssh.serverAutoUpdate).toHaveBeenCalledTimes(2);
+
+        resolveSave({ enabled: true });
+        await settle();
+        expect(item().getAttribute('aria-checked')).toBe('true');
+        expect(item().querySelector('[data-switch-indicator][data-pending="true"]')).toBeNull();
+    });
+
+    it('loads and saves automatic updates in the menu over SSH without a Cloud enrollment', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
+        });
+        ssh.serverAutoUpdate
+            .mockResolvedValueOnce({ enabled: false })
+            .mockRejectedValueOnce(new Error('Connection closed after saving'))
+            .mockResolvedValueOnce({ enabled: true });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
+
+        await press(buttonNamed(container, `${BUILD.name} actions`));
+        await settle();
+
+        const item = () =>
+            document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="auto-update"]')!;
+        expect(item()).not.toBeNull();
+        expect(item().getAttribute('aria-checked')).toBe('false');
+
+        await press(item());
+        await settle();
+        expect(item().getAttribute('aria-checked')).toBe('true');
+        expect(ssh.serverAutoUpdate.mock.calls).toEqual([
+            [BUILD.id, undefined],
+            [BUILD.id, true],
+            [BUILD.id, undefined],
+        ]);
+    });
+
+    it('shows unavailable or retries on error when automatic updates cannot load in the menu', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
+        });
+        const unsupported = 'This server does not support managed updates';
+        ssh.checkServerUpdate = vi.fn(async () => ({ supported: false as const, reason: unsupported }));
+        ssh.applyServerUpdate = vi.fn();
+        ssh.serverAutoUpdate.mockRejectedValueOnce(new Error('Daemon offline')).mockResolvedValueOnce(null);
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        await press(buttonNamed(container, `${BUILD.name} actions`));
+        await settle();
+
+        const check = document.body.querySelector('[role="menuitem"][data-key="server-update"]')!;
+        expect(check.textContent).toBe(m.desktop_connections_check_for_server_updates());
+        expect(check.getAttribute('title')).toBe(unsupported);
+        expect(check.hasAttribute('data-disabled')).toBe(true);
+
+        const errored = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(errored.textContent).toBe(m.desktop_connections_automatic_updates());
+        expect(errored.getAttribute('title')).toBe('Daemon offline');
+
+        await press(errored);
+        await settle();
+
+        const unavailable = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(unavailable.getAttribute('aria-disabled')).toBe('true');
+        expect(unavailable.hasAttribute('data-disabled')).toBe(true);
+        expect(unavailable.textContent).toBe(m.desktop_connections_automatic_updates());
+        expect(unavailable.getAttribute('title')).toBe(m.desktop_connections_automatic_updates_unavailable());
+    });
+
+    it('uses an authorized Cloud registration for auto-updates when a merged device has no SSH tunnel', async () => {
+        const paired = { ...OTHER, id: 'machine_alternate', workspace: { access: 'owner' as const } };
+        const primary = { ...OTHER, online: false, workspace: { access: 'none' as const } };
+        const environment = {
+            ...BUILD,
+            remoteMachineIds: { [CLOUD_IN.backendId!]: primary.id, [TEAM_BACKEND.backendId!]: paired.id },
+        };
+        const ssh = mockBridge({ environments: [environment], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        const path = `/v1/machines/${paired.id}/daemon${ROUTES.serverAutoUpdate}`;
+        await draw([CLOUD_IN, TEAM_BACKEND], [primary, paired], [], {
+            'GET /v1/machines': request => ok([request.connectionId === CLOUD_IN.id ? primary : paired]),
+            [`GET ${path}`]: ok({ enabled: true }),
+        });
+
+        await press(buttonNamed(container, `${primary.name} actions`));
+        await settle();
+        expect(bridge.request).toHaveBeenCalledWith({ connectionId: TEAM_BACKEND.id, method: 'GET', path });
+        expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
+    });
+
+    it('renames an SSH-only device without editing its connection', async () => {
+        const ssh = mockBridge({ environments: [BUILD], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Build server"]')!;
+        expect(text(row)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
+        await press(buttonNamed(row, m.common_rename()));
+        await settle();
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        type(dialog.querySelector<HTMLInputElement>('input[type="text"]')!, 'Compiler');
+        await press(buttonNamed(dialog, m.common_save()));
+        await settle();
+        expect(ssh.save).toHaveBeenCalledExactlyOnceWith({ ...BUILD, name: 'Compiler' });
+        expect(ssh.connect).not.toHaveBeenCalled();
+    });
+
     it('merges SSH and Paired rows via remoteMachineIds, hides Scoped sharing, renames both, and removes all paired registrations', async () => {
         const sshEnv = {
             ...BUILD,
@@ -1423,7 +1860,7 @@ describe('Machines page', () => {
         };
         const pairedRemote = {
             ...OTHER,
-            name: 'Docker 2',
+            name: 'Docker in Cloud',
             platform: 'linux' as const,
             online: true,
             workspace: { access: 'owner' as const },
@@ -1432,6 +1869,8 @@ describe('Machines page', () => {
             environments: [sshEnv],
             statuses: { [sshEnv.id]: { state: 'idle' } },
         });
+        const readState = ssh.state;
+        ssh.state = vi.fn(async () => parseRemoteState(await readState())!);
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
@@ -1456,20 +1895,13 @@ describe('Machines page', () => {
         const section = [...container.querySelectorAll('section')].find(
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
-        const rows = section.querySelectorAll('li[aria-label="Docker 2"]');
+        const rows = section.querySelectorAll('[role="listitem"]');
         expect(rows).toHaveLength(1);
-        expect(text(rows[0])).toContain('SSH');
-        expect(text(rows[0])).toContain('Paired');
+        expect(text(rows[0])).toContain(m.desktop_connections_cloud_and_ssh_v0({ v0: 'deploy@build.example.com:22' }));
         expect(text(rows[0])).toContain('Online');
         expect(text(container)).not.toContain('Scoped sharing');
 
-        await press(buttonNamed(rows[0] as HTMLElement, 'Docker 2 actions'));
-        await settle();
-        const menuTexts = Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(el => el.textContent);
-        expect(menuTexts.some(t => t?.includes(m.common_rename()))).toBe(true);
-        expect(menuTexts.some(t => t?.includes('Scoped sharing'))).toBe(false);
-
-        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await press(buttonNamed(rows[0]!, m.common_rename()));
         await settle();
         const renameDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         const input = renameDialog.querySelector<HTMLInputElement>('input[type="text"]')!;
@@ -1487,8 +1919,9 @@ describe('Machines page', () => {
         );
         expect(ssh.save).toHaveBeenCalledWith(expect.objectContaining({ id: sshEnv.id, name: 'Docker 2 Renamed' }));
 
-        await press(buttonNamed(section.querySelector('li')!, 'Docker 2 Renamed actions'));
+        await press(buttonNamed(section.querySelector('[role="listitem"]')!, 'Docker 2 Renamed actions'));
         await settle();
+        expect(document.body.querySelector('[role="menuitem"][data-key="rename"]')).toBeNull();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
@@ -1542,10 +1975,11 @@ describe('Machines page', () => {
             }
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="Docker 2"]')!;
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker 2"]')!;
         expect(row).not.toBeNull();
         expect(text(row)).toContain('SSH');
-        expect(text(row)).not.toContain('Paired');
+        expect(text(row)).not.toContain('Cloud');
+        expect(buttonNamed(row, m.common_rename())).toBeUndefined();
         expect(buttonNamed(row, m.web_enter_confirmation_code())).toBeDefined();
 
         await press(buttonNamed(row, 'Docker 2 actions'));
@@ -1556,9 +1990,9 @@ describe('Machines page', () => {
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
-        const uninstallSwitch = dialog.querySelector('input[role="switch"]') as HTMLInputElement;
+        const uninstallCheckbox = dialog.querySelector('input[type="checkbox"]') as HTMLInputElement;
         await act(async () => {
-            uninstallSwitch.click();
+            uninstallCheckbox.click();
         });
         await press(buttonNamed(dialog, 'Remove machine'));
         await settle();
@@ -1604,8 +2038,8 @@ describe('Machines page', () => {
             }
         );
 
-        const row = container.querySelector<HTMLElement>('li[aria-label="Docker Locked"]')!;
-        expect(text(row)).not.toContain('Paired');
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker Locked"]')!;
+        expect(text(row)).not.toContain('Cloud');
         await press(buttonNamed(row, 'Docker Locked actions'));
         await settle();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
@@ -1679,16 +2113,138 @@ describe('Machines page', () => {
         // Local Fedora machine renders OsFedora (#51a2da).
         expect(iconSvg('section[aria-label="Workstation"]')?.innerHTML).toContain('#51a2da');
         // Paired Ubuntu machine renders OsUbuntu (#e65e17).
-        expect(iconSvg('li[aria-label="Ubuntu box"]')?.innerHTML).toContain('#e65e17');
+        expect(iconSvg('[role="listitem"] [aria-label="Ubuntu box"]')?.innerHTML).toContain('#e65e17');
         // Paired unknown Linux distro falls back to OsLinux (viewBox 80 32 352 416).
-        expect(iconSvg('li[aria-label="Generic Linux box"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
+        expect(iconSvg('[role="listitem"] [aria-label="Generic Linux box"]')?.getAttribute('viewBox')).toBe(
+            '80 32 352 416'
+        );
         // Offline SSH with persisted Debian distro renders OsDebian (#d70751).
-        expect(iconSvg('li[aria-label="Debian offline"]')?.innerHTML).toContain('#d70751');
+        expect(iconSvg('[role="listitem"] [aria-label="Debian offline"]')?.innerHTML).toContain('#d70751');
         // Connected SSH with Arch distro in status renders OsArch (#1793D1).
-        expect(iconSvg('li[aria-label="Arch live"]')?.innerHTML).toContain('#1793D1');
+        expect(iconSvg('[role="listitem"] [aria-label="Arch live"]')?.innerHTML).toContain('#1793D1');
         // SSH with generic linux distro falls back to OsLinux.
-        expect(iconSvg('li[aria-label="Generic SSH"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
+        expect(iconSvg('[role="listitem"] [aria-label="Generic SSH"]')?.getAttribute('viewBox')).toBe('80 32 352 416');
         // SSH before first connect (no distro) renders Server icon (14x14 viewBox 0 0 14 14).
-        expect(iconSvg('li[aria-label="New SSH"]')?.getAttribute('viewBox')).toBe('0 0 14 14');
+        expect(iconSvg('[role="listitem"] [aria-label="New SSH"]')?.getAttribute('viewBox')).toBe('0 0 14 14');
+    });
+
+    it('lets you reorder Remote devices locally and keeps the order across rerenders', async () => {
+        const docker1 = machine({ id: 'machine_docker_1', name: 'Docker 1', platform: 'linux' });
+        const macbook = machine({ id: 'machine_macbook', name: 'Macbook Pro', platform: 'darwin' });
+        const ssh = mockBridge({
+            environments: [{ ...BUILD, id: 'env_docker_2', name: 'Docker 2' }],
+            statuses: {},
+        });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        await draw([CLOUD_IN], [docker1, macbook], [], {
+            'GET /v1/client-trust': ok({ id: 'browser:current', trusted: true, requests: [], clients: [] }),
+        });
+
+        const rowNames = () =>
+            [
+                ...container.querySelectorAll<HTMLElement>('[role="list"] [role="listitem"] [aria-label]:not(button)'),
+            ].map(el => el.getAttribute('aria-label'));
+        expect(rowNames()).toEqual(['Docker 1', 'Macbook Pro', 'Docker 2']);
+
+        const sortable = sortables.get(m.desktop_connections_remote_machines());
+        expect(sortable).toBeDefined();
+        await act(async () => sortable!.onChange([sortable!.items[1], sortable!.items[2], sortable!.items[0]]));
+        await settle();
+
+        expect(rowNames()).toEqual(['Macbook Pro', 'Docker 2', 'Docker 1']);
+        expect(deviceOrder.order).toEqual(['machine_macbook', 'ssh:env_docker_2', 'machine_docker_1']);
+    });
+
+    it('keeps trusted Cloud devices visible without a lock flicker when reopening MachinesPage', async () => {
+        const docker1 = machine({ id: 'machine_docker_1', name: 'Docker 1', platform: 'linux' });
+        let resolveTrust: ((value: ReturnType<typeof ok>) => void) | undefined;
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE, docker1],
+            [{ backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+            {
+                'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
+
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 1"]')).not.toBeNull();
+
+        const baseRequest = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementation(req =>
+            req.method === 'GET' && req.path === '/v1/client-trust'
+                ? new Promise(resolve => {
+                      resolveTrust = resolve;
+                  })
+                : baseRequest(req)
+        );
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() =>
+            root.render(
+                <RootStoreProvider value={new RootStore(daemon.transport, { backends: store() })}>
+                    <MachinesPage />
+                </RootStoreProvider>
+            )
+        );
+
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 1"]')).not.toBeNull();
+        resolveTrust?.(ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }));
+        await settle();
+    });
+
+    it('keeps paired SSH machineId order and avoids duplicate alias keys while Cloud is locked', async () => {
+        const sshEnv1 = {
+            ...BUILD,
+            id: 'env_1',
+            name: 'Docker 1',
+            remoteMachineIds: { [CLOUD_IN.backendId!]: 'machine_docker_1' },
+        };
+        const sshEnv2 = { ...BUILD, id: 'env_2', name: 'Docker 2' };
+        const ssh = mockBridge({ environments: [sshEnv1, sshEnv2], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+
+        deviceOrder.setOrder([{ primaryKey: 'ssh:env_2' }, { primaryKey: 'machine_docker_1' }]);
+
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [
+                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+            ],
+            {
+                'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: false, requests: [], clients: [] }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
+        const rootStore = new RootStore(daemon.transport, { backends: store() });
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={rootStore}>
+                    <MachinesPage />
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+
+        const rowNames = () =>
+            [
+                ...container.querySelectorAll<HTMLElement>('[role="list"] [role="listitem"] [aria-label]:not(button)'),
+            ].map(el => el.getAttribute('aria-label'));
+        expect(rowNames()).toEqual(['Docker 2', 'Docker 1']);
+
+        const sortable = sortables.get(m.desktop_connections_remote_machines());
+        await act(async () => sortable!.onChange([sortable!.items[1], sortable!.items[0]]));
+        await settle();
+
+        expect(rowNames()).toEqual(['Docker 1', 'Docker 2']);
+        expect(deviceOrder.order).toEqual(['machine_docker_1', 'ssh:env_2']);
     });
 });

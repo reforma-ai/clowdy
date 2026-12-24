@@ -75,3 +75,32 @@ it('opens the referenced comment and image in their galleries, with comment text
         vi.restoreAllMocks();
     }
 });
+
+it('renders adjacent attachment references without spaces between them as separate chips', async () => {
+    const files = [
+        { id: 'img1', name: 'First.png', mediaType: 'image/png', size: 10 },
+        { id: 'img2', name: 'Second.png', mediaType: 'image/png', size: 10 },
+    ];
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+        await act(async () =>
+            root.render(
+                <StreamLinksContext value={{}}>
+                    <UserBubble
+                        text={'Two `attachment:img1:Image 1``attachment:img2:Image 2` here'}
+                        at={0}
+                        attachments={files}
+                    />
+                </StreamLinksContext>
+            )
+        );
+        const chips = [...host.querySelectorAll('[data-chip]')].map(chip => chip.textContent);
+        expect(chips).toEqual(['Image 1', 'Image 2']);
+        expect(host.textContent).not.toContain('attachment:');
+    } finally {
+        await act(async () => root.unmount());
+        host.remove();
+    }
+});

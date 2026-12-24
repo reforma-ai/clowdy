@@ -31,6 +31,7 @@ const project = { chats, project: { folders } as never };
 const idle = {
     section: 'agents',
     chatId: null,
+    checkout: null,
     draft: false,
     draftFolderId: null,
     draftWorkspace: null,

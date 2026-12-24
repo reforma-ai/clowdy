@@ -204,6 +204,16 @@
         background-color: var(--clowdy-listbox-item-bg--selected);
     }
 
+    .list:not([data-selection-appearance='control']) .item[data-selected]:has([data-list-highlight-target])::before,
+    .item[data-highlighted]:has([data-list-highlight-target])::before {
+        background-color: transparent;
+    }
+
+    .list:not([data-selection-appearance='control']) .item[data-selected] [data-list-highlight-target],
+    .item[data-highlighted] [data-list-highlight-target] {
+        background-color: var(--clowdy-listbox-item-bg--selected);
+    }
+
     .list:not([data-selection-appearance='control']) .item[data-selected],
     .item[data-highlighted] {
         color: var(--clowdy-listbox-item-color--selected);

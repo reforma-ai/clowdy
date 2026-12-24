@@ -8,7 +8,7 @@
  * it on this computer only: data on the backend stays where it is. Leaving revokes this computer's machine on the backend
  * first (`leave`); Remove does that too when this computer is enrolled there.
  */
-import type { BackendId, BackendUser } from '@clowdy/protocol';
+import type { BackendId, BackendUser, WorkspaceCapabilities } from '@clowdy/protocol';
 
 /** `local` is the backend this app starts on this computer; there is exactly one, and it cannot be removed. */
 export type BackendConnectionKind = 'local' | 'remote';
@@ -135,7 +135,7 @@ export type BackendBinaryResponse =
     | { ok: true; status: number; mediaType: string; bytes: ArrayBuffer }
     | { ok: false; status: number; error: string; message?: string };
 
-export type BackendWorkspaceStatus = 'idle' | 'connecting' | 'connected' | 'offline' | 'revoked';
+export type BackendWorkspaceStatus = 'idle' | 'connecting' | 'connected' | 'offline' | 'revoked' | 'incompatible';
 
 export interface BackendWorkspaceBinding {
     daemonId: string;
@@ -143,6 +143,9 @@ export interface BackendWorkspaceBinding {
     token: string;
     status: BackendWorkspaceStatus;
     backendTunnel?: boolean;
+    capabilities?: WorkspaceCapabilities;
+    /** Single-flight bearer refresh for direct backend-tunneled sessions (Web). */
+    refreshToken?: () => Promise<string | null>;
 }
 
 /** `window.desktop.backends`. */
@@ -197,7 +200,11 @@ export interface BackendsBridge {
     signOut: (id: string) => Promise<BackendConnection>;
     /** Ensures a local loopback proxy for an enrolled machine's daemon exists and returns its random loopback credential. */
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
-    /** Reports status updates for open enrolled workspace proxies (`connected`, `offline`, `revoked`). */
+    /** Desktop profile preference for outgoing workspace connections and saved SSH tunnels. */
+    remoteDevicesPaused?: () => Promise<boolean>;
+    setRemoteDevicesPaused?: (paused: boolean) => Promise<void>;
+    onRemoteDevicesPausedChange?: (listener: (paused: boolean) => void) => () => void;
+    /** Reports status updates for open enrolled workspace proxies. */
     onWorkspaceStatus?: (listener: (event: { daemonId: string; status: BackendWorkspaceStatus }) => void) => () => void;
     /** The list or a status changed. Returns a function that stops listening. */
     onChange: (listener: (connections: BackendConnection[]) => void) => () => void;
@@ -218,6 +225,9 @@ export const BACKEND_CHANNELS = {
     signOut: 'desktop:backends-sign-out',
     pendingSignIn: 'desktop:backends-pending-sign-in',
     ensureWorkspace: 'desktop:backends-ensure-workspace',
+    remoteDevicesPaused: 'desktop:backends-remote-devices-paused',
+    setRemoteDevicesPaused: 'desktop:backends-set-remote-devices-paused',
+    remoteDevicesPausedChanged: 'desktop:backends-remote-devices-paused-changed',
     /** Main to renderer: an open enrolled workspace proxy status changed. */
     workspaceStatus: 'desktop:backends-workspace-status',
     /** Main to renderer: the `BackendSignInPending | null` changed. */

@@ -1,27 +1,27 @@
 import { Button } from '@clowdy/components/Button';
+import { Collapsible, CollapsibleMotionContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
+import { ChevronDown } from '@clowdy/icons/10';
 import { Robot2 } from '@clowdy/icons/14';
 import { ProgressLoader } from '@clowdy/icons/assets';
-import { use, useId } from 'react';
+import { cn } from '@clowdy/lib';
+import { type ReactNode, use, useId } from 'react';
 
+import { AgentMark } from '../features/agents/AgentMark';
 import { i18nDaemon } from '../shared/i18nDaemon';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { OutcomeMark } from './OutcomeMark';
-import { StreamCard } from './StreamCard';
 import { StreamLinksContext } from './StreamLinks';
 import styles from './ThreadCards.module.css';
-import { OUTCOME_WORDS } from './threadMessages';
 
-import type { ChatId, ThreadNotice, ThreadOutcome } from '@clowdy/protocol';
+import type { ChatId, EngineId, ThreadNotice, ThreadOutcome } from '@clowdy/protocol';
 
-/** The lines of a report that show until the person opens the rest. */
-const REPORT_LINES = 4;
 /** The lines of a thread's message (a whole brief, often) that show until the person opens the rest, as many as of the person's own long messages. */
 const MESSAGE_LINES = 16;
-/** What opens the rest of a long text in a card, as it does on the person's own long messages. */
 
 /** What opens a chat from a card that names it: nothing when the project no longer has that chat (or nothing opens chats here). */
 function useOpenChat(chatId: ChatId): (() => void) | undefined {
@@ -43,81 +43,214 @@ function useChatTitle(chatId: ChatId, kept: string): string {
     return now !== undefined && now.trim() !== '' ? now : kept;
 }
 
+/** The started provider of a thread for its notice card when the project still has the chat. */
+function useChatEngine(chatId: ChatId): EngineId | undefined {
+    const { chatOfId } = use(StreamLinksContext);
+
+    return chatOfId?.(chatId)?.engine;
+}
+
 /** A thread's name in a card: a link that opens the thread, or plain words when the project no longer has it (or nothing opens chats here). */
 function ChatName({ chatId, title }: { chatId: ChatId; title: string }) {
     const open = useOpenChat(chatId);
     const shown = useChatTitle(chatId, title);
 
-    if (!open) return <span>{shown}</span>;
+    if (!open) {
+        return (
+            <span className={styles.messageTitleText} title={shown}>
+                {shown}
+            </span>
+        );
+    }
 
     return (
-        <Button variant="inline" className={styles.link} onPress={open}>
-            {shown}
+        <Button variant="inline" size="unset" className={styles.link} onPress={open} truncate>
+            <span className={styles.messageTitleText} title={shown}>
+                {shown}
+            </span>
         </Button>
     );
 }
 
+const NOTICE_OUTCOME_LABELS: Record<ThreadOutcome, () => string> = {
+    finished: m.desktop_conversation_notice_finished,
+    failed: m.desktop_status_failed,
+    interrupted: m.desktop_status_interrupted,
+    moved: m.desktop_conversation_notice_moved,
+};
+
 export interface AgentCardProps {
+    /** Element slot attribute (`agent-card` for native sub-agents, `thread-notice` for stopped threads). */
+    slot?: string;
     /** What the agent or the thread is called: what a sub-agent was asked to do, or a thread's title. */
     name: string;
-    /** How it ended, said after its name (`finished`, `failed`, `was interrupted`). None while it works. */
+    /** How it ended (`Finished`, `Failed`, `Interrupted`, `Moved to root chats`). None while it works. */
     outcome?: ThreadOutcome;
-    /** While it works: what it does now, under its name. */
+    /** Header mark when the work has its own icon (such as a thread's provider) instead of the outcome mark. */
+    icon?: ReactNode;
+    /** While it works: what it does now, shown beside its name. */
     activity?: string;
-    /** Its last words, or why it failed: Markdown, clamped when long. */
+    /** Its last words, or why it failed: Markdown, revealed on demand. */
     report?: string;
     /** Titles of what it still has open in the background, when its report is not its final result. */
     open?: readonly string[];
-    /** Opens its page or its chat: the card is pressable (the title is the button, and the card around it takes the press; the report's words are left to be selected). Without it the card is not pressable. */
+    /** Opens its page or its chat from its title. Without it the title is plain text. */
     onOpen?: () => void;
 }
 
+function AgentCardHeader({
+    icon,
+    name,
+    outcome,
+    activity,
+    activityId,
+    onOpen,
+    hasBody,
+    expanded = false,
+}: {
+    icon: ReactNode;
+    name: string;
+    outcome?: ThreadOutcome;
+    activity?: string;
+    activityId: string;
+    onOpen?: () => void;
+    hasBody: boolean;
+    expanded?: boolean;
+}) {
+    const running = outcome === undefined;
+    const toggleLabel = expanded ? m.desktop_conversation_hide_message() : m.desktop_conversation_show_message();
+    const titleContent = running ? (
+        <Shimmer duration={1} className={styles.noticeShimmer}>
+            {name}
+        </Shimmer>
+    ) : (
+        name
+    );
+
+    return (
+        <div className={styles.noticeHead}>
+            <span className={styles.noticeIcon} aria-hidden>
+                {icon}
+            </span>
+            <span className={styles.noticeMain}>
+                {onOpen ? (
+                    <Button
+                        variant="inline"
+                        className={styles.noticeTitleButton}
+                        onPress={onOpen}
+                        aria-describedby={running && activity ? activityId : undefined}
+                        truncate
+                    >
+                        <span className={styles.noticeTitleText} title={name}>
+                            {titleContent}
+                        </span>
+                    </Button>
+                ) : (
+                    <span className={styles.noticeTitle} title={name}>
+                        {titleContent}
+                    </span>
+                )}
+                {running ? (
+                    activity && (
+                        <span id={activityId} className={styles.noticeActivity} title={activity}>
+                            {activity}
+                        </span>
+                    )
+                ) : (
+                    <span className={styles.noticeStatus} data-outcome={outcome}>
+                        {NOTICE_OUTCOME_LABELS[outcome]()}
+                    </span>
+                )}
+            </span>
+            {hasBody && (
+                <Tooltip content={toggleLabel}>
+                    <CollapsibleTrigger asChild>
+                        <Button
+                            type="button"
+                            iconOnly
+                            size="xs"
+                            variant="filling"
+                            color="secondary"
+                            className={styles.noticeToggle}
+                            aria-label={toggleLabel}
+                        >
+                            <ChevronDown className={cn('chevron', 'next')} aria-expanded={expanded} aria-hidden />
+                        </Button>
+                    </CollapsibleTrigger>
+                </Tooltip>
+            )}
+        </div>
+    );
+}
+
 /**
- * The card of other work in a stream, for a sub-agent and for a thread alike: a loader and the name shimmering while it works, with what it does now; once it has
- * stopped an icon for how it ended, the name and how it ended (`Fix login finished`), its report clamped under them, and what it still has open in the background.
+ * The compact row for other work in a stream, shared by native sub-agents and stopped subthreads: a loader, shimmering name, and live activity while running;
+ * once stopped, the outcome or provider icon, title, outcome status, and an optional `Show message` disclosure for the full report.
  */
-export function AgentCard({ name, outcome, activity, report, open = [], onOpen }: AgentCardProps) {
+export function AgentCard({
+    slot = 'agent-card',
+    name,
+    outcome,
+    icon,
+    activity,
+    report,
+    open = [],
+    onOpen,
+}: AgentCardProps) {
     const running = outcome === undefined;
     const activityId = useId();
     const text = report?.trim() ?? '';
-    const title = running ? <Shimmer duration={1}>{name}</Shimmer> : `${name} ${OUTCOME_WORDS[outcome]}`;
-    const stillRunning = open.length > 0 ? `Still running: ${open.join(', ')}` : undefined;
+    const hasBody = !running && (text !== '' || open.length > 0);
+    const headerIcon = running ? <ProgressLoader size={14} /> : (icon ?? <OutcomeMark outcome={outcome} />);
+
+    if (!hasBody) {
+        return (
+            <div className={styles.notice} data-slot={slot} data-outcome={outcome} aria-busy={running || undefined}>
+                <AgentCardHeader
+                    icon={headerIcon}
+                    name={name}
+                    outcome={outcome}
+                    activity={activity}
+                    activityId={activityId}
+                    onOpen={onOpen}
+                    hasBody={false}
+                />
+            </div>
+        );
+    }
 
     return (
-        <StreamCard
-            slot="agent-card"
-            icon={running ? <ProgressLoader size={14} /> : <OutcomeMark outcome={outcome} />}
-            title={title}
-            trailing={
-                stillRunning !== undefined && (
-                    <Text variant="sm" color="secondary" className={styles.open} title={stillRunning}>
-                        {stillRunning}
-                    </Text>
-                )
-            }
-            outcome={outcome}
-            onPress={onOpen}
-            aria-describedby={activity ? activityId : undefined}
-            busy={running}
-        >
-            {activity && (
-                <Text id={activityId} variant="sm" color="secondary" truncate>
-                    {activity}
-                </Text>
+        <Collapsible className={styles.notice} defaultOpen={false} data-slot={slot} data-outcome={outcome}>
+            {({ state }) => (
+                <>
+                    <AgentCardHeader
+                        icon={headerIcon}
+                        name={name}
+                        outcome={outcome}
+                        activity={activity}
+                        activityId={activityId}
+                        onOpen={onOpen}
+                        hasBody
+                        expanded={state.isExpanded}
+                    />
+                    <CollapsibleMotionContent className={styles.noticeCollapse}>
+                        <div className={styles.noticeBody}>
+                            {open.length > 0 && (
+                                <div className={styles.noticeMeta}>
+                                    <Text variant="xs" color="secondary">
+                                        {m.desktop_not_final_result()}
+                                    </Text>
+                                    <Text variant="xs" color="secondary">
+                                        {`Still running: ${open.join(', ')}`}
+                                    </Text>
+                                </div>
+                            )}
+                            {text !== '' && <Markdown text={text} allowRecap />}
+                        </div>
+                    </CollapsibleMotionContent>
+                </>
             )}
-            {text !== '' && (
-                <div className={styles.report}>
-                    {open.length > 0 && (
-                        <Text variant="xs" color="secondary">
-                            {m.desktop_not_final_result()}
-                        </Text>
-                    )}
-                    <Clamp lines={REPORT_LINES} moreLabel={m.desktop_conversation_show_full_message()} align="full">
-                        <Markdown text={text} allowRecap />
-                    </Clamp>
-                </div>
-            )}
-        </StreamCard>
+        </Collapsible>
     );
 }
 
@@ -131,39 +264,46 @@ export interface ThreadMessageCardProps {
 }
 
 /**
- * A message another chat of the thread tree wrote (`clowdy thread tell`, or the first message of a thread or of a sub-agent from its parent): an agent wrote it, not the
- * person, so it is a card in the family of the agent cards and not a bubble, marked with the agent icon, as a sub-agent is in the list. The sender's name opens it; the words are Markdown as an agent's are, clamped when long.
+ * A message another chat of the thread tree wrote (`clowdy thread tell`, or the first message of a thread or of a sub-agent from its parent): styled
+ * like a `UserBubble` speech bubble on the right with the sender chat's provider mark (`AgentMark`, falling back to `Robot2`) and clickable name below it.
  */
 export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCardProps) {
+    const engine = useChatEngine(chatId);
+
     return (
-        <StreamCard
-            slot="thread-message"
-            icon={<Robot2 />}
-            title={
-                <>
-                    {m.desktop_message_from()} <ChatName chatId={chatId} title={title} />
-                </>
-            }
-            turn={turn}
-        >
+        <div className={styles.messageRow} data-slot="thread-message" data-turn={turn}>
             {text.trim() !== '' && (
-                <Clamp lines={MESSAGE_LINES} moreLabel={m.desktop_conversation_show_full_message()} align="full">
-                    <Markdown text={text} allowRecap />
-                </Clamp>
+                <div className={styles.messageBubble}>
+                    <Clamp lines={MESSAGE_LINES} moreLabel={m.desktop_conversation_show_full_message()}>
+                        <Markdown text={text} allowRecap />
+                    </Clamp>
+                </div>
             )}
-        </StreamCard>
+            <div className={styles.messageHead}>
+                <span className={styles.messageIcon} aria-hidden>
+                    {engine !== undefined ? <AgentMark engine={engine} size={12} /> : <Robot2 width={12} height={12} />}
+                </span>
+                <span className={styles.messageTitle}>
+                    <span className={styles.messagePrefix}>{`${m.desktop_message_from()} `}</span>
+                    <ChatName chatId={chatId} title={title} />
+                </span>
+            </div>
+        </div>
     );
 }
 
-/** One thread that stopped, as an agent's card: its name, how it ended, its last words. */
+/** One thread that stopped: rendered through the unified `AgentCard` with the thread's provider mark. */
 function NoticeCard({ notice }: { notice: ThreadNotice }) {
     const open = useOpenChat(notice.chatId);
     const title = useChatTitle(notice.chatId, notice.title);
+    const engine = useChatEngine(notice.chatId);
 
     return (
         <AgentCard
+            slot="thread-notice"
             name={title}
             outcome={notice.outcome}
+            icon={engine !== undefined ? <AgentMark engine={engine} /> : undefined}
             report={notice.text === undefined ? undefined : i18nDaemon(notice.text, notice.textMessage)}
             open={notice.background}
             onOpen={open}

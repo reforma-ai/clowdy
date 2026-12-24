@@ -1,3 +1,4 @@
+import { type BackendAuth, verifySessionCsrf } from '../auth';
 import { digest } from '../crypto';
 import { BackendError } from '../errors';
 import { AUTH_RATE_ACCOUNT_LIMIT, type BackendAuthRateLimiter } from '../http/rateLimit';
@@ -24,7 +25,6 @@ import {
     tokenOnlySchema,
 } from './schemas';
 
-import type { BackendAuth } from '../auth';
 import type { BackendTransaction } from '../database';
 import type { BackendInvitations } from '../invitations';
 import type { BackendPublicAccounts } from '../publicAccounts';
@@ -186,7 +186,7 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
         if (parsed.intent === 'link') {
             const current = await ctx.loadSession();
             ctx.markAuthenticated();
-            if (digest(request.headers.get('x-clowdy-csrf') ?? '') !== current.csrf)
+            if (!verifySessionCsrf(request.headers.get('x-clowdy-csrf') ?? '', current.csrf))
                 throw new BackendError('forbidden');
             limiter.consume(`user:${current.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
             session = { userId: current.userId, sessionId: current.id };

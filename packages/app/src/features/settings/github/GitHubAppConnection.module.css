@@ -1,0 +1,3 @@
+.avatar > [data-size='sm'] {
+    --clowdy-avatar-size: var(--spacing-28);
+}

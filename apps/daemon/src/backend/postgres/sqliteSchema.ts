@@ -1,4 +1,4 @@
-/** Schema 35 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 36 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -16,7 +16,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'client_trust_requests',
         tbl_name: 'client_trust_requests',
-        sql: 'CREATE TABLE client_trust_requests (\n    id TEXT PRIMARY KEY, "clientId" TEXT NOT NULL UNIQUE REFERENCES client_trust(id),\n    "expiresAt" INTEGER NOT NULL, "clientEpoch" INTEGER NOT NULL,\n    hash TEXT, "issuerId" TEXT, "issuerEpoch" INTEGER, recovery INTEGER NOT NULL DEFAULT 0, "recoveryEmail" TEXT\n, "matchNumber" TEXT, "matchAttempts" INTEGER NOT NULL DEFAULT 0)',
+        sql: 'CREATE TABLE client_trust_requests (\n    id TEXT PRIMARY KEY, "clientId" TEXT NOT NULL UNIQUE REFERENCES client_trust(id),\n    "expiresAt" INTEGER NOT NULL, "clientEpoch" INTEGER NOT NULL,\n    hash TEXT, "issuerId" TEXT, "issuerEpoch" INTEGER, recovery INTEGER NOT NULL DEFAULT 0, "recoveryEmail" TEXT\n, "matchNumber" TEXT, "matchAttempts" INTEGER NOT NULL DEFAULT 0, "codeRevision" TEXT)',
     },
     {
         type: 'table',
@@ -2599,6 +2599,11 @@ export const TABLES: {
             {
                 name: 'matchAttempts',
                 type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'codeRevision',
+                type: 'TEXT',
                 pk: 0,
             },
         ],

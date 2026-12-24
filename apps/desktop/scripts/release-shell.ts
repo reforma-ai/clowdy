@@ -259,13 +259,15 @@ async function publish(): Promise<void> {
     if (decision === 'fail') throw new Error(reason);
 
     const publicKey = process.env.CLOWDY_OTA_PUBLIC_KEY;
-    if (!publicKey) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required to publish a shell');
+    const repo = process.env.CLOWDY_RELEASE_REPO;
+    if (!publicKey || !repo)
+        throw new Error('CLOWDY_OTA_PUBLIC_KEY and CLOWDY_RELEASE_REPO are required to publish a shell');
     const { verifyBootstrap } = await import('./publish-ota');
     const archive = await verifyBootstrap(releaseDir, publicKey, version);
     const { openManifest } = await import('../src/main/bundleManifest');
     const { openServers } = await import('./publish-ota-server');
     const bundle = openManifest(await readFile(path.join(releaseDir, 'manifest.json'), 'utf8'), publicKey);
-    const serverFiles = await openServers(releaseDir, publicKey, bundle.version, bundle.protocol);
+    const serverFiles = await openServers(releaseDir, publicKey, bundle.version, bundle.protocol, repo);
 
     const files = (await readdir(releaseDir))
         .filter(name => /\.(dmg|zip|blockmap|exe|7z|yml)$/.test(name) && !name.startsWith('builder-'))

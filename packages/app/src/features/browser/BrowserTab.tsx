@@ -5,6 +5,7 @@ import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
+import { rebindNewChatDraftKey } from '@clowdy/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../bridge/browser';
@@ -14,6 +15,7 @@ import { useProjectUi, useRootStore } from '../../stores';
 import { useOptionalProjectState } from '../../stores/hooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
+import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { annotationOwner, useBrowserAnnotations } from './BrowserAnnotations';
 import { BrowserFavicon } from './BrowserFavicon';
@@ -60,6 +62,7 @@ export default function BrowserTab() {
     const [value, setValue] = useState('');
     const [editing, setEditing] = useState(false);
     const host = useRef<HTMLDivElement>(null);
+    const rootRef = useRef<HTMLDivElement>(null);
     const addressInput = useRef<HTMLInputElement>(null);
     const selectAddressOnFocus = useRef(false);
     const warnedAboutRestore = useRef(false);
@@ -106,23 +109,34 @@ export default function BrowserTab() {
               project.runs,
               projectUi.chatId,
               projectUi.runId,
-              projectUi.draft
+              projectUi.draft,
+              !!projectUi.checkout
           )
         : undefined;
-    const daemonProjectId = projectMatchesUi ? project.id : projectUi.projectId;
-    const owner = !selection?.run
-        ? annotationOwner(
-              projectUi.projectId,
-              selection?.chat?.id ?? (selection ? null : projectUi.chatId),
-              projectUi.draftId
-          )
-        : '';
+    const daemonProjectId = projectMatchesUi
+        ? project.id
+        : projectUi.draft && projectUi.draftDaemonId
+          ? undefined
+          : projectUi.projectId;
+    const chatId = selection?.chat?.id ?? (selection ? null : projectUi.chatId);
+    const owner = !selection?.run ? annotationOwner(projectUi.projectId, chatId, projectUi.draftId) : '';
+    const nativeDraftId =
+        daemonProjectId &&
+        (chatId || daemonProjectId === projectUi.projectId
+            ? owner
+            : rebindNewChatDraftKey(owner, projectUi.projectId, daemonProjectId));
 
     const comments = useBrowserAnnotations(
         bridge?.annotation,
         transport,
-        owner && current && shownUrl && !current.control && !current.error && !current.loading
-            ? { owner, projectId: daemonProjectId, tabId: current.id }
+        daemonProjectId &&
+            nativeDraftId &&
+            current &&
+            shownUrl &&
+            !current.control &&
+            !current.error &&
+            !current.loading
+            ? { owner, draftId: nativeDraftId, projectId: daemonProjectId, tabId: current.id }
             : undefined,
         !owner &&
             projectUi.projectId &&
@@ -256,10 +270,24 @@ export default function BrowserTab() {
     };
     startDraftRef.current = startDraft;
 
+    useCloseTarget(rootRef, {
+        close: () => {
+            if (drafting && tabCount > 0) {
+                setDraft(null);
+                return;
+            }
+            if (selected) {
+                if (selected.control?.phase !== 'active') send({ type: 'close', id: selected.id });
+                return;
+            }
+            projectUi.closeSidePanel();
+        },
+    });
+
     if (!bridge)
         return <div className={styles.message}>{m.desktop_connections_browser_is_available_in_the_desktop_app()}</div>;
     return (
-        <div className={styles.root} data-browser-toast-anchor="">
+        <div ref={rootRef} className={styles.root} data-browser-toast-anchor="">
             <TabStrip
                 aria-label={m.desktop_connections_browser_tabs()}
                 end={

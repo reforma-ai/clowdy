@@ -8,6 +8,7 @@ import { SpaceSwitcher } from '../features/agents/SpaceSwitcher';
 import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { ClientTrustNotice } from '../features/backends/ClientTrustNotice';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
+import { CornerMascot } from '../features/sidePanel/CornerMascot';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { ActivityStatus } from './ActivityStatus';
@@ -19,9 +20,9 @@ import { UsageStatus } from './UsageStatus';
 /**
  * The band over the top edge of the window, as wide as the window is up to the side panel's rail, which is as tall as the window and has the panel's button at its top.
  * On macOS the traffic lights sit at the left, then come back and forward; on Windows the caption buttons sit at the right, over the rail and a part of the band, and the
- * band leaves room for that part. Search, optional space tabs and agent activity follow navigation; usage sits at the right edge.
+ * band leaves room for that part, with the mascot before Back. Search, optional space tabs and agent activity follow navigation; usage sits at the right edge.
  */
-export const TitleBand = observer(function TitleBand() {
+export const TitleBand = observer(function TitleBand({ showMascot = false }: { showMascot?: boolean }) {
     const root = useRootStore();
     const { history } = root;
 
@@ -31,6 +32,7 @@ export const TitleBand = observer(function TitleBand() {
                 {root.phase === 'ready' && (
                     <>
                         <div className={styles.history}>
+                            {showMascot && <CornerMascot placement="title" />}
                             <Button
                                 variant="filling"
                                 size="sm"

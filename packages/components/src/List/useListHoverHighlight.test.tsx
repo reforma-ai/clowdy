@@ -108,6 +108,24 @@ describe('useListHoverHighlight', () => {
         expect(plate()).toEqual({ shown: true, top: '10px' });
     });
 
+    it('measures the gap from the row edge when the plate is inset', () => {
+        const title = document.createElement('span');
+        title.setAttribute('data-list-highlight-target', '');
+        title.getBoundingClientRect = () =>
+            ({ top: 53, left: 4, width: 42, height: 24, right: 46, bottom: 77 }) as DOMRect;
+        row('b').append(title);
+        row('c').getBoundingClientRect = () =>
+            ({ top: 82, left: 0, width: 100, height: 30, right: 100, bottom: 112 }) as DOMRect;
+        title.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 55 }));
+        list().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 81 }));
+
+        expect(plate()).toEqual({ shown: true, top: '53px' });
+
+        list().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 45 }));
+
+        expect(plate().shown).toBe(false);
+    });
+
     it('gives the plate back to the row a key chose once the scroll that key caused is over', async () => {
         focusByKeyboard('b');
         list().dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
@@ -167,6 +185,21 @@ describe('useListHoverHighlight', () => {
         await frame();
 
         expect(plate()).toEqual({ shown: true, top: '50px' });
+    });
+
+    it('moves the shared plate onto a compact title inside the next row', () => {
+        const title = document.createElement('span');
+        title.setAttribute('data-list-highlight-target', '');
+        title.getBoundingClientRect = () => ({ top: 55, left: 4, width: 42, height: 20 }) as DOMRect;
+        row('b').append(title);
+        row('a').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 10, clientY: 15 }));
+        title.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 10, clientY: 60 }));
+
+        expect({
+            ...plate(),
+            left: list().style.getPropertyValue('--clowdy-listbox-highlight-left'),
+            width: list().style.getPropertyValue('--clowdy-listbox-highlight-width'),
+        }).toEqual({ shown: true, top: '55px', left: '4px', width: '42px' });
     });
 
     it('shows no plate for a selected row, which has its own fill', async () => {

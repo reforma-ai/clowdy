@@ -171,7 +171,7 @@ export const ToolCard = observer(function ToolCard({
                             onCheckAgain={() => void commands.check()}
                         />
                     )}
-                    {actions && <SettingsLayout.RowActions>{actions}</SettingsLayout.RowActions>}
+                    {actions}
                 </div>
 
                 {!tool.installed && installing && (

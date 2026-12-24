@@ -329,6 +329,90 @@ describe('TerminalsStore', () => {
         expect(dispose).toHaveBeenCalledTimes(2);
         expect(store.sessions).toEqual([]);
     });
+
+    it('clears isBusy on reload when the daemon omits busy on an idle terminal', async () => {
+        const { transport, projectId, folderId } = await setup();
+        let busy = true;
+        const base = await transport.createTerminal({ projectId, folderId, cols: 80, rows: 24 });
+        const store = new TerminalsStore(
+            overrideTransport(transport, {
+                listTerminals: async () => [{ ...base, ...(busy && { busy: true }) }],
+            })
+        );
+
+        await store.load(projectId);
+        expect(store.sessionsOf(projectId, folderId)[0]?.isBusy).toBe(true);
+
+        busy = false;
+        await store.reload(projectId);
+        expect(store.sessionsOf(projectId, folderId)[0]?.isBusy).toBe(false);
+    });
+
+    it('ignores stale reload results that overlap with close or start', async () => {
+        const { transport, projectId, folderId } = await setup();
+        const existing = await transport.createTerminal({ projectId, folderId, cols: 80, rows: 24 });
+        let resolveList: ((value: Awaited<ReturnType<typeof transport.listTerminals>>) => void) | undefined;
+        const store = new TerminalsStore(
+            overrideTransport(transport, {
+                listTerminals: () =>
+                    new Promise(resolve => {
+                        resolveList = resolve;
+                    }),
+            })
+        );
+
+        const firstLoad = store.load(projectId);
+        resolveList?.([existing]);
+        await firstLoad;
+
+        // Start a reload, then close the existing session and start a new one before the reload resolves.
+        const staleReload = store.reload(projectId);
+        await store.close(store.sessions[0]!);
+        const created = await store.start(projectId, folderId);
+
+        resolveList?.([existing]);
+        await staleReload;
+
+        expect(store.sessions.map(session => session.id)).toEqual([created!.id]);
+    });
+
+    it('shares one load across observers and polls unstreamed running shells until stopped', async () => {
+        vi.useFakeTimers();
+
+        try {
+            const { transport, projectId, folderId } = await setup();
+            const created = await transport.createTerminal({ projectId, folderId, cols: 80, rows: 24 });
+            let busy = true;
+            const listTerminals = vi.fn(async () => [{ ...created, ...(busy && { busy: true }) }]);
+            const store = new TerminalsStore(overrideTransport(transport, { listTerminals }));
+
+            const releaseA = store.observeProject(projectId);
+            const releaseB = store.observeProject(projectId);
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(listTerminals).toHaveBeenCalledTimes(1);
+            expect(store.busyCountOf(projectId, folderId)).toBe(1);
+
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(2);
+
+            busy = false;
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(3);
+            expect(store.busyCountOf(projectId, folderId)).toBe(0);
+
+            releaseA();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(4);
+
+            releaseB();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(4);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe('the fixture shell', () => {
@@ -454,6 +538,8 @@ describe('isAppShortcut', () => {
         expect(isAppShortcut(key({ code: 'KeyE', ctrlKey: true, shiftKey: true }), 'win32')).toBe(true);
         expect(isAppShortcut(key({ code: 'KeyB', ctrlKey: true, shiftKey: true }), 'darwin')).toBe(false);
         expect(isAppShortcut(key({ code: 'Escape', metaKey: true }), 'darwin')).toBe(true);
+        expect(isAppShortcut(key({ code: 'KeyW', ctrlKey: true }), 'win32')).toBe(true);
+        expect(isAppShortcut(key({ code: 'KeyW', ctrlKey: true }), 'darwin')).toBe(false);
     });
 
     it("lets the expanded panel's key through off a Mac, where Ctrl is the app's modifier", () => {

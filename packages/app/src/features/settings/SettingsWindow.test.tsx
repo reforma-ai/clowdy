@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
-import { commitMessageAgent } from '@clowdy/protocol';
+import { type BackendMachineView, commitMessageAgent } from '@clowdy/protocol';
+import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,8 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider, SETTINGS_PAGES } from '../../stores';
+import { Backends } from '../backends/backendsStore';
 import { SourceControlPreferences, sourceControlPreferences } from '../changes/sourceControlPreferences';
 import { newChatDefaults } from '../chats/newChatDefaults';
+import { remoteEnvironments } from '../remote/remoteStore';
+import { BUILD, mockBridge } from '../remote/testing';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
 
@@ -70,6 +74,90 @@ const path = () => container.querySelector('nav[aria-label]');
 const titleOf = () => path()?.querySelector('[aria-current="page"]')?.textContent;
 
 describe('Settings', () => {
+    it('shows paired SSH and Cloud routes once in Providers and keeps the selected device on reconnect', async () => {
+        const cloud: BackendMachineView = {
+            id: 'machine_cloud',
+            name: 'Docker 2',
+            ownerUserId: 'usr_1',
+            platform: 'linux',
+            arch: 'arm64',
+            capabilities: null,
+            online: true,
+            lastSeenAt: null,
+            workspace: { access: 'owner' },
+        };
+        const ssh = { ...cloud, id: 'machine_ssh', name: 'Build server over SSH' };
+        const other = { ...cloud, id: 'machine_other' };
+        const backends = new Backends();
+        const connection = { user: { id: 'usr_1', name: 'Owner' }, ca: null, status: 'connected' as const };
+        backends.connections = [
+            {
+                ...connection,
+                id: 'local',
+                kind: 'local',
+                name: 'Local',
+                backendId: 'backend_local',
+                url: 'http://127.0.0.1',
+            },
+            {
+                ...connection,
+                id: 'cloud',
+                kind: 'remote',
+                name: 'Cloud',
+                backendId: 'backend_cloud',
+                url: 'https://cloud.example',
+            },
+        ];
+        backends.directories.set('local', { machines: [ssh], teams: [] });
+        backends.directories.set('cloud', { machines: [cloud, other], teams: [] });
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { backends });
+        const open = vi
+            .spyOn(store, 'openEnrolledDaemon')
+            .mockRejectedValue(new Error('Fixture connection unavailable'));
+        const state = {
+            environments: [{ ...BUILD, remoteMachineIds: { backend_local: ssh.id, backend_cloud: cloud.id } }],
+            statuses: {},
+        };
+        const remote = remoteEnvironments.start(mockBridge(state));
+        try {
+            await remote.loaded;
+            store.ui.setSettingsDaemonId('enrolled:local:machine_ssh');
+            store.ui.openSettings('providers');
+            await draw();
+
+            const trigger = container.querySelector('button[aria-haspopup="listbox"]');
+            expect(trigger?.textContent ?? '').toContain(ssh.name);
+            expect(open).toHaveBeenLastCalledWith({
+                connectionId: 'local',
+                machineId: ssh.id,
+                backendId: 'backend_local',
+            });
+            await press(trigger);
+            const names = () =>
+                [
+                    ...document.body.querySelectorAll(
+                        '[role="listbox"]:not([aria-label="Settings pages"]) [role="option"]'
+                    ),
+                ]
+                    .filter(item => !item.closest('[aria-hidden="true"]'))
+                    .map(item => item.textContent);
+            expect(names()).toEqual(['This device', ssh.name, other.name]);
+
+            await act(async () => runInAction(() => backends.directories.set('local', { machines: [], teams: [] })));
+            expect(trigger?.textContent ?? '').toContain(cloud.name);
+            expect(open).toHaveBeenLastCalledWith({
+                connectionId: 'cloud',
+                machineId: cloud.id,
+                backendId: 'backend_cloud',
+            });
+            expect(names().filter(name => name === cloud.name)).toHaveLength(2);
+        } finally {
+            remote.stop();
+            await act(async () => remoteEnvironments.start(undefined).loaded);
+        }
+    });
+
     it('can disable Computer Use, revoke an app, and manage macOS access inline', async () => {
         const app = { id: 'com.apple.finder', name: 'Finder' };
         const update = vi

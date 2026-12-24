@@ -218,6 +218,31 @@ export function ConversationView({
                   run.statusReason === undefined ? undefined : i18nDaemon(run.statusReason, run.statusReasonMessage)
               ));
 
+    const retryStream = useCallback(async () => {
+        if (!stream) return;
+        root.wake?.();
+        const target = {
+            runId: run?.id,
+            chatId: run?.chatId,
+            projectId: run?.projectId,
+        };
+        const daemonId =
+            typeof root.resolveDaemonId === 'function' ? root.resolveDaemonId(target) : root.daemons?.primaryId;
+        const transportBefore = typeof root.transportFor === 'function' ? root.transportFor(target) : undefined;
+        if (daemonId && daemonId !== root.daemons?.primaryId && typeof root.retryEnrolledDaemon === 'function') {
+            const uiProjectId = run?.projectId
+                ? (root.uiProjectIdFor?.(run.projectId) ?? run.projectId)
+                : (root.selectedProjectId ?? undefined);
+            await root.retryEnrolledDaemon(daemonId, uiProjectId);
+            const transportAfter = typeof root.transportFor === 'function' ? root.transportFor(target) : undefined;
+            // Replacing the enrolled peer swaps to a fresh StreamStore via React's useRunStream; do not reload the disposed old stream.
+            if (transportBefore !== undefined && transportAfter !== transportBefore) return;
+        } else if (root.phase === 'unreachable' && typeof root.load === 'function') {
+            await root.load();
+        }
+        await stream.reload();
+    }, [root, run?.chatId, run?.id, run?.projectId, stream]);
+
     return (
         <div className={styles.page}>
             {top}
@@ -230,7 +255,7 @@ export function ConversationView({
                         </AlertIcon>
                         <AlertDescription>{`The messages could not be loaded. ${stream.error}`}</AlertDescription>
                         <AlertAction>
-                            <Button size="sm" variant="bordered" onPress={() => void stream.reload()}>
+                            <Button size="sm" variant="bordered" onPress={() => void retryStream()}>
                                 {m.common_retry()}
                             </Button>
                         </AlertAction>

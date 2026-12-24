@@ -80,12 +80,22 @@ afterEach(() => {
 const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
 const cards = () => [...container.querySelectorAll<HTMLElement>('[data-slot="agent-card"]')];
 const card = () => cards()[0]!;
-const opener = (scope: HTMLElement = card()) => scope.querySelector<HTMLButtonElement>('button[class*="press"]');
+const opener = (scope: HTMLElement = card()) =>
+    scope.querySelector<HTMLButtonElement>('button[class*="noticeTitleButton"]');
 /** What the title's button is described by: the live line, which a screen reader reads once, after the name. */
 const described = (scope: HTMLElement = card()) =>
     document.getElementById(opener(scope)?.getAttribute('aria-describedby') ?? '')?.textContent;
 const toggle = (scope: HTMLElement = card()) =>
-    [...scope.querySelectorAll('button')].find(button => button.textContent?.startsWith('Show'));
+    [...scope.querySelectorAll('button')].find(button => {
+        const label = button.getAttribute('aria-label') ?? button.textContent ?? '';
+
+        return label.startsWith('Show') || label.startsWith('Hide');
+    });
+const expand = async (scope: HTMLElement = card()) => {
+    const button = toggle(scope);
+
+    if (button) await act(async () => button.click());
+};
 
 /** The card's words. The loader is an SVG with a style sheet of its own, whose text is not words. */
 function text(scope: HTMLElement = card()): string | null {
@@ -163,6 +173,8 @@ describe("the card of an agent's own sub-agent", () => {
         });
         expect(cards()).toHaveLength(1);
         expect(card().getAttribute('data-outcome')).toBe('finished');
+        expect(text()).not.toContain(child.result);
+        await expand();
         expect(text()).toContain(child.result);
         await act(async () => opener()!.click());
         expect(opened).toHaveBeenCalledWith(child.id);
@@ -178,14 +190,18 @@ describe("the card of an agent's own sub-agent", () => {
         expect(ui().runId).toBe('r-na-01');
     });
 
-    it('reads what the sub-agent was asked to do and that it finished, with its report, and opens the native child the call started', async () => {
+    it('reads what the sub-agent was asked to do and that it finished, reveals its report on Show message, and opens the native child the call started', async () => {
         await draw([fixtureCall('tc-agent-1')]);
 
-        expect(text()).toBe(
-            'Map the booking flow finishedThree step components in src/booking/steps.tsx share one context; the price is computed only on the last step.'
-        );
+        expect(text()).toBe('Map the booking flowFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('finished');
         expect(card().getAttribute('aria-busy')).toBeNull();
+
+        await expand();
+        expect(text()).toContain(
+            'Three step components in src/booking/steps.tsx share one context; the price is computed only on the last step.'
+        );
 
         await act(async () => opener()!.click());
 
@@ -244,16 +260,21 @@ describe("the card of an agent's own sub-agent", () => {
         runInAction(() => runs.set('r-na-02', { ...runs.get('r-na-02')!, status: 'succeeded', result: 'Found it.' }));
         await draw([{ ...fixtureCall('tc-agent-2'), state: 'done', output: 'Found it.' }]);
 
-        expect(text()).toBe('Explore agent finishedFound it.');
+        expect(text()).toBe('Explore agentFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
+        await expand();
+        expect(text()).toContain('Found it.');
     });
 
-    it("says a failed sub-agent failed, with its run's error as its report, and opens it", async () => {
+    it("says a failed sub-agent failed, reveals its run's error on Show message, and opens it", async () => {
         await draw([fixtureCall('tc-agent-4')]);
 
-        expect(text()).toBe(
-            'Weekend pricing rules failedTypecheck failed in 3 files and the run could not repair them.'
-        );
+        expect(text()).toBe('Weekend pricing rulesFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('failed');
+
+        await expand();
+        expect(text()).toContain('Typecheck failed in 3 files and the run could not repair them.');
 
         await act(async () => opener()!.click());
 
@@ -264,7 +285,7 @@ describe("the card of an agent's own sub-agent", () => {
         runInAction(() => store.selectedProject!.runs.delete('r-na-02'));
         await draw([fixtureCall('tc-agent-2')], false);
 
-        expect(text()).toBe('Explore agent was interrupted');
+        expect(text()).toBe('Explore agentInterrupted');
         expect(card().getAttribute('data-outcome')).toBe('interrupted');
         expect(card().getAttribute('aria-busy')).toBeNull();
     });
@@ -282,7 +303,7 @@ describe("the card of an agent's own sub-agent", () => {
         );
         await draw([fixtureCall('tc-agent-2')]);
 
-        expect(text()).toBe('Find where the price is computed was interrupted');
+        expect(text()).toBe('Find where the price is computedInterrupted');
         expect(card().getAttribute('aria-busy')).toBeNull();
     });
 
@@ -292,9 +313,12 @@ describe("the card of an agent's own sub-agent", () => {
         runInAction(() => runs.set('r-na-02', { ...runs.get('r-na-02')!, status: 'succeeded', result: 'Found it.' }));
         await draw([fixtureCall('tc-agent-2')]);
 
-        expect(text()).toBe('Find where the price is computed finishedFound it.');
+        expect(text()).toBe('Find where the price is computedFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('finished');
         expect(card().getAttribute('aria-busy')).toBeNull();
+        await expand();
+        expect(text()).toContain('Found it.');
     });
 
     it('keeps working while its child does after its call returned, as a background sub-agent does', async () => {
@@ -325,14 +349,17 @@ describe("the card of an agent's own sub-agent", () => {
         runInAction(() => runs.set('r-na-02', { ...runs.get('r-na-02')!, status: 'cancelled' }));
         await draw([done]);
 
-        expect(text()).toBe('Find where the price is computed was interrupted');
+        expect(text()).toBe('Find where the price is computedInterrupted');
 
         runInAction(() =>
             runs.set('r-na-02', { ...runs.get('r-na-02')!, status: 'failed', error: 'The session ended unexpectedly' })
         );
         await draw([done]);
 
-        expect(text()).toBe('Find where the price is computed failedThe session ended unexpectedly');
+        expect(text()).toBe('Find where the price is computedFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
+        await expand();
+        expect(text()).toContain('The session ended unexpectedly');
     });
 
     it('keeps the error of the call when its child has none to give', async () => {
@@ -341,19 +368,18 @@ describe("the card of an agent's own sub-agent", () => {
         runInAction(() => runs.set('r-na-04', { ...runs.get('r-na-04')!, error: '' }));
         await draw([fixtureCall('tc-agent-4')]);
 
-        expect(text()).toBe(
-            'Weekend pricing rules failedTypecheck failed in 3 files and the run could not repair them.'
-        );
+        await expand();
+        expect(text()).toContain('Typecheck failed in 3 files and the run could not repair them.');
     });
 
     it('says the agent was interrupted when it was stopped, not that it failed, and adds no report of its own', async () => {
         await draw([{ ...fixtureCall('tc-agent-2'), state: 'error', error: STOPPED_TOOL }]);
 
-        expect(text()).toBe('Find where the price is computed was interrupted');
+        expect(text()).toBe('Find where the price is computedInterrupted');
         expect(card().getAttribute('data-outcome')).toBe('interrupted');
     });
 
-    it("shows a failed call's error, and is not pressable when the agent reported no child", async () => {
+    it("reveals a failed call's error on Show message, and has no title button when the agent reported no child", async () => {
         await draw([
             {
                 kind: 'tool',
@@ -365,12 +391,14 @@ describe("the card of an agent's own sub-agent", () => {
             },
         ]);
 
-        expect(text()).toBe('Plan agent failedThe sub-agent stopped');
+        expect(text()).toBe('Plan agentFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
+        await expand();
+        expect(text()).toContain('The sub-agent stopped');
         expect(opener()).toBeNull();
-        expect(card().getAttribute('data-pressable')).toBeNull();
     });
 
-    it('stays a plain card, starting, for a running call of an agent that reports nothing about it', async () => {
+    it('stays a plain compact row, starting, for a running call of an agent that reports nothing about it', async () => {
         await draw([
             {
                 kind: 'tool',
@@ -409,11 +437,11 @@ describe("the card of an agent's own sub-agent", () => {
             },
         ]);
 
-        expect(text()).toBe('Agent finished');
+        expect(text()).toBe('AgentFinished');
         expect(opener()).not.toBeNull();
     });
 
-    it('draws an Antigravity invoke_subagent call as a sub-agent card instead of raw tool JSON', async () => {
+    it('draws an Antigravity invoke_subagent call as a compact sub-agent row instead of raw tool JSON', async () => {
         await draw([
             {
                 kind: 'tool',
@@ -438,9 +466,13 @@ describe("the card of an agent's own sub-agent", () => {
             },
         ]);
 
-        expect(text()).toBe('Test Subagent finishedConfirmed: ran as a sub-agent');
+        expect(text()).toBe('Test SubagentFinished');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('finished');
         expect(opener()).toBeNull();
+        await expand();
+        expect(text()).toContain('Confirmed: ran as a sub-agent');
+        await expand();
 
         await draw([
             {
@@ -453,11 +485,16 @@ describe("the card of an agent's own sub-agent", () => {
             },
         ]);
 
-        expect(text()).toBe('Research agent failedSubagent failed');
+        expect(text()).toBe('Research agentFailed');
+        expect(toggle()?.getAttribute('aria-label')).toBe('Show message');
         expect(card().getAttribute('data-outcome')).toBe('failed');
         expect(opener()).toBeNull();
+        await expand();
+        expect(text()).toContain('Subagent failed');
     });
 });
+
+const threadNotices = () => [...container.querySelectorAll<HTMLElement>('[data-slot="thread-notice"]')];
 
 describe('the card family', () => {
     const notices: ThreadNotice[] = [
@@ -476,35 +513,32 @@ describe('the card family', () => {
         fixtureCall('tc-agent-2'),
     ];
 
-    it('draws a sub-agent and a thread that stopped as the same card, with the same words for how they ended', async () => {
+    it('draws a sub-agent and a thread that stopped with the same compact row and outcome labels', async () => {
         await draw(mixed());
 
+        expect(threadNotices().map(found => text(found))).toEqual([
+            'Write the refund testsFinished',
+            'Migrate the payments tableFailed',
+            'Fix loginInterrupted',
+        ]);
         expect(cards().map(found => text(found))).toEqual([
-            'Write the refund tests finished14 cases, all passing.',
-            'Migrate the payments table failedThe column already exists',
-            'Fix login was interrupted',
-            'Map the booking flow finishedThree step components in src/booking/steps.tsx share one context; the price is computed only on the last step.',
-            'Weekend pricing rules failedTypecheck failed in 3 files and the run could not repair them.',
-            'Update the booking form was interrupted',
+            'Map the booking flowFinished',
+            'Weekend pricing rulesFailed',
+            'Update the booking formInterrupted',
             'Find where the price is computedSearching useBookingPrice',
         ]);
         expect(cards().map(found => found.getAttribute('data-outcome'))).toEqual([
             'finished',
             'failed',
             'interrupted',
-            'finished',
-            'failed',
-            'interrupted',
             null,
         ]);
-        // One frame: a title line that holds the icon, in a thread's card and a sub-agent's alike; the rest of the card is under it, not beside it.
         const head = (found: HTMLElement) => found.firstElementChild as HTMLElement;
 
         expect(
-            cards().every(found => head(found).querySelector('svg') && head(found).querySelector('[class*="title"]'))
-        ).toBe(true);
-        expect(
-            cards().every(found => [...found.querySelectorAll('svg')].every(icon => head(found).contains(icon)))
+            [...threadNotices(), ...cards()].every(
+                found => head(found).querySelector('svg') && head(found).querySelector('[class*="noticeTitle"]')
+            )
         ).toBe(true);
     });
 
@@ -513,48 +547,57 @@ describe('the card family', () => {
 
         await draw(mixed(), true, { onOpenChat, hasChat: () => true });
 
-        await act(async () => opener(cards()[1])!.click());
+        await act(async () => opener(threadNotices()[1])!.click());
 
         expect(onOpenChat).toHaveBeenCalledWith('c-6c');
 
-        await act(async () => opener(cards()[3])!.click());
+        await act(async () => opener(cards()[0])!.click());
 
         expect(ui().runId).toBe('r-na-01');
     });
 
-    it('has nothing to press on a thread the project no longer has', async () => {
+    it('has no title button on a thread the project no longer has', async () => {
         await draw(mixed(), true, { onOpenChat: vi.fn(), hasChat: chatId => chatId !== 'c-6b' });
 
-        expect(opener(cards()[0])).toBeNull();
-        expect(cards()[0].getAttribute('data-pressable')).toBeNull();
-        expect(opener(cards()[1])).not.toBeNull();
+        expect(opener(threadNotices()[0])).toBeNull();
+        expect(opener(threadNotices()[1])).not.toBeNull();
     });
 
-    it('clamps a long report of a sub-agent as it does the words of a thread, with the toggle that opens the rest', async () => {
+    it('keeps both sub-agent reports and thread notices collapsed until Show message is pressed', async () => {
         const runs = store.selectedProject!.runs;
         const long = Array.from({ length: 30 }, (_, line) => `Line ${line + 1} of the report`).join('\n\n');
 
         runInAction(() => runs.set('r-na-01', { ...runs.get('r-na-01')!, result: long }));
-        layout = { scrollHeight: 900, clientHeight: 90 };
-        await draw([fixtureCall('tc-agent-1'), notice]);
+        await draw([notice, fixtureCall('tc-agent-1')]);
 
-        const [subagent, refunds] = [cards()[0], cards()[1]];
+        const subagent = cards()[0];
+        const refunds = threadNotices()[0];
 
-        for (const found of [subagent, refunds]) {
-            expect(toggle(found)?.textContent).toBe('Show full message');
-            expect(toggle(found)?.getAttribute('aria-expanded')).toBe('false');
-        }
+        expect(toggle(subagent)?.getAttribute('aria-label')).toBe('Show message');
+        expect(toggle(subagent)?.getAttribute('aria-expanded')).toBe('false');
+        expect(subagent.textContent).not.toContain('Line 1 of the report');
+        expect(refunds.textContent).not.toContain('14 cases, all passing.');
 
-        await act(async () => toggle(subagent)!.click());
+        await expand(subagent);
 
-        expect(toggle(subagent)?.textContent).toBe('Show less');
+        expect(toggle(subagent)?.getAttribute('aria-label')).toBe('Hide message');
         expect(toggle(subagent)?.getAttribute('aria-expanded')).toBe('true');
+        expect(subagent.textContent).toContain('Line 30 of the report');
         // The toggle belongs to the report: it does not open the sub-agent.
         expect(ui().runId).not.toBe('r-na-01');
+
+        await expand(refunds);
+
+        expect(refunds.textContent).toContain('14 cases, all passing.');
     });
 
-    it('has no toggle for a report that fits', async () => {
-        await draw([fixtureCall('tc-agent-1')]);
+    it('has no toggle when a sub-agent has no report', async () => {
+        await draw([{ ...fixtureCall('tc-agent-1'), state: 'done', output: '' }]);
+        runInAction(() => {
+            const run = store.selectedProject!.runs.get('r-na-01')!;
+            store.selectedProject!.runs.set('r-na-01', { ...run, result: '' });
+        });
+        await draw([{ ...fixtureCall('tc-agent-1'), state: 'done', output: '' }]);
 
         expect(toggle()).toBeUndefined();
     });

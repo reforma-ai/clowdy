@@ -1,20 +1,12 @@
 import { folderNames } from '@clowdy/protocol';
-import { useEffect, useRef } from 'react';
 
 import { useProjectState, useProjectUi } from '../../stores';
 import { chatFolder } from '../agents/agentTree';
-import { pullRequestRows } from '../changes/BranchPullRequestList';
-import { useBranchPullRequests } from '../changes/branchPullRequests';
-import { mergeChatPullRequestRows, useChatPullRequests } from '../changes/chatPullRequests';
 import { useGitFacts } from '../changes/useGitFacts';
 import { chatPlace, currentPlace, isPlaceReady, type Place } from '../sidePanel/currentPlace';
 
 import type { Chat, GitStatus } from '@clowdy/protocol';
-import type { BranchPullRequestFact } from '../changes/branchPullRequests';
 import type { PlaceFacts } from '../changes/gitFacts';
-
-/** A pull request as the Changes tab's list draws it: the summary, its checks when it is the current one, and whether the answer is a kept one. */
-export type SummaryPullRequest = ReturnType<typeof pullRequestRows>[number];
 
 /** What the summary popover's git blocks read of the chat's place. */
 export interface SummaryGit {
@@ -25,71 +17,32 @@ export interface SummaryGit {
     facts: PlaceFacts | undefined;
     /** The branch the place has checked out, when it is on one. */
     branch: string | undefined;
-    /** The branch's active and recent pull requests, including archived rows. */
-    pullRequests: SummaryPullRequest[];
-    /** The branch's pull request history has not answered yet and has no kept answer. */
-    pullRequestsReading: boolean;
-    /** No history could be read and there is no kept answer. */
-    pullRequestsError: boolean;
 }
 
 /**
- * The git facts of the place a chat works in and the pull requests of its branch, read for as long as the caller is drawn. The popover's content is the only caller, so nothing
- * is read while the popover is shut: the facts' store counts its observers, keeps the last answer of a place that nobody observes any more, and a reopened popover draws that answer
+ * The git facts of the place a chat works in and its checked-out branch, read for as long as the caller is drawn. The Info panel is its only caller, so nothing
+ * is read while the panel is shut: the facts' store counts its observers, keeps the last answer of a place that nobody observes any more, and a reopened panel draws that answer
  * at once while the new reads are on their way.
  */
-export function useSummaryGit(chat: Chat | undefined): SummaryGit {
+export function useSummaryGit(chat: Chat | undefined, enabled: boolean): SummaryGit | undefined {
     const project = useProjectState();
     const ui = useProjectUi();
     const { folders } = project.project;
-    const found = chat ? chatFolder(project.chats, folders, chat.id) : undefined;
-    const place = chat ? chatPlace(folders, chat, found?.folder) : currentPlace(project, ui);
-    const folderIndex = folders.indexOf(place.folder);
-    const folderName =
-        found?.name ?? (folderIndex >= 0 ? folderNames(folders)[folderIndex] : undefined) ?? place.folder.path;
+    const found = enabled && chat ? chatFolder(project.chats, folders, chat.id) : undefined;
+    const place = !enabled ? undefined : chat ? chatPlace(folders, chat, found?.folder) : currentPlace(project, ui);
     const facts = useGitFacts(project.id, place);
     const status = facts?.status.value;
     const branch = status?.isRepository === true && status.head.kind === 'branch' ? status.head.name : undefined;
-    const history: BranchPullRequestFact | undefined = useBranchPullRequests(
-        branch ? { projectId: project.id, folderId: place.folder.id, branch } : undefined
-    );
-    const current = branch !== undefined && facts?.pr?.head === branch ? facts.pr : undefined;
-    const repo = facts?.repo;
-    const currentStale = facts?.pullRequest.stale ?? false;
-
-    // The open PR can be discovered before the separately cached history catches up.
-    useEffect(() => {
-        if (history && repo && current && !currentStale) history.noteCurrent(repo, current);
-    }, [history, repo, current, currentStale]);
-
-    // A round of the facts (the window's focus, the end of a run, a commit) reads the history again, as the Changes sidebar does.
-    const generation = facts?.generation;
-    const prior = useRef({ history, generation });
-
-    useEffect(() => {
-        const before = prior.current;
-
-        prior.current = { history, generation };
-
-        if (history && before.history === history && before.generation !== generation) void history.refresh(true);
-    }, [history, generation]);
-
-    const branchRows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, current, currentStale);
-    const { items: linkedPullRequests } = useChatPullRequests({
-        projectId: project.id,
-        chatId: chat?.id,
-        refreshKey: facts?.generation,
-    });
-    const rows = mergeChatPullRequestRows(branchRows, linkedPullRequests);
+    if (!place) return undefined;
+    const folderIndex = folders.indexOf(place.folder);
+    const folderName =
+        found?.name ?? (folderIndex >= 0 ? folderNames(folders)[folderIndex] : undefined) ?? place.folder.path;
 
     return {
         place,
         folderName,
         facts,
         branch,
-        pullRequests: rows,
-        pullRequestsReading: history !== undefined && history.value === undefined && history.error === undefined,
-        pullRequestsError: history !== undefined && history.value === undefined && history.error !== undefined,
     };
 }
 

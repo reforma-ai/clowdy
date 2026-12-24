@@ -2,11 +2,12 @@
 # Installs Clowdy on macOS or the headless server (clowdy-server) on Linux from GitHub Releases:
 #
 #   curl -fsSL https://<site>/install.sh | bash
+#   curl -fsSL https://<site>/install-dev.sh | bash  # signed Dev Linux packages
 #
 # On macOS, it downloads the signed app, verifies its SHA-512 checksum against latest-mac.yml, and moves
-# Clowdy.app to /Applications (or ~/Applications). On Linux, it reads ota/manifest.json, downloads the
+# Clowdy.app to /Applications (or ~/Applications). On Linux, it reads the stable release manifests, downloads the
 # matching linux-x64 or linux-arm64 server package, verifies its SHA-256 checksum against
-# server-manifest-<version>.json (or `<tarball>.sha256`), and runs its install.sh. Needs no sudo.
+# server-manifest-<version>.json (or `<tarball>.sha256`), and runs its install.sh for the current account.
 #
 # Settings, all optional, as environment variables:
 #   CLOWDY_VERSION       install this version instead of the latest
@@ -15,6 +16,7 @@
 #   CLOWDY_SERVER_ROLES  Linux only: roles passed via --roles to the server installer
 #   CLOWDY_REPO          the GitHub repository whose releases hold the builds, reforma-ai/clowdy unless set
 #   CLOWDY_RELEASE_URL   the folder that holds the release manifest and archives (for tests)
+#   CLOWDY_DEV_OTA_PUBLIC_KEY  Dev verification key; set by the published install-dev.sh entry point
 #
 # Everything is in functions that run on the last line: a download cut short never runs half of the script.
 
@@ -119,10 +121,102 @@ install_macos() {
     if [ -z "${CLOWDY_NO_OPEN:-}" ]; then open "$dest"; fi
 }
 
+server_release_version() {
+    local version
+    version="$(printf '%s' "$1" | grep -o '"version":[0-9][0-9]*' | head -n1 | cut -d: -f2 || true)"
+    if [[ "$version" =~ ^[1-9][0-9]{0,15}$ ]] && [ "$version" -le 9007199254740991 ]; then
+        printf '%s' "$version"
+    fi
+}
+
+download_dev_server() {
+    local repo="$1" arch="$2"
+    command -v python3 >/dev/null 2>&1 || fail "Python 3 is required to install the Dev server."
+    command -v openssl >/dev/null 2>&1 || fail "OpenSSL with Ed25519 verification is required to install the Dev server."
+    [ -n "${CLOWDY_DEV_OTA_PUBLIC_KEY:-}" ] || fail "The Dev release verification key is unavailable."
+    printf '%s\n' "$CLOWDY_DEV_OTA_PUBLIC_KEY" > "$TMP_DIR/dev-key.pem"
+
+    python3 - "$repo" "$arch" "$TMP_DIR" <<'PY'
+import base64
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+repo, arch, directory = sys.argv[1:]
+work = Path(directory)
+manifest_limit = 16 * 1024 * 1024
+archive_limit = 1024 * 1024 * 1024
+
+def download(url, path, size_limit):
+    subprocess.run(
+        ['curl', '-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-time', '300',
+         '--max-filesize', str(size_limit), '-o', str(path), url],
+        check=True,
+    )
+    if path.stat().st_size > size_limit:
+        raise ValueError('Release download exceeded its size limit')
+
+def open_manifest(url):
+    envelope_path = work / 'envelope.json'
+    download(url, envelope_path, manifest_limit)
+    envelope = json.loads(envelope_path.read_bytes())
+    body = envelope['body']
+    (work / 'body.json').write_bytes(body.encode('utf-8'))
+    (work / 'signature').write_bytes(base64.b64decode(envelope['signature'], validate=True))
+    verified = subprocess.run(
+        ['openssl', 'pkeyutl', '-verify', '-rawin', '-pubin', '-inkey', str(work / 'dev-key.pem'),
+         '-in', str(work / 'body.json'), '-sigfile', str(work / 'signature')],
+        stdout=subprocess.DEVNULL,
+    )
+    if verified.returncode:
+        raise ValueError('Invalid Dev release manifest signature')
+    return json.loads(body)
+
+try:
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
+        raise ValueError('Invalid release repository')
+    releases = f'https://github.com/{repo}/releases/download'
+    release = open_manifest(f'{releases}/server-dev/manifest.json')
+    version, protocol = release['version'], release['protocol']
+    if type(version) is not int or not 0 < version <= 9007199254740991 or type(protocol) is not int or protocol <= 0:
+        raise ValueError('Invalid Dev release version or protocol')
+
+    base = f'{releases}/server-dev-{version}'
+    manifest = open_manifest(f'{base}/server-manifest-{version}.json')
+    if type(manifest['version']) is not int or type(manifest['protocol']) is not int or (
+        manifest['version'], manifest['protocol']
+    ) != (version, protocol):
+        raise ValueError('Dev server manifest does not match the announced release')
+
+    archive = manifest['archives'][arch]
+    name, size, digest = archive['name'], archive['size'], archive['sha256']
+    if name != f'clowdy-server-{version}-linux-{arch}.tar.gz' or type(size) is not int or not 0 < size <= archive_limit:
+        raise ValueError('Invalid Dev server archive name or size')
+    if not re.fullmatch(r'[a-f0-9]{64}', digest):
+        raise ValueError('Invalid Dev server archive checksum')
+
+    print(f'Downloading Clowdy Dev server {version} ({arch})', file=sys.stderr)
+    path = work / name
+    download(f'{base}/{name}', path, size)
+    sha256 = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            sha256.update(chunk)
+    if path.stat().st_size != size or sha256.hexdigest() != digest:
+        raise ValueError('Dev server archive does not match its signed manifest')
+    print(name)
+except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
+    sys.exit(f'Error: {error}')
+PY
+}
+
 install_linux() {
-    local repo="$1"
-    local arch base manifest version tarball checksum server_manifest_file expected_sha
-    local -a exec_args
+    local repo="$1" channel="$2"
+    local arch base version tarball checksum server_manifest_file expected_sha
+    local releases ota latest ota_version shell_version shell_tag
 
     command -v curl >/dev/null 2>&1 || fail "curl is required."
     command -v tar >/dev/null 2>&1 || fail "tar is required."
@@ -134,6 +228,16 @@ install_linux() {
         *) fail "Unsupported Linux architecture: $(uname -m)." ;;
     esac
 
+    TMP_DIR="$(mktemp -d)"
+    trap cleanup EXIT
+
+    if [ "$channel" = "dev" ]; then
+        [ -z "${CLOWDY_VERSION:-}${CLOWDY_RELEASE_URL:-}" ] || fail "Dev installs use the current signed release."
+        tarball="$(download_dev_server "$repo" "$arch")" || fail "Could not download a verified Dev server package."
+        run_server_installer "$tarball" --fresh-only
+        return
+    fi
+
     if [ -n "${CLOWDY_RELEASE_URL:-}" ]; then
         base="${CLOWDY_RELEASE_URL%/}"
         version="${CLOWDY_VERSION:-}"
@@ -141,18 +245,24 @@ install_linux() {
         version="${CLOWDY_VERSION#v}"
         base="https://github.com/$repo/releases/download/server-$version"
     else
-        base="https://github.com/$repo/releases/download/ota"
-        manifest="$(curl -fsSL "$base/manifest.json")" ||
-            fail "Could not read $base/manifest.json. Check the connection, and that a server release exists."
-        version="$(printf '%s' "$manifest" | tr -d ' \n\r\t\\' | grep -o '"version":[0-9][0-9]*' | head -n1 | cut -d: -f2 || true)"
-        [ -n "$version" ] || fail "Could not find a server version in $base/manifest.json."
-        base="https://github.com/$repo/releases/download/server-$version"
+        releases="https://github.com/$repo/releases"
+        ota="$(curl -fsSL "$releases/download/ota/manifest.json" 2>/dev/null | tr -d ' \n\r\t\\' || true)"
+        latest="$(curl -fsSL "$releases/latest/download/manifest.json" 2>/dev/null | tr -d ' \n\r\t\\' || true)"
+        ota_version="$(server_release_version "$ota")"
+        shell_version="$(server_release_version "$latest")"
+        shell_tag="$(printf '%s' "$latest" | grep -o '"minShell":"[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"' | head -n1 | cut -d '"' -f4 || true)"
+        if [ -n "$shell_tag" ] && [ "${shell_version:-0}" -gt "${ota_version:-0}" ]; then
+            version="$shell_version"
+            base="$releases/download/v$shell_tag"
+        elif [ -n "$ota_version" ]; then
+            version="$ota_version"
+            base="$releases/download/server-$version"
+        else
+            fail "Could not find a server release. Check the connection, and that a server release exists."
+        fi
     fi
 
     [ -n "$version" ] || fail "Set CLOWDY_VERSION when using CLOWDY_RELEASE_URL on Linux."
-
-    TMP_DIR="$(mktemp -d)"
-    trap cleanup EXIT
 
     tarball="clowdy-server-$version-linux-$arch.tar.gz"
     checksum="$tarball.sha256"
@@ -173,26 +283,44 @@ install_linux() {
         fail "Could not read $base/$server_manifest_file or $base/$checksum."
     fi
 
+    run_server_installer "$tarball"
+}
+
+run_server_installer() {
+    local tarball="$1" package package_dir=''
+    shift
     mkdir -p "$TMP_DIR/unpacked"
     tar -xzf "$TMP_DIR/$tarball" -C "$TMP_DIR/unpacked" || fail "Could not unpack $tarball."
 
-    set -- "$TMP_DIR/unpacked"/*
-    [ "$#" -eq 1 ] && [ -f "$1/install.sh" ] || fail "$tarball holds no install.sh."
+    for package in "$TMP_DIR/unpacked"/*; do
+        [ -z "$package_dir" ] || fail "$tarball holds more than one package."
+        package_dir="$package"
+    done
+    [ -f "$package_dir/install.sh" ] || fail "$tarball holds no install.sh."
 
-    exec_args=()
     if [ -n "${CLOWDY_SERVER_ROLES:-}" ]; then
-        exec_args+=(--roles "$CLOWDY_SERVER_ROLES")
+        set -- "$@" --roles "$CLOWDY_SERVER_ROLES"
     fi
 
-    "$1/install.sh" "${exec_args[@]}"
+    "$package_dir/install.sh" "$@"
 }
 
 main() {
     local repo="${CLOWDY_REPO:-reforma-ai/clowdy}"
+    local channel="${CLOWDY_INSTALL_CHANNEL:-stable}"
+
+    if [ "$#" -ne 0 ]; then
+        [ "$#" -eq 2 ] && [ "$1" = "--channel" ] || fail "Usage: install.sh [--channel stable|dev]"
+        channel="$2"
+    fi
+    case "$channel" in stable|dev) ;; *) fail "Unknown release channel: $channel." ;; esac
 
     case "$(uname -s)" in
-        Darwin) install_macos "$repo" ;;
-        Linux) install_linux "$repo" ;;
+        Darwin)
+            [ "$channel" = "stable" ] || fail "The Dev installer is for Linux servers."
+            install_macos "$repo"
+            ;;
+        Linux) install_linux "$repo" "$channel" ;;
         *) fail "Unsupported operating system: $(uname -s). On Windows, run install.ps1 in PowerShell." ;;
     esac
 }

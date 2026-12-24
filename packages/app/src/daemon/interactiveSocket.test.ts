@@ -1,3 +1,4 @@
+import { INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { interactiveLane } from './interactiveRoutes';
@@ -8,6 +9,7 @@ import {
     MAX_QUEUED_REQUESTS,
     SEND_HIGH_WATER_BYTES,
     SENT_GRACE_MS,
+    SLEEP_GAP_MS,
     SOCKET_IDLE_MS,
     SOCKET_OPEN_TIMEOUT_MS,
     SOCKET_PROBE_TIMEOUT_MS,
@@ -389,7 +391,7 @@ describe('InteractiveSocket connection loss', () => {
         const pending = socket.request(read());
         at(0).drop(1006);
         await expect(pending).rejects.toMatchObject({ outcome: 'not_started' });
-        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1);
 
         expect(diagnose).toHaveBeenCalledTimes(1);
         await expect(socket.request(read())).rejects.toMatchObject({ code: 'refused', status: 401 });
@@ -401,6 +403,71 @@ describe('InteractiveSocket connection loss', () => {
         at(1).ready();
         at(1).reply({ type: 'response', id: at(1).sent[0]!.id, status: 200, body: null });
         expect(await again).toEqual({ status: 200, body: null });
+    });
+
+    it('keeps queued requests across transient reconnect failures after an established session', async () => {
+        const { socket, sockets, at, requests } = session();
+        const first = socket.request(read('/v1/health'));
+        at(0).ready();
+        at(0).reply({ type: 'response', id: requests(0)[0]!.id, status: 200, body: { ok: true } });
+        expect(await first).toEqual({ status: 200, body: { ok: true } });
+
+        at(0).drop(1006);
+        // Request queued after drop opens socket #1 immediately; a failed open keeps it queued for socket #2.
+        const queued = socket.request(read('/v1/snapshot'));
+        expect(sockets).toHaveLength(2);
+        at(1).drop(1006);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(3);
+        at(2).ready();
+        at(2).reply({ type: 'response', id: requests(2)[0]!.id, status: 200, body: { cursor: 1 } });
+        expect(await queued).toEqual({ status: 200, body: { cursor: 1 } });
+    });
+
+    it('refreshes an expired token on 401 diagnose before stopping, and revives a stopped socket on reviveAuth', async () => {
+        let token = 'expired';
+        let status = 401;
+        const diagnose = vi.fn(async () => status);
+        const refreshToken = vi.fn(async () => {
+            token = 'fresh';
+            status = 400;
+            return true;
+        });
+        const { socket, sockets, at, requests } = session({
+            address: () => ({ url: 'http://127.0.0.1:4310', token }),
+            diagnose,
+            refreshToken,
+        });
+        // Cold open fails with 401 diagnose -> refreshToken recovers and reconnects with fresh token.
+        socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        at(0).drop(1006);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(refreshToken).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        expect(at(1).protocols).toEqual([INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol(token)]);
+        at(1).ready();
+
+        // If refresh fails, socket stops with 401 until reviveAuth() is called later.
+        refreshToken.mockResolvedValueOnce(false);
+        status = 401;
+        at(1).drop(1006);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        at(2).drop(1006);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(socket.request(read())).rejects.toMatchObject({ code: 'refused', status: 401 });
+
+        token = 'revived';
+        socket.reviveAuth();
+        expect(sockets).toHaveLength(4);
+        const recovered = socket.request(read());
+        at(3).ready();
+        at(3).reply({ type: 'response', id: requests(3)[0]!.id, status: 200, body: 'ok' });
+        expect(await recovered).toEqual({ status: 200, body: 'ok' });
     });
 
     it.each([
@@ -435,6 +502,130 @@ describe('InteractiveSocket connection loss', () => {
         expect(at(0).sent).toEqual([]);
     });
 
+    it('preserves queued requests across cold-open 401 refresh and fails with 403 refused on 403 diagnose', async () => {
+        let token = 'expired';
+        let status = 401;
+        const diagnose = vi.fn(async () => status);
+        const refreshToken = vi.fn(async () => {
+            token = 'fresh';
+            status = 400;
+            return true;
+        });
+        const { socket, sockets, at, requests } = session({
+            address: () => ({ url: 'http://127.0.0.1:4310', token }),
+            diagnose,
+            refreshToken,
+        });
+
+        // Cold-open request survives 401 diagnose + token refresh and completes on the reconnected socket.
+        const pending = socket.request(read('/v1/snapshot'));
+        at(0).drop(1006);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(refreshToken).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        expect(at(1).protocols).toEqual([INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol('fresh')]);
+        at(1).ready();
+        expect(requests(1).map(frame => frame.path)).toEqual(['/v1/snapshot']);
+        at(1).reply({ type: 'response', id: requests(1)[0]!.id, status: 200, body: { ok: true } });
+        expect(await pending).toEqual({ status: 200, body: { ok: true } });
+
+        // Cold-open 403 rejects the queued request with 403 refused instead of 503 unreachable.
+        const forbidden = session({ diagnose: vi.fn(async () => 403) });
+        const blocked = forbidden.socket.request(read('/v1/snapshot'));
+        forbidden.at(0).drop(1006);
+        await expect(blocked).rejects.toMatchObject({ code: 'refused', outcome: 'not_started', status: 403 });
+    });
+
+    it('invalidates an in-flight diagnose probe when reviveAuth runs after token rotation', async () => {
+        let answer: (status: number) => void = () => undefined;
+        const diagnose = vi.fn(() => new Promise<number>(resolve => (answer = resolve)));
+        const refreshToken = vi.fn(async () => true);
+        let token = 'old-token';
+        const { socket, sockets, at, requests } = session({
+            address: () => ({ url: 'http://127.0.0.1:4310', token }),
+            diagnose,
+            refreshToken,
+        });
+
+        const pending = socket.request(read('/v1/snapshot'));
+        at(0).drop(1006);
+        expect(diagnose).toHaveBeenCalledTimes(1);
+
+        // External token rotation happens while diagnose() for the old token is still pending.
+        token = 'rotated-token';
+        socket.reviveAuth();
+        expect(sockets).toHaveLength(2);
+        expect(at(1).protocols).toEqual([INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol('rotated-token')]);
+
+        // Stale 401 answer from the previous token must not stop the socket or trigger refreshToken.
+        answer(401);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(refreshToken).not.toHaveBeenCalled();
+
+        at(1).ready();
+        at(1).reply({ type: 'response', id: requests(1)[0]!.id, status: 200, body: { ok: true } });
+        expect(await pending).toEqual({ status: 200, body: { ok: true } });
+    });
+
+    it('clears pending reconnect timers on close and when the last queued request times out', async () => {
+        const first = session();
+        const req = first.socket.request(read('/v1/health'));
+        first.at(0).ready();
+        first.at(0).reply({ type: 'response', id: first.requests(0)[0]!.id, status: 200, body: {} });
+        await req;
+        first.at(0).drop(1006);
+        const queued = first.socket.request({ ...read('/v1/snapshot'), timeoutMs: 200 });
+        first.at(1).drop(1006);
+        await expect(
+            Promise.all([queued.catch(error => error), vi.advanceTimersByTimeAsync(200)]).then(([err]) => err)
+        ).resolves.toMatchObject({ code: 'timeout', outcome: 'not_started', status: 504 });
+        // No reconnect should open after the last queued request timed out.
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS * 2);
+        expect(first.sockets).toHaveLength(2);
+
+        const second = session();
+        second.socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        second.at(0).ready();
+        second.at(0).drop(1006);
+        second.socket.close();
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS * 2);
+        expect(second.sockets).toHaveLength(1);
+    });
+
+    it('ignores what a probe of the previous address answers after the daemon moved', async () => {
+        let answer: (status: number) => void = () => undefined;
+        const diagnose = vi.fn(() => new Promise<number>(resolve => (answer = resolve)));
+        const statuses: FeedStatus[] = [];
+        const { socket, sockets, at, requests } = session({ diagnose, lanes: ['background'], name: 'bg' });
+        const pending = socket.request({ lane: 'background', method: 'GET', path: '/v1/agents' });
+        at(0).drop(1006);
+        expect(diagnose).toHaveBeenCalledTimes(1);
+
+        // The daemon moved while the probe of its old address was out; that probe then answers as a refusal.
+        socket.reset();
+        answer(401);
+        await vi.advanceTimersByTimeAsync(1);
+
+        socket.subscribe(
+            0,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        const subFrame = at(1).sent.find(frame => frame.type === 'subscribe');
+        expect(subFrame).toBeDefined();
+        at(1).reply({ type: 'subscribed', id: subFrame!.id, cursor: 0 });
+        at(1).reply({ type: 'response', id: requests(1)[0]!.id, status: 200, body: [] });
+        expect(await pending).toEqual({ status: 200, body: [] });
+        expect(statuses).toEqual(['connected']);
+    });
+
     it('closes the old socket when the daemon moves and leaves its requests unknown', async () => {
         let port = 4310;
         const { socket, sockets, at } = session({
@@ -454,6 +645,32 @@ describe('InteractiveSocket connection loss', () => {
 });
 
 describe('InteractiveSocket liveness', () => {
+    it('drops a socket whose subscription the daemon never confirms and subscribes again on a new one', async () => {
+        const statuses: FeedStatus[] = [];
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            7,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).ready();
+        expect(at(0).sent[0]).toMatchObject({ type: 'subscribe', cursor: 7 });
+
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS + 5_000);
+        expect(at(0).closedWith?.code).toBe(4000);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        const again = at(1).sent.find(frame => frame.type === 'subscribe')!;
+        expect(again).toMatchObject({ cursor: 7 });
+        at(1).reply({ type: 'subscribed', id: again.id, cursor: 7 });
+        expect(statuses).toEqual(['reconnecting', 'connected']);
+
+        // A confirmed subscription is left alone, however quiet the feed.
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS * 2);
+        expect(at(1).closedWith).toBeUndefined();
+    });
+
     it('probes a silent socket that has work, keeps it when anything answers and drops it when nothing does', async () => {
         const { socket, sockets, at } = session();
         const outcome = socket.request({ ...read(), timeoutMs: 300_000 }).catch(error => error);
@@ -482,6 +699,171 @@ describe('InteractiveSocket liveness', () => {
         await vi.advanceTimersByTimeAsync(SOCKET_IDLE_MS * 3);
 
         expect(at(0).sent).toHaveLength(1);
+    });
+
+    it('probes an idle open socket on wake, keeps it when answered, and drops it if unanswered', async () => {
+        const { socket, sockets, at } = session();
+        const first = socket.request(read());
+        at(0).ready();
+        at(0).reply({ type: 'response', id: at(0).sent[0]!.id, status: 200, body: {} });
+        await expect(first).resolves.toEqual({ status: 200, body: {} });
+
+        socket.wake();
+        const answeredProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(answeredProbe.id).toContain('probe');
+        at(0).reply({ type: 'subscribed', id: answeredProbe.id, cursor: 0 });
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS);
+        expect(at(0).closedWith).toBeUndefined();
+
+        socket.wake();
+        const missedProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(missedProbe.id).not.toBe(answeredProbe.id);
+
+        await vi.advanceTimersByTimeAsync(SOCKET_PROBE_TIMEOUT_MS);
+        // The timeout yields once for frames that wait to be read before it drops the socket.
+        await vi.advanceTimersByTimeAsync(1);
+        expect(at(0).closedWith?.code).toBe(4000);
+        expect(sockets).toHaveLength(1);
+
+        // Next request opens a fresh socket rather than hanging on the dead one.
+        const next = socket.request(read());
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        at(1).reply({ type: 'response', id: at(1).sent[0]!.id, status: 200, body: { ok: true } });
+        await expect(next).resolves.toEqual({ status: 200, body: { ok: true } });
+    });
+
+    it('reads frames that waited behind a busy window before dropping a socket on a probe timeout', async () => {
+        let now = 0;
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg', now: () => now });
+        socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        at(0).ready();
+        at(0).reply({ type: 'subscribed', id: at(0).sent[0]!.id, cursor: 0 });
+
+        now += SOCKET_IDLE_MS;
+        await vi.advanceTimersByTimeAsync(5_000);
+        const probe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(probe.id).toContain('probe');
+
+        // The probe deadline passes while the window is busy: the liveness tick runs before the answer is read.
+        now += SOCKET_PROBE_TIMEOUT_MS + 1_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(at(0).closedWith).toBeUndefined();
+        at(0).reply({ type: 'subscribed', id: probe.id, cursor: 0 });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(at(0).closedWith).toBeUndefined();
+        expect(sockets).toHaveLength(1);
+
+        // Still nothing after the yield: the socket goes.
+        now += SOCKET_IDLE_MS;
+        await vi.advanceTimersByTimeAsync(5_000);
+        now += SOCKET_PROBE_TIMEOUT_MS + 1_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(at(0).closedWith?.code).toBe(4000);
+    });
+
+    it('re-arms an in-flight probe across a sleep clock jump instead of dropping a live socket', async () => {
+        let now = 0;
+        const { socket, sockets, at } = session({
+            lanes: ['background'],
+            name: 'bg',
+            now: () => now,
+        });
+        const statuses: FeedStatus[] = [];
+        socket.subscribe(
+            0,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).ready();
+        const subId = at(0).sent[0]!.id;
+        at(0).reply({ type: 'subscribed', id: subId, cursor: 0 });
+
+        now += SOCKET_IDLE_MS;
+        await vi.advanceTimersByTimeAsync(5_000);
+        const firstProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(firstProbe.id).toContain('probe');
+
+        // Laptop sleeps across the probe deadline without ticking the interval.
+        now += SLEEP_GAP_MS + 60_000;
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(at(0).closedWith).toBeUndefined();
+        expect(sockets).toHaveLength(1);
+        const rearmedProbe = at(0)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(rearmedProbe.id).not.toBe(firstProbe.id);
+
+        at(0).reply({ type: 'subscribed', id: rearmedProbe.id, cursor: 0 });
+        expect(statuses).toEqual(['connected']);
+    });
+
+    it('reconnects a waiting subscription at once and probes an active socket on wake', async () => {
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        const statuses: FeedStatus[] = [];
+        socket.subscribe(
+            2,
+            () => undefined,
+            status => statuses.push(status)
+        );
+        at(0).drop(1006);
+        at(0).drop(1006);
+        expect(sockets).toHaveLength(1);
+
+        // Wake skips the remaining reconnect backoff.
+        socket.wake();
+        expect(sockets).toHaveLength(2);
+        at(1).ready();
+        at(1).reply({ type: 'subscribed', id: at(1).sent[0]!.id, cursor: 2 });
+
+        // A second wake on a ready socket sends a liveness probe without waiting for idle timeout.
+        socket.wake();
+        const firstProbe = at(1)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(firstProbe.id).toContain('probe');
+
+        // Superseding an in-flight probe unsubscribes the old probe and handles a late ack cleanly.
+        vi.setSystemTime(Date.now() + 60_000);
+        socket.wake();
+        const secondProbe = at(1)
+            .sent.filter(frame => frame.type === 'subscribe')
+            .at(-1)!;
+        expect(secondProbe.id).not.toBe(firstProbe.id);
+        expect(at(1).sent).toContainEqual({ v: 1, type: 'unsubscribe', id: firstProbe.id });
+
+        at(1).reply({ type: 'subscribed', id: firstProbe.id, cursor: 2 });
+        expect(at(1).sent.at(-1)).toEqual({ v: 1, type: 'unsubscribe', id: firstProbe.id });
+
+        at(1).reply({ type: 'subscribed', id: secondProbe.id, cursor: 2 });
+        expect(at(1).sent.at(-1)).toEqual({ v: 1, type: 'unsubscribe', id: secondProbe.id });
+        expect(statuses).toEqual(['reconnecting', 'connected']);
+    });
+
+    it('reconnects immediately without backoff when wake() was requested during handshake', () => {
+        const { socket, sockets, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        expect(sockets).toHaveLength(1);
+        socket.wake();
+        at(0).drop(1006);
+        expect(sockets).toHaveLength(2);
     });
 });
 

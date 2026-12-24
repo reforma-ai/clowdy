@@ -6,6 +6,7 @@ import * as m from '@clowdy/i18n/messages';
 import { MAX_ATTACHMENT_BYTES, ROUTES } from '@clowdy/protocol';
 import { app, BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 
+import { BACKEND_CHANNELS, type BackendsBridge } from '../shared/backends';
 import {
     type ClipboardFile,
     type DesktopBridge,
@@ -33,7 +34,6 @@ import { registerSpeechIpc, type SpeechIpcService } from './speech/ipc';
 import { prepareSpaceFolderRemoval } from './trashSpaceFolders';
 
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
-import type { BackendsBridge } from '../shared/backends';
 import type { MicrophoneAccess } from '../shared/speech';
 import type { McpOAuthBroker } from './mcpOAuth';
 import type { RemoteActions } from './remote';
@@ -123,8 +123,11 @@ export interface IpcActions {
     ready: () => Promise<boolean | undefined>;
     /** Restarts into the OTA bundle installed during this run; without one, nothing happens. */
     restartToUpdate: () => void;
+    /** Runs the same manual check as the app menu, when this shell has an update source. */
+    checkForUpdates?: () => Promise<void> | undefined;
     /** What is known about updates now. */
     getUpdateStatus: () => UpdateStatus;
+    setReleaseChannel?: (channel: 'stable' | 'dev') => Promise<void>;
     /** Replaces an old daemon now, though it has agent runs in progress; without an old one, nothing happens. */
     replaceDaemon: () => Promise<void>;
     /** The editors and file managers this computer has. */
@@ -141,6 +144,7 @@ export interface IpcActions {
     remote?: RemoteActions;
     /** The collaboration backends; each call checks what the page sent. Absent: the bridge has no `backends`. */
     backends?: BackendsBridge;
+    remoteDeviceConnections?: { paused: () => boolean; setPaused: (paused: boolean) => void };
     /** Dictation on this computer; each call checks what the page sent. Absent: the bridge's `speech` calls fail. */
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
     /** Optional override for local hardware/OS specs (used in tests). */
@@ -159,7 +163,9 @@ export function registerIpc(
         getDaemon,
         ready,
         restartToUpdate,
+        checkForUpdates,
         getUpdateStatus,
+        setReleaseChannel,
         replaceDaemon,
         listOpenApps,
         openPath,
@@ -168,6 +174,7 @@ export function registerIpc(
         pasteClipboardFiles,
         remote,
         backends,
+        remoteDeviceConnections,
         speech,
         readComputerInfo = defaultReadComputerInfo,
         mcpOAuth,
@@ -458,6 +465,17 @@ export function registerIpc(
         restartToUpdate();
     });
 
+    ipcMain.handle(IPC_CHANNELS.checkForUpdates, event => {
+        assertTrustedSender(event, trustedOrigin);
+        return checkForUpdates?.();
+    });
+
+    ipcMain.handle(IPC_CHANNELS.setReleaseChannel, (event, channel: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (channel !== 'stable' && channel !== 'dev') throw new Error('Invalid release channel');
+        return setReleaseChannel?.(channel);
+    });
+
     ipcMain.handle(IPC_CHANNELS.getUpdateStatus, event => {
         assertTrustedSender(event, trustedOrigin);
 
@@ -588,6 +606,18 @@ export function registerIpc(
 
     if (backends) registerBackendsIpc(ipcMain, event => assertTrustedSender(event, trustedOrigin), backends);
 
+    if (remoteDeviceConnections) {
+        ipcMain.handle(BACKEND_CHANNELS.remoteDevicesPaused, event => {
+            assertTrustedSender(event, trustedOrigin);
+            return remoteDeviceConnections.paused();
+        });
+        ipcMain.handle(BACKEND_CHANNELS.setRemoteDevicesPaused, (event, paused: unknown) => {
+            assertTrustedSender(event, trustedOrigin);
+            if (typeof paused !== 'boolean') throw new Error('Invalid remote device setting');
+            remoteDeviceConnections.setPaused(paused);
+        });
+    }
+
     if (speech)
         registerSpeechIpc(
             ipcMain,
@@ -655,9 +685,23 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
         return remote.checkInstall(id);
     });
 
+    ipcMain.handle(REMOTE_CHANNELS.checkServerUpdate, (event, id: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.checkServerUpdate(id);
+    });
+    ipcMain.handle(REMOTE_CHANNELS.applyServerUpdate, (event, id: unknown, version: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.applyServerUpdate(id, version);
+    });
+
     ipcMain.handle(REMOTE_CHANNELS.checkUpdate, (event, id: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         return remote.checkUpdate(id);
+    });
+
+    ipcMain.handle(REMOTE_CHANNELS.serverAutoUpdate, (event, id: unknown, enabled: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        return remote.serverAutoUpdate(id, enabled);
     });
 
     ipcMain.handle(REMOTE_CHANNELS.update, (event, id: unknown, operationId: unknown) => {

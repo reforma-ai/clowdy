@@ -44,6 +44,7 @@ import {
     setRunWork,
     upsertRun,
 } from '../db/runs';
+import { countWorkflowRuns } from '../db/workflowRuns';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
 import { registeredPlaceForPath } from '../domain/places';
 import { linkRunTask } from '../domain/tasks';
@@ -51,7 +52,7 @@ import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspa
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { EngineLimits } from './limits';
-import { killSurvivor, mayBeSameProcess, signalProcess } from './processes';
+import { killSurvivor, linuxProcessStart, mayBeSameProcess, signalProcess } from './processes';
 import { QUEUE_REASON, Scheduler } from './scheduler';
 import { sessionReconstructionPrefix } from './sessionReconstruction';
 import { canTransition, NEEDS_REASON } from './transitions';
@@ -189,6 +190,7 @@ export class RunService {
     private siteQueues = new Map<string, Promise<void>>();
     private ladders = new Set<ReturnType<typeof setTimeout>>();
     private questionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    private serverUpdater?: { pid: number; started: string };
 
     constructor(
         private store: Store,
@@ -255,6 +257,7 @@ export class RunService {
     /** Inserts a queued root run with its task links. The caller launches it. */
     createRun(input: NewRun): Run {
         return this.store.tx(() => {
+            this.assertRunAdmission();
             const { project } = input;
             if (input.chatId) assertChatAvailable(this.store, input.chatId);
             if (input.cwd !== undefined) assertWorkspaceAvailable(this.store, input.cwd);
@@ -308,6 +311,7 @@ export class RunService {
         input: { name: string; summary: string; parentToolCallId?: string; canStopAlone?: boolean }
     ): Run {
         return this.store.tx(() => {
+            this.assertRunAdmission();
             const id = newId('run');
             const now = Date.now();
             const run: Run = {
@@ -476,6 +480,7 @@ export class RunService {
     setStatus(runId: string, status: RunStatus, options: StatusOptions = {}): Run {
         return this.store.tx(() => {
             const run = this.require(runId);
+            if (!isActive(run.status) && isActive(status)) this.assertRunAdmission();
             const reason = options.reason ?? (status === 'queued' ? QUEUE_REASON : undefined);
 
             if (
@@ -1730,6 +1735,35 @@ export class RunService {
         });
     }
 
+    /** Holds admission across the idle check and restart, for as long as this updater process is alive. */
+    reserveForServerUpdate(pid: number): boolean {
+        const started = linuxProcessStart(pid);
+        if (
+            !started ||
+            this.activeCount() !== 0 ||
+            countWorkflowRuns(this.store.db, { states: ['queued', 'running'] }) !== 0 ||
+            this.store.db.query('SELECT 1 FROM chats WHERE autopilot_pending = 1 LIMIT 1').get()
+        )
+            return false;
+        if (
+            this.hasServerUpdateReservation() &&
+            (this.serverUpdater?.pid !== pid || this.serverUpdater.started !== started)
+        ) {
+            return false;
+        }
+        this.serverUpdater = { pid, started };
+        return true;
+    }
+
+    hasServerUpdateReservation(): boolean {
+        const updater = this.serverUpdater;
+        return updater !== undefined && linuxProcessStart(updater.pid) === updater.started;
+    }
+
+    assertRunAdmission(): void {
+        if (this.hasServerUpdateReservation()) throw unavailable('Try again after this device finishes updating');
+    }
+
     /** How many runs are queued, running, waiting or blocked. */
     activeCount(): number {
         return countActiveRuns(this.store.db);
@@ -1764,10 +1798,37 @@ export class RunService {
     }
 
     /** Changes the provider session behind the same stream and task links, keeping accrued usage. */
-    handOffSession(runId: string, choice?: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>): Run {
+    handOffSession(
+        runId: string,
+        choice?: Pick<Run, 'engine' | 'model' | 'effort' | 'fast'>,
+        resetStatus = false
+    ): Run {
         this.update(runId, run => {
-            const { sessionId: _session, context: _context, ...rest } = run;
-            return { ...rest, ...choice };
+            const {
+                sessionId: _session,
+                context: _context,
+                error: _error,
+                failureCode: _failureCode,
+                statusReason: _statusReason,
+                statusReasonMessage: _statusReasonMessage,
+                result: _result,
+                ...rest
+            } = run;
+            return {
+                ...rest,
+                ...(resetStatus
+                    ? { status: 'succeeded' as const }
+                    : {
+                          ...(run.error !== undefined && { error: run.error }),
+                          ...(run.failureCode !== undefined && { failureCode: run.failureCode }),
+                          ...(run.statusReason !== undefined && { statusReason: run.statusReason }),
+                          ...(run.statusReasonMessage !== undefined && {
+                              statusReasonMessage: run.statusReasonMessage,
+                          }),
+                          ...(run.result !== undefined && { result: run.result }),
+                      }),
+                ...choice,
+            };
         });
         setRunWork(this.store.db, runId, {
             nextPrompt: null,

@@ -121,6 +121,8 @@ export type EventData =
     | { type: 'mcp.changed' }
     /** The agents the daemon can run changed (one was added, removed, switched, or found again). Clients refetch `GET /v1/agents`. */
     | { type: 'agents.changed' }
+    /** The models an agent offers changed after a background refresh. Clients reload that agent's model list when opened. */
+    | { type: 'models.changed'; agentId: string }
     /** What Settings > Source control > GitHub shows changed (a program installed or being installed, a sign-in that printed its code or ended). Clients refetch `GET /v1/github`. */
     | { type: 'github.changed' }
     /** What Settings > Source control > GitLab shows changed (`glab` installed, a sign-in that printed its code or ended, a host added). Clients refetch `GET /v1/gitlab`. */

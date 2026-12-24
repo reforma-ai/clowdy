@@ -47,7 +47,10 @@ function actions(): { [K in keyof RemoteActions]: ReturnType<typeof vi.fn> } {
         trust: vi.fn(async () => undefined),
         install: vi.fn(async () => undefined),
         checkInstall: vi.fn(async () => undefined),
+        checkServerUpdate: vi.fn(async () => ({ supported: false, reason: 'unsupported' })),
+        applyServerUpdate: vi.fn(async () => ({ id: 'op', version: 42, status: 'running', startedAt: 1 })),
         checkUpdate: vi.fn(async () => ({ version: 1, available: true })),
+        serverAutoUpdate: vi.fn(async () => ({ enabled: true })),
         update: vi.fn(async () => undefined),
         uninstall: vi.fn(async () => undefined),
     };
@@ -69,6 +72,9 @@ const CHANNELS = [
     REMOTE_CHANNELS.install,
     REMOTE_CHANNELS.checkInstall,
     REMOTE_CHANNELS.checkUpdate,
+    REMOTE_CHANNELS.checkServerUpdate,
+    REMOTE_CHANNELS.applyServerUpdate,
+    REMOTE_CHANNELS.serverAutoUpdate,
     REMOTE_CHANNELS.update,
     REMOTE_CHANNELS.uninstall,
 ] as const;
@@ -112,6 +118,9 @@ describe('the remote channels', () => {
         await handlers.get(REMOTE_CHANNELS.trust)!(fromApp(), 'env_a', 'SHA256:x');
         await handlers.get(REMOTE_CHANNELS.install)!(fromApp(), 'env_a', 'operation-id');
         await handlers.get(REMOTE_CHANNELS.checkUpdate)!(fromApp(), 'env_a');
+        await handlers.get(REMOTE_CHANNELS.checkServerUpdate)!(fromApp(), 'env_a');
+        await handlers.get(REMOTE_CHANNELS.applyServerUpdate)!(fromApp(), 'env_a', 42);
+        await handlers.get(REMOTE_CHANNELS.serverAutoUpdate)!(fromApp(), 'env_a', false);
         await handlers.get(REMOTE_CHANNELS.update)!(fromApp(), 'env_a', 'operation-id');
         await handlers.get(REMOTE_CHANNELS.uninstall)!(fromApp(), 'env_a', true);
         await handlers.get(REMOTE_CHANNELS.disconnect)!(fromApp());
@@ -123,6 +132,9 @@ describe('the remote channels', () => {
         expect(remote.trust).toHaveBeenCalledWith('env_a', 'SHA256:x');
         expect(remote.install).toHaveBeenCalledWith('env_a', 'operation-id');
         expect(remote.checkUpdate).toHaveBeenCalledWith('env_a');
+        expect(remote.checkServerUpdate).toHaveBeenCalledWith('env_a');
+        expect(remote.applyServerUpdate).toHaveBeenCalledWith('env_a', 42);
+        expect(remote.serverAutoUpdate).toHaveBeenCalledWith('env_a', false);
         expect(remote.update).toHaveBeenCalledWith('env_a', 'operation-id');
         expect(remote.uninstall).toHaveBeenCalledWith('env_a', true);
         expect(remote.disconnect).toHaveBeenCalledTimes(1);

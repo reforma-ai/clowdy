@@ -117,4 +117,19 @@ describe('personMarkdown', () => {
         expect(resolveFileMention('\\\\', undefined, { allowFolderPath: true })).toBeUndefined();
         expect(resolveFileMention(' / ', undefined, { allowFolderPath: true })).toBeUndefined();
     });
+
+    it('separates adjacent backticked attachment, comment, and chat references instead of escaping backticks', () => {
+        const chatId = 'cht_01MA638H34ZEZ9AB4WXR9ZATBY';
+        expect(
+            personMarkdown(
+                `Look \`attachment:att_1:Image 1\`\`attachment:att_2:Image 3\`\`${chatId}\` and \`\`\` \`attachment:att_1:Image 1\`\`attachment:att_2:Image 3\` \`\`\``,
+                { chatOfId }
+            )
+        ).toBe(
+            `Look \`attachment:att_1:Image 1\` \`attachment:att_2:Image 3\` \`${chatId}\` and \`\`\` \`attachment:att_1:Image 1\`\`attachment:att_2:Image 3\` \`\`\``
+        );
+        expect(personMarkdown('Keep `cht_missing1``cht_missing2`', { chatOfId })).toBe(
+            'Keep `cht_missing1``cht_missing2`'
+        );
+    });
 });

@@ -30,6 +30,7 @@ jobs:
         outputs:
             decision: ${{ steps.decide.outputs.decision }}
             ota_key: ${{ steps.key.outputs.key }}
+            dev_ota_key: ${{ steps.key.outputs.dev_key }}
         steps:
             # History for the version before the push.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -42,7 +43,9 @@ jobs:
             - id: key
               run: |
                   printf 'key<<CLOWDY_KEY_END\n%s\nCLOWDY_KEY_END\n' "$CLOWDY_OTA_PUBLIC_KEY" >> "$GITHUB_OUTPUT"
+                  printf 'dev_key<<CLOWDY_DEV_KEY_END\n%s\nCLOWDY_DEV_KEY_END\n' "$CLOWDY_DEV_OTA_PUBLIC_KEY" >> "$GITHUB_OUTPUT"
               env:
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
             # build, skip (version unchanged, or out already), or fail (not above the newest release).
             - id: decide
@@ -59,7 +62,7 @@ jobs:
         # The signing secrets live in this environment, which only main (and next) may use.
         environment: desktop-release
         steps:
-            # Full history: the bundle version counts first-parent commits.
+            # Full history: the bundle version counts all reachable commits.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
                   fetch-depth: 0
@@ -109,6 +112,7 @@ jobs:
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
                   CLOWDY_SIGNED: ${{ steps.signing.outputs.signed }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
             # notarytool reads the App Store Connect key from a file.
             - name: Write the App Store Connect key
               if: steps.signing.outputs.signed == 'true'
@@ -250,6 +254,7 @@ jobs:
               env:
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
             # One web installer for both architectures, their packages, and latest.yml.
             - name: Package
               run: bun run release:win
@@ -297,12 +302,20 @@ jobs:
             # The build toolchain never receives the signing key.
             - name: Build bootstrap
               run: bun apps/desktop/scripts/publish-ota.ts --prepare-bootstrap apps/desktop/release
+              env:
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
             - name: Sign and verify bootstrap
               run: bun apps/desktop/scripts/publish-ota.ts --sign-bootstrap apps/desktop/release
               env:
                   CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_OTA_SIGNING_KEY }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - run: bun apps/desktop/scripts/release-shell.ts publish
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}

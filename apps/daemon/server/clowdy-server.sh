@@ -1,6 +1,6 @@
 #!/bin/sh
-# clowdy-server: install, run and upgrade the Clowdy daemon on a Linux host, as the account that owns the work. No root, no dependency beyond
-# coreutils and systemd; the Bun that ships beside this script does the JSON, HTTP and SQLite work (lib/ctl.js).
+# clowdy-server: install, run and upgrade the Clowdy daemon on a Linux host, as the account that owns the work.
+# The Bun that ships beside this script does the JSON, HTTP and SQLite work (lib/ctl.js).
 #
 # Layout (CLOWDY_SERVER_DIR, default ~/.local/share/clowdy/server):
 #   releases/<version>/   one unpacked package each (bun/, daemon/, system-skills/, rg, lib/, bin/, VERSION)
@@ -22,10 +22,13 @@ umask 077
 PROG=clowdy-server
 UNIT=clowdy-daemon.service
 BACKEND_UNIT=clowdy-backend.service
+AUTO_UPDATE_SERVICE=clowdy-server-update.service
+AUTO_UPDATE_TIMER=clowdy-server-update.timer
 
 EXIT_ACTIVE_RUNS=3
 EXIT_ROLLED_BACK=4
 EXIT_ROLLBACK_FAILED=5
+EXIT_HOST_DEPENDENCIES=6
 
 HEALTH_WAIT=30
 STOP_WAIT=${CLOWDY_SERVER_STOP_WAIT:-15}
@@ -300,6 +303,13 @@ start_daemon_bg() {
         PATH=$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/.claude/local:$PATH
         export CLOWDY_SYSTEM_SKILLS_DIR CLOWDY_RG CLOWDY_RTK PATH
         load_env_file
+        unset CLOWDY_SERVER_DIR CLOWDY_SERVER_BACKGROUND
+        if [ "$dir" = "$SERVER_DIR/current" ]; then
+            CLOWDY_SERVER_DIR=$(cd "$SERVER_DIR" && pwd -P)
+            CLOWDY_SERVER_ENV_FILE=$ENV_FILE
+            CLOWDY_SERVER_BACKGROUND=1
+            export CLOWDY_SERVER_DIR CLOWDY_SERVER_ENV_FILE CLOWDY_SERVER_BACKGROUND
+        fi
         if command -v setsid >/dev/null 2>&1; then
             exec setsid "$dir/bun/bun" "$dir/daemon/main.js"
         elif command -v nohup >/dev/null 2>&1; then
@@ -458,12 +468,29 @@ service_wanted() {
 # ---- one command at a time -------------------------------------------------------------------------------------------------------------------
 
 STAGING=
+UPDATE_DOWNLOAD=
+SUPERSEDED_VERSION=
 # Set while an upgrade holds the backend stopped for its copy, to the release it ran: an exit before the upgrade hands it on starts it again there.
 BACKEND_HELD=
 
 # What a command that stops leaves behind: its unpacking folder, and a backend it stopped.
+MANUAL_UPDATE_ID=
+MANUAL_UPDATE_VERSION=
+MANUAL_UPDATE_FINISHED=0
+
 cleanup() {
+    local update_exit=$?
+    if [ -n "$MANUAL_UPDATE_ID" ] && [ "$MANUAL_UPDATE_FINISHED" = 0 ]; then
+        local update_status=failed
+        [ "$update_exit" != "$EXIT_ACTIVE_RUNS" ] || update_status=busy
+        ctl server-update-state "$SERVER_DIR" "$MANUAL_UPDATE_ID" "$MANUAL_UPDATE_VERSION" "$update_status" || true
+    fi
+    if [ -n "$SUPERSEDED_VERSION" ] && [ "$(current_version || true)" != "$SUPERSEDED_VERSION" ] &&
+        [ ! -e "$SERVER_DIR/releases/$SUPERSEDED_VERSION" ] && [ ! -L "$SERVER_DIR/releases/$SUPERSEDED_VERSION" ]; then
+        mv "$STAGING/.superseded" "$SERVER_DIR/releases/$SUPERSEDED_VERSION" || warn "could not restore the superseded release"
+    fi
     [ -z "$STAGING" ] || rm -rf "$STAGING"
+    [ -z "$UPDATE_DOWNLOAD" ] || rm -rf "$UPDATE_DOWNLOAD"
     if [ -n "$BACKEND_HELD" ]; then
         if [ "$(current_version || true)" = "$BACKEND_HELD" ]; then
             if have_systemd; then
@@ -489,7 +516,10 @@ acquire_lock() {
     mkdir -p "$SERVER_DIR"
     chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     exec 9>>"$SERVER_DIR/.lock"
-    flock -n 9 || die "another $PROG command is changing this installation: wait for it to finish"
+    if ! flock -n 9; then
+        [ -z "$MANUAL_UPDATE_ID" ] || exit "$EXIT_ACTIVE_RUNS"
+        die "another $PROG command is changing this installation: wait for it to finish"
+    fi
 }
 
 check_fresh_path() {
@@ -736,14 +766,36 @@ describe_wait_failure() {
 
 # Writes the unit that the release at `dir` describes; true when the file changed.
 write_unit() {
-    local dir="$1" text current_text=
-    text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$SERVER_DIR" "$ENV_FILE" "$(data_dir)" "$(env_file_get CLOWDY_PROJECTS_DIR)" "$(env_file_get CLOWDY_WORKSPACES_DIR)")
+    local dir="$1" root text current_text=
+    root=$(cd "$SERVER_DIR" && pwd -P) || die "could not resolve $SERVER_DIR"
+    text=$("$dir/bun/bun" "$dir/lib/ctl.js" unit "$HOME" "$root" "$ENV_FILE" "$(data_dir)" "$(env_file_get CLOWDY_PROJECTS_DIR)" "$(env_file_get CLOWDY_WORKSPACES_DIR)")
     [ ! -f "$UNIT_DIR/$UNIT" ] || current_text=$(cat "$UNIT_DIR/$UNIT")
     [ "$text" != "$current_text" ] || return 1
     mkdir -p "$UNIT_DIR"
     printf '%s\n' "$text" >"$UNIT_DIR/$UNIT.new"
     mv -f "$UNIT_DIR/$UNIT.new" "$UNIT_DIR/$UNIT"
     return 0
+}
+
+# Install both units before enabling the timer. They follow `current`, so an automatic restart leaves its updater alone.
+setup_auto_update_timer() {
+    local name kind text changed=0
+    [ -f "$RELEASE_DIR/RELEASE-SOURCE.json" ] || return 0
+    mkdir -p "$UNIT_DIR"
+    for kind in service timer; do
+        name=clowdy-server-update.$kind
+        text=$(ctl "auto-update-$kind" "$HOME" "$SERVER_DIR" "$ENV_FILE")
+        [ -n "$text" ] || die "could not render $name"
+        if [ "$text" != "$(cat "$UNIT_DIR/$name" 2>/dev/null || true)" ]; then
+            printf '%s\n' "$text" >"$UNIT_DIR/$name.new"
+            mv -f "$UNIT_DIR/$name.new" "$UNIT_DIR/$name"
+            changed=1
+        fi
+    done
+    [ "$changed" = 0 ] || sc daemon-reload
+    if ! sc is-enabled --quiet "$AUTO_UPDATE_TIMER" || ! sc is-active --quiet "$AUTO_UPDATE_TIMER"; then
+        sc --no-block enable --now "$AUTO_UPDATE_TIMER"
+    fi
 }
 
 # The same for the backend role's unit; true when the file changed.
@@ -1029,6 +1081,8 @@ Commands:
   start | stop | restart       Control the service (systemd user unit, or background process without systemd)
   logs [-f] [-n <lines>]       The daemon's log (journalctl --user -u clowdy-daemon, or <data>/logs/daemon.log)
   run                          Run the daemon in the foreground, under your own supervisor
+  auto-update status | on | off
+                               Read or change automatic updates for a managed execution device
   upgrade <tarball> [--force] [--sha256 <hex>] [--allow-unverified-package]
                                Install a newer package beside this one and switch to it, with database backups first;
                                refused (exit 3) while runs are active, or when health is unknown; with the backend role an
@@ -1061,7 +1115,8 @@ The daemon's machine connection (pairs this host with backends, as an execution 
 Commands without a role name (start, stop, restart, logs, run, backup) act on the daemon.
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 refused because runs are active, 4 the new version did not start and the old one was put back
-(with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either.
+(with the backend's pre-upgrade database when the new one had upgraded it), 5 the old version did not start either,
+6 required host packages could not be installed.
 
 Files: releases under $SERVER_DIR
        roles: $(roles_get)
@@ -1077,6 +1132,50 @@ cmd_prepare_data() {
 
 cmd_print_unit() {
     ctl unit "$HOME" "$SERVER_DIR" "$ENV_FILE"
+}
+
+run_apt() {
+    if [ "$(id -u)" = 0 ]; then
+        DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get "$@" </dev/null
+    else
+        DEBIAN_FRONTEND=noninteractive sudo -n /usr/bin/apt-get "$@" </dev/null
+    fi
+}
+
+apt_package_installed() {
+    [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
+}
+
+ensure_host_dependencies() {
+    local roles="$1" distro
+    distro=$(env_file_get ID /etc/os-release)
+    case $distro in
+    debian | ubuntu) ;;
+    *)
+        case " $roles " in
+        *" daemon "*) command -v git >/dev/null 2>&1 || warn 'install Git using the host package manager for projects and worktrees' ;;
+        esac
+        return 0
+        ;;
+    esac
+
+    set --
+    apt_package_installed ca-certificates || set -- "$@" ca-certificates
+    case " $roles " in
+    *" daemon "*)
+        command -v git >/dev/null 2>&1 || set -- "$@" git
+        command -v ssh >/dev/null 2>&1 || set -- "$@" openssh-client
+        command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || set -- "$@" curl
+        apt_package_installed libatomic1 || set -- "$@" libatomic1
+        ;;
+    esac
+    [ "$#" -gt 0 ] || return 0
+
+    say "Installing required host packages: $*"
+    if ! run_apt update || ! run_apt install -y --no-install-recommends --no-remove "$@"; then
+        printf '%s: install required packages with: sudo apt-get update && sudo apt-get install %s\n' "$PROG" "$*" >&2
+        exit "$EXIT_HOST_DEPENDENCIES"
+    fi
 }
 
 # Installs the package this script belongs to. With nothing installed yet that is a fresh install; with another version current it is an upgrade
@@ -1123,14 +1222,13 @@ cmd_install() {
         say "Clowdy server $current is installed and current already"
         return 0
     fi
-    command -v git >/dev/null 2>&1 || warn 'git is not installed: the daemon needs it for projects, worktrees and commits (apt install git)'
-
     if [ -n "$current" ] && [ "$current" != "$version" ] && [ -d "$SERVER_DIR/releases/$current" ]; then
         say "Clowdy server $current is installed: upgrading to $version"
         upgrade_from_dir "$RELEASE_DIR" "$force"
         return
     fi
 
+    ensure_host_dependencies "$roles"
     say "Installing Clowdy server $version for $(id -un)"
     place_release "$RELEASE_DIR" "$version"
     switch_current "$version"
@@ -1143,6 +1241,10 @@ cmd_install() {
     esac
     roles_set "$roles"
     say "roles:      $roles"
+    if [ -z "$current" ] && [ "$no_service" = 0 ] && [ "$roles" = daemon ] && [ -f "$RELEASE_DIR/RELEASE-SOURCE.json" ] &&
+        [ ! -e "$SERVER_DIR/auto-update" ] && [ "$(ctl auto-update-setting "$SERVER_DIR")" = off ]; then
+        ctl auto-update-setting "$SERVER_DIR" on >/dev/null
+    fi
     case " $roles " in
     *" daemon "*)
         write_env_template
@@ -1240,6 +1342,7 @@ warn_active_runs() {
 
 cmd_start() {
     need_daemon_role
+    [ ! -L "$SERVER_DIR/current" ] || acquire_lock
     if have_systemd; then
         sc_start start || die "could not start $UNIT (is it installed? run \`$PROG install\`)"
     else
@@ -1259,6 +1362,7 @@ cmd_start() {
 
 cmd_stop() {
     need_daemon_role
+    [ ! -L "$SERVER_DIR/current" ] || acquire_lock
     warn_active_runs
     if have_systemd; then
         sc stop "$UNIT"
@@ -1271,6 +1375,7 @@ cmd_stop() {
 cmd_restart() {
     local old_pid=''
     need_daemon_role
+    [ ! -L "$SERVER_DIR/current" ] || acquire_lock
     warn_active_runs
     old_pid=$(health_value pid)
     if have_systemd; then
@@ -1334,6 +1439,7 @@ cmd_run() {
     PATH=$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/.claude/local:$PATH
     export CLOWDY_SYSTEM_SKILLS_DIR CLOWDY_RG CLOWDY_RTK PATH
     load_env_file
+    unset CLOWDY_SERVER_DIR CLOWDY_SERVER_BACKGROUND
     exec "$BUN" "$current_dir/daemon/main.js"
 }
 
@@ -1541,6 +1647,7 @@ cmd_roles() {
         return 0
     fi
     case " $removed " in *" daemon "*) refuse_active_runs "$force" 'removing the daemon role' ;; esac
+    [ -z "$added" ] || ensure_host_dependencies "$added"
     for role in $removed; do
         if have_systemd; then
             if [ "$role" = daemon ]; then
@@ -1602,6 +1709,13 @@ cmd_upgrade() {
     acquire_lock
     verify_checksum "$tarball" "$sha" "$unverified"
 
+    unpack_upgrade "$tarball"
+    upgrade_from_dir "$UNPACKED" "$force"
+}
+
+unpack_upgrade() {
+    local tarball="$1"
+
     mkdir -p "$SERVER_DIR/releases"
     STAGING=$(mktemp -d "$SERVER_DIR/releases/.staging-unpack-XXXXXX")
     trap cleanup EXIT
@@ -1609,7 +1723,113 @@ cmd_upgrade() {
     tar -xzf - -C "$STAGING" <"$tarball" || die "could not unpack $tarball: it is not a package of this server, or the disk is full (tar's message is above)"
     set -- "$STAGING"/*/
     [ $# -eq 1 ] && [ -d "$1" ] || die "$tarball does not hold one package folder"
-    upgrade_from_dir "${1%/}" "$force"
+    UNPACKED=${1%/}
+}
+
+# Only restart the daemon controlled by this service or the detached launcher. An inactive or externally supervised daemon stays alone.
+auto_update_idle() {
+    local current="$1" background_pid="$2" managed_pid
+    read_health || return 1
+    [ "$(health_value version)" = "$current" ] && [ "$(health_value activeRuns)" = 0 ] || return 1
+    if have_systemd; then
+        service_active || return 1
+        managed_pid=$(sc show "$UNIT" --value --property=MainPID)
+    else
+        managed_pid=$background_pid
+    fi
+    [ -n "$managed_pid" ] && [ "$managed_pid" = "$(health_value pid)" ]
+}
+
+AUTO_UPGRADE=0
+MANUAL_UPGRADE=0
+AUTO_BACKGROUND_PID=
+skip_automatic_release() {
+    local version="$1" skipped
+    case $version in '' | *[!0-9]*) return 0 ;; esac
+    skipped=$(state_get auto_update_skipped)
+    [ "$version" -le "${skipped:-0}" ] 2>/dev/null || state_set auto_update_skipped "$version"
+}
+
+auto_update_floor() {
+    local skipped previous
+    skipped=$(state_get auto_update_skipped)
+    previous=$(state_get previous)
+    if [ "$previous" -gt "${skipped:-0}" ] 2>/dev/null; then
+        printf '%s' "$previous"
+    else
+        printf '%s' "${skipped:-0}"
+    fi
+}
+
+cmd_auto_update() {
+    local action="${1:-}" background_pid="${2:-}" current update version protocol
+    case $action in
+    status | on | off)
+        [ $# -eq 1 ] || usage_error "auto-update $action takes no arguments"
+        if [ "$action" = status ]; then
+            ctl auto-update-setting "$SERVER_DIR"
+        else
+            ctl auto-update-setting "$SERVER_DIR" "$action"
+        fi
+        ;;
+    setup) setup_auto_update_timer ;;
+    check)
+        [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
+        current=$(current_version)
+        auto_update_idle "$current" "$background_pid" || return 0
+
+        UPDATE_DOWNLOAD=$(mktemp -d "$SERVER_DIR/.auto-update-XXXXXX")
+        trap cleanup EXIT
+        update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" "$(auto_update_floor)" "$UPDATE_DOWNLOAD/package.tar.gz")
+        [ -n "$update" ] || return 0
+        version=${update% *}
+        protocol=${update#* }
+
+        acquire_lock
+        [ "$(current_version)" = "$current" ] && [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
+        [ "$version" -gt "$(auto_update_floor)" ] || return 0
+        auto_update_idle "$current" "$background_pid" || return 0
+        unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
+        [ "$(cat "$UNPACKED/VERSION")" = "$version" ] && [ "$(cat "$UNPACKED/PROTOCOL")" = "$protocol" ] ||
+            die 'the signed update package has a different version or protocol'
+        AUTO_UPGRADE=1
+        AUTO_BACKGROUND_PID=$background_pid
+        upgrade_from_dir "$UNPACKED" 0
+        ;;
+    *) usage_error 'auto-update takes status, on, off or check' ;;
+    esac
+}
+
+# Explicit updates use exactly the verified automatic installer, independent of its scheduling preference.
+cmd_server_update() {
+    local selected="${1:-}" operation="${2:-}" background_pid="${3:-}" current update version protocol
+    case $selected in '' | *[!0-9]*) usage_error 'server-update requires a numeric version' ;; esac
+    case $operation in '' | *[!A-Za-z0-9-]*) usage_error 'server-update requires an operation identifier' ;; esac
+    [ $# -eq 3 ] || usage_error 'server-update requires version, operation and daemon pid'
+    MANUAL_UPDATE_ID=$operation
+    MANUAL_UPDATE_VERSION=$selected
+    trap cleanup EXIT
+    ctl server-update-state "$SERVER_DIR" "$operation" "$selected" running "$$"
+    acquire_lock
+    current=$(current_version)
+    auto_update_idle "$current" "$background_pid" || exit "$EXIT_ACTIVE_RUNS"
+    UPDATE_DOWNLOAD=$(mktemp -d "$SERVER_DIR/.auto-update-XXXXXX")
+    update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" 0 "$UPDATE_DOWNLOAD/package.tar.gz" "$selected") ||
+        die 'could not verify the selected server update'
+    [ -n "$update" ] || die 'the selected server update is no longer available'
+    version=${update% *}
+    protocol=${update#* }
+    [ "$version" = "$selected" ] || die 'the advertised update changed'
+    unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
+    [ "$(cat "$UNPACKED/VERSION")" = "$version" ] && [ "$(cat "$UNPACKED/PROTOCOL")" = "$protocol" ] ||
+        die 'the signed update package has a different version or protocol'
+    AUTO_UPGRADE=1
+    MANUAL_UPGRADE=1
+    AUTO_BACKGROUND_PID=$background_pid
+    upgrade_from_dir "$UNPACKED" 0
+    [ "$(current_version)" = "$selected" ] || die 'the selected server update was not installed'
+    ctl server-update-state "$SERVER_DIR" "$operation" "$selected" successful
+    MANUAL_UPDATE_FINISHED=1
 }
 
 # Checks the tarball against `<tarball>.sha256` (sha256sum format) or an explicit hash, when there is one.
@@ -1698,7 +1918,7 @@ abort_upgrade() {
 # The upgrade proper, from an unpacked package: backup, switch, restart, and back again when the new daemon does not come up.
 upgrade_from_dir() {
     local src="$1" force="$2" new_ver old_ver old_pid=0 was_active=0 backup_file='' unit_changed=0 data placed
-    local daemon_role=0 backend_role=0 postgres_backend=0 backend_data backend_pid='' backend_backup=''
+    local daemon_role=0 backend_role=0 postgres_backend=0 backend_data backend_pid='' backend_backup='' prepare_code=0
     check_release_dir "$src"
     new_ver=$(cat "$src/VERSION")
     old_ver=$(current_version)
@@ -1730,8 +1950,11 @@ upgrade_from_dir() {
     [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
     trap cleanup EXIT
 
-    place_release "$src" "$new_ver"
-    placed=$PLACED
+    placed=0
+    if [ "$AUTO_UPGRADE" = 0 ]; then
+        place_release "$src" "$new_ver"
+        placed=$PLACED
+    fi
     if [ "$daemon_role" = 1 ] && read_health; then
         old_pid=$(health_value pid)
     fi
@@ -1759,6 +1982,27 @@ upgrade_from_dir() {
     fi
 
     [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
+    if [ "$AUTO_UPGRADE" = 1 ]; then
+        [ "$was_active" = 1 ] || return 0
+        [ "$MANUAL_UPGRADE" = 1 ] || [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
+        if ! auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" || [ "$(health_value pid)" != "$old_pid" ]; then
+            [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"
+            return 0
+        fi
+        ctl prepare-auto-update "$SERVER_DIR" "$data" "$old_pid" "$$" || prepare_code=$?
+        case $prepare_code in
+        0) ;;
+        "$EXIT_ACTIVE_RUNS") [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"; return 0 ;;
+        *) die 'the daemon could not reserve a restart for the automatic update' ;;
+        esac
+        # Move an uncommitted attempt or locally built package aside. Only the freshly verified archive may be activated.
+        if [ -e "$SERVER_DIR/releases/$new_ver" ] || [ -L "$SERVER_DIR/releases/$new_ver" ]; then
+            mv "$SERVER_DIR/releases/$new_ver" "$STAGING/.superseded"
+            SUPERSEDED_VERSION=$new_ver
+        fi
+        place_release "$src" "$new_ver"
+        placed=$PLACED
+    fi
 
     # The backend is stopped before its copy, so the copy is the very database the new release opens: a release that migrates it and then fails
     # gets the copy put back without losing a write. Paired machines reconnect when it is back. A newer release migrates the database at its
@@ -1808,11 +2052,14 @@ upgrade_from_dir() {
     if have_systemd; then
         if [ "$daemon_role" = 1 ] && write_unit "$SERVER_DIR/releases/$new_ver"; then
             unit_changed=1
-            sc daemon-reload
         fi
         if [ "$backend_role" = 1 ] && write_backend_unit "$SERVER_DIR/releases/$new_ver"; then
             BACKEND_UNIT_CHANGED=1
-            sc daemon-reload
+        fi
+        if [ "$unit_changed$BACKEND_UNIT_CHANGED" != 00 ] && ! sc daemon-reload; then
+            warn 'systemd could not reload the service units'
+            roll_back_failed_upgrade "$old_ver" "$new_ver" "$backup_file" "$unit_changed" "$placed" 0
+            exit $?
         fi
         if [ "$daemon_role" = 0 ]; then
             :
@@ -1914,8 +2161,11 @@ recover_backend_database() {
 # The new daemon or backend did not start: the old release is back in place, and the databases too when the old one cannot read them. Never
 # returns 0.
 roll_back_failed_upgrade() {
-    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" placed="$5" data backend_ok=1
+    local old_ver="$1" new_ver="$2" backup_file="$3" unit_changed="$4" placed="$5" skip_release="${6:-1}" data backend_ok=1
     data=$(data_dir)
+    if [ "$AUTO_UPGRADE$skip_release" = 11 ]; then
+        skip_automatic_release "$new_ver" || warn "could not record the failed automatic update"
+    fi
     warn "going back to $old_ver"
     BACKEND_HELD=
     # The backend stops before `current` moves: nothing may hold its database while it is checked and put back.
@@ -1935,7 +2185,7 @@ roll_back_failed_upgrade() {
     if have_systemd && { [ "$unit_changed" = 1 ] || [ "$BACKEND_UNIT_CHANGED" = 1 ]; }; then
         [ "$unit_changed" = 0 ] || write_unit "$SERVER_DIR/releases/$old_ver" || true
         [ "$BACKEND_UNIT_CHANGED" = 0 ] || write_backend_unit "$SERVER_DIR/releases/$old_ver" || true
-        sc daemon-reload
+        sc daemon-reload || warn 'systemd could not reload the previous service units'
     fi
     # A backend that started on the new release may have migrated its database; one stopped for its copy only has to start again.
     if [ "$BACKEND_RESTARTED" = 1 ] && [ "$backend_ok" = 1 ]; then
@@ -2175,6 +2425,9 @@ cmd_rollback() {
         say "database:  restored from $backup_file"
     fi
     if [ "$switch" = 1 ]; then
+        if [ "$current" -gt "$previous" ] 2>/dev/null; then
+            skip_automatic_release "$current" || warn "could not record the rolled-back automatic update"
+        fi
         switch_current "$previous"
         state_set previous "$current"
         # The copies stay: they are the way back when the release that was rolled back to cannot open a database.
@@ -2348,6 +2601,8 @@ cmd_uninstall() {
     [ ! -d "$SERVER_DIR" ] || acquire_lock
     warn_active_runs
     if have_systemd; then
+        sc disable --now "$AUTO_UPDATE_TIMER" >/dev/null 2>&1 || true
+        sc stop "$AUTO_UPDATE_SERVICE" >/dev/null 2>&1 || true
         sc disable --now "$UNIT" >/dev/null 2>&1 || true
         sc reset-failed "$UNIT" >/dev/null 2>&1 || true
         sc disable --now "$BACKEND_UNIT" >/dev/null 2>&1 || true
@@ -2356,7 +2611,7 @@ cmd_uninstall() {
         stop_daemon_bg >/dev/null 2>&1 || warn "could not stop the daemon process"
         stop_backend_bg >/dev/null 2>&1 || warn "could not stop the backend process"
     fi
-    for answer in "$UNIT" "$BACKEND_UNIT"; do
+    for answer in "$UNIT" "$BACKEND_UNIT" "$AUTO_UPDATE_TIMER" "$AUTO_UPDATE_SERVICE"; do
         if [ -f "$UNIT_DIR/$answer" ]; then
             rm -f "$UNIT_DIR/$answer"
             have_systemd && sc daemon-reload
@@ -2418,6 +2673,8 @@ main() {
     run) cmd_run "$@" ;;
     backup) cmd_backup "$@" ;;
     upgrade) cmd_upgrade "$@" ;;
+    auto-update) cmd_auto_update "$@" ;;
+    server-update) cmd_server_update "$@" ;;
     rollback) cmd_rollback "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
     roles) cmd_roles "$@" ;;

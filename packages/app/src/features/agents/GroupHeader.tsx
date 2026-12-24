@@ -20,28 +20,26 @@ export function GroupHeader({ name, icon, collapsed, onToggle, text, className, 
             {...props}
             text={text}
             className={className ? `${styles.group} ${className}` : styles.group}
-            plateless
             onContextMenu={onContextMenu}
         >
-            <RowControls className={styles.groupTitle} onContextMenu={onContextMenu}>
-                <Button
-                    variant="filling"
-                    color="inherit"
-                    size="xs"
-                    truncate
-                    className={styles.groupToggle}
-                    contentClassName={styles.groupToggleContent}
-                    aria-label={`${collapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${text}`}
-                    aria-expanded={!collapsed}
-                    onPress={onToggle}
-                >
-                    <span className={styles.groupIcon}>{icon}</span>
-                    <span className={styles.groupChevron}>
+            <span className={styles.groupTitle} data-list-highlight-target="">
+                <span className={styles.groupIcon}>{icon}</span>
+                <RowControls className={styles.groupFold} onContextMenu={onContextMenu}>
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="xs"
+                        iconOnly
+                        className={styles.groupToggle}
+                        aria-label={`${collapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${text}`}
+                        aria-expanded={!collapsed}
+                        onPress={onToggle}
+                    >
                         {collapsed ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
-                    </span>
-                    {name}
-                </Button>
-            </RowControls>
+                    </Button>
+                </RowControls>
+                {name}
+            </span>
         </GridListItem>
     );
 }

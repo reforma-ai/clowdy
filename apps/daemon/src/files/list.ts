@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
+import { gitReadSignal } from '../domain/git';
 import { inheritedEnv } from '../process/env';
 
 const run = promisify(execFile);
@@ -17,12 +18,14 @@ const MAX_DEPTH = 12;
 const OWN_FOLDER = '.clowdy';
 const NEVER_WALKED = new Set(['.git', 'node_modules', OWN_FOLDER]);
 
-async function git(cwd: string, ...args: string[]): Promise<string[]> {
+async function git(cwd: string, signal: AbortSignal | undefined, ...args: string[]): Promise<string[]> {
     const { stdout } = await run('git', ['ls-files', '-z', ...args], {
         cwd,
         env: inheritedEnv(),
         maxBuffer: MAX_GIT_OUTPUT,
         timeout: GIT_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        signal,
         windowsHide: true,
     });
 
@@ -34,10 +37,10 @@ async function git(cwd: string, ...args: string[]): Promise<string[]> {
  * nested in the folder is one entry, a folder (git prints the second with a trailing `/`, dropped here). Throws when
  * `cwd` is not a repository or git is missing.
  */
-async function gitFiles(cwd: string): Promise<string[]> {
+async function gitFiles(cwd: string, signal: AbortSignal | undefined): Promise<string[]> {
     const [present, deleted] = await Promise.all([
-        git(cwd, '--cached', '--others', '--exclude-standard'),
-        git(cwd, '--deleted'),
+        git(cwd, signal, '--cached', '--others', '--exclude-standard'),
+        git(cwd, signal, '--deleted'),
     ]);
     const gone = new Set(deleted);
 
@@ -45,14 +48,16 @@ async function gitFiles(cwd: string): Promise<string[]> {
 }
 
 /** Every file below `root`, without following links, for a folder that is not a repository. */
-async function walkedFiles(root: string): Promise<string[]> {
+async function walkedFiles(root: string, signal?: AbortSignal): Promise<string[]> {
     const files: string[] = [];
     let level = [''];
 
     for (let depth = 0; level.length > 0 && depth <= MAX_DEPTH && files.length < MAX_WALKED; depth++) {
+        signal?.throwIfAborted();
         const next: string[] = [];
 
         for (const prefix of level) {
+            signal?.throwIfAborted();
             const entries = await readdir(`${root}/${prefix}`, { withFileTypes: true }).catch(() => []);
 
             for (const entry of entries) {
@@ -79,8 +84,14 @@ const HAS_CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
  * or, outside a repository, what a walk finds. Nothing from the project's own `.clowdy` folder, and no name a
  * message cannot carry.
  */
-export async function listProjectFiles(root: string): Promise<string[]> {
-    const files = await gitFiles(root).catch(() => walkedFiles(root));
+export async function listProjectFiles(
+    root: string,
+    signal: AbortSignal | undefined = gitReadSignal()
+): Promise<string[]> {
+    const files = await gitFiles(root, signal).catch(error => {
+        if (signal?.aborted) throw error;
+        return walkedFiles(root, signal);
+    });
 
     return files.filter(path => !path.startsWith(`${OWN_FOLDER}/`) && !HAS_CONTROL_CHARACTER.test(path));
 }

@@ -1,5 +1,5 @@
 import { errorMessage } from '@clowdy/lib';
-import { makeAutoObservable, runInAction } from 'mobx';
+import { makeAutoObservable, reaction, runInAction } from 'mobx';
 
 import type { FolderId, ProjectId, TerminalInfo, WorkspaceId } from '@clowdy/protocol';
 import type { TerminalStreamStatus } from '../../daemon/terminalStream';
@@ -33,7 +33,11 @@ export class TerminalSession {
         return this.info.state === 'running';
     }
 
-    update(info: Partial<Pick<TerminalInfo, 'cols' | 'rows' | 'state' | 'exitCode'>>): void {
+    get isBusy(): boolean {
+        return this.isRunning && Boolean(this.info.busy);
+    }
+
+    update(info: Partial<Pick<TerminalInfo, 'cols' | 'rows' | 'state' | 'exitCode' | 'busy'>>): void {
         Object.assign(this.info, info);
     }
 
@@ -61,8 +65,14 @@ export class TerminalsStore {
     signIns = new Map<string, TerminalSession>();
     error = '';
     readonly #loaded = new Map<ProjectId, Promise<void>>();
+    /** Per-project mutation counter so stale `listTerminals` reads never clobber concurrent `start` or `close` calls. */
+    readonly #generation = new Map<ProjectId, number>();
+    /** Terminals whose `closeTerminal` request is still in flight so a concurrent read does not resurrect them. */
+    readonly #closing = new Set<string>();
     /** The shells being made for a place with none, keyed as `chosen` is, so two asks at once make one. */
     readonly #starting = new Map<string, Promise<TerminalSession | undefined>>();
+    /** Ref-counted project observers that keep `TerminalsStore` loaded and poll unstreamed running shells. */
+    readonly #observers = new Map<ProjectId, { count: number; release: () => void }>();
 
     constructor(
         readonly transport: Pick<
@@ -99,13 +109,92 @@ export class TerminalsStore {
         return this.#loaded.has(projectId);
     }
 
+    /** Whether the project has any running shells whose stream is not open in this window. */
+    hasUnstreamedRunning(projectId: ProjectId): boolean {
+        return this.sessions.some(
+            session => session.info.projectId === projectId && session.isRunning && session.status !== 'open'
+        );
+    }
+
+    /** Busy command count for `place` (`workspaceId` undefined for a folder checkout). */
+    busyCountOf(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): number {
+        let count = 0;
+
+        for (const session of this.sessionsOf(projectId, folderId, workspaceId)) {
+            if (session.isBusy) count++;
+        }
+
+        return count;
+    }
+
+    /**
+     * Subscribes to terminal status for `projectId`, loading existing shells once and polling every 2s while any running shell is unstreamed.
+     * Ref-counted per project so the rail, sidebar rows, and terminal tab share one reader.
+     */
+    observeProject(projectId: ProjectId): () => void {
+        if (this.#disposed) return () => undefined;
+
+        let entry = this.#observers.get(projectId);
+
+        if (!entry) {
+            void this.load(projectId);
+
+            let timer: ReturnType<typeof setInterval> | undefined;
+            const stopPoll = () => {
+                if (!timer) return;
+                clearInterval(timer);
+                timer = undefined;
+            };
+            const stopReaction = reaction(
+                () => !this.#disposed && this.hasUnstreamedRunning(projectId),
+                polling => {
+                    if (polling) {
+                        timer ??= setInterval(() => {
+                            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                                void this.reload(projectId);
+                            }
+                        }, 2000);
+                    } else {
+                        stopPoll();
+                    }
+                },
+                { fireImmediately: true }
+            );
+
+            entry = {
+                count: 0,
+                release: () => {
+                    stopReaction();
+                    stopPoll();
+                },
+            };
+            this.#observers.set(projectId, entry);
+        }
+
+        entry.count++;
+
+        let active = true;
+
+        return () => {
+            if (!active) return;
+            active = false;
+
+            const current = this.#observers.get(projectId);
+
+            if (!current || --current.count > 0) return;
+
+            this.#observers.delete(projectId);
+            current.release();
+        };
+    }
+
     /** Reads the project's shells from the daemon, once; a second ask waits for the first. A failure is kept in `error` and the next ask tries again. */
     load(projectId: ProjectId): Promise<void> {
         if (this.#disposed) return Promise.resolve();
         let loading = this.#loaded.get(projectId);
 
         if (!loading) {
-            loading = this.#read(projectId).catch((error: unknown) => {
+            loading = this.#read(projectId, true).catch((error: unknown) => {
                 this.#loaded.delete(projectId);
                 runInAction(() => {
                     this.error = errorMessage(error);
@@ -180,6 +269,7 @@ export class TerminalsStore {
 
                 const session = this.#adopt(info);
 
+                this.#bumpGeneration(projectId);
                 this.select(session);
 
                 return session;
@@ -211,6 +301,7 @@ export class TerminalsStore {
 
                 const session = this.#adopt(info);
 
+                this.#bumpGeneration(session.info.projectId);
                 this.signIns.set(agentId, session);
 
                 return session;
@@ -226,6 +317,8 @@ export class TerminalsStore {
 
     /** Ends the shell and forgets it. */
     async close(session: TerminalSession): Promise<void> {
+        this.#closing.add(session.id);
+        this.#bumpGeneration(session.info.projectId);
         this.forget(session);
 
         try {
@@ -234,6 +327,8 @@ export class TerminalsStore {
             runInAction(() => {
                 this.error = errorMessage(error);
             });
+        } finally {
+            this.#closing.delete(session.id);
         }
     }
 
@@ -249,45 +344,67 @@ export class TerminalsStore {
     /** Ends every view and forgets everything. */
     dispose(): void {
         this.#disposed = true;
+        for (const observer of this.#observers.values()) observer.release();
+        this.#observers.clear();
         for (const session of this.sessions) session.view?.dispose();
 
         this.sessions = [];
         this.signIns.clear();
         this.chosen.clear();
         this.#loaded.clear();
+        this.#generation.clear();
+        this.#closing.clear();
         this.#starting.clear();
     }
 
-    async #read(projectId: ProjectId): Promise<void> {
-        if (this.#disposed) return;
-        const infos = await this.transport.listTerminals(projectId);
-        if (this.#disposed) return;
+    #bumpGeneration(projectId: ProjectId): void {
+        this.#generation.set(projectId, (this.#generation.get(projectId) ?? 0) + 1);
+    }
 
-        runInAction(() => {
-            this.error = '';
+    async #read(projectId: ProjectId, retryIfMutated = false): Promise<void> {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            if (this.#disposed) return;
 
-            const present = new Set(infos.map(info => info.id));
+            const startGen = this.#generation.get(projectId) ?? 0;
+            const infos = await this.transport.listTerminals(projectId);
 
-            for (const gone of this.sessions.filter(
-                session => session.info.projectId === projectId && !present.has(session.id)
-            ))
-                this.forget(gone);
+            if (this.#disposed) return;
 
-            for (const info of infos) this.#adopt(info);
-        });
+            if ((this.#generation.get(projectId) ?? 0) !== startGen) {
+                if (retryIfMutated && attempt < 2) continue;
+                return;
+            }
+
+            runInAction(() => {
+                this.error = '';
+
+                const visible = infos.filter(info => !this.#closing.has(info.id));
+                const present = new Set(visible.map(info => info.id));
+
+                for (const gone of this.sessions.filter(
+                    session => session.info.projectId === projectId && !present.has(session.id)
+                ))
+                    this.forget(gone);
+
+                for (const info of visible) this.#adopt(info);
+            });
+
+            return;
+        }
     }
 
     /** The session of a terminal: the one already held, brought up to date, or a new one. */
     #adopt(info: TerminalInfo): TerminalSession {
-        const held = this.sessions.find(session => session.id === info.id);
+        const normalized: TerminalInfo = { ...info, busy: Boolean(info.busy) };
+        const held = this.sessions.find(session => session.id === normalized.id);
 
         if (held) {
-            held.update(info);
+            held.update(normalized);
 
             return held;
         }
 
-        const session = new TerminalSession(info);
+        const session = new TerminalSession(normalized);
 
         this.sessions.push(session);
 

@@ -162,7 +162,6 @@
 .chatRow,
 .agentRow,
 .empty,
-.deviceLoading,
 .linkedThread {
     /* Center the 24px fold control over the 14px icon, 3px from the row's inset at each depth. */
     padding-inline-start: calc(var(--spacing-8) + var(--depth, 0) * var(--spacing-20));
@@ -291,48 +290,55 @@
     color: var(--color-warning-text);
 }
 
-/* The heading is one button, as wide as its icon and name: the plate is the button's own hover, and the row around it is empty. */
+/* Keep the title pill level with the 24px row action button and center the fold button inside it. */
 .groupTitle {
-    display: flex;
+    display: inline-grid;
+    grid-template-columns: var(--spacing-16) minmax(0, auto);
+    align-items: center;
+    gap: var(--spacing-xs);
     width: fit-content;
     max-width: 100%;
     min-width: 0;
+    min-height: var(--spacing-24);
+    padding-inline: var(--spacing-4) var(--spacing-8);
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    cursor: pointer;
     font-weight: 500;
+}
+
+.groupIcon,
+.groupFold {
+    display: grid;
+    place-items: center;
+    width: var(--spacing-16);
+    height: var(--spacing-16);
+    flex: none;
+    grid-area: 1 / 1;
+}
+
+.groupFold {
+    position: relative;
 }
 
 .groupToggle {
     --clowdy-button-size: var(--spacing-20);
+    --clowdy-button-bg--hover: var(--color-secondary-muted);
 
-    padding-inline: var(--spacing-4) var(--spacing-8);
-    font: inherit;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    opacity: 0;
+    padding: 0;
 }
 
-/* The button keeps its plate while the menu of its group is open. */
-.group[data-open] .groupToggle {
-    --clowdy-button-bg: var(--color-secondary-muted-light);
+.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupToggle {
+    opacity: 1;
 }
 
-.groupToggleContent {
-    gap: var(--spacing-xs);
-}
-
-.groupIcon,
-.groupChevron {
-    display: grid;
-    place-items: center;
-    width: 14px;
-    height: 14px;
-    flex: none;
-}
-
-/* The chevron takes the icon's place under the pointer or the keyboard focus of the button, not of the row. */
-.groupChevron,
-.groupToggle:is(:hover, :focus-visible) .groupIcon {
-    display: none;
-}
-
-.groupToggle:is(:hover, :focus-visible) .groupChevron {
-    display: grid;
+.group:is(:hover, [data-focus-visible], :has(:focus-visible)) .groupIcon {
+    visibility: hidden;
 }
 
 /* The note of a group with no chat: a chat's own row, drawn in the muted colour, and nothing to press. */
@@ -352,6 +358,7 @@
 }
 
 .worktreeHeader {
+    gap: var(--spacing-4);
     font-weight: 500;
     cursor: default;
 }
@@ -363,6 +370,27 @@
     gap: var(--spacing-xs);
 }
 
+.worktreeTerminal {
+    color: var(--color-secondary-muted-text);
+    pointer-events: auto;
+}
+
+.worktreeTerminalIcon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+.worktreeTerminalDot {
+    position: absolute;
+    top: calc(var(--spacing-xxs) * -1);
+    right: calc(var(--spacing-xxs) * -1);
+    box-shadow: 0 0 0 var(--spacing-1) var(--color-surface);
+}
+
 .worktreeStatus {
     display: grid;
     place-items: center;
@@ -370,18 +398,12 @@
     height: var(--spacing-24);
 }
 
-.worktreeActionButtons {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-xs);
-}
-
-/* Keep tooltip anchors measurable while the actions are hidden. */
-.worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeActionButtons {
+/* Keep the shortcut's tooltip anchor measurable while it is hidden. */
+.worktreeHeader:not(:is(:hover, [data-focus-visible], :has(:focus-visible), [data-open])) .worktreeNewChat {
     position: absolute;
     inset-inline-end: calc(100% + var(--spacing-xs));
     top: 50%;
-    transform: translateY(-50%);
+    translate: 0 -50%;
     visibility: hidden;
     pointer-events: none;
 }
@@ -487,6 +509,8 @@
 }
 
 .deviceName {
+    flex-shrink: 0;
+    max-width: 60%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -494,8 +518,13 @@
 }
 
 .deviceStatus {
-    flex-shrink: 0;
+    /* A long status gives way first, so the device name stays readable in a narrow sidebar. */
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
     color: var(--color-secondary-muted-text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .deviceStatus[data-status='offline'] {
@@ -506,11 +535,65 @@
     color: var(--color-danger-text);
 }
 
-.deviceLoading {
-    min-height: var(--spacing-26);
-    padding-block: var(--spacing-4);
+.syncCard {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--spacing-10);
+    margin: var(--spacing-md);
+    padding: var(--spacing-10);
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+}
+
+section + .syncCard {
+    margin-block-start: 0;
+}
+
+.syncHeader {
+    display: flex;
+    align-items: center;
+    color: var(--color-text);
+}
+
+.syncList {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.syncItem {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-6);
+    min-width: 0;
+}
+
+.syncIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--spacing-12);
+    height: var(--spacing-12);
     color: var(--color-secondary-muted-text);
-    cursor: default;
+}
+
+.syncSpinner {
+    --spinner-size: var(--spacing-10);
+}
+
+.syncItem[data-sync-state='done'] .syncIcon {
+    color: var(--color-success-text);
+}
+
+.syncItem[data-sync-state='failed'] .syncIcon {
+    color: var(--color-warning-text);
 }
 
 .deviceHeader + .group,

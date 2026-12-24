@@ -270,6 +270,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
             },
             {
                 protocol: BACKEND_PROTOCOL_VERSION,
+                diagnostics: { describeRoute: () => 'backend-route' },
                 admit: (method, path) => {
                     if (
                         !routes.some(([m, pattern]) => m === method && pattern.test(path)) &&
@@ -299,7 +300,9 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                             services.limiter.consume(`peer:${peer}`, AUTH_RATE_PEER_LIMIT);
                             services.limiter.consume(`principal:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
                         }
-                        return await dispatch(req, token, activeMachines);
+                        const answer = await dispatch(req, token, activeMachines);
+                        if (req.method !== 'GET') void services.tunnel.sweep();
+                        return answer;
                     } catch (error) {
                         return Response.json(
                             { error: error instanceof BackendError ? error.code : 'internal' },
@@ -307,7 +310,9 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                         );
                     }
                 },
-            }
+            },
+            undefined,
+            'backend-socket'
         );
         // Bun calls open only after upgrade returns; bind the socket in open.
         const original = data.interactive;

@@ -64,7 +64,15 @@ function Preview({
 }) {
     const ui = useProjectUi();
     const chats = visibleChats([...project.chats.values()], ui.chatOrder);
-    const selection = resolveSelection(project.chats, chats, project.runs, ui.chatId, ui.runId, ui.draft);
+    const selection = resolveSelection(
+        project.chats,
+        chats,
+        project.runs,
+        ui.chatId,
+        ui.runId,
+        ui.draft,
+        !!ui.checkout
+    );
     const missing = new Set(info?.folders.filter(folder => !folder.exists).map(folder => folder.folderId));
 
     return (

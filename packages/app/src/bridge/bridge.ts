@@ -69,10 +69,14 @@ export const IPC_CHANNELS = {
     resolveDaemon: 'desktop:resolve-daemon',
     /** Main to renderer: a daemon's loopback address or token changed (local restart or tunnel reconnect). */
     daemonChanged: 'desktop:daemon-changed',
+    /** Main to renderer: the computer resumed from sleep. */
+    resume: 'desktop:resume',
     ready: 'desktop:ready',
     restartToUpdate: 'desktop:restart-to-update',
+    checkForUpdates: 'desktop:check-for-updates',
     /** Renderer to main: what is known about updates right now. */
     getUpdateStatus: 'desktop:get-update-status',
+    setReleaseChannel: 'desktop:set-release-channel',
     /** Main to renderer: that status changed. */
     updateStatus: 'desktop:update-status',
     /** Renderer to main: replace an old daemon now, though agent runs are in progress. */
@@ -111,11 +115,18 @@ export interface ComputerInfo {
 }
 
 /** What the app knows about its updates: the versions running, and what waits to be applied. Settings > About shows it. */
+export type ReleaseChannel = 'stable' | 'dev';
+
 export interface UpdateStatus {
+    channel?: ReleaseChannel;
     /** The shell's version. */
     shell: string;
     /** The running bundle's number; 0 when the app runs without one. */
     bundle: number;
+    /** The source revision of a development shell, or null if it was built without a Git checkout. */
+    devRevision?: string | null;
+    /** A shell release or OTA feed can be checked from this build. */
+    canCheck?: boolean;
     /** An OTA bundle installed during this run, which starts at the next launch. */
     ready: number | null;
     /** The daemon is from an older bundle and waits for its agent runs to end before it is replaced. */
@@ -126,7 +137,7 @@ export interface UpdateStatus {
 export function parseUpdateStatus(value: unknown): UpdateStatus | undefined {
     if (typeof value !== 'object' || value === null) return undefined;
 
-    const { shell, bundle, ready, daemonWaiting } = value as Record<string, unknown>;
+    const { shell, bundle, ready, daemonWaiting, devRevision, canCheck, channel } = value as Record<string, unknown>;
 
     if (typeof shell !== 'string' || !Number.isSafeInteger(bundle) || typeof daemonWaiting !== 'boolean') {
         return undefined;
@@ -134,7 +145,15 @@ export function parseUpdateStatus(value: unknown): UpdateStatus | undefined {
 
     if (ready !== null && !Number.isSafeInteger(ready)) return undefined;
 
-    return { shell, bundle: bundle as number, ready: ready as number | null, daemonWaiting };
+    return {
+        shell,
+        ...(channel === 'stable' || channel === 'dev' ? { channel } : {}),
+        bundle: bundle as number,
+        ready: ready as number | null,
+        daemonWaiting,
+        ...(typeof devRevision === 'string' || devRevision === null ? { devRevision } : {}),
+        ...(typeof canCheck === 'boolean' ? { canCheck } : {}),
+    };
 }
 
 /** A program that can open a folder or a file: an editor or a file manager, found on this computer. `id` is the catalog's, `name` is what the person reads, and `icon` is its own icon as a `data:` image, none when it could not be read. */
@@ -400,6 +419,8 @@ export interface DesktopBridge {
     resolveDaemon?: (daemonId?: string) => Promise<{ daemonId: string; url: string; token: string } | undefined>;
     /** Called when a daemon's loopback address or token changes (dev/OTA restart or tunnel reconnect). Returns unsubscribe. */
     onDaemonChange: (listener: (daemon: { daemonId?: string; url: string; token: string }) => void) => () => void;
+    /** Called when the operating system wakes from sleep. Returns unsubscribe. */
+    onResume?: (listener: () => void) => () => void;
     /** Remote environments: a Clowdy daemon on a Linux host, reached through SSH. Absent where the app cannot connect to one. */
     remote?: RemoteBridge;
     /** The collaboration backends this app is connected to, the one on this computer included. Main keeps every credential. */
@@ -425,6 +446,9 @@ export interface DesktopBridge {
     ready: () => Promise<boolean | undefined>;
     /** What the app knows about its updates now. */
     getUpdateStatus: () => Promise<UpdateStatus>;
+    setReleaseChannel?: (channel: ReleaseChannel) => Promise<void>;
+    /** Runs the native manual update check, shared with the app menu. Older shells omit it. */
+    checkForUpdates?: () => Promise<void>;
     /** Called with the status each time it changes. Returns a function that stops listening. */
     onUpdateStatus: (listener: (status: UpdateStatus) => void) => () => void;
     /** Restarts the app into the installed update. */

@@ -1,0 +1,25 @@
+@reference '@clowdy/styles/rulesets';
+
+/* The files of a discard confirmation: a filled card in the dialog's text column, one row per file, scrolled when it is taller than the dialog allows. */
+.files {
+    /* Ten names and the count of the rest fit; a short window scrolls them. */
+    max-height: min(20rem, 50vh);
+    margin: 0;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.file {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+    min-height: var(--spacing-24);
+    @ruleset typography-text-sm;
+}
+
+.more {
+    padding-inline-start: calc(var(--spacing-16) + var(--spacing-sm));
+    @ruleset typography-text-sm;
+    color: var(--color-secondary-muted-text);
+}

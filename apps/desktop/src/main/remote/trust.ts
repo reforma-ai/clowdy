@@ -218,9 +218,11 @@ export async function confirmHostKey(
         environmentId,
         label,
     }: { name: string; hostname: string; port: number; environmentId: string; label: string },
-    fingerprint: string
+    fingerprint: string,
+    signal?: AbortSignal
 ): Promise<HostKey> {
-    const { keys } = await scanHostKeys(runner, hostname, port, label);
+    const { keys } = await scanHostKeys(runner, hostname, port, label, signal);
+    signal?.throwIfAborted();
     const key = keys.find(candidate => candidate.fingerprint === fingerprint);
 
     if (!key) {

@@ -28,7 +28,6 @@ import { swipeToReply } from './swipeReplyPreference';
 import type { Attachment, CommandResult, StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
 import type { ReactNode } from 'react';
-import type { CommandInput } from '../../daemon/transport';
 import type { KeyValueStorage } from '../../stores/storage';
 
 // `Modal` cannot load under the desktop's Vitest (decorators), and no confirmation is opened here.
@@ -161,7 +160,8 @@ describe('the composer overlay', () => {
                     lines: { kind: 'cursor', from: 2, to: 2 },
                     dirty: false,
                 },
-            })
+            }),
+            'local'
         );
         filesStoreOf(store).dispose();
     });
@@ -598,7 +598,7 @@ describe('a chat whose conversation outgrew the context window', () => {
         expect(alertOf()?.querySelector('button')).toBeFalsy();
     });
 
-    it('offers nothing for another failure, or for an agent that cannot compact', async () => {
+    it('offers Compact on context_too_long even without native compact support, and offers nothing for another failure or a disabled agent', async () => {
         await start(undefined, failed());
         await draw('c-2');
 
@@ -607,6 +607,15 @@ describe('a chat whose conversation outgrew the context window', () => {
 
         await start(agents => {
             delete agents.find(agent => agent.id === 'claude')!.canCompact;
+        }, failed('context_too_long'));
+        await draw('c-2');
+
+        expect(alertOf()!.querySelector('button')?.textContent).toBe('Compact');
+
+        await start(agents => {
+            const claude = agents.find(agent => agent.id === 'claude')!;
+            claude.enabled = false;
+            claude.status = 'disabled';
         }, failed('context_too_long'));
         await draw('c-2');
 
@@ -718,7 +727,8 @@ describe('a thread', () => {
         });
 
         expect(command).toHaveBeenCalledWith(
-            expect.objectContaining({ type: 'chat.send', chatId: 'c-6b', text: 'One more case' })
+            expect.objectContaining({ type: 'chat.send', chatId: 'c-6b', text: 'One more case' }),
+            'local'
         );
     });
 
@@ -860,7 +870,8 @@ describe('Reply in a chat', () => {
                 type: 'chat.send',
                 chatId: 'c-2',
                 text: '> The booking page, the fleet list and the price calculation are in.\n\nNow the invoices',
-            })
+            }),
+            'local'
         );
         expect(card()).toBeNull();
     });
@@ -1478,7 +1489,7 @@ describe('Edit in a chat', () => {
         ...(scope?.querySelectorAll('[data-slot="attachments"] > *') ?? []),
     ];
     const itemsOf = () => data.items['r-orch-2'];
-    const editsSent = (spy: { mock: { calls: Array<[CommandInput]> } }) =>
+    const editsSent = (spy: { mock: { calls: Array<Parameters<RootStore['command']>> } }) =>
         spy.mock.calls.filter(([input]) => input.type === 'chat.edit');
 
     /**
@@ -1845,7 +1856,8 @@ describe('Edit in a chat', () => {
             await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
 
             expect(command).toHaveBeenCalledWith(
-                expect.objectContaining({ type: 'chat.send', chatId: 'c-2', text: 'what I was typing below' })
+                expect.objectContaining({ type: 'chat.send', chatId: 'c-2', text: 'what I was typing below' }),
+                'local'
             );
             expect(editsSent(command)).toHaveLength(0);
             expect(frame()).not.toBeNull();
@@ -2436,7 +2448,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(messageBox()).not.toBeNull();
     });
 
-    it('answers the run with the option that was picked, and gives the message box back', async () => {
+    it('answers the run with the option that was picked and returns focus to the message box', async () => {
         await start(undefined, data => data.chatTaskLinks.push({ chatId: 'c-3', taskId: 't-20' }));
         ui().openSidePanelTab('changes');
         await draw('c-3');
@@ -2450,7 +2462,10 @@ describe('a chat whose orchestrator waits for an answer', () => {
                 .find(r => r.textContent?.includes('SQLite'))!
                 .click()
         );
-        await act(async () => send()!.click());
+        await act(async () => {
+            send()!.focus();
+            send()!.click();
+        });
 
         expect(command).toHaveBeenCalledWith({
             type: 'run.answer',
@@ -2463,9 +2478,36 @@ describe('a chat whose orchestrator waits for an answer', () => {
 
         expect(form()).toBeNull();
         expect(messageBox()).toBeNull();
+        await vi.waitFor(() => expect(document.activeElement).toBe(field()));
         expect(container.querySelector('[aria-label="Chat tasks"]')).toBe(banner);
         expect(banner.closest('[hidden]')).toBeNull();
         expect(container.textContent).toContain('SQLite');
+    });
+
+    it('preserves focus elsewhere when an answer finishes submitting', async () => {
+        await start();
+        await draw('c-3');
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const submit = store.command.bind(store);
+        vi.spyOn(store, 'command').mockImplementationOnce(async command => {
+            await promise;
+            return submit(command);
+        });
+        const elsewhere = document.body.appendChild(document.createElement('button'));
+        try {
+            await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+            await act(async () => send()!.click());
+            elsewhere.focus();
+            await act(async () => resolve());
+            await draw('c-3');
+            await act(async () => new Promise(requestAnimationFrame));
+
+            expect(form()).toBeNull();
+            expect(document.activeElement).toBe(elsewhere);
+        } finally {
+            resolve();
+            elsewhere.remove();
+        }
     });
 
     it('returns the unsent note to the message box when the question is cancelled', async () => {

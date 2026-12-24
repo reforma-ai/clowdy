@@ -513,3 +513,77 @@ test('an SSH edit with the credential left empty and none saved asks for it', as
         'Enter the member credential'
     );
 });
+
+test('close awaits process exit and ControlMaster teardown before an immediate open starts', async () => {
+    await add();
+    const events: string[] = [];
+    let startCount = 0;
+    const firstExitGate = deferred();
+    const controlExitEntered = deferred();
+    const controlExitGate = deferred();
+
+    const orderedRunner: SshRunner = {
+        async run(program, args, options) {
+            if (args.includes('-O') && args.includes('exit')) {
+                events.push('control-exit-start');
+                controlExitEntered.resolve();
+                await controlExitGate.promise;
+                events.push('control-exit-done');
+                return exit();
+            }
+            return runner.run(program, args, options);
+        },
+        start(args) {
+            const generation = ++startCount;
+            events.push(`start-${generation}`);
+            const inner = runner.start(args);
+            if (generation > 1) return inner;
+            let finishExit!: (value: SshExit) => void;
+            const delayedExit = new Promise<SshExit>(resolve => {
+                finishExit = resolve;
+            });
+            return {
+                pid: inner.pid,
+                exited: delayedExit,
+                kill() {
+                    inner.kill();
+                    void firstExitGate.promise.then(() => {
+                        events.push('exit-1');
+                        finishExit(exit());
+                    });
+                },
+            };
+        },
+    };
+
+    const orderedTunnels = new BackendTunnels(new KnownHosts(path.join(dir, 'known_hosts')), orderedRunner);
+    try {
+        await orderedTunnels.open('shared', input().ssh, input().url);
+        expect(startCount).toBe(1);
+
+        const closing = orderedTunnels.close('shared');
+        const reopening = orderedTunnels.open('shared', input().ssh, input().url);
+
+        await new Promise(resolve => setTimeout(resolve, 30));
+        expect(startCount).toBe(1);
+
+        firstExitGate.resolve();
+        if (process.platform !== 'win32') {
+            await controlExitEntered.promise;
+            await new Promise(resolve => setTimeout(resolve, 30));
+            expect(startCount).toBe(1);
+            controlExitGate.resolve();
+        }
+
+        await closing;
+        await expect(reopening).resolves.toMatch(/^http:\/\/127\.0\.0\.1:/);
+        expect(events).toEqual([
+            'start-1',
+            'exit-1',
+            ...(process.platform !== 'win32' ? ['control-exit-start', 'control-exit-done'] : []),
+            'start-2',
+        ]);
+    } finally {
+        orderedTunnels.dispose();
+    }
+});

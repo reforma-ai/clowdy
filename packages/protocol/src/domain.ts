@@ -1500,7 +1500,7 @@ export type StreamItemBody =
       }
     | { kind: 'assistant'; text: string; done: boolean }
     /** A fresh provider session starts at the message after this boundary in the same chat. */
-    | { kind: 'session-handoff'; reason: 'provider' | 'idle'; engine: EngineId; providerName: string }
+    | { kind: 'session-handoff'; reason: 'provider' | 'idle' | 'compact'; engine: EngineId; providerName: string }
     /**
      * What the agent thought between its other steps, in its own words as it streams (`done` once it moved on to something else), and how long it took
      * (`durationMs`, set with `done`). Not part of the story the agent is told again, and not an answer: it is shown folded, as the work of a turn.

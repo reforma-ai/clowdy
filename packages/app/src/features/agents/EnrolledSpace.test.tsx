@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import { GridList } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
+import { plainTextToDoc } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
+import { classifyBackendWorkspaceRoute, ROUTES } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
+import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,10 +14,12 @@ import { createUnavailableTransport } from '../../daemon/config';
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
+import { TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { press } from '../remote/testing';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
@@ -361,6 +366,57 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
+    it('waits until an enrolled remote card daemonStatus is connected before observing terminals', async () => {
+        const { root, remoteWrapped } = createMultiMachineSetup();
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+        const list = vi.spyOn(remoteWrapped, 'listTerminals');
+        const renderCard = (daemonStatus: 'connecting' | 'connected') =>
+            act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectUiProvider value={ui}>
+                            <ProjectProvider value={root.selectedProject!}>
+                                <GridList aria-label="Worktrees">
+                                    <WorktreeCardHeader
+                                        card={{
+                                            key: 'remote-main',
+                                            main: true,
+                                            folder: { id: 'fld_remote', path: '/home/build/site' },
+                                            folderName: 'site',
+                                            path: '/home/build/site',
+                                            missing: false,
+                                            pending: false,
+                                            used: true,
+                                            roots: [],
+                                            linkedChats: [],
+                                            daemonId: 'enrolled:team:machine_build',
+                                            isLocal: false,
+                                            machineName: 'Build box',
+                                            daemonStatus,
+                                            transport: remoteWrapped,
+                                        }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                </GridList>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+
+        await renderCard('connecting');
+        expect(list).not.toHaveBeenCalled();
+
+        await renderCard('connected');
+        expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
+
+        root.dispose();
+    });
+
     it('groups sidebar devices under muted headers in desktop multi-machine and single-device web modes without card badges', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();
         await backends.start(bridge).loaded;
@@ -417,12 +473,32 @@ describe('Enrolled machines in one Space', () => {
         for (const layout of ['worktree', 'folder', 'simple'] as const) {
             act(() => ui.setChatListLayout(layout));
             await renderList();
-            expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+            const remote = container.querySelector('[data-device-section="enrolled:team:machine_build"]');
+            expect(Boolean(remote?.querySelector('[data-chat-move-place]'))).toBe(layout !== 'simple');
         }
 
         runInAction(() => remoteState.chats.set(remoteChat.id, { ...remoteChat, archivedAt: 300 }));
         await renderList();
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+
+        // A loaded device that starts reconnecting shows in the syncing card only once that lasts.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connecting' }));
+            await renderList();
+            expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            expect(
+                container
+                    .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
+                    ?.getAttribute('data-sync-state')
+            ).toBe('loading');
+        } finally {
+            vi.useRealTimers();
+        }
+        act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connected' }));
 
         act(() => ui.setChatListLayout('folder'));
         await renderList();
@@ -478,6 +554,29 @@ describe('Enrolled machines in one Space', () => {
                 ?.textContent
         ).toBe('Workspace access was revoked');
 
+        // A revoked device that the cloud no longer lists was removed: it leaves the sidebar and the device choices.
+        const offersBuildBox = () =>
+            root.spaceMachineChoices(FIXTURE_PROJECT_ID).some(c => c.daemonId === 'enrolled:team:machine_build');
+        expect(offersBuildBox()).toBe(true);
+        const directory = backends.directories.get('team')!;
+        // A failed read of the machine list proves nothing: the device stays with its revoked header.
+        runInAction(() =>
+            backends.directories.set('team', { ...directory, machines: [], machinesError: 'Not reachable' })
+        );
+        await renderList();
+        expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')).not.toBeNull();
+        expect(offersBuildBox()).toBe(true);
+
+        runInAction(() => backends.directories.set('team', { ...directory, machines: [] }));
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => ui.setChatListLayout(layout));
+            await renderList();
+            expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+            expect(container.querySelector('[data-sync-device="enrolled:team:machine_build"]')).toBeNull();
+        }
+        expect(offersBuildBox()).toBe(false);
+        runInAction(() => backends.directories.set('team', directory));
+
         // 3. Desktop with only local machine: no device headers in any layout.
         const localOnlyBindings = root.projectBindings(FIXTURE_PROJECT_ID).filter(binding => binding.isLocal);
         for (const layout of ['worktree', 'folder', 'simple'] as const) {
@@ -505,7 +604,7 @@ describe('Enrolled machines in one Space', () => {
         }
         root.dispose();
 
-        // 4. Web (cloudOnly) with a single connected machine: its header shows even without chats.
+        // 4. An empty connected machine still shows its folders in grouped layouts.
         const webBackends = new Backends();
         const remoteOnlyTransport = overrideTransport(remoteTransport, {
             isLocal: false,
@@ -564,9 +663,8 @@ describe('Enrolled machines in one Space', () => {
         await webBinding.state?.load();
         runInAction(() => webBinding.state!.chats.clear());
         const webUi = webRoot.ui.forProject(webUiId);
-        for (const layout of ['worktree', 'folder', 'simple'] as const) {
-            act(() => webUi.setChatListLayout(layout));
-            await act(async () =>
+        const renderWebList = (bindings = webBindings) =>
+            act(async () =>
                 reactRoot.render(
                     <RootStoreProvider value={webRoot}>
                         <ProjectUiProvider value={webUi}>
@@ -577,7 +675,7 @@ describe('Enrolled machines in one Space', () => {
                                         chats={[...webBinding.state!.chats.values()]}
                                         missing={new Set()}
                                         isCovered={false}
-                                        bindings={webBindings}
+                                        bindings={bindings}
                                     />
                                 </PlaceTransportProvider>
                             </ProjectProvider>
@@ -585,9 +683,30 @@ describe('Enrolled machines in one Space', () => {
                     </RootStoreProvider>
                 )
             );
-            expect(container.querySelector('[data-device-header="enrolled:team:machine_build"]')?.textContent).toBe(
-                'Build box'
-            );
+        for (const layout of ['worktree', 'folder', 'simple'] as const) {
+            act(() => webUi.setChatListLayout(layout));
+            await renderWebList();
+            const list = container.querySelector('[aria-label="Agents"]');
+            if (layout === 'simple') expect(list?.textContent).toContain('No chats yet');
+            else expect(list?.querySelector('[data-chat-move-place]')?.textContent).toContain('site');
+            expect(container.querySelector('[aria-label="New chat"]')).not.toBeNull();
+        }
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            await renderWebList([{ ...webBinding, status: 'connecting' }]);
+            // Reconnecting hides the empty state at once, and shows the card only once it lasts.
+            expect(container.querySelector('[aria-label="Agents"]')?.textContent).not.toContain('No chats yet');
+            expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+            act(() => {
+                vi.advanceTimersByTime(3000);
+            });
+            expect(
+                container
+                    .querySelector('[data-syncing-devices] [data-sync-device="enrolled:team:machine_build"]')
+                    ?.getAttribute('data-sync-state')
+            ).toBe('loading');
+        } finally {
+            vi.useRealTimers();
         }
         webRoot.dispose();
     });
@@ -1059,7 +1178,10 @@ describe('Enrolled machines in one Space', () => {
         await root.load();
 
         const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
-        expect(choices.map(c => c.name)).toEqual(['This Mac', 'Mac Mini', 'Docker 1', 'Homelab SSH']);
+        expect(choices.map(c => c.name)).toEqual(['This Mac', 'Mac Mini', 'Docker 1', 'Docker 1', 'Homelab SSH']);
+        expect(choices.map(c => c.machineId)).toEqual(
+            expect.arrayContaining(['machine_ssh_cloud', 'machine_ssh_local'])
+        );
 
         const host = document.createElement('div');
         document.body.append(host);
@@ -1246,6 +1368,127 @@ describe('Enrolled machines in one Space', () => {
         root.dispose();
     });
 
+    it('closes a new draft using the enrolled device’s project ID even when the Space has a different local ID', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const remove = remoteTransport.deleteAnnotationDraft.bind(remoteTransport);
+        vi.spyOn(remoteTransport, 'deleteAnnotationDraft').mockImplementation(async (projectId, draftId) => {
+            const target = `${ROUTES.projectAnnotationDrafts(projectId)}?draftId=${encodeURIComponent(draftId)}`;
+            if (!classifyBackendWorkspaceRoute('DELETE', target, 'http')) {
+                throw new TransportError('Unsupported remote workspace route', 403);
+            }
+            await remove(projectId, draftId);
+        });
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(root.projectBindings(FIXTURE_PROJECT_ID).some(b => b.daemonId === daemonId)).toBe(true)
+            );
+            await root
+                .projectBindings(FIXTURE_PROJECT_ID)
+                .find(b => b.daemonId === daemonId)
+                ?.state?.load();
+
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            act(() => {
+                ui.openDraft([], null, null, null, daemonId);
+            });
+            const id = ui.draftId!;
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <Screen />
+                    </RootStoreProvider>
+                )
+            );
+            const close = container.querySelector(
+                `[data-key="@draft:${id}"] button[aria-label="${m.desktop_conversation_close_draft()}"]`
+            );
+            await press(close);
+
+            expect(ui.newChatDrafts.get(id)).toBeUndefined();
+            expect(await remoteTransport.getAnnotationDraft('prj_remote', `@new-chat:prj_remote:${id}`)).toEqual({
+                state: 'discarded',
+            });
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('retries the first message on the draft device even after another device is remembered for its chat', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const nativeCommand = remoteTransport.command.bind(remoteTransport);
+        let loseFirstReply = true;
+        const remoteCommand = vi.spyOn(remoteTransport, 'command').mockImplementation(async input => {
+            const result = await nativeCommand(input);
+            if (input.type === 'chat.send' && loseFirstReply) {
+                loseFirstReply = false;
+                throw new Error('Connection lost after accepting the send');
+            }
+            return result;
+        });
+        const localCommand = vi.spyOn(localTransport, 'command');
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(root.projectBindings(FIXTURE_PROJECT_ID).some(binding => binding.daemonId === daemonId)).toBe(
+                    true
+                )
+            );
+            await root
+                .projectBindings(FIXTURE_PROJECT_ID)
+                .find(binding => binding.daemonId === daemonId)
+                ?.state?.load();
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([], null, null, null, daemonId);
+            const id = ui.draftId!;
+            ui.newChatDrafts.updateDoc(id, plainTextToDoc('Retry on the build box'));
+            const render = () =>
+                act(async () => {
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <Screen />
+                        </RootStoreProvider>
+                    );
+                });
+            await render();
+            await press(container.querySelector(`button[aria-label="${m.desktop_conversation_send()}"]`));
+            const operation = ui.newChatDrafts.get(id)?.operation;
+            expect(operation).toMatchObject({ type: 'chat.send', text: 'Retry on the build box' });
+            if (operation?.type !== 'chat.send') throw new Error('Expected a pending send');
+            root.rememberChatDaemon(operation.chatId, root.daemons.primaryId);
+            await render();
+            await press(container.querySelector(`button[aria-label="${m.desktop_try_again()}"]`));
+            await vi.waitFor(() => expect(ui.newChatDrafts.get(id)).toBeUndefined());
+            expect(
+                remoteCommand.mock.calls.map(([input]) => input).filter(input => input.type === 'chat.send')
+            ).toEqual([operation, operation]);
+            expect(localCommand.mock.calls.map(([input]) => input.type)).not.toContain('chat.send');
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('keeps local sidebar and DraftChat visible when targeting a loading remote device on a synced Space', async () => {
         const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
         let releaseRemoteProject!: () => void;
@@ -1284,12 +1527,112 @@ describe('Enrolled machines in one Space', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(container.querySelector('[data-key="@loading:enrolled:team:machine_build"]')).not.toBeNull();
+        expect(
+            container.querySelector('[data-sync-device="enrolled:team:machine_build"]')?.getAttribute('data-sync-state')
+        ).toBe('loading');
+        expect(container.querySelector('[data-sync-device="local"]')).toBeNull();
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
 
+        await act(async () => {
+            root.applyRemoteDevicesPaused(true);
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Screen />
+                </RootStoreProvider>
+            );
+        });
+        expect(container.querySelector('[data-syncing-devices]')).toBeNull();
+        expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
+        expect(root.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
+        expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(choice => choice.daemonId)).toEqual(['local']);
+        await expect(root.openEnrolledDaemon({ connectionId: 'team', machineId: 'machine_build' })).rejects.toThrow(
+            m.desktop_connections_remote_devices_paused()
+        );
+        await act(async () => {
+            ui.openDraft([], null, null, null, 'enrolled:team:machine_build');
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <Screen />
+                </RootStoreProvider>
+            );
+        });
+        expect(container.textContent).toContain(m.desktop_connections_remote_devices_paused());
+        expect(container.textContent).toContain(m.desktop_settings_command_open_settings());
+
         releaseRemoteProject();
         root.dispose();
     });
+
+    it.each(['revoked while open', 'absent when reopening'] as const)(
+        'hides drafts from a removed device and clears its selection: %s',
+        async scenario => {
+            const { root, backends, bridge } = createMultiMachineSetup();
+            const daemonId = 'enrolled:team:machine_build';
+            const remoteDoc = plainTextToDoc('Draft on the removed device');
+            const ObservedScreen = observer(Screen);
+            try {
+                await backends.start(bridge).loaded;
+                await backends.refreshDirectory(backends.connectionOf('team')!);
+                const directory = backends.directories.get('team')!;
+                const removeFromDirectory = () => backends.directories.set('team', { ...directory, machines: [] });
+                runInAction(() => {
+                    backends.worker = {
+                        memberships: [],
+                        links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                    };
+                    if (scenario === 'absent when reopening') removeFromDirectory();
+                });
+                await root.load();
+                root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+                if (scenario === 'revoked while open') {
+                    await vi.waitFor(() => expect(root.enrolled.has(daemonId)).toBe(true));
+                    await root
+                        .projectBindings(FIXTURE_PROJECT_ID)
+                        .find(b => b.daemonId === daemonId)
+                        ?.state?.load();
+                } else {
+                    expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+                }
+
+                const ui = root.projectUi(FIXTURE_PROJECT_ID);
+                ui.openNewDraftWithDoc(plainTextToDoc('Local draft'));
+                const localDraftId = ui.draftId!;
+                ui.openNewDraftWithDoc(remoteDoc, null, null, daemonId);
+                const removedDraftId = ui.draftId!;
+                const row = (draftId: string) => container.querySelector(`[data-key="@draft:${draftId}"]`);
+                await act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <ObservedScreen />
+                        </RootStoreProvider>
+                    )
+                );
+
+                if (scenario === 'revoked while open') {
+                    await act(async () => root.applyWorkspaceStatus({ daemonId, status: 'revoked' }));
+                    await act(async () =>
+                        runInAction(() =>
+                            backends.directories.set('team', { ...directory, machines: [], machinesError: 'Offline' })
+                        )
+                    );
+                    expect(row(removedDraftId)).not.toBeNull();
+                    expect(ui.draftId).toBe(removedDraftId);
+                    await act(async () => runInAction(removeFromDirectory));
+                }
+
+                expect(row(removedDraftId)).toBeNull();
+                expect(row(localDraftId)).not.toBeNull();
+                expect(ui.draftId).toBeNull();
+                expect(ui.newChatDrafts.get(removedDraftId)).toMatchObject({ daemonId, doc: remoteDoc });
+                expect(container.textContent).not.toContain('Cannot reach the daemon');
+                const entries = root.activity.spaces.flatMap(space => space.entries);
+                expect(entries.some(entry => entry.newDraftId === removedDraftId)).toBe(false);
+                expect(entries.some(entry => entry.newDraftId === localDraftId)).toBe(true);
+            } finally {
+                root.dispose();
+            }
+        }
+    );
 });

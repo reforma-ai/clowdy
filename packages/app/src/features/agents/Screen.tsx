@@ -8,8 +8,8 @@ import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { ScreenLoader, SidebarLayout } from '../../shared';
 import { ProjectSelect } from '../../shell/ProjectSelect';
-import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { connectionName, isConnected } from '../backends/backendsView';
 import { portableGitUrl, resolveBackendFolderId } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
@@ -19,6 +19,7 @@ import { useSidePanel } from '../sidePanel';
 import { AgentList } from './AgentList';
 import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatFolder } from './ChatFolder';
+import { CheckoutOverview } from './CheckoutOverview';
 import { DraftChat } from './DraftChat';
 import { FirstDevice } from './FirstDevice';
 import { ProjectSidebar } from './ProjectSidebar';
@@ -50,12 +51,22 @@ export function Screen() {
     const [machineError, setMachineError] = useState<string | null>(null);
     const pickAttemptRef = useRef(0);
 
+    const removedDraftDaemonId =
+        ui.draft && ui.draftDaemonId && root.isRemovedDevice?.(ui.draftDaemonId) ? ui.draftDaemonId : undefined;
+    useEffect(() => {
+        const daemonId = ui.draftDaemonId;
+        if (removedDraftDaemonId && ui.draft && daemonId === removedDraftDaemonId && root.isRemovedDevice(daemonId)) {
+            ui.openChat(null);
+        }
+    }, [root, ui, removedDraftDaemonId]);
+
     const activeBinding = root.activePlaceBinding(spaceProject.id);
     const requestedUnavailableDaemonId = (() => {
         if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') {
             return activeBinding.daemonId;
         }
         if (!activeBinding) {
+            if (ui.checkout?.daemonId) return ui.checkout.daemonId;
             if (ui.draft && ui.draftDaemonId) return ui.draftDaemonId;
             if (!ui.draft && (ui.chatId || ui.runId)) {
                 const resolved = root.resolveDaemonId({
@@ -84,7 +95,7 @@ export function Screen() {
 
     const chats = activeProject ? visibleChats([...activeProject.chats.values()], ui.chatOrder) : [];
     const selection = activeProject
-        ? resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft)
+        ? resolveSelection(activeProject.chats, chats, activeProject.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout)
         : { chat: undefined, run: undefined, draft: Boolean(ui.draft) };
     const { chat, run } = selection;
     const chatRun = chat && activeProject ? orchestratorOf(chat, activeProject.runs) : undefined;
@@ -226,6 +237,9 @@ export function Screen() {
     const handlePickMachine = useCallback(
         async (choice: DaemonMachineChoice, overrideFolderId?: FolderId, options?: { auto?: boolean }) => {
             if (!choice.isLocal && disableRemoteReason) return;
+            const canUsePickedFolder = () =>
+                (choice.isLocal ? null : choice.daemonId) === ui.draftDaemonId || !ui.draftDeviceHasContent;
+            if (!canUsePickedFolder()) return;
             const attempt = ++pickAttemptRef.current;
             setMachineError(null);
             const spaceFolders = spaceProject.project.folders;
@@ -265,14 +279,13 @@ export function Screen() {
             if (!choice.connectionId || !choice.machineId || !choice.spaceId) return;
             setEnsuringMachine(choice.daemonId);
             try {
-                const ensured = await root.ensureEnrolledSpace({
-                    connectionId: choice.connectionId,
-                    machineId: choice.machineId,
-                    backendId: choice.backendId,
-                    spaceId: choice.spaceId,
-                    ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
-                });
-                if (attempt !== pickAttemptRef.current) return;
+                const ensured = await root.ensureSpaceMachine(
+                    spaceProject.id,
+                    choice.daemonId,
+                    resolvedFolderId ? [resolvedFolderId] : undefined
+                );
+                if (!ensured) throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
+                if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
                 const ensuredNames = folderNames(ensured.project.folders);
                 const ensuredIndex = pickedName ? ensuredNames.indexOf(pickedName) : -1;
                 const peerFolderId = ensuredIndex > 0 ? (ensured.project.folders[ensuredIndex]?.id ?? null) : null;
@@ -386,33 +399,35 @@ export function Screen() {
         return `${ui.draftId}:${ui.navigationVersion}`;
     })();
 
-    const hasOnlineMachine = machineChoices.some(
-        choice =>
-            (choice.online || (Boolean(machineError) && choice.daemonId === activeDaemonId)) &&
-            choice.status !== 'revoked'
-    );
-    const retryMachine = useCallback(() => {
-        const target =
-            machineChoices.find(
-                choice =>
-                    choice.daemonId === activeDaemonId &&
-                    (choice.online || Boolean(machineError)) &&
-                    choice.status !== 'revoked'
-            ) ?? machineChoices.find(choice => choice.online && choice.status !== 'revoked');
-        if (target) {
+    const pinnedDaemonId = (ui.draft && ui.draftDaemonId) || requestedUnavailableDaemonId;
+    const retryTarget = pinnedDaemonId
+        ? machineChoices.find(choice => choice.daemonId === pinnedDaemonId && choice.status !== 'revoked')
+        : machineChoices.find(choice => choice.daemonId === activeDaemonId && choice.status !== 'revoked');
+    const retryMachine =
+        retryTarget &&
+        (() => {
             autoEnsureAttemptRef.current = null;
-            void handlePickMachine(target);
-        }
-    }, [machineChoices, activeDaemonId, machineError, handlePickMachine]);
+            if (pinnedDaemonId) void root.retryEnrolledDaemon(pinnedDaemonId, spaceProject.id);
+            else void handlePickMachine(retryTarget);
+        });
 
     const wrap = (content: React.ReactNode) => (
         <ProjectUiProvider value={ui}>
             <ProjectProvider value={activeProject ?? spaceProject}>
-                {activeTransport ? (
-                    <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
-                ) : (
-                    content
-                )}
+                <WorkspaceBindingProvider
+                    value={workspaceBinding(
+                        root,
+                        spaceProject.id,
+                        activeBinding,
+                        requestedUnavailableDaemonId ?? activeDaemonId
+                    )}
+                >
+                    {activeTransport ? (
+                        <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                    ) : (
+                        content
+                    )}
+                </WorkspaceBindingProvider>
             </ProjectProvider>
         </ProjectUiProvider>
     );
@@ -454,16 +469,7 @@ export function Screen() {
         autoEnsurePending;
 
     if (!machineError) {
-        if (spaceProject.backendOnly && !hasReadyBinding && !devicesKnown) {
-            const connectingMachine =
-                ensuringMachine !== null ||
-                activeBinding?.status === 'connecting' ||
-                Boolean(activeBinding && activeBinding.status === 'connected' && !activeBinding.state) ||
-                autoEnsurePending;
-            if (devicesLoading || connectingMachine) {
-                return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
-            }
-        } else if (
+        if (
             !spaceProject.backendOnly &&
             (!activeBinding || activeBinding.isLocal) &&
             activeProject?.status === 'loading'
@@ -480,30 +486,18 @@ export function Screen() {
                     root.isEnrolledDaemonConnecting(unavailableBinding.daemonId)))
     );
     const requestedChatOrRun = !ui.draft && (ui.chatId !== null || ui.runId !== null);
-    const loadingRequestedDaemonId = (() => {
-        if (!requestedChatOrRun) return undefined;
-        if (activeBinding && !activeBinding.isLocal && isBindingLoading(activeBinding)) {
-            return activeBinding.daemonId;
-        }
-        if (
-            root.pendingRemoteSelection?.projectId === spaceProject.id &&
-            root.pendingRemoteSelection.status === 'connecting'
-        ) {
-            return root.pendingRemoteSelection.daemonId;
-        }
-        if (unavailableConnecting && unavailableBinding) {
-            return unavailableBinding.daemonId;
-        }
-        const foundRequested =
-            (ui.runId !== null && Boolean(activeProject?.runs.has(ui.runId))) ||
-            (ui.chatId !== null && Boolean(activeProject?.chats.has(ui.chatId)));
-        if (!foundRequested && anyDeviceLoading) {
-            const loadingBinding = bindings.find(isBindingLoading);
-            const loadingChoice = machineChoices.find(isChoiceLoading);
-            return loadingBinding?.daemonId ?? loadingChoice?.daemonId ?? activeDaemonId;
-        }
-        return undefined;
-    })();
+    const foundRequested =
+        (ui.runId !== null && Boolean(activeProject?.runs.has(ui.runId))) ||
+        (ui.chatId !== null && Boolean(activeProject?.chats.has(ui.chatId)));
+    const loadingRequestedChat = Boolean(
+        requestedChatOrRun &&
+            !foundRequested &&
+            (!unavailableBinding || unavailableConnecting) &&
+            (anyDeviceLoading ||
+                (root.pendingRemoteSelection?.projectId === spaceProject.id &&
+                    root.pendingRemoteSelection.status === 'connecting') ||
+                unavailableConnecting)
+    );
     const deferOpenDraft = anyDeviceLoading && !ui.draft && !ui.chatId && !ui.runId;
 
     const backendStore = root.backends;
@@ -575,38 +569,77 @@ export function Screen() {
                         missingByDaemon={missingByDaemon}
                         activeBinding={activeBinding}
                         ensuringMachine={ensuringMachine}
+                        devicesLoading={devicesLoading || autoEnsurePending}
                     />
                 </ProjectSidebar>
             }
         >
             <section
                 className={styles.main}
-                aria-label={run ? m.desktop_conversation_sub_agent() : m.desktop_conversation_chat()}
+                aria-label={
+                    ui.checkout
+                        ? m.desktop_conversation_checkout_overview()
+                        : run
+                          ? m.desktop_conversation_sub_agent()
+                          : m.desktop_conversation_chat()
+                }
                 data-covered={expanded || undefined}
             >
-                {loadingRequestedDaemonId ? (
-                    <ScreenLoader
-                        label={m.desktop_loading_chats_from_device({
-                            machine: root.daemonLabel(loadingRequestedDaemonId),
-                        })}
-                    />
-                ) : unavailableBinding && !unavailableConnecting ? (
-                    <Unreachable
-                        message={
-                            unavailableBinding.error ??
-                            (unavailableBinding.status === 'revoked'
-                                ? m.desktop_conversation_workspace_access_was_revoked()
-                                : m.desktop_conversation_this_remote_machine_is_offline())
+                {root.remoteDevicesPaused && (unavailableBinding || spaceProject.backendOnly) ? (
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={m.desktop_connections_remote_devices_paused()}
+                        action={
+                            <Button variant="bordered" onPress={() => root.ui.showSettingsPage('machines')}>
+                                {m.desktop_settings_command_open_settings()}
+                            </Button>
                         }
-                        onRetry={() => {
-                            void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
-                        }}
+                    />
+                ) : loadingRequestedChat ? (
+                    <ScreenLoader label={m.desktop_loading_chat()} />
+                ) : unavailableBinding && !unavailableConnecting ? (
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={
+                            unavailableBinding.status === 'revoked'
+                                ? m.desktop_conversation_workspace_access_was_revoked()
+                                : m.desktop_conversation_this_remote_machine_is_offline()
+                        }
+                        description={unavailableBinding.error}
+                        action={
+                            <Button
+                                variant="bordered"
+                                onPress={() => {
+                                    void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
+                                }}
+                            >
+                                {m.desktop_retry()}
+                            </Button>
+                        }
                     />
                 ) : activeBinding &&
                   !activeBinding.isLocal &&
                   activeBinding.status === 'connected' &&
                   activeBinding.state?.status === 'failed' ? (
-                    <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={m.desktop_conversation_this_remote_machine_is_offline()}
+                        description={activeBinding.state.error}
+                        action={
+                            <Button variant="bordered" onPress={() => void activeBinding.state?.load()}>
+                                {m.desktop_retry()}
+                            </Button>
+                        }
+                    />
+                ) : ui.checkout && activeProject ? (
+                    wrap(
+                        <CheckoutOverview
+                            key={JSON.stringify([activeProject.id, ui.checkout.folder.id, ui.checkout.workspace?.id])}
+                            checkout={ui.checkout}
+                            missing={activeMissing.has(ui.checkout.folder.id)}
+                            worktrees={activeSidebarWorktrees}
+                        />
+                    )
                 ) : run ? (
                     wrap(<RunDetail key={run.id} run={run} />)
                 ) : chat ? (
@@ -630,39 +663,22 @@ export function Screen() {
                     )
                 ) : (!activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0) &&
                   !anyDeviceLoading ? (
-                    root.cloudOnly ? (
-                        <PanelEmptyState
-                            className={styles.empty}
-                            title={m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
-                            description={machineError}
-                            action={
-                                hasOnlineMachine && (
-                                    <Button
-                                        variant="bordered"
-                                        onPress={retryMachine}
-                                        isDisabled={Boolean(ensuringMachine)}
-                                    >
-                                        {m.web_try_again()}
-                                    </Button>
-                                )
-                            }
-                        />
-                    ) : (
-                        <Unreachable
-                            message={
-                                ensuringMachine
-                                    ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
-                                    : (machineError ??
-                                      m.desktop_conversation_no_machine_is_available_for_this_space_yet())
-                            }
-                            onRetry={() => {
-                                const ready = machineChoices.find(
-                                    choice => choice.online && choice.status !== 'revoked'
-                                );
-                                if (ready) void handlePickMachine(ready);
-                            }}
-                        />
-                    )
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={
+                            ensuringMachine
+                                ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
+                                : m.desktop_conversation_no_machine_is_available_for_this_space_yet()
+                        }
+                        description={ensuringMachine ? undefined : machineError}
+                        action={
+                            retryMachine && (
+                                <Button variant="bordered" onPress={retryMachine} isDisabled={Boolean(ensuringMachine)}>
+                                    {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                                </Button>
+                            )
+                        }
+                    />
                 ) : (
                     wrap(
                         <DraftChat
@@ -676,9 +692,13 @@ export function Screen() {
                             disableRemoteReason={disableRemoteReason}
                             machineChoices={machineChoices}
                             selectedDaemonId={activeDaemonId}
+                            deviceReady={
+                                !activeDaemonId ||
+                                (activeBinding?.daemonId === activeDaemonId && Boolean(activeBinding.state))
+                            }
                             ensuringMachine={ensuringMachine}
                             machineStatusError={machineError}
-                            onRetryMachine={hasOnlineMachine ? retryMachine : undefined}
+                            onRetryMachine={retryMachine}
                             onPickMachine={choice => void handlePickMachine(choice)}
                             onEnsureFolder={folder => {
                                 const selectedChoice = machineChoices.find(

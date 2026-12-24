@@ -117,6 +117,7 @@ export async function startServer(
         // A command that names no address (`bun install`) has nothing to wait for and nothing to open in the browser: what the person is waiting to see is its output, in the terminal it runs in.
         // A surface that is the terminals' own (`showOutput`) wants it for a server with an address too, at once, while the wait for the address goes on.
         if (started.url === null || options.showOutput) await showServerOutput(context, started);
+        else void terminalsStoreOf(transport).reload(context.projectId);
 
         if (started.url === null) return done;
 
@@ -192,6 +193,7 @@ export async function stopServer(context: ServerContext, server: ServerInfo): Pr
 
     try {
         await serversOf(transport).stop(serverKeyOf(context), server.name);
+        void terminalsStoreOf(transport).reload(context.projectId);
 
         return done;
     } catch (error) {

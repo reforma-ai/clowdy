@@ -1,4 +1,5 @@
 import type { ArchiveRetention } from './archiveRetention';
+import type { ErrorCode } from './commands';
 import type {
     ChatId,
     FolderId,
@@ -11,11 +12,36 @@ import type {
     WorkspaceId,
 } from './domain';
 import type { GitRemoteAction } from './git';
+import type { MessageDescriptor } from './messages';
 
 /** Version of this contract. The daemon refuses clients that send a different major in `x-clowdy-protocol`. */
 export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
+
+export interface ServerUpdateOperation {
+    id: string;
+    version: number;
+    status: 'running' | 'successful' | 'failed' | 'busy';
+    startedAt: number;
+    updaterPid?: number;
+    finishedAt?: number;
+    detail?: string;
+}
+
+export type ServerUpdateStatus =
+    | { supported: false; reason: string }
+    | {
+          supported: true;
+          installedVersion: number;
+          availableVersion: number | null;
+          discoveryError?: string;
+          operation: ServerUpdateOperation | null;
+      };
+
+export interface ServerAutoUpdateSettings {
+    enabled: boolean;
+}
 
 export interface FolderRemovalPreview {
     chatCount: number;
@@ -228,7 +254,7 @@ export interface RunPromptSuggestion {
  * POST /v1/mcp/oauth/start                -> McpOAuthStartResult (starts PKCE + DCR for an HTTP MCP server; body: { id, projectId?, redirectUri })
  * POST /v1/mcp/oauth/finish               -> McpAuthResult (completes OAuth code exchange and stores tokens in SecretBox; body: { state, code?, error?, errorDescription? })
  * POST /v1/mcp/oauth/sign-out             -> McpAuthResult (removes stored OAuth tokens/registration for an MCP server; body: { id, projectId? })
- * GET  /v1/agents/:id/models              -> AgentModels (cached for ten minutes; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
+ * GET  /v1/agents/:id/models              -> AgentModels (cached for one hour, persisted in SQLite, and refreshed in the background when stale; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
  *                                            refreshes stale accounts and usage in the background, announcing them with `agents.changed`)
@@ -236,6 +262,9 @@ export interface RunPromptSuggestion {
 export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
+    serverUpdate: '/v1/server-update',
+    serverAutoUpdate: '/v1/server-auto-update',
+    prepareServerAutoUpdate: '/v1/server-auto-update/prepare',
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
     backendWorker: '/v1/backend-worker',
@@ -601,4 +630,37 @@ export interface TaskCommentsPage {
     total: number;
     /** Passed as `cursor` it gives the next page; absent on the last one. */
     nextCursor?: string;
+}
+
+export interface DaemonErrorBody {
+    code: ErrorCode;
+    message: string;
+    messageDescriptor?: MessageDescriptor;
+    details?: unknown;
+}
+
+/** Shared JSON error body used by native daemon routes, worker tunnel rejections, and relay error responses. */
+export interface DaemonErrorEnvelope {
+    ok: false;
+    requestId?: string;
+    error: DaemonErrorBody;
+}
+
+export function daemonFailureEnvelope(
+    code: ErrorCode,
+    message: string,
+    messageDescriptor?: MessageDescriptor,
+    details?: unknown,
+    requestId?: string
+): DaemonErrorEnvelope {
+    return {
+        ok: false,
+        ...(requestId !== undefined && { requestId }),
+        error: {
+            code,
+            message,
+            ...(messageDescriptor && { messageDescriptor }),
+            ...(details !== undefined && { details }),
+        },
+    };
 }

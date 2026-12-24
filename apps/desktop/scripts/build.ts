@@ -77,7 +77,8 @@ function releaseConstants(): Record<string, string> {
     if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo))
         throw new Error(`CLOWDY_RELEASE_REPO must be owner/name, got ${repo}`);
 
-    const publicKey = otaPublicKey();
+    const publicKey = otaPublicKey('CLOWDY_OTA_PUBLIC_KEY');
+    const devPublicKey = otaPublicKey('CLOWDY_DEV_OTA_PUBLIC_KEY');
 
     if (repo && !publicKey) throw new Error('CLOWDY_OTA_PUBLIC_KEY is required for a release build');
 
@@ -85,6 +86,7 @@ function releaseConstants(): Record<string, string> {
         __CLOWDY_RELEASE_REPO__: JSON.stringify(repo),
         __CLOWDY_SIGNED__: JSON.stringify(process.env.CLOWDY_SIGNED === 'true'),
         __CLOWDY_OTA_PUBLIC_KEY__: JSON.stringify(publicKey),
+        __CLOWDY_DEV_OTA_PUBLIC_KEY__: JSON.stringify(devPublicKey),
     };
 }
 
@@ -92,15 +94,15 @@ function releaseConstants(): Record<string, string> {
  * The key OTA bundles are checked with, as SPKI PEM. Exported again from the parsed key, so a private key set by mistake
  * never ships: only its public half would.
  */
-function otaPublicKey(): string {
-    const pem = process.env.CLOWDY_OTA_PUBLIC_KEY ?? '';
+function otaPublicKey(variable: string): string {
+    const pem = process.env[variable] ?? '';
 
     if (!pem) return '';
 
     const key = createPublicKey(pem);
 
     if (key.asymmetricKeyType !== 'ed25519')
-        throw new Error(`CLOWDY_OTA_PUBLIC_KEY must be an Ed25519 key, got ${key.asymmetricKeyType}`);
+        throw new Error(`${variable} must be an Ed25519 key, got ${key.asymmetricKeyType}`);
 
     return key.export({ type: 'spki', format: 'pem' }).toString();
 }

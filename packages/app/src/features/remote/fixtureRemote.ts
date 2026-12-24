@@ -206,6 +206,7 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
             throw new Error('Installation is unavailable in the preview');
         },
         checkUpdate: async () => ({ version: 1, available: false }),
+        serverAutoUpdate: async () => null,
         update: async () => undefined,
         uninstall: async () => undefined,
         checkInstall: async () => {

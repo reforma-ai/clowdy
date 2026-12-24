@@ -1,12 +1,17 @@
 import { Button } from '@clowdy/components/Button';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { GITHUB_URL, LICENSE_URL, LICENSES_URL, RELEASES_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useEffect, useState } from 'react';
 
+import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
+import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
 import { DatabaseMaintenanceRow } from './DatabaseMaintenanceRow';
 
@@ -14,30 +19,7 @@ import type { ReactNode } from 'react';
 import type { UpdateStatus } from '../../bridge/bridge';
 import type { Transport } from '../../daemon/transport';
 
-/** A computer that runs a daemon. Local is this one, and it is a host like the others will be: each gets a card in Updates. */
-interface Host {
-    name: string;
-    detail: string;
-}
-
-const LOCAL_HOST: Host = {
-    get name() {
-        return m.desktop_conversation_local();
-    },
-    get detail() {
-        return m.desktop_connections_this_computer();
-    },
-};
-
-/**
- * Settings > About: where Clowdy lives (the repository and the releases), the versions running on each host, the maintenance of what the daemon keeps (Maintenance), and what it is built with. Apart from
- * Maintenance it only informs and links: the links open in the browser. Updates has a card for the one host there is, Local; hosts that are not this computer, and what to do about an old daemon on one, come with them.
- * Updates apply quietly, so this is the one place that says an update waits: for a restart, or for agent runs to finish.
- */
 export function AboutPage() {
-    const { transport } = useRootStore();
-    const update = useUpdateStatus();
-
     return (
         <SettingsLayout.Page description={m.desktop_settings_extra_links_versions_maintenance_and_credits_of_clowdy()}>
             <SettingsLayout.Section title="Clowdy">
@@ -65,12 +47,7 @@ export function AboutPage() {
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
-            <SettingsLayout.Section
-                title={m.desktop_settings_copy_updates()}
-                description={m.desktop_settings_extra_the_versions_running_on_your_hosts()}
-            >
-                <HostCard host={LOCAL_HOST} transport={transport} update={update} />
-            </SettingsLayout.Section>
+            <UpdatesSection />
 
             <SettingsLayout.Section
                 title={m.desktop_settings_copy_maintenance()}
@@ -116,119 +93,163 @@ function LinkButton({
 /** What a host's daemon said about itself: not yet, its version, or that it did not answer. */
 type Reading = { status: 'checking' } | { status: 'read'; version: string } | { status: 'failed' };
 
-/**
- * The host's name and what runs on it, one row for each part, and a row for each update that waits. `update` is what the
- * app of this window says: it belongs to Local, and is unset when the page runs outside the app.
- */
-function HostCard({ host, transport, update }: { host: Host; transport: Transport; update: UpdateStatus | undefined }) {
+function UpdatesSection() {
+    const { transport } = useRootStore();
+    const update = useUpdateStatus();
     const reading = useDaemonReading(transport);
+    const checkForUpdates = window.desktop?.checkForUpdates;
+    const [checking, setChecking] = useState(false);
+
+    async function check() {
+        if (!checkForUpdates || !update?.canCheck || checking) return;
+        setChecking(true);
+        try {
+            await checkForUpdates();
+        } catch {
+            toast.error({ message: m.main_couldn_t_update_clowdy() });
+        } finally {
+            setChecking(false);
+        }
+    }
 
     return (
-        <SettingsLayout.Card as="section" divided aria-label={host.name}>
-            <SettingsLayout.Row title={host.name} description={host.detail} />
-            {update && (
+        <SettingsLayout.Section
+            title={m.desktop_settings_copy_updates()}
+            action={
+                checkForUpdates && (
+                    <Button
+                        variant="filling"
+                        color="secondary"
+                        size="sm"
+                        isPending={checking}
+                        isDisabled={!update?.canCheck}
+                        disabledReason={
+                            update?.canCheck === false ? m.desktop_settings_about_updates_unavailable() : undefined
+                        }
+                        onPress={() => void check()}
+                    >
+                        {m.main_check_for_updates()}
+                    </Button>
+                )
+            }
+        >
+            <SettingsLayout.Card divided>
+                {update?.channel && window.desktop?.setReleaseChannel && (
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_release_channel()}
+                        description={m.desktop_settings_release_channel_description()}
+                    >
+                        <Select
+                            aria-label={m.desktop_settings_release_channel()}
+                            selectedKey={update.channel}
+                            onSelectionChange={(key: unknown) => {
+                                if (key !== 'stable' && key !== 'dev') return;
+                                void window.desktop
+                                    ?.setReleaseChannel?.(key)
+                                    .catch(() => toast.error({ message: m.main_couldn_t_update_clowdy() }));
+                            }}
+                            items={[
+                                { id: 'stable', label: 'Stable' },
+                                { id: 'dev', label: 'Dev' },
+                            ]}
+                        >
+                            {item => <ListBoxItem id={item.id}>{item.label}</ListBoxItem>}
+                        </Select>
+                    </SettingsLayout.Row>
+                )}
+                {update && (
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_extra_clowdy_app()}
+                        description={m.desktop_settings_extra_the_installed_app_and_its_interface()}
+                    >
+                        <Text variant="sm" color="secondary">
+                            {appText(update)}
+                        </Text>
+                    </SettingsLayout.Row>
+                )}
                 <SettingsLayout.Row
-                    title={m.desktop_settings_extra_clowdy_app()}
-                    description={m.desktop_settings_extra_the_installed_app_and_its_interface()}
+                    title={m.desktop_settings_about_daemon()}
+                    description={m.desktop_settings_extra_runs_the_agents_and_keeps_the_chats()}
                 >
-                    <Text variant="sm" color="secondary">
-                        {appText(update)}
+                    <Text variant="sm" color="secondary" role="status">
+                        {readingText(reading)}
                     </Text>
                 </SettingsLayout.Row>
-            )}
-            <SettingsLayout.Row
-                title={m.desktop_settings_about_daemon()}
-                description={m.desktop_settings_extra_runs_the_agents_and_keeps_the_chats()}
-            >
-                <Text variant="sm" color="secondary" role="status">
-                    {readingText(reading)}
-                </Text>
-            </SettingsLayout.Row>
-            {update?.ready != null && (
-                <SettingsLayout.Row
-                    title={m.desktop_settings_copy_update_ready()}
-                    description={m.desktop_settings_extra_starts_the_next_time_clowdy_opens()}
-                >
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        onPress={() => void window.desktop?.restartToUpdate()}
+                {update?.ready != null && (
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_copy_update_ready()}
+                        description={m.desktop_settings_extra_starts_the_next_time_clowdy_opens()}
                     >
-                        {m.desktop_settings_about_restart()}
-                    </Button>
-                </SettingsLayout.Row>
-            )}
-            {update?.daemonWaiting && (
-                <SettingsLayout.Row
-                    title={m.desktop_settings_copy_daemon_update()}
-                    description={m.desktop_settings_extra_waits_for_the_agent_runs_to_finish_restarting_now_stops_them_and_they_continue_when_you_send_a_message()}
-                >
-                    <Button
-                        variant="filling"
-                        color="secondary"
-                        size="sm"
-                        onPress={() => void window.desktop?.replaceDaemon()}
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            onPress={() => void window.desktop?.restartToUpdate()}
+                        >
+                            {m.desktop_settings_about_restart()}
+                        </Button>
+                    </SettingsLayout.Row>
+                )}
+                {update?.daemonWaiting && (
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_copy_daemon_update()}
+                        description={m.desktop_settings_extra_waits_for_the_agent_runs_to_finish_restarting_now_stops_them_and_they_continue_when_you_send_a_message()}
                     >
-                        {m.desktop_settings_about_restart_now()}
-                    </Button>
-                </SettingsLayout.Row>
-            )}
-        </SettingsLayout.Card>
+                        <Button
+                            variant="filling"
+                            color="secondary"
+                            size="sm"
+                            onPress={() => void window.desktop?.replaceDaemon()}
+                        >
+                            {m.desktop_settings_about_restart_now()}
+                        </Button>
+                    </SettingsLayout.Row>
+                )}
+            </SettingsLayout.Card>
+        </SettingsLayout.Section>
     );
 }
 
-const appText = ({ shell, bundle }: UpdateStatus) => (bundle ? `${shell} (bundle ${bundle})` : shell);
-
-const readingText = (reading: Reading) =>
-    reading.status === 'checking' ? 'Checking…' : reading.status === 'read' ? reading.version : 'Unavailable';
-
-/** What the app says about its updates, kept current while the page is open. Unset outside the app, or until it answers. */
-function useUpdateStatus(): UpdateStatus | undefined {
-    const [status, setStatus] = useState<UpdateStatus>();
-
-    useEffect(() => {
-        const desktop = window.desktop;
-
-        if (!desktop) return;
-
-        let current = true;
-        // A change that arrives first is newer than the answer to the question asked before it.
-        let pushed = false;
-
-        desktop.getUpdateStatus().then(
-            answer => current && !pushed && setStatus(answer),
-            () => undefined
-        );
-
-        const stop = desktop.onUpdateStatus(next => {
-            pushed = true;
-            setStatus(next);
-        });
-
-        return () => {
-            current = false;
-            stop();
-        };
-    }, []);
-
-    return status;
+function appText({ shell, bundle, devRevision }: UpdateStatus): string {
+    if (bundle > 0) return `${shell} (${m.desktop_settings_about_bundle({ version: bundle })})`;
+    if (devRevision) return `${shell} (${m.desktop_settings_about_dev_revision({ revision: devRevision })})`;
+    if (devRevision === null) return `${shell} (${m.desktop_settings_about_development_build()})`;
+    return shell;
 }
 
-/** Reads the daemon's version once, when the card is drawn. */
+function readingText(reading: Reading): string {
+    if (reading.status === 'checking') return `${m.desktop_settings_checking()}…`;
+    if (reading.status === 'failed') return m.desktop_conversation_unavailable();
+    if (/^[1-9]\d*$/.test(reading.version)) {
+        return m.desktop_settings_about_bundle({ version: reading.version });
+    }
+    // Older and current daemons run from the checkout report this package placeholder.
+    return reading.version === '0.0.1' ? m.desktop_settings_about_development_build() : reading.version;
+}
+
+/** Reads the daemon's version when the section opens and when the daemon is replaced. */
 function useDaemonReading(transport: Transport): Reading {
     const [reading, setReading] = useState<Reading>({ status: 'checking' });
 
     useEffect(() => {
-        let current = true;
-
-        transport.getHealth().then(
-            ({ version }) => current && setReading({ status: 'read', version }),
-            () => current && setReading({ status: 'failed' })
-        );
+        let request: AbortController | undefined;
+        const read = () => {
+            request?.abort();
+            const { signal } = (request = new AbortController());
+            setReading({ status: 'checking' });
+            transport.getHealth(signal).then(
+                ({ version }) => !signal.aborted && setReading({ status: 'read', version }),
+                () => !signal.aborted && setReading({ status: 'failed' })
+            );
+        };
+        const stop = window.desktop?.onDaemonChange?.(({ daemonId }) => {
+            if (daemonId === undefined || daemonId === LOCAL_DAEMON_ID) read();
+        });
+        read();
 
         return () => {
-            current = false;
+            stop?.();
+            request?.abort();
         };
     }, [transport]);
 

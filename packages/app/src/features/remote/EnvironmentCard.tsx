@@ -92,7 +92,7 @@ export function EnvironmentCard({
     const [updateCheck, setUpdateCheck] = useState<{ version: number; available: boolean }>();
     const [updateError, setUpdateError] = useState<string | Error>('');
     const [checkingUpdate, setCheckingUpdate] = useState(false);
-    const [updated, setUpdated] = useState(false);
+    const [updateRequested, setUpdateRequested] = useState(false);
     const [installChecked, setInstallChecked] = useState(false);
     const [checkingInstall, setCheckingInstall] = useState(false);
     const [checkError, setCheckError] = useState<string | Error>('');
@@ -193,12 +193,12 @@ export function EnvironmentCard({
                                     setUpdateCheck(undefined);
                                     void call('update', async () => {
                                         await bridge.update(environment.id);
-                                        setUpdated(true);
+                                        setUpdateRequested(true);
                                     });
                                 } else {
                                     setCheckingUpdate(true);
                                     setUpdateError('');
-                                    setUpdated(false);
+                                    setUpdateRequested(false);
                                     void bridge
                                         .checkUpdate(environment.id)
                                         .then(setUpdateCheck, error =>
@@ -253,8 +253,8 @@ export function EnvironmentCard({
                         iconOnly
                         aria-label={m.desktop_connections_edit_v0({ v0: environment.name })}
                         tooltip={m.desktop_settings_copy_edit()}
-                        isDisabled={live || waiting}
-                        disabledReason={m.desktop_connections_disconnect_to_edit()}
+                        isDisabled={isInstalling || isUpdating}
+                        disabledReason={isUpdating ? m.desktop_updating() : m.desktop_installing()}
                         onPress={() => openEnvironmentDialog({ bridge, environment })}
                     >
                         <EditPen />
@@ -273,7 +273,7 @@ export function EnvironmentCard({
                     </Button>
                 </SettingsLayout.RowActions>
             </SettingsLayout.Row>
-            {(isUpdating || updateError || updateCheck || updated || updateResult) && (
+            {(isUpdating || updateError || updateCheck || updateRequested || updateResult) && (
                 <SettingsLayout.Block>
                     <Text
                         variant="sm"
@@ -283,8 +283,8 @@ export function EnvironmentCard({
                         {isUpdating
                             ? m.desktop_connections_updating_server()
                             : (updateError ? reasonOf(updateError) : '') ||
-                              (updated
-                                  ? m.desktop_connections_server_updated()
+                              (updateRequested
+                                  ? m.desktop_connections_updating_server()
                                   : updateCheck
                                     ? updateCheck.available
                                         ? m.desktop_connections_server_v0_can_be_updated({ v0: updateCheck.version })

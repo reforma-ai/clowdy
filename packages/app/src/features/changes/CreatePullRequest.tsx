@@ -1,11 +1,9 @@
-import { Button } from '@clowdy/components/Button';
-import { Menu, MenuItem } from '@clowdy/components/List';
-import { Spinner } from '@clowdy/components/Spinner';
-import { SplitButton } from '@clowdy/components/SplitButton';
+import { Menu, MenuItem, SubmenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight } from '@clowdy/icons/14';
+import { AiStar, ArrowUpRight, ChevronRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
@@ -13,9 +11,9 @@ import { observable, runInAction } from 'mobx';
 import { TransportError } from '../../daemon/transport';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { openEffects } from '../openWith';
-import styles from './CreatePullRequest.module.css';
 import {
     canCreatePullRequest,
+    commitsWords,
     gitHubPullRequestLink,
     gitLabMergeRequestLink,
     pullRequestPushState,
@@ -78,11 +76,33 @@ function creationOf(facts: PlaceFacts): Creation {
     return creation;
 }
 
+/** Keep the action visible while generation is in progress so it can still be stopped. */
+function canGeneratePullRequest(facts: PlaceFacts): boolean {
+    const status = facts.status.value;
+
+    return (
+        !!creationOf(facts).request ||
+        (status?.isRepository === true &&
+            status.base.state === 'ready' &&
+            facts.pullRequest.settled &&
+            facts.access === 'ready' &&
+            canCreatePullRequest(status))
+    );
+}
+
 /**
  * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
- * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
+ * Generate sends the request through `glab`, and Open in GitLab opens GitLab's form.
  */
-export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
+export function CreatePullRequest({
+    facts,
+    inline = false,
+    accessSwitching = false,
+}: {
+    facts: PlaceFacts;
+    inline?: boolean;
+    accessSwitching?: boolean;
+}) {
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
@@ -92,6 +112,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const provider = facts.github?.provider;
     const gitlab = provider === 'gitlab';
     const words = forgeWords(provider);
+    const openingSite = gitlab ? m.desktop_workspace_opening_gitlab() : `Opening ${words.site}`;
     const gitLabLink = gitLabMergeRequestLink(status, facts.repo, provider);
     const verifyingFacts =
         facts.status.stale || facts.status.loading || facts.pullRequest.stale || facts.pullRequest.loading;
@@ -100,6 +121,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const initial = kind === 'generated' ? status : facts.status.value;
         const pushState = pullRequestPushState(initial);
         if (
+            accessSwitching ||
             remote.busy ||
             (kind !== 'generated' && verifyingFacts) ||
             !initial?.isRepository ||
@@ -121,14 +143,17 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const gitFacts = gitFactsOf(transport);
         const release = gitFacts.observe(facts.key);
         const request = kind === 'generated' ? new AbortController() : undefined;
-        const progress = request
-            ? toast.progress({
-                  title: m.desktop_git_request_creating({ request: words.request }),
-                  total: 1,
-                  initialValue: null,
-                  format: () => m.desktop_git_request_creating({ request: words.request }),
-              })
-            : undefined;
+        const progressLabel = request
+            ? m.desktop_git_request_creating({ request: words.request })
+            : kind === 'gitlab'
+              ? m.desktop_workspace_opening_gitlab()
+              : openingSite;
+        const progress = toast.progress({
+            title: progressLabel,
+            total: 1,
+            initialValue: null,
+            format: () => progressLabel,
+        });
         runInAction(() => {
             facts.creatingPullRequest = true;
             creation.request = request;
@@ -240,7 +265,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
                     );
                 });
         } finally {
-            progress?.close();
+            progress.close();
             runInAction(() => {
                 creation.phase = undefined;
                 creation.request = undefined;
@@ -253,152 +278,114 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     };
 
     // GitLab without `glab` (or not signed in on the host), and GitLab.com as the daemon answered before it read GitLab: GitLab's own form is the only way.
-    if (
+    const gitlabFallback =
         !creation.request &&
-        gitLabLink &&
+        !!gitLabLink &&
         facts.github?.gitLabCreate === true &&
-        (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'))
-    ) {
-        const disabled = remote.busy || verifyingFacts;
-        return (
-            <>
-                <Button
-                    variant="bordered"
-                    color="secondary"
-                    size="sm"
-                    className={styles.button}
-                    isDisabled={disabled}
-                    aria-label={m.desktop_workspace_create_merge_request()}
-                    tooltip={m.desktop_workspace_open_gitlab_to_create_a_merge_request()}
-                    tooltipPlacement="bottom"
-                    isPending={facts.creatingPullRequest}
-                    onPress={() => void execute('gitlab', gitLabLink)}
-                >
-                    <Text truncate>
-                        {facts.creatingPullRequest
-                            ? phase === 'push'
-                                ? m.desktop_workspace_pushing_origin()
-                                : m.desktop_workspace_opening_gitlab()
-                            : m.desktop_workspace_create_merge_request()}
-                    </Text>
-                    {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
-                </Button>
-            </>
-        );
-    }
-
-    const browserKind = gitlab ? 'gitlab' : 'github';
-    const browserLabel = m.desktop_git_request_create_at({ request: words.short, site: words.site });
-    const browserLink = gitlab ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
-    const browserAvailable = !!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled;
-    const browserDisabled = remote.busy || verifyingFacts;
+        (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'));
+    const browserKind = gitlabFallback || gitlab ? 'gitlab' : 'github';
+    const site = browserKind === 'gitlab' ? 'GitLab' : 'GitHub';
+    const browserLabel = inline
+        ? m.desktop_git_request_create_at({ request: words.short, site })
+        : m.desktop_open_in_named({ name: site });
+    const browserLink = browserKind === 'gitlab' ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
+    const browserAvailable =
+        gitlabFallback || (!!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled);
+    const browserDisabled = accessSwitching || remote.busy || verifyingFacts;
     const openBrowser = () => void execute(browserKind, browserLink);
-    const browserButton = browserAvailable && (
-        <Button
-            variant="bordered"
-            color="secondary"
-            size="sm"
-            className={styles.button}
-            aria-label={m.desktop_git_request_create_at({ request: words.request, site: words.site })}
-            tooltip={m.desktop_git_request_open_to_create({ request: words.request, site: words.site })}
-            tooltipPlacement="bottom"
-            isDisabled={browserDisabled}
-            onPress={openBrowser}
-        >
-            <Text truncate>
-                {facts.creatingPullRequest
-                    ? phase === 'push'
-                        ? m.desktop_workspace_pushing_origin()
-                        : `Opening ${words.site}`
-                    : browserLabel}
-            </Text>
-            {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
-        </Button>
-    );
-
-    if (
-        !creation.request &&
-        (status?.isRepository !== true ||
-            status.head.kind !== 'branch' ||
-            status.base.state !== 'ready' ||
-            !facts.pullRequest.settled ||
-            facts.access !== 'ready' ||
-            !canCreatePullRequest(status))
-    ) {
-        return browserButton ? <>{browserButton}</> : null;
-    }
+    const browserProgress =
+        phase === 'push'
+            ? m.desktop_workspace_pushing_origin()
+            : gitlabFallback
+              ? m.desktop_workspace_opening_gitlab()
+              : openingSite;
+    const canGenerate = !gitlabFallback && canGeneratePullRequest(facts);
+    if (!canGenerate && !browserAvailable) return null;
 
     const pushUnverified =
         !verifyingFacts && pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
     const generating = !!creation.request;
-    const label = facts.creatingPullRequest
-        ? creation.stopping
-            ? m.desktop_workspace_stopping()
-            : phase === 'check' && generating
-              ? m.desktop_git_request_checking_branch()
-              : phase === 'push'
-                ? m.desktop_workspace_pushing_origin()
-                : generating
-                  ? m.desktop_git_request_creating({ request: words.short })
-                  : `Opening ${words.site}`
-        : m.desktop_git_request_generate({ request: words.short });
-    const content = (
-        <>
-            {generating ? (
-                <Spinner size="xxs" className={styles.generateProgress} aria-hidden="true" />
-            ) : !facts.creatingPullRequest ? (
-                gitlab ? (
-                    <Gitlab size={14} aria-hidden="true" />
-                ) : (
-                    <Github size={14} aria-hidden="true" />
-                )
-            ) : null}
-            <Text truncate>{label}</Text>
-        </>
-    );
-    const main = {
-        variant: 'bordered' as const,
-        color: 'secondary' as const,
-        size: 'sm' as const,
-        isPending: facts.creatingPullRequest && !generating,
-        isDisabled: generating ? creation.stopping : remote.busy || pushUnverified,
-        disabledReason: pushUnverified && !remote.busy && !facts.creatingPullRequest ? pushFirst() : undefined,
-        'aria-label': generating
-            ? m.desktop_git_request_stop_generation({ request: words.request })
-            : m.desktop_git_request_generate({ request: words.short }),
-        tooltip: generating
-            ? m.desktop_git_request_stop_generation({ request: words.request })
-            : m.desktop_git_request_ai_help({ request: words.request }),
-        tooltipPlacement: 'bottom' as const,
-        onPress: () => {
-            if (creation.request) {
-                runInAction(() => {
-                    creation.stopping = true;
-                });
-                creation.request.abort();
-            } else void execute('generated');
-        },
+    const generateLabel = m.desktop_git_request_generate({ request: words.short });
+    const stopLabel = m.desktop_git_request_stop_generation({ request: words.request });
+    const disabled = generating ? creation.stopping : accessSwitching || remote.busy || pushUnverified;
+    const disabledReason = pushUnverified && !remote.busy && !facts.creatingPullRequest ? pushFirst() : undefined;
+    const commitCount =
+        status?.isRepository && status.base.state === 'ready' ? commitsWords(status.base.ahead) : undefined;
+    const detail = disabledReason ?? commitCount;
+    const actionLabel = [generating ? stopLabel : generateLabel, detail].filter(Boolean).join(', ');
+    const generationProgress = creation.stopping
+        ? m.desktop_workspace_stopping()
+        : phase === 'check'
+          ? m.desktop_git_request_checking_branch()
+          : phase === 'push'
+            ? m.desktop_workspace_pushing_origin()
+            : m.desktop_git_request_creating({ request: words.short });
+    const ProviderIcon = browserKind === 'gitlab' ? Gitlab : Github;
+    const menuLabel = browserKind === 'gitlab' ? site : m.desktop_workspace_create_pull_request();
+    const generateOrStop = () => {
+        if (creation.request) {
+            runInAction(() => {
+                creation.stopping = true;
+            });
+            creation.request.abort();
+        } else void execute('generated');
     };
 
-    return (
-        <SplitButton
-            {...main}
-            fullWidth
-            showMenu={browserAvailable}
-            isMenuDisabled={browserDisabled}
-            menuLabel={m.desktop_git_request_more({ request: words.request })}
-            menuWidth={220}
-            menu={
-                <Menu
-                    aria-label={m.desktop_git_request_actions({ request: words.Request })}
-                    size="sm"
+    const rows = (
+        <>
+            {canGenerate && (
+                <MenuItem
+                    id="generate-pull-request"
+                    text={generating ? stopLabel : inline ? generateLabel : m.desktop_git_generate()}
+                    icon={<AiStar aria-hidden="true" />}
+                    aria-label={actionLabel}
+                    description={generating ? generationProgress : disabledReason}
+                    endAffix={
+                        !facts.creatingPullRequest && !disabledReason && commitCount ? (
+                            <Text variant="xs" color="secondary">
+                                {commitCount}
+                            </Text>
+                        ) : undefined
+                    }
+                    isDisabled={disabled}
+                    onAction={generateOrStop}
+                />
+            )}
+            {browserAvailable && (
+                <MenuItem
+                    id="open-pull-request-form"
+                    text={browserLabel}
+                    aria-label={browserLabel}
+                    icon={<ArrowUpRight aria-hidden="true" />}
+                    description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
+                    isDisabled={browserDisabled}
                     onAction={openBrowser}
-                >
-                    <MenuItem id="browser" text={browserLabel} />
+                />
+            )}
+        </>
+    );
+
+    if (inline) {
+        return (
+            <Menu size="sm" aria-label={m.desktop_git_request_actions({ request: words.Request })} autoFocus={false}>
+                {rows}
+            </Menu>
+        );
+    }
+
+    return (
+        <SubmenuTrigger>
+            <MenuItem
+                id="create-pull-request"
+                icon={<ProviderIcon size={14} aria-hidden="true" />}
+                text={menuLabel}
+                endAffix={<ChevronRight aria-hidden="true" />}
+            />
+            <Popover spacing="xs" width={240}>
+                <Menu aria-label={menuLabel} size="sm">
+                    {rows}
                 </Menu>
-            }
-        >
-            {content}
-        </SplitButton>
+            </Popover>
+        </SubmenuTrigger>
     );
 }

@@ -59,8 +59,8 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                 gh.installed &&
                 !running && (
                     <Button
-                        variant={signedIn ? 'bordered' : 'filled'}
-                        color={signedIn ? 'secondary' : 'contrast'}
+                        variant="bordered"
+                        color="secondary"
                         size="sm"
                         isDisabled={waiting}
                         isPending={commands.pending.has('signIn')}

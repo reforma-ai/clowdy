@@ -28,3 +28,4 @@ export * from './power';
 export * from './servers';
 export * from './skills';
 export * from './terminals';
+export * from './workspaceCapabilities';

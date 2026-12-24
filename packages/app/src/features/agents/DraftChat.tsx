@@ -8,11 +8,12 @@ import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ChatDropZone } from '../chats/ChatDropZone';
 import { ChatGreeting } from '../chats/ChatGreeting';
 import { Composer, type ComposerHandle } from '../chats/Composer';
 import { dropDraft, hasDraftWords, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
-import { useDraftSending } from '../chats/draftSending';
+import { pendingDraftSend, useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
 import { currentPlace } from '../sidePanel/currentPlace';
@@ -30,8 +31,6 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
-
-/** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
 
 function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; busy?: boolean; onRetry?: () => void }) {
     if (!error) return null;
@@ -57,7 +56,7 @@ function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; b
  * The workspace control (`WorkspaceChips`) chooses the branch of the folder's checkout, a new worktree, or an existing one, from what git says of the folder (`useFolderRepository`) and what the person
  * chose (`ui.draftWorkspace`); the first message sends what that read bears out (`effectiveChoice`). A branch picked for the folder's own checkout is switched by the daemon as the chat is made
  * (`useMainBranch`): the message goes only once that is done, and a refusal keeps the words in the box and says why in the pill. A worktree that exists, once chosen, is also the place of the window's tabs (`useDraftWorkspaceRow`). `missing` are the folders gone from the disk, which the select lists and does not let be
- * picked. While the first message is on its way the same line keeps the place and will not change it: Send already spins, so the line does not say the message is sending. A message saved and waiting to go again says `Message ready to retry` beside the place.
+ * picked. While the first message is on its way the same line keeps the place and will not change it.
  * The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
  */
 export function DraftChat({
@@ -68,6 +67,7 @@ export function DraftChat({
     disableRemoteReason,
     machineChoices,
     selectedDaemonId,
+    deviceReady = true,
     ensuringMachine,
     machineStatusError,
     deferOpenDraft = false,
@@ -83,6 +83,7 @@ export function DraftChat({
     disableRemoteReason?: string;
     machineChoices?: readonly DaemonMachineChoice[];
     selectedDaemonId?: string;
+    deviceReady?: boolean;
     ensuringMachine?: string | null;
     machineStatusError?: string | null;
     deferOpenDraft?: boolean;
@@ -94,6 +95,7 @@ export function DraftChat({
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
+    const binding = useWorkspaceBinding();
     // What Settings > Chat asks a new chat to start with; what it leaves out starts where the last chat left off. A page opened for an
     // agent (a hand-off to another one, `ui.draftEngine`) starts on it, whatever those say; the person's own pick in the box comes before all of them.
     const defaults = {
@@ -103,7 +105,7 @@ export function DraftChat({
     const composer = useRef<ComposerHandle>(null);
     const pending = ui.pendingFiles;
     const { folders } = project.project;
-    const placeReady = !project.backendOnly && project.status !== 'loading';
+    const placeReady = deviceReady && !project.backendOnly && project.status !== 'loading';
     const sidebarCards = worktreeCards(
         visibleChats([...project.chats.values()]),
         project.chats.values(),
@@ -116,7 +118,7 @@ export function DraftChat({
     // The main folder is what a chat works in when it names no folder.
     const folderId = target && !target.isMain ? target.folder.id : undefined;
     const targetFolderId = target?.folder.id;
-    const daemonId = selectedDaemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const daemonId = selectedDaemonId ?? binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
     const repository = useFolderRepository(project.id, targetFolderId, daemonId);
     const canSetUpGit =
         repository.status === 'failed' &&
@@ -143,14 +145,13 @@ export function DraftChat({
         placeReady && Boolean(targetFolderId) && Boolean(workspaceRow)
     );
     const draftId = ui.draftId;
-    const draftScopeId = ui.projectId;
+    const draftScopeId = binding?.uiProjectId ?? ui.projectId;
     const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
-    const sending = useDraftSending(draftId ? `@new-chat:${draftScopeId}:${draftId}` : undefined);
-    const locked =
-        sending ||
-        Boolean(savedDraft?.operation || savedDraft?.createdChat || savedDraft?.firstMessage || savedDraft?.deleting);
+    const keyFor = (id: string) => `${newChatDraftKey(draftScopeId)}:${id}`;
+    const sending = useDraftSending(draftId ? keyFor(draftId) : undefined);
+    const locked = sending || Boolean(pendingDraftSend(savedDraft) || savedDraft?.createdChat || savedDraft?.deleting);
     const journalFor = (id: string) => ({
-        key: `@new-chat:${draftScopeId}:${id}`,
+        key: keyFor(id),
         get: () => ui.newChatDrafts.get(id),
         set: (
             operation: import('@clowdy/protocol').Command | undefined,
@@ -225,15 +226,15 @@ export function DraftChat({
     // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is
     // what the store hands over, so a second run of it (strict mode) finds nothing and adds nothing.
     useEffect(() => {
-        if (pending.length === 0 || !composer.current) return;
+        if (!deviceReady || pending.length === 0 || !composer.current) return;
 
         const files = ui.takePendingFiles();
 
         if (files.length > 0) composer.current.addFiles(files);
-    }, [pending, ui]);
+    }, [deviceReady, pending, ui]);
 
     return (
-        <ChatDropZone disabled={locked} onFiles={files => composer.current?.addFiles(files)}>
+        <ChatDropZone disabled={locked || !deviceReady} onFiles={files => composer.current?.addFiles(files)}>
             <div className={styles.draft}>
                 <div className={styles.center}>
                     <ChatGreeting />
@@ -250,9 +251,12 @@ export function DraftChat({
                             run={undefined}
                             minLines={3}
                             start={{
-                                projectId: project.id,
+                                projectId: binding?.nativeProjectId ?? project.id,
+                                daemonId,
+                                deviceReady,
+                                draftScopeProjectId: draftScopeId,
                                 ...(draftId && {
-                                    draftKey: `@new-chat:${draftScopeId}:${draftId}`,
+                                    draftKey: keyFor(draftId),
                                     draftDoc: savedDraft?.doc,
                                     journal: journalFor(draftId),
                                 }),
@@ -268,7 +272,7 @@ export function DraftChat({
                                     const id = draftId ?? ui.draftId;
                                     if (!id) return;
                                     if (!draftId) dropDraft(newChatDraftKey(draftScopeId));
-                                    saveDraft(`@new-chat:${draftScopeId}:${id}`, doc);
+                                    saveDraft(keyFor(id), doc);
                                     ui.newChatDrafts.updateDoc(id, doc);
                                 },
                                 folderId,
@@ -284,13 +288,14 @@ export function DraftChat({
                                           ? m.desktop_connecting_to_devices()
                                           : undefined),
                                 onStarted: (chatId, key) => {
-                                    const id = key?.slice(`@new-chat:${draftScopeId}:`.length) ?? draftId;
+                                    const id = key?.slice(keyFor('').length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
                                     if (id && !ui.newChatDrafts.remove(id)) return false;
                                     if (id) ui.promoteDraftSidePanel(id, chatId);
                                     if (selected) ui.openChat(chatId);
                                     return true;
                                 },
+                                onOpenBoundChat: chatId => ui.openChat(chatId),
                                 defaults,
                                 onModelPick: choice => {
                                     if (draftId)
@@ -322,8 +327,7 @@ export function DraftChat({
                                                 choices={machineChoices}
                                                 selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
                                                 ensuring={Boolean(ensuringMachine)}
-                                                disabled={locked}
-                                                disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
+                                                disabled={locked || ui.draftDeviceHasContent}
                                                 disableRemoteReason={disableRemoteReason}
                                                 onPick={choice => {
                                                     if (!ui.draft && !ui.chatId && !ui.runId) {
@@ -366,9 +370,9 @@ export function DraftChat({
                                                     isRemoteMachine={isRemote}
                                                     disabled={locked || !placeReady}
                                                     disabledReason={
-                                                        locked
-                                                            ? m.desktop_conversation_the_place_stays_until_this_message_is_sent()
-                                                            : m.desktop_connecting_to_devices()
+                                                        !locked && !placeReady
+                                                            ? m.desktop_connecting_to_devices()
+                                                            : undefined
                                                     }
                                                     onPick={picked => {
                                                         if (!ui.draft && !ui.chatId && !ui.runId) openImplicitDraft();
@@ -420,7 +424,6 @@ export function DraftChat({
                                             }
                                             main={mainBranch.controls}
                                             disabled={locked}
-                                            disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                             onChoose={choice => {
                                                 if (!ui.draft && !ui.chatId && !ui.runId) openImplicitDraft();
                                                 ui.setDraftWorkspace(choice);
@@ -435,9 +438,6 @@ export function DraftChat({
                                                     : undefined
                                             }
                                         />
-                                    )}
-                                    {locked && !sending && (
-                                        <Text color="secondary">{m.desktop_conversation_message_ready_to_retry()}</Text>
                                     )}
                                 </>
                             }

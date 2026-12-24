@@ -34,10 +34,12 @@ function setup(status: UpdateStatus = STATUS, runs: number | undefined = 0, late
     };
     const state: { runs: number | undefined } = { runs };
     const transport = { getHealth: vi.fn(async () => health(state.runs)) };
-    let keys = 0;
-    const show = vi.fn((_restart: () => void) => `offer-${++keys}`);
+    const show = vi.fn<(_restart: () => void) => void>();
     const close = vi.fn();
-    const stop = watchUpdates(bridge, transport, { intervalMs: 1000, show, close });
+    const stop = watchUpdates(bridge, transport, {
+        intervalMs: 1000,
+        onOffer: restart => (restart ? show(restart) : close()),
+    });
 
     return {
         bridge,
@@ -160,7 +162,7 @@ describe('watchUpdates', () => {
         push({ ...STATUS, ready: 252 });
         await wait();
 
-        expect(close).toHaveBeenCalledWith('offer-1');
+        expect(close).toHaveBeenCalledOnce();
         expect(show).toHaveBeenCalledTimes(2);
     });
 

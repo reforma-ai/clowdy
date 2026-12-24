@@ -1,41 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import * as m from '@clowdy/i18n/messages';
+import { useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useProjectState } from '../../stores';
+import { useProjectState, useProjectUi } from '../../stores';
 import styles from './ChatSummary.module.css';
-import { SUMMARY_BLOCKS, type SummaryBlock } from './composerBannerPreferences';
 import { restingItems } from './LastRunBanner';
-import { useLastRunPlate } from './LastRunPlate';
+import { SummaryLastRun, useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
-import { summaryWork } from './runningAgentRows';
-import { SummaryPullRequests } from './SummaryBlocks';
 import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
+import { WorkspaceMenuButton } from './SummaryEnvironment';
+import { SummaryGroup } from './SummaryRow';
 import { SummaryServers } from './SummaryServers';
 import { TasksBanner } from './TasksBanner';
-import { type SummaryGit, summaryGitState, useSummaryGit } from './useSummaryGit';
+import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
 import type { Chat, GitChanges, Run } from '@clowdy/protocol';
 import type { RunStream } from '../../stores';
-
-/**
- * The status blocks a chat has something to show in right now, and the progress of its tasks. The last run's changes are read through the stream's items only while the run rests
- * (`restingItems`), so a streamed chunk draws nothing here.
- */
-function useBlocksToShow(chat: Chat | undefined, run: Run | undefined, stream: RunStream | undefined) {
-    const project = useProjectState();
-    const work = chat ? summaryWork(project, chat) : { rows: [], background: [] };
-    const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
-    const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
-    const shown: Record<SummaryBlock, boolean> = {
-        agents: work.rows.length > 0 || work.background.length > 0,
-        changes: lastRun !== undefined,
-        tasks: progress !== undefined,
-    };
-
-    return { blocks: SUMMARY_BLOCKS.filter(block => shown[block]), progress, lastRun };
-}
 
 /**
  * What the summary holds, in the popover while it is open and in the column while it stands, in one format (`SummaryGroup` and `SummaryRow`): the place's environment, everything the place has
@@ -48,32 +30,45 @@ export function SummaryContent({
     chat,
     run,
     stream,
+    git,
+    pickerKey,
 }: {
     chat: Chat | undefined;
     run: Run | undefined;
     stream: RunStream | undefined;
+    git: SummaryGit;
+    pickerKey: string;
 }) {
-    const { blocks, progress, lastRun } = useBlocksToShow(chat, run, stream);
-    const git = useSummaryGit(chat);
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const progress = chat ? chatProgress(project.tasksOfChat(chat.id), project.statuses) : undefined;
+    const lastRun = useLastRunPlate(chat, run, restingItems(run, stream));
     const changes = useSummaryChanges(git);
     const { folder, workspace } = git.place;
     const checkout = JSON.stringify([folder.id, workspace?.id]);
-    const commits = useRef<HTMLDivElement>(null);
 
     return (
         <div className={styles.blocks} data-summary-content tabIndex={-1}>
-            <SummaryChanges
-                chat={chat}
-                git={git}
-                lastRun={lastRun}
-                onCommits={() => commits.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
-            />
-            <SummaryPullRequests key={`pr:${JSON.stringify([checkout, git.branch])}`} git={git} />
-            {blocks.includes('tasks') && progress && chat && (
-                <TasksBanner key={`tasks:${chat.id}`} progress={progress} />
+            {!ui.groupByWorktree && (
+                <SummaryGroup
+                    title={m.desktop_conversation_workspace()}
+                    summary={
+                        <WorkspaceMenuButton
+                            key={pickerKey}
+                            git={git}
+                            pending={summaryGitState(git).kind === 'pending'}
+                        />
+                    }
+                    children={null}
+                />
             )}
+            <SummaryChanges git={git} chatId={chat?.id} pickerKey={pickerKey} />
+            {progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />}
             {chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />}
-            <SummaryBranchLists key={`branch:${checkout}`} git={git} changes={changes} commitsRef={commits} />
+            {chat && lastRun && (
+                <SummaryLastRun key={JSON.stringify([chat.id, lastRun.scope])} chat={chat} lastRun={lastRun} />
+            )}
+            <SummaryBranchLists key={`branch:${checkout}`} git={git} changes={changes} />
             <SummaryServers place={git.place} />
         </div>
     );

@@ -18,6 +18,12 @@ export interface Place {
     workspace?: ChatWorkspace;
 }
 
+/** The folder or worktree selected in the sidebar without opening a chat. */
+export interface CheckoutSelection extends Place {
+    daemonId: string | null;
+    title: string;
+}
+
 /**
  * What a place's tabs and tree are kept under: the worktree's id, else the folder's (ids of a folder and of a workspace never meet), so a worktree has its own tabs and tree,
  * shared by the chats that share it, and none of the folder's. The shells are kept the same way, by ids (`TerminalsStore`), since a shell knows no more than its ids.
@@ -50,7 +56,7 @@ export function chatPlace(
 }
 
 /**
- * The place the window is working in: that of the new chat that is being made, else that of the open chat, and the project's main folder when no chat is open.
+ * The place the window is working in: a new chat's chosen checkout, a checkout selected on its own, the open chat's place or the project's main folder.
  * The new-chat page comes first: it is opened over the chat that was open and leaves it remembered (`ProjectUi.openDraft` keeps `chatId`, so the chat comes back when the
  * page is left), and what the window shows is the page, whose folder the select under the message box names. Where the page works in that folder is the folder's own
  * checkout, except for a worktree that exists and that the page has chosen and asked the daemon for (`ProjectUi.draftWorkspaceRow`): that is its place, the same row the chat
@@ -59,7 +65,7 @@ export function chatPlace(
  */
 export function currentPlace(
     project: Pick<ProjectState, 'chats' | 'project'>,
-    ui: Pick<ProjectUi, 'chatId' | 'draft' | 'draftFolderId' | 'draftWorkspace' | 'draftWorkspaceRow'>
+    ui: Pick<ProjectUi, 'chatId' | 'draft' | 'draftFolderId' | 'draftWorkspace' | 'draftWorkspaceRow' | 'checkout'>
 ): Place {
     const { folders } = project.project;
 
@@ -71,6 +77,12 @@ export function currentPlace(
         return row && choice?.mode === 'existing' && row.folderId === folder.id && samePath(row.path, choice.path)
             ? { folder, workspace: row }
             : { folder };
+    }
+
+    if (ui.checkout) {
+        const { folder, workspace } = ui.checkout;
+        const latestFolder = folders.find(candidate => candidate.id === folder.id) ?? folder;
+        return workspace ? { folder: latestFolder, workspace } : { folder: latestFolder };
     }
 
     const chat = ui.chatId ? project.chats.get(ui.chatId) : undefined;

@@ -70,18 +70,28 @@ export interface InteractiveSocketOptions {
      * an origin the daemon refuses (403), which stop the session, from anything else, which is tried again with backoff.
      */
     diagnose?: () => Promise<number | undefined>;
+    /**
+     * Optional single-flight token refresh called when `diagnose()` returns 401 (e.g. an expired short-lived Web API token).
+     * Returning `true` updates `address()` and retries instead of stopping the session.
+     */
+    refreshToken?: () => Promise<boolean>;
     /** For tests. */
     now?: () => number;
 }
 
 export const SOCKET_RECONNECT_MIN_MS = 500;
 export const SOCKET_RECONNECT_MAX_MS = 10_000;
-/** Silence on a socket with open work for this long sends a probe; the daemon sends no heartbeat of its own. */
+/**
+ * Silence on a socket with open work for this long sends a probe; the daemon sends no heartbeat of its own. Kept long: a slow tunnel or a busy
+ * window must not drop a live socket (each drop costs a resync), and a wake probes at once anyway.
+ */
 export const SOCKET_IDLE_MS = 30_000;
 /** A probe without any frame back for this long means the link or the daemon hangs: the socket is dropped and opened again. */
 export const SOCKET_PROBE_TIMEOUT_MS = 10_000;
 /** A socket that has not sent `ready` this long after it began opening is given up on, as an open that failed. */
 export const SOCKET_OPEN_TIMEOUT_MS = 10_000;
+/** A single liveness tick spanning at least this long means the event loop slept across wall-clock time. */
+export const SLEEP_GAP_MS = SOCKET_PROBE_TIMEOUT_MS * 2;
 const LIVENESS_TICK_MS = 5_000;
 /** Requests the client keeps waiting for a free slot of the session's `maxPending`; one more is refused at once. */
 export const MAX_QUEUED_REQUESTS = 256;
@@ -144,6 +154,8 @@ interface Subscription {
     onEvent: (event: ClowdyEvent) => void;
     onStatus: (status: FeedStatus) => void;
     live: boolean;
+    /** When the `subscribe` went out on the current socket; a subscription unconfirmed past `SOCKET_PROBE_TIMEOUT_MS` drops the socket. */
+    sentAt?: number;
     retry?: ReturnType<typeof setTimeout>;
 }
 
@@ -191,7 +203,15 @@ export class InteractiveSocket {
     #liveness: ReturnType<typeof setInterval> | undefined;
     #opening: ReturnType<typeof setTimeout> | undefined;
     #lastFrameAt = 0;
+    #lastTickAt = 0;
     #probe: { id: string; sentAt: number } | undefined;
+    #wakePending = false;
+    #hasConnected = false;
+    #authRefreshedThisFailure = false;
+    #refreshingAuth = false;
+    #confirming = false;
+    /** Bumped by `reset`: what an attempt at a previous address learns later (its `diagnose`) says nothing of the current one. */
+    #generation = 0;
 
     constructor(options: InteractiveSocketOptions) {
         this.#options = options;
@@ -281,6 +301,7 @@ export class InteractiveSocket {
                         504
                     ),
                 });
+                this.#idleCheck();
             }, timeoutMs);
             const signal = init.signal;
             if (signal) {
@@ -316,16 +337,58 @@ export class InteractiveSocket {
 
     /** The daemon moved or was replaced: the socket closes (its open requests end `unknown`) and the next work opens one to the new address. */
     reset(): void {
+        this.#generation += 1;
         this.#fatal = undefined;
+        this.#hasConnected = false;
+        this.#authRefreshedThisFailure = false;
         this.#backoff = SOCKET_RECONNECT_MIN_MS;
         this.#drop(1000, 'The daemon moved');
         if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
+    }
+
+    /** Revives a session stopped for an expired 401 token or invalidates stale auth probes without disturbing an open socket. */
+    reviveAuth(): void {
+        if (this.#closed || (this.#fatal && this.#fatal.status !== 401)) return;
+        if (this.#refreshingAuth) return;
+        this.#generation += 1;
+        this.#authRefreshedThisFailure = false;
+        this.#fatal = undefined;
+        if (!this.#socket && (this.#queue.length > 0 || this.#subscriptions.size > 0)) {
+            this.#backoff = SOCKET_RECONNECT_MIN_MS;
+            this.#connect(true);
+        }
+    }
+
+    /** Reconnects at once when disconnected, or probes an open socket right after wake or a network change. */
+    wake(): void {
+        if (this.#closed || this.#fatal) return;
+        if (!this.#socket) {
+            this.#wakePending = false;
+            if (this.#queue.length > 0 || this.#subscriptions.size > 0) {
+                this.#backoff = SOCKET_RECONNECT_MIN_MS;
+                this.#connect(true);
+            }
+            return;
+        }
+        if (!this.#ready) {
+            this.#wakePending = true;
+            return;
+        }
+        const now = this.#now();
+        const gap = now - this.#lastTickAt;
+        this.#lastTickAt = now;
+        if (this.#probe && gap < SLEEP_GAP_MS) return;
+        this.#sendProbe(now);
     }
 
     /** Ends the session for good: every request fails, subscriptions stop without a status. */
     close(): void {
         if (this.#closed) return;
         this.#closed = true;
+        this.#wakePending = false;
+        this.#hasConnected = false;
+        clearTimeout(this.#reconnect);
+        this.#reconnect = undefined;
         for (const subscription of this.#subscriptions.values()) clearTimeout(subscription.retry);
         this.#subscriptions.clear();
         this.#rejectQueue(failure('The connection to the daemon is closed', closedFailure));
@@ -369,6 +432,7 @@ export class InteractiveSocket {
             this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'cancel', id: pending.id }));
         }
         this.#settle(pending, { error: reason });
+        if (!pending.sent) this.#idleCheck();
     }
 
     #connect(now: boolean): void {
@@ -457,8 +521,12 @@ export class InteractiveSocket {
             }
             case 'subscribed': {
                 const subscription = this.#subscriptions.get(frame.id);
-                if (!subscription) return;
+                if (!subscription) {
+                    this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'unsubscribe', id: frame.id }));
+                    return;
+                }
                 subscription.live = true;
+                subscription.sentAt = undefined;
                 this.#backoff = SOCKET_RECONNECT_MIN_MS;
                 return subscription.onStatus('connected');
             }
@@ -494,6 +562,10 @@ export class InteractiveSocket {
             return;
         }
         this.#ready = true;
+        this.#wakePending = false;
+        this.#hasConnected = true;
+        this.#authRefreshedThisFailure = false;
+        this.#backoff = SOCKET_RECONNECT_MIN_MS;
         clearTimeout(this.#opening);
         this.#opening = undefined;
         this.#limits = limits;
@@ -576,6 +648,7 @@ export class InteractiveSocket {
 
     #sendSubscribe(subscription: Subscription): void {
         subscription.live = false;
+        subscription.sentAt = this.#now();
         this.#send(
             JSON.stringify({
                 v: INTERACTIVE_VERSION,
@@ -587,8 +660,9 @@ export class InteractiveSocket {
     }
 
     #subscriptionFailed(subscription: Subscription, message: string): void {
-        console.error(`The change feed could not follow: ${message}`);
+        console.error(`[connection] The change feed could not follow (${this.#options.name}): ${message}`);
         subscription.live = false;
+        subscription.sentAt = undefined;
         subscription.onStatus('reconnecting');
         clearTimeout(subscription.retry);
         subscription.retry = setTimeout(() => {
@@ -616,6 +690,7 @@ export class InteractiveSocket {
         this.#inFlight.clear();
         for (const subscription of this.#subscriptions.values()) {
             clearTimeout(subscription.retry);
+            subscription.sentAt = undefined;
             if (wasReady) subscription.onStatus('reconnecting');
         }
         if (code === INTERACTIVE_CLOSE.policy || code === INTERACTIVE_CLOSE.unsupported) {
@@ -636,17 +711,40 @@ export class InteractiveSocket {
 
     #failedOpen(cause: unknown): void {
         this.#detach();
-        this.#rejectQueue(
-            failure("Couldn't reach the daemon", { code: 'unreachable', outcome: 'not_started' }, 503, { cause })
-        );
         for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
+        const unreachable = () => {
+            if (!this.#hasConnected) {
+                this.#rejectQueue(
+                    failure("Couldn't reach the daemon", { code: 'unreachable', outcome: 'not_started' }, 503, {
+                        cause,
+                    })
+                );
+            }
+        };
         const diagnose = this.#options.diagnose;
-        if (!diagnose) return this.#scheduleReconnect();
+        if (!diagnose) {
+            unreachable();
+            return this.#scheduleReconnect();
+        }
+        const generation = this.#generation;
         void diagnose()
             .catch(() => undefined)
-            .then(status => {
-                if (this.#closed || this.#socket) return;
+            .then(async status => {
+                // The daemon moved while the probe ran: its answer was the previous address's, and `reset` has reconnected already.
+                if (this.#closed || this.#socket || generation !== this.#generation) return;
                 // A reachable daemon answers this probe 400 (it is no WebSocket upgrade) once the bearer and origin pass, so only those two are told apart.
+                if (status === 401 && this.#options.refreshToken && !this.#authRefreshedThisFailure) {
+                    this.#authRefreshedThisFailure = true;
+                    this.#refreshingAuth = true;
+                    const refreshed = await this.#options.refreshToken().catch(() => false);
+                    this.#refreshingAuth = false;
+                    if (this.#closed || this.#socket || generation !== this.#generation) return;
+                    if (refreshed) {
+                        this.#backoff = SOCKET_RECONNECT_MIN_MS;
+                        this.#scheduleReconnect();
+                        return;
+                    }
+                }
                 if (status === 401 || status === 403) {
                     this.#stop(
                         failure(
@@ -657,13 +755,23 @@ export class InteractiveSocket {
                     );
                     return;
                 }
+                unreachable();
                 this.#scheduleReconnect();
             });
     }
 
     #scheduleReconnect(): void {
         if (this.#closed || this.#fatal || this.#reconnect !== undefined) return;
-        if (this.#queue.length === 0 && this.#subscriptions.size === 0) return;
+        if (this.#queue.length === 0 && this.#subscriptions.size === 0) {
+            this.#wakePending = false;
+            return;
+        }
+        if (this.#wakePending) {
+            this.#wakePending = false;
+            this.#backoff = SOCKET_RECONNECT_MIN_MS;
+            this.#connect(true);
+            return;
+        }
         const delay = this.#backoff;
         this.#backoff = Math.min(this.#backoff * 2, SOCKET_RECONNECT_MAX_MS);
         this.#reconnect = setTimeout(() => {
@@ -675,7 +783,8 @@ export class InteractiveSocket {
     /** No more attempts until `reset`: what waits fails with `error`. */
     #stop(error: TransportError, code?: number): void {
         this.#fatal = error;
-        console.error(error.message);
+        this.#hasConnected = false;
+        console.error(`[connection] The ${this.#options.name} socket stops until the daemon moves: ${error.message}`);
         clearTimeout(this.#reconnect);
         this.#reconnect = undefined;
         if (this.#socket) {
@@ -735,8 +844,20 @@ export class InteractiveSocket {
 
     #startLiveness(): void {
         clearInterval(this.#liveness);
-        this.#lastFrameAt = this.#now();
+        const now = this.#now();
+        this.#lastFrameAt = now;
+        this.#lastTickAt = now;
         this.#liveness = setInterval(() => this.#checkLiveness(), LIVENESS_TICK_MS);
+    }
+
+    #sendProbe(now = this.#now()): void {
+        const previous = this.#probe;
+        const id = this.#nextId('probe');
+        this.#probe = { id, sentAt: now };
+        if (previous && !this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'unsubscribe', id: previous.id }))) {
+            return;
+        }
+        this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribe', id }));
     }
 
     /**
@@ -747,19 +868,53 @@ export class InteractiveSocket {
     #checkLiveness(): void {
         if (!this.#ready) return;
         const now = this.#now();
+        const gap = now - this.#lastTickAt;
+        this.#lastTickAt = now;
+        // The daemon confirms a subscription at once; one left unconfirmed would keep the feed down for good while the socket looks alive.
+        if (gap < SLEEP_GAP_MS && this.#unconfirmedSubscription(now)) {
+            this.#drop(4000, 'The daemon did not confirm the change feed');
+            return;
+        }
         if (this.#probe) {
+            if (gap >= SLEEP_GAP_MS) {
+                // The event loop jumped across OS sleep: re-arm the probe from wake instead of dropping a live daemon at once.
+                this.#sendProbe(now);
+                return;
+            }
             if (
                 now - this.#probe.sentAt >= SOCKET_PROBE_TIMEOUT_MS &&
                 now - this.#lastFrameAt >= SOCKET_PROBE_TIMEOUT_MS
             )
-                this.#drop(4000, 'The daemon stopped answering');
+                this.#confirmSilence();
             return;
         }
         if (this.#inFlight.size === 0 && this.#subscriptions.size === 0) return;
         if (now - this.#lastFrameAt < SOCKET_IDLE_MS) return;
-        const id = this.#nextId('probe');
-        this.#probe = { id, sentAt: now };
-        this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'subscribe', id }));
+        this.#sendProbe(now);
+    }
+
+    /**
+     * A probe timed out, but the timer may have fired first after the window's main thread was busy, with the daemon's frames still waiting to be
+     * read. Yield once so they arrive, then drop the socket only when it is still the same one and still silent.
+     */
+    #confirmSilence(): void {
+        if (this.#confirming) return;
+        this.#confirming = true;
+        const socket = this.#socket;
+        setTimeout(() => {
+            this.#confirming = false;
+            if (this.#closed || !this.#ready || !this.#probe || this.#socket !== socket) return;
+            const now = this.#now();
+            if (now - this.#lastFrameAt < SOCKET_PROBE_TIMEOUT_MS) return;
+            this.#drop(4000, 'The daemon stopped answering');
+        }, 0);
+    }
+
+    #unconfirmedSubscription(now: number): boolean {
+        for (const subscription of this.#subscriptions.values()) {
+            if (subscription.sentAt !== undefined && now - subscription.sentAt >= SOCKET_PROBE_TIMEOUT_MS) return true;
+        }
+        return false;
     }
 
     /** Nothing waits and nothing follows: no reconnect is pending for this session. */

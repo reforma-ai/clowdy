@@ -1,11 +1,14 @@
 import * as m from '@clowdy/i18n/messages';
+import { folderNames } from '@clowdy/protocol';
 
+import { chatFolder, resolveSelection, visibleChats } from '../features/agents/agentTree';
 import { openNewChat } from '../features/agents/openNewChat';
 import { SETTINGS_COMMAND, SETTINGS_KEYS } from '../features/settings/commands';
 import { openProject } from '../features/settings/projects/projectActions';
 import { SIDE_CHATS_COMMAND, SIDE_CHATS_KEYS } from '../features/sideChats/commands';
 import { sideChatsOf } from '../features/sideChats/sideChatsStore';
 import {
+    resolveCloseTarget,
     SIDE_PANEL_COMMAND,
     SIDE_PANEL_EXPAND_COMMAND,
     SIDE_PANEL_EXPAND_KEYS,
@@ -16,6 +19,7 @@ import {
     TERMINAL_COMMAND,
     TERMINAL_KEYS,
 } from '../features/sidePanel';
+import { chatPlace, currentPlace } from '../features/sidePanel/currentPlace';
 import { panelTabBeforeAsk } from '../features/sidePanel/infoSelection';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import {
@@ -32,6 +36,9 @@ import type { NavHistory, RootStore } from '../stores';
 
 /** The id of the command that starts a chat, which the New chat row asks for its hint. */
 export const NEW_CHAT_COMMAND = 'chats.new';
+
+/** The id of the command that closes the active tab, panel, or chat. */
+export const CLOSE_COMMAND = 'shell.close';
 
 /** The brackets by their physical keys: on a Cyrillic layout the key at `[` types a letter, and the key event names no bracket. */
 const BACK_KEYS = '$mod+BracketLeft';
@@ -98,6 +105,29 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
             when: () => root.selectedProjectId !== null && (root.hasActivePlace ?? !root.backendOnlySelected),
             handler: () => {
                 newChatFromShell(root);
+            },
+        },
+        {
+            id: CLOSE_COMMAND,
+            title: m.desktop_settings_command_close(),
+            group: 'General',
+            keys: '$mod+w',
+            inInputs: true,
+            when: () =>
+                resolveCloseTarget(document.activeElement) !== undefined || closeableChatContext(root) !== undefined,
+            focus: () => resolveCloseTarget(document.activeElement) !== 'passthrough',
+            handler: event => {
+                const targetElement =
+                    event.target instanceof Element ? event.target : (document.activeElement as Element | null);
+                const target = resolveCloseTarget(targetElement ?? document.activeElement);
+
+                if (target === 'passthrough') return;
+                if (target) {
+                    target.close();
+                    return;
+                }
+
+                closeChatToCheckout(root);
             },
         },
         {
@@ -249,8 +279,9 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
 /** Starts the shell's New chat action from a registered key or a focused native page. */
 export function newChatFromShell(root: ShellCommandsRoot) {
     if (!root.selectedProjectId) return;
-    if (root.selectedProject?.backendOnly) {
-        const panelBinding = root.panelPlaceBinding?.();
+    const ui = root.ui.forProject(root.selectedProjectId);
+    if (root.selectedProject?.backendOnly || ui.checkout?.daemonId) {
+        const panelBinding = ui.checkout ? undefined : root.panelPlaceBinding?.();
         const activeBinding = root.activePlaceBinding?.(root.selectedProjectId);
         const placeBinding =
             panelBinding?.status === 'connected' && panelBinding.state
@@ -260,14 +291,70 @@ export function newChatFromShell(root: ShellCommandsRoot) {
                   : undefined;
         if (!placeBinding?.state) return;
         root.ui.closeSettings();
-        openNewChat(
-            placeBinding.state,
-            root.ui.forProject(root.selectedProjectId),
-            undefined,
-            placeBinding.isLocal ? null : placeBinding.daemonId
-        );
+        openNewChat(placeBinding.state, ui, undefined, placeBinding.isLocal ? null : placeBinding.daemonId);
         return;
     }
     root.ui.closeSettings();
-    openNewChat(root.selectedProject, root.ui.forProject(root.selectedProjectId));
+    openNewChat(root.selectedProject, ui);
+}
+
+function closeableChatContext(root: ShellCommandsRoot) {
+    const spaceProject = root.selectedProject;
+    const ui = root.selectedProjectUi;
+
+    if (!root.showsProjectScreen || !spaceProject || !ui || ui.checkout) return undefined;
+
+    const activeBinding = root.activePlaceBinding?.(spaceProject.id);
+
+    if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') return undefined;
+
+    const activeProject = activeBinding?.state ?? spaceProject;
+
+    if (!activeProject?.project?.folders?.length) return undefined;
+
+    const chats = visibleChats([...activeProject.chats.values()], ui.chatOrder);
+    const selection = resolveSelection(
+        activeProject.chats,
+        chats,
+        activeProject.runs,
+        ui.chatId,
+        ui.runId,
+        ui.draft,
+        false
+    );
+
+    if (!ui.draft && !selection.chat && !selection.run) return undefined;
+
+    return { ui, activeBinding, activeProject, selection };
+}
+
+function closeChatToCheckout(root: ShellCommandsRoot): void {
+    const context = closeableChatContext(root);
+
+    if (!context) return;
+
+    const { ui, activeBinding, activeProject, selection } = context;
+    const folders = activeProject.project.folders;
+    const displayedChat = ui.draft
+        ? undefined
+        : (selection.chat ?? (selection.run?.chatId ? activeProject.chats.get(selection.run.chatId) : undefined));
+    const place = displayedChat
+        ? chatPlace(folders, displayedChat, chatFolder(activeProject.chats, folders, displayedChat.id)?.folder)
+        : currentPlace(activeProject, ui);
+    const folderIndex = folders.findIndex(candidate => candidate.id === place.folder.id);
+    const folderName = folderNames(folders)[Math.max(0, folderIndex)] ?? place.folder.path;
+    const title = place.workspace ? place.workspace.branch || folderName : folderName;
+    const daemonId =
+        ui.draft && ui.draftDaemonId !== undefined
+            ? ui.draftDaemonId
+            : activeBinding && !activeBinding.isLocal
+              ? activeBinding.daemonId
+              : null;
+
+    ui.openCheckout({
+        folder: place.folder,
+        ...(place.workspace && { workspace: place.workspace }),
+        title,
+        daemonId,
+    });
 }

@@ -9,6 +9,8 @@
 }
 
 .archive {
+    @ruleset typography-label-sm;
+
     align-self: flex-start;
-    color: var(--color-secondary-muted-text);
+    padding-block: var(--spacing-4);
 }

@@ -1643,6 +1643,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'task_start',
             'task_unarchive',
             'task_update',
+            'thread_archive',
             'thread_list',
             'thread_log',
             'thread_output',
@@ -1656,6 +1657,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'workflow_status',
             'workflow_stop',
             'workflow_validate',
+            'worktree_move',
             'worktree_name',
         ]);
 

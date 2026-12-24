@@ -14,9 +14,11 @@
     min-height: 0;
 }
 
-/* The rows sit 4px in from the column's edges, with room above the first heading. */
+/* The rows sit 4px in from the column's edges. */
 .content {
-    padding: calc(var(--spacing-lg) - var(--spacing-xxs)) var(--spacing-xs) var(--spacing-lg);
+    --source-control-outer-inset: var(--spacing-xs);
+
+    padding: calc(var(--spacing-lg) - var(--spacing-xxs)) var(--source-control-outer-inset) var(--spacing-lg);
 }
 
 .footer {

@@ -27,3 +27,99 @@
     align-self: flex-start;
     padding: var(--spacing-sm);
 }
+
+/* Centre the overview when it fits and let the whole surface scroll on a short window. */
+.checkoutScroll {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--spacing-xl);
+}
+
+.checkout {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+    width: min(100%, 27rem);
+    margin: auto;
+    container-type: inline-size;
+}
+
+.checkoutHeader {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    margin-block-end: var(--spacing-md);
+}
+
+.checkoutTitle {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    flex-wrap: wrap;
+}
+
+.checkoutTitle > svg {
+    flex: none;
+    width: var(--spacing-20);
+    height: var(--spacing-20);
+}
+
+.checkoutBranch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.checkoutBranch:not(:hover, :has([data-focus-visible])) .checkoutCopyBranch {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.checkoutActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-md);
+}
+
+.checkoutButton {
+    --clowdy-button-justify: flex-start;
+    --clowdy-button-padding-inline: calc(var(--spacing-lg) - var(--clowdy-button-border-width));
+    --clowdy-button-radius: var(--radius-md);
+}
+
+.checkoutRemove {
+    --clowdy-button-border: var(--color-danger-border);
+    --clowdy-button-border--hover: var(--color-danger-border-hover);
+}
+
+.checkoutButton svg,
+.checkoutPath svg {
+    flex: none;
+}
+
+.checkoutArchiveContent {
+    width: 100%;
+}
+
+.checkoutArchiveContent > svg:last-child {
+    margin-inline-start: auto;
+}
+
+@container (max-width: 21rem) {
+    .checkoutActions > .checkoutButton:nth-of-type(n + 3) {
+        grid-column: 1 / -1;
+    }
+}
+
+.checkoutFooter {
+    display: flex;
+    justify-content: center;
+    border-top: 1px solid var(--color-surface-border);
+    padding-block-start: var(--spacing-xl);
+}

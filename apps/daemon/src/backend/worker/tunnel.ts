@@ -1,13 +1,12 @@
 import {
     type BackendWorkspaceRoute,
-    backendWorkspaceBody,
     classifyBackendWorkspaceRoute,
+    getBackendWorkspaceOperation,
     INTERACTIVE_HIGH_WATER_BYTES,
-    isOwnerOnlyWorkspaceMutation,
     isTerminalSize,
     MAX_INTERACTIVE_BUFFERED_BYTES,
-    parseBackendWorkspaceBody,
     type TerminalClientMessage,
+    validateBackendWorkspaceJsonBody,
 } from '@clowdy/protocol';
 
 import { type ActorContext, assertProjectAccess, LOCAL_OWNER_ACTOR, memberActor } from '../../actor';
@@ -27,7 +26,7 @@ import type { TunnelActor } from './workspace';
 export type InProcessDispatch = (request: Request, actor: ActorContext) => Promise<Response>;
 
 const STREAM_HIGH_WATER = 1024 * 1024;
-const INTERACTIVE_STREAM_HIGH_WATER = MAX_INTERACTIVE_BUFFERED_BYTES;
+const INTERACTIVE_STREAM_HIGH_WATER = INTERACTIVE_HIGH_WATER_BYTES;
 const WATCH_HIGH_WATER = 1024 * 1024;
 
 function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, actor: TunnelActor): ActorContext {
@@ -77,7 +76,9 @@ function openInteractiveTunnel(
     let session: InteractiveSession | undefined;
 
     const bufferedAmount = () =>
-        closed ? 0 : Math.max(0, INTERACTIVE_STREAM_HIGH_WATER - (controller.desiredSize ?? 0));
+        closed || controller.desiredSize === null
+            ? 0
+            : Math.max(0, INTERACTIVE_STREAM_HIGH_WATER - controller.desiredSize);
 
     const closeAll = () => {
         if (closed) return;
@@ -99,7 +100,10 @@ function openInteractiveTunnel(
                     session?.drain();
                 }
             },
-            cancel: closeAll,
+            cancel: () => {
+                session?.closedBySocket();
+                closeAll();
+            },
         },
         { highWaterMark: INTERACTIVE_STREAM_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
     );
@@ -107,7 +111,7 @@ function openInteractiveTunnel(
     session = new InteractiveSession(
         {
             send: text => {
-                if (closed) return 0;
+                if (closed || controller.desiredSize === null) return 0;
                 const frame = tunnelFrame(text);
                 if (bufferedAmount() + frame.length > MAX_INTERACTIVE_BUFFERED_BYTES) return 0;
                 controller.enqueue(frame);
@@ -126,7 +130,8 @@ function openInteractiveTunnel(
                 if (!route) {
                     return failure('unauthorized', 'This daemon request is not supported', undefined, undefined, 403);
                 }
-                if (route.ownerOnly && !actor.owner) {
+                const spec = getBackendWorkspaceOperation(route.operation);
+                if (spec.ownerOnly && !actor.owner) {
                     return failure(
                         'unauthorized',
                         'Only the machine owner can access this endpoint',
@@ -135,24 +140,25 @@ function openInteractiveTunnel(
                         403
                     );
                 }
-                const bodyKind = backendWorkspaceBody(route.operation);
-                if (bodyKind === 'bytes') {
+                if (spec.body === 'bytes') {
                     return failure('unauthorized', 'This daemon request is not supported', undefined, undefined, 403);
                 }
-                if (bodyKind === 'json') {
-                    const text = await request.text();
-                    const canonical = parseBackendWorkspaceBody(route.operation, text);
-                    if (canonical === null) {
-                        return failure('invalid', 'This daemon request body is not supported');
-                    }
-                    if (!actor.owner && isOwnerOnlyWorkspaceMutation(route.operation, canonical)) {
-                        return failure(
-                            'unauthorized',
-                            'Only the machine owner can run this command',
-                            undefined,
-                            undefined,
-                            403
-                        );
+                if (spec.body === 'json') {
+                    const checked = validateBackendWorkspaceJsonBody(
+                        route.operation,
+                        await request.text(),
+                        actor.owner
+                    );
+                    if (!checked.ok) {
+                        return checked.reason === 'owner_only'
+                            ? failure(
+                                  'unauthorized',
+                                  'Only the machine owner can run this command',
+                                  undefined,
+                                  undefined,
+                                  403
+                              )
+                            : failure('invalid', 'This daemon request body is not supported');
                     }
                     const nextHeaders = new Headers(request.headers);
                     nextHeaders.set('content-type', 'application/json');
@@ -160,7 +166,7 @@ function openInteractiveTunnel(
                         new Request(request.url, {
                             method: request.method,
                             headers: nextHeaders,
-                            body: canonical,
+                            body: checked.canonical,
                             signal: request.signal,
                         }),
                         actor
@@ -174,7 +180,9 @@ function openInteractiveTunnel(
                 );
             },
             actor
-        )
+        ),
+        undefined,
+        'backend-tunnel'
     );
 
     const onAbort = () => {
@@ -250,6 +258,11 @@ function openTerminalTunnel(
                 return;
             }
             controller.enqueue(frame);
+        },
+        busy: (busy: boolean) => {
+            if (closed) return;
+            const frame = tunnelFrame(JSON.stringify({ type: 'busy', busy }));
+            if ((controller.desiredSize ?? 0) >= frame.length) controller.enqueue(frame);
         },
         exit: (exitCode: number) => {
             if (closed) return;
@@ -404,8 +417,9 @@ export function createWorkerTunnelHandler(
         }
 
         const actorContext = actorContextOf(workerStore, init.membership, init.actor);
+        const spec = getBackendWorkspaceOperation(route.operation);
 
-        if (route.ownerOnly && !actorContext.owner) {
+        if (spec.ownerOnly && !actorContext.owner) {
             return failure(
                 'unauthorized',
                 'Only the machine owner can access this endpoint',
@@ -415,26 +429,29 @@ export function createWorkerTunnelHandler(
             );
         }
 
-        if (
-            !actorContext.owner &&
-            typeof init.body === 'string' &&
-            isOwnerOnlyWorkspaceMutation(route.operation, init.body)
-        ) {
-            return failure('unauthorized', 'Only the machine owner can run this command', undefined, undefined, 403);
+        let body = init.body;
+        if (spec.body === 'json' && typeof body === 'string') {
+            const checked = validateBackendWorkspaceJsonBody(route.operation, body, actorContext.owner);
+            if (!checked.ok) {
+                return checked.reason === 'owner_only'
+                    ? failure('unauthorized', 'Only the machine owner can run this command', undefined, undefined, 403)
+                    : failure('invalid', 'This daemon request body is not supported');
+            }
+            body = checked.canonical;
         }
 
         if (route.operation === 'interactive') {
-            if (!(init.body instanceof ReadableStream)) {
+            if (!(body instanceof ReadableStream)) {
                 return failure('invalid', 'Interactive stream input required');
             }
-            return openInteractiveTunnel(services, httpDispatch, actorContext, init.body, init.signal);
+            return openInteractiveTunnel(services, httpDispatch, actorContext, body, init.signal);
         }
 
         if (route.operation === 'terminal-stream') {
-            if (!(init.body instanceof ReadableStream)) {
+            if (!(body instanceof ReadableStream)) {
                 return failure('invalid', 'Terminal stream input required');
             }
-            return openTerminalTunnel(services, actorContext, route.target, init.body, init.signal);
+            return openTerminalTunnel(services, actorContext, route.target, body, init.signal);
         }
 
         if (route.operation === 'fs-watch-socket') {
@@ -444,9 +461,9 @@ export function createWorkerTunnelHandler(
         const request = new Request(`http://127.0.0.1${route.target}`, {
             method: route.method,
             headers: init.headers,
-            ...(init.body !== undefined && {
-                body: init.body,
-                ...(typeof init.body !== 'string' && { duplex: 'half' }),
+            ...(body !== undefined && {
+                body,
+                ...(typeof body !== 'string' && { duplex: 'half' }),
             }),
             signal: init.signal,
         } as RequestInit);

@@ -29,10 +29,21 @@ import { getChat, listChatDescendants, listChildChats } from '../db/chats';
 import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
+import { listWorkflowRuns } from '../db/workflowRuns';
 import { getWorkspace } from '../db/workspaces';
-import { chatDepth, chatFolder, createChat, firstWords, inSameTree, isBelow, requireChat } from '../domain/chats';
+import {
+    archiveStoppedChats,
+    chatDepth,
+    chatFolder,
+    createChat,
+    firstWords,
+    inSameTree,
+    isBelow,
+    requireChat,
+    stoppedSubtree,
+} from '../domain/chats';
 import { linkChatTask, linkRunTask, requireNotArchived, requireStartableTask, resolveTask } from '../domain/tasks';
-import { branchNameFor, readRepository } from '../domain/workspaces';
+import { assertChatAvailable, branchNameFor, readRepository } from '../domain/workspaces';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
@@ -155,7 +166,9 @@ export function describeItem({ body }: StreamItem): string {
         case 'session-handoff':
             return body.reason === 'provider'
                 ? `Chat handed off to ${body.providerName}`
-                : 'Context refreshed after inactivity';
+                : body.reason === 'compact'
+                  ? 'Context compacted into a fresh session'
+                  : 'Context refreshed after inactivity';
         default:
             return `${body.kind}: ${clip(oneLine(body.text), 300)}`;
     }
@@ -306,6 +319,11 @@ export class ThreadService {
     /** Remove undelivered reports when a thread leaves its parent. */
     forgetNotice(parentId: string, threadId: string): void {
         this.deps.notices.detach(parentId, threadId);
+    }
+
+    /** Closes idle provider sessions of threads about to move to another folder or worktree. */
+    async closeIdleSessionsForMove(runIds: readonly string[]): Promise<void> {
+        await Promise.all(runIds.map(runId => this.deps.driver.closeIdleSessionForMove(runId)));
     }
 
     /**
@@ -799,6 +817,47 @@ export class ThreadService {
             }
 
             return { stopped, state: threadState(runs.require(run.id)) };
+        });
+    }
+
+    /**
+     * Archives a finished or stopped thread below the caller along with its descendants, keeping its history in Archive and leaving any worktree on disk
+     * untouched. Refuses if the thread, a descendant, or a workflow started by them is still running.
+     */
+    archive(caller: Run, threadId: string): { threadId: string; title: string; archived: true } {
+        const { store, notices } = this.deps;
+
+        return store.tx(() => {
+            this.requireLive(caller);
+
+            const archiver = this.callerChat(caller);
+            const target = this.thread(threadId);
+
+            if (!isBelow(store, archiver.id, target)) {
+                throw invalid(
+                    `"${target.title}" (${target.id}) is not below you. You can archive only your own threads and theirs.`
+                );
+            }
+
+            const subtree = [target, ...listChatDescendants(store.db, target.id).map(entry => entry.chat)];
+            if (
+                subtree.some(
+                    member =>
+                        listWorkflowRuns(store.db, { originChatId: member.id, states: ['queued', 'running'] }).length >
+                        0
+                )
+            ) {
+                throw conflict('Stop the thread’s running workflows before archiving it');
+            }
+
+            assertChatAvailable(store, target.id);
+            archiveStoppedChats(store, stoppedSubtree(store, target));
+            const archived = requireChat(store, target.id);
+            for (const member of subtree) {
+                if (member.parentChatId) notices.consume(member.parentChatId, member.id);
+            }
+
+            return { threadId: archived.id, title: archived.title, archived: true };
         });
     }
 

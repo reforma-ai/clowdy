@@ -1,6 +1,12 @@
-import { ROUTES } from '@clowdy/protocol';
+import {
+    PROTOCOL_VERSION,
+    ROUTES,
+    type ServerAutoUpdateSettings,
+    type ServerUpdateOperation,
+    type ServerUpdateStatus,
+} from '@clowdy/protocol';
 
-import { parseHealth } from '../daemonProbe';
+import { daemonCaller } from '../backends/localBackend';
 import {
     type ConnectionDeps,
     type ConnectionTimings,
@@ -14,7 +20,6 @@ import { closeControlMaster, RemoteError } from './ssh';
 import { type EnvironmentStore } from './store';
 import { confirmHostKey } from './trust';
 import { uninstallServer } from './uninstall';
-import { probeUpdateTarget } from './updateProbe';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
 import type { RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
@@ -30,7 +35,10 @@ export interface RemoteActions {
     trust: (id: unknown, fingerprint: unknown) => Promise<void>;
     install: (id: unknown, operationId?: unknown) => Promise<void>;
     checkInstall: (id: unknown) => Promise<void>;
+    checkServerUpdate: (id: unknown) => Promise<ServerUpdateStatus>;
+    applyServerUpdate: (id: unknown, version: unknown) => Promise<ServerUpdateOperation>;
     checkUpdate: (id: unknown) => Promise<{ version: number; available: boolean }>;
+    serverAutoUpdate: (id: unknown, enabled?: unknown) => Promise<ServerAutoUpdateSettings | null>;
     update: (id: unknown, operationId?: unknown) => Promise<void>;
     uninstall: (id: unknown, purge?: unknown) => Promise<void>;
 }
@@ -43,7 +51,11 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     /** Called when an SSH tunnel closes so dependent workspace proxies can fall back or stop. */
     daemonDisconnected?: (environmentId: string) => void;
     /** Pairs a connected SSH daemon into the local and remote backends through its tunnel. */
-    pairDaemon?: (environment: RemoteEnvironment, address: DaemonAddress) => Promise<{ machineId?: string } | void>;
+    pairDaemon?: (
+        environment: RemoteEnvironment,
+        address: DaemonAddress,
+        isCurrent: () => boolean
+    ) => Promise<{ machineId?: string } | void>;
     /** Cleans up an enrolled machine on the local backend when its SSH entry is removed. */
     onMachineRemoved?: (machineId: string) => Promise<void> | void;
     /** For tests: how a connection is made. */
@@ -71,6 +83,8 @@ export class RemoteService implements RemoteActions {
     #queue: Promise<unknown> = Promise.resolve();
     #pairQueue: Promise<unknown> = Promise.resolve();
     #disposed = false;
+    #paused = false;
+    #connectionOperations = new AbortController();
     #packageSource?: PackageSource;
     #installAbort?: AbortController;
     #installPending = false;
@@ -109,6 +123,12 @@ export class RemoteService implements RemoteActions {
         return this.#connections.get(id)?.address;
     }
 
+    /** Nudges any reconnecting SSH environments to try again at once after wake. */
+    reconnectNow(): void {
+        if (this.#disposed) return;
+        for (const connection of this.#connections.values()) connection.reconnectNow();
+    }
+
     onChange(listener: (state: RemoteState) => void): () => void {
         this.#listeners.add(listener);
 
@@ -118,6 +138,7 @@ export class RemoteService implements RemoteActions {
     /** Ends every `ssh` this service started, without waiting, and starts none after: for the app's exit. */
     dispose(): void {
         this.#disposed = true;
+        this.#connectionOperations.abort();
         const targets = [...this.#connections.values()].map(connection => connection.environment);
         for (const id of this.#connections.keys()) this.#bumpGeneration(id);
         for (const pending of this.#pendingChecks.values()) pending.abort.abort();
@@ -143,6 +164,21 @@ export class RemoteService implements RemoteActions {
             const validated = store.validate(rawInput);
             const sameTarget =
                 before !== undefined && connectionKey({ ...validated, id: before.id }) === connectionKey(before);
+            const changedTarget = before !== undefined && !sameTarget;
+            const sameMachine =
+                before !== undefined &&
+                before.host === validated.host &&
+                before.port === validated.port &&
+                before.user === validated.user &&
+                before.dataDir === validated.dataDir;
+            if (
+                changedTarget &&
+                (this.#installingId === before.id ||
+                    this.#updatingId === before.id ||
+                    this.#uninstallingId === before.id)
+            ) {
+                throw new RemoteInputError('Wait for the server operation to finish before editing the SSH connection');
+            }
             const preserved: Record<string, unknown> =
                 typeof rawInput === 'object' && rawInput !== null
                     ? {
@@ -151,25 +187,53 @@ export class RemoteService implements RemoteActions {
                               (rawInput as { autoConnect?: unknown }).autoConnect === undefined && {
                                   autoConnect: false,
                               }),
-                          ...(before?.remoteMachineIds &&
+                          ...(sameMachine &&
+                              before.remoteMachineIds &&
                               (rawInput as { remoteMachineIds?: unknown }).remoteMachineIds === undefined && {
                                   remoteMachineIds: before.remoteMachineIds,
                               }),
-                          ...(sameTarget &&
+                          ...(sameMachine &&
                               before?.distro &&
                               (rawInput as { distro?: unknown }).distro === undefined && {
                                   distro: before.distro,
                               }),
+                          ...(before && !sameMachine && { remoteMachineIds: undefined, distro: undefined }),
                       }
                     : (rawInput as Record<string, unknown>);
-            const saved = await store.save(preserved);
 
-            if (before && connectionKey(before) !== connectionKey(saved)) {
-                if (before.host !== saved.host || before.port !== saved.port) await known.removeEnvironment(saved.id);
-                if (this.#connections.has(saved.id)) await this.#end(saved.id);
+            if (changedTarget) {
+                const reconnect = this.#connections.has(before.id);
+                const generation = this.#generation(before.id);
+                this.#clearCheck(before.id);
+                if (reconnect) await this.#end(before.id);
                 await closeControlMaster(this.#deps.runner, before, this.#deps.paths);
+
+                let saved: RemoteEnvironment | undefined;
+                try {
+                    saved = await store.save(preserved);
+                    if (before.host !== saved.host || before.port !== saved.port)
+                        await known.removeEnvironment(saved.id);
+                } catch (error) {
+                    try {
+                        if (saved) await store.save(before);
+                        if (reconnect && generation === this.#generation(before.id)) {
+                            await this.#connect(before.id).catch(() => undefined);
+                        }
+                    } finally {
+                        this.#emit();
+                    }
+                    throw error;
+                }
+                if (!sameMachine) this.#machineIds.delete(saved.id);
+                if (generation === this.#generation(saved.id)) {
+                    this.#bumpGeneration(saved.id);
+                    if (reconnect && saved.autoConnect !== false) await this.#connect(saved.id);
+                }
+                this.#emit();
+                return saved;
             }
 
+            const saved = await store.save(preserved);
             this.#emit();
 
             return saved;
@@ -178,7 +242,7 @@ export class RemoteService implements RemoteActions {
 
     remove = async (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
-        this.#clearCheck(environmentId);
+        if (this.#deps.store.get(environmentId)?.transport !== 'direct') this.#cancelPending(environmentId);
 
         return this.#serial(async () => {
             const { store, known } = this.#deps;
@@ -198,6 +262,8 @@ export class RemoteService implements RemoteActions {
 
     connect = async (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
+        this.#assertEnabled();
+        const generation = this.#generation(environmentId);
         if (
             this.#installPending &&
             (this.#installingId === environmentId ||
@@ -209,6 +275,8 @@ export class RemoteService implements RemoteActions {
         this.#clearCheck(environmentId);
 
         return this.#serial(async () => {
+            this.#assertEnabled();
+            if (generation !== this.#generation(environmentId)) return;
             const environment = this.#deps.store.get(environmentId);
             if (!environment) throw new RemoteInputError('That environment does not exist');
             if (environment.transport !== 'direct' && environment.autoConnect === false) {
@@ -220,25 +288,74 @@ export class RemoteService implements RemoteActions {
 
     /** Connects all saved SSH environments unless they were explicitly disconnected. */
     async connectAuto(): Promise<void> {
-        if (this.#disposed) return;
-        const targets = this.#deps.store
-            .list()
-            .filter(env => env.transport !== 'direct' && env.autoConnect !== false && !this.#connections.has(env.id));
-        await Promise.all(targets.map(env => this.connect(env.id).catch(() => undefined)));
-    }
-
-    install = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'fresh');
-    update = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'update');
-
-    #hasPackageSource(): this is { readonly packageSource: PackageSource } {
-        return Boolean(
-            this.#packageSource &&
-                this.#packageSource.bundleVersion &&
-                (this.#packageSource.publicKey || this.#packageSource.buildLocalPackage)
+        if (this.#disposed || this.#paused) return;
+        const targets = this.#deps.store.list().filter(environment => environment.transport !== 'direct');
+        await Promise.all(
+            targets.map(({ id }) => {
+                const generation = this.#generation(id);
+                return this.#serial(async () => {
+                    if (this.#disposed || this.#paused || generation !== this.#generation(id)) return;
+                    const environment = this.#deps.store.get(id);
+                    if (!environment || environment.autoConnect === false || this.#connections.has(id)) return;
+                    this.#clearCheck(id);
+                    await this.#connect(id);
+                }).catch(() => undefined);
+            })
         );
     }
 
+    assertCanPause(): void {
+        if (this.#installPending) throw new RemoteInputError('Wait for the server operation to finish before pausing');
+    }
+
+    setPaused(paused: boolean): void {
+        if (paused === this.#paused) return;
+        this.#paused = paused;
+        if (!paused) {
+            this.#connectionOperations = new AbortController();
+            void this.connectAuto();
+            return;
+        }
+        this.#connectionOperations.abort(new RemoteInputError('Remote device connections are paused'));
+
+        const targets = this.#deps.store.list().filter(environment => environment.transport !== 'direct');
+        const stopping = Promise.allSettled(
+            targets.map(({ id }) => {
+                this.#bumpGeneration(id);
+                this.#clearCheck(id);
+                return this.#end(id);
+            })
+        );
+        // A fast resume waits for the old forwards and control masters to close.
+        void this.#serial(async () => {
+            await stopping;
+            const { runner, paths } = this.#deps;
+            await Promise.allSettled(targets.map(environment => closeControlMaster(runner, environment, paths)));
+        });
+        this.#emit();
+    }
+
+    #assertEnabled(): void {
+        if (this.#paused) throw new RemoteInputError('Remote device connections are paused');
+    }
+
+    install = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId);
+    update = async (id: unknown, _operationId?: unknown): Promise<void> => {
+        const status = await this.checkServerUpdate(id);
+        if (!status.supported) throw new RemoteInputError(status.reason);
+        if (status.availableVersion !== null) {
+            const operation = await this.applyServerUpdate(id, status.availableVersion);
+            if (operation.status === 'failed' || operation.status === 'busy')
+                throw new Error(operation.detail ?? 'Server update could not start');
+        }
+    };
+
+    #hasPackageSource(): this is { readonly packageSource: PackageSource } {
+        return Boolean(this.#packageSource && this.#packageSource.bundleVersion && this.#packageSource.publicKey);
+    }
+
     uninstall = async (id: unknown, purge: unknown = false): Promise<void> => {
+        this.#assertEnabled();
         if (purge !== undefined && typeof purge !== 'boolean') throw new RemoteInputError('Invalid uninstall request');
         const environmentId = parseRemoteId(id);
         if (this.#installPending) throw new RemoteInputError('Another server operation is already in progress');
@@ -284,27 +401,90 @@ export class RemoteService implements RemoteActions {
         }
     };
 
-    checkUpdate = (id: unknown): Promise<{ version: number; available: boolean }> =>
-        this.#serial(async () => {
-            const environmentId = parseRemoteId(id);
-            const environment = this.#deps.store.get(environmentId);
-            const status = this.#statuses.get(environmentId);
-            if (!environment || status?.state !== 'connected')
-                throw new RemoteInputError('Connect to the server before checking for updates');
-            if (environment.transport === 'direct') throw new RemoteInputError('Update this server manually');
-            if (!this.#packageSource || !this.#hasPackageSource())
-                throw new Error('Automatic server updates are unavailable in this development build');
-            const { version, available } = await probeUpdateTarget(
-                environment,
-                this.#deps.runner,
-                this.#deps.paths,
-                this.#deps.known,
-                this.#packageSource.bundleVersion
-            );
-            return { version, available };
+    #updateCaller(id: unknown) {
+        const environmentId = parseRemoteId(id);
+        const address = this.address(environmentId);
+        if (
+            this.#paused ||
+            this.#disposed ||
+            this.#statuses.get(environmentId)?.state !== 'connected' ||
+            !address ||
+            this.#deps.store.get(environmentId)?.transport === 'direct'
+        ) {
+            throw new RemoteInputError('Connect to the server to manage updates');
+        }
+        return daemonCaller({
+            port: Number(new URL(address.url).port),
+            token: address.token,
+            protocol: PROTOCOL_VERSION,
         });
+    }
 
-    #runInstall = async (id: unknown, operationId: unknown, mode: 'fresh' | 'update'): Promise<void> => {
+    checkServerUpdate = async (id: unknown): Promise<ServerUpdateStatus> => {
+        const response = await this.#updateCaller(id)('GET', ROUTES.serverUpdate);
+        if (response.status === 404)
+            return { supported: false, reason: 'This server does not support managed updates' };
+        if (
+            response.status !== 200 ||
+            !response.body ||
+            typeof response.body !== 'object' ||
+            !('supported' in response.body)
+        )
+            throw new Error('Could not check server updates');
+        return response.body as ServerUpdateStatus;
+    };
+
+    applyServerUpdate = async (id: unknown, version: unknown): Promise<ServerUpdateOperation> => {
+        if (typeof version !== 'number' || !Number.isSafeInteger(version) || version <= 0)
+            throw new RemoteInputError('Invalid server update version');
+        const response = await this.#updateCaller(id)('POST', ROUTES.serverUpdate, { version });
+        if (
+            (response.status !== 200 && response.status !== 202) ||
+            !response.body ||
+            typeof response.body !== 'object' ||
+            !('status' in response.body)
+        )
+            throw new Error('Could not start server update');
+        return response.body as ServerUpdateOperation;
+    };
+
+    checkUpdate = async (id: unknown): Promise<{ version: number; available: boolean }> => {
+        const status = await this.checkServerUpdate(id);
+        if (!status.supported) throw new RemoteInputError(status.reason);
+        return { version: status.installedVersion, available: status.availableVersion !== null };
+    };
+
+    serverAutoUpdate = async (id: unknown, enabled?: unknown): Promise<ServerAutoUpdateSettings | null> => {
+        const environmentId = parseRemoteId(id);
+        if (enabled !== undefined && typeof enabled !== 'boolean') {
+            throw new RemoteInputError('Invalid automatic update setting');
+        }
+        const address = this.address(environmentId);
+        if (this.#paused || this.#disposed || this.#statuses.get(environmentId)?.state !== 'connected' || !address) {
+            throw new RemoteInputError('Connect to the server to manage automatic updates');
+        }
+        const call = daemonCaller({
+            port: Number(new URL(address.url).port),
+            token: address.token,
+            protocol: PROTOCOL_VERSION,
+        });
+        const response = await call(
+            enabled === undefined ? 'GET' : 'POST',
+            ROUTES.serverAutoUpdate,
+            enabled === undefined ? undefined : { enabled }
+        );
+        if (enabled === undefined && (response.status === 404 || (response.status === 200 && response.body === null))) {
+            return null;
+        }
+        const actual = (response.body as Partial<ServerAutoUpdateSettings> | null)?.enabled;
+        if (response.status !== 200 || typeof actual !== 'boolean') {
+            throw new Error('Could not read or change automatic updates on the server');
+        }
+        return { enabled: actual };
+    };
+
+    #runInstall = async (id: unknown, operationId: unknown): Promise<void> => {
+        this.#assertEnabled();
         if (operationId !== undefined && (typeof operationId !== 'string' || !/^[a-f0-9-]{36}$/i.test(operationId)))
             throw new RemoteInputError('Invalid installation request');
         const environmentId = parseRemoteId(id);
@@ -313,11 +493,7 @@ export class RemoteService implements RemoteActions {
         const busy = this.#installPending;
         if (!busy) {
             this.#installPending = true;
-            if (mode === 'fresh') this.#installingId = environmentId;
-            else {
-                this.#updatingId = environmentId;
-                this.#updateResult = undefined;
-            }
+            this.#installingId = environmentId;
         }
         if (typeof operationId === 'string') {
             if (this.#installations.size >= 64) {
@@ -336,36 +512,17 @@ export class RemoteService implements RemoteActions {
                     throw new RemoteInputError('Installation was cancelled');
                 const environment = this.#deps.store.get(environmentId);
                 const status = this.#statuses.get(environmentId);
-                if (
-                    !environment ||
-                    (mode === 'fresh'
-                        ? status?.state !== 'failed' || status.failure !== 'no-daemon'
-                        : status?.state !== 'connected')
-                ) {
+                if (!environment || status?.state !== 'failed' || status.failure !== 'no-daemon') {
                     throw new RemoteInputError('Connect to the server and verify its host key before installing');
                 }
                 if (environment.transport === 'direct')
                     throw new RemoteInputError('Install or update this server manually');
                 if (!this.#packageSource || !this.#hasPackageSource()) {
                     throw new Error(
-                        mode === 'update'
-                            ? 'Automatic server updates are unavailable in this development build'
-                            : 'Automatic server installation is unavailable in this development build. Run ./clowdy server install from the repository checkout instead'
+                        'Automatic server installation is unavailable in this development build. Run ./clowdy server install from the repository checkout instead'
                     );
                 }
                 if (this.#disposed) throw new Error('The app is closing');
-                if (mode === 'update') {
-                    const address = this.address(environmentId);
-                    if (!address) throw new Error('Server health is unavailable. Reconnect and try again');
-                    const port = Number(new URL(address.url).port);
-                    const answer = await this.#deps.get(port, ROUTES.health, { timeoutMs: 2000 });
-                    const health =
-                        answer.kind === 'answer' && answer.status === 200 ? parseHealth(answer.body) : undefined;
-                    if (health?.activeRuns === undefined)
-                        throw new Error('Server health is unavailable. Reconnect and try again');
-                    if (health.activeRuns > 0)
-                        throw new Error('Chats are active on the server. Wait for them to finish and try again');
-                }
                 if (generation !== this.#generation(environmentId) || this.#disposed)
                     throw new RemoteInputError('Operation was cancelled');
                 const abort = new AbortController();
@@ -378,20 +535,15 @@ export class RemoteService implements RemoteActions {
                         this.#deps.paths,
                         this.#deps.known,
                         this.#packageSource,
-                        abort.signal,
-                        mode
+                        abort.signal
                     );
                     abort.signal.throwIfAborted();
                     const nextStatus = await this.#connect(environmentId);
                     abort.signal.throwIfAborted();
                     if (nextStatus.state !== 'connected')
                         throw new Error(
-                            mode === 'update'
-                                ? 'Update finished, but the server did not connect. Check the server and try again'
-                                : 'Installation finished, but the server did not connect. Check the server and try again'
+                            'Installation finished, but the server did not connect. Check the server and try again'
                         );
-                    if (mode === 'update')
-                        this.#updateResult = { id: environmentId, message: 'Server updated', failed: false };
                     if (typeof operationId === 'string') this.#installations.set(operationId, 'succeeded');
                     this.#emit();
                 } catch (error) {
@@ -412,12 +564,6 @@ export class RemoteService implements RemoteActions {
                 }
             });
         } catch (error) {
-            if (mode === 'update')
-                this.#updateResult = {
-                    id: environmentId,
-                    message: error instanceof Error ? error.message : 'Server update failed',
-                    failed: true,
-                };
             if (typeof operationId === 'string') this.#installations.set(operationId, 'failed');
             this.#emit();
             throw error;
@@ -432,6 +578,7 @@ export class RemoteService implements RemoteActions {
     };
 
     checkInstall = async (id: unknown): Promise<void> => {
+        this.#assertEnabled();
         const environmentId = parseRemoteId(id);
         const generation = this.#generation(environmentId);
         const existing = this.#pendingChecks.get(environmentId);
@@ -459,16 +606,7 @@ export class RemoteService implements RemoteActions {
 
     disconnect = (id: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
-        this.#bumpGeneration(environmentId);
-        this.#clearCheck(environmentId);
-        if (
-            this.#installingId === environmentId ||
-            this.#updatingId === environmentId ||
-            this.#uninstallingId === environmentId
-        ) {
-            this.#installAbort?.abort();
-        }
-        this.#connections.get(environmentId)?.dispose();
+        this.#cancelPending(environmentId);
 
         return this.#serial(async () => {
             const environment = this.#deps.store.get(environmentId);
@@ -483,10 +621,14 @@ export class RemoteService implements RemoteActions {
 
     trust = async (id: unknown, fingerprint: unknown): Promise<void> => {
         const environmentId = parseRemoteId(id);
+        this.#assertEnabled();
+        const generation = this.#generation(environmentId);
         const confirmed = parseFingerprint(fingerprint);
         this.#clearCheck(environmentId);
 
         return this.#serial(async () => {
+            this.#assertEnabled();
+            if (generation !== this.#generation(environmentId)) return;
             const { store, runner, paths, known } = this.#deps;
             const environment = store.get(environmentId);
 
@@ -502,8 +644,10 @@ export class RemoteService implements RemoteActions {
                 throw new RemoteInputError('That is not the host key that was shown');
             }
 
+            const signal = this.#connectionOperations.signal;
             try {
-                const host = await resolveHost(runner, paths, environment, 25_000);
+                const host = await resolveHost(runner, paths, environment, 25_000, signal);
+                signal.throwIfAborted();
 
                 await confirmHostKey(
                     runner,
@@ -515,20 +659,35 @@ export class RemoteService implements RemoteActions {
                         environmentId,
                         label: environment.host,
                     },
-                    confirmed
+                    confirmed,
+                    signal
                 );
             } catch (error) {
                 // The host shows another key than the one confirmed: show the person the one it shows now.
-                if (error instanceof RemoteError && error.failure === 'host-key-changed') {
+                if (!signal.aborted && error instanceof RemoteError && error.failure === 'host-key-changed') {
                     await this.#connect(environmentId);
                 }
 
                 throw error;
             }
 
+            signal.throwIfAborted();
             await this.#connect(environmentId);
         });
     };
+
+    #cancelPending(environmentId: string): void {
+        this.#bumpGeneration(environmentId);
+        this.#clearCheck(environmentId);
+        if (
+            this.#installingId === environmentId ||
+            this.#updatingId === environmentId ||
+            this.#uninstallingId === environmentId
+        ) {
+            this.#installAbort?.abort();
+        }
+        this.#connections.get(environmentId)?.dispose();
+    }
 
     #generation(id: string): number {
         return this.#disconnectGeneration.get(id) ?? 0;
@@ -637,7 +796,7 @@ export class RemoteService implements RemoteActions {
             .then(async () => {
                 if (this.#disposed || this.#connections.get(environment.id) !== connection) return;
                 if (this.#pairedSignatures.get(environment.id) === signature) return;
-                const result = await pairDaemon(environment, address);
+                const result = await pairDaemon(environment, address, () => this.address(environment.id) === address);
                 if (this.#disposed || this.#connections.get(environment.id) !== connection) return;
                 this.#pairedSignatures.set(environment.id, signature);
                 if (result?.machineId) this.#machineIds.set(environment.id, result.machineId);
@@ -649,9 +808,10 @@ export class RemoteService implements RemoteActions {
     }
 
     /** Records persisted remote backend machine IDs for an SSH environment. */
-    setRemoteMachineIds(environmentId: string, nextIds: Record<string, string>): Promise<void> {
-        if (this.#disposed || !this.#deps.store.get(environmentId)) return Promise.resolve();
-        return this.#deps.store.setRemoteMachineIds(environmentId, nextIds);
+    async setRemoteMachineIds(environmentId: string, nextIds: Record<string, string>): Promise<void> {
+        if (this.#disposed || !this.#deps.store.get(environmentId)) return;
+        const changed = await this.#deps.store.setRemoteMachineIds(environmentId, nextIds);
+        if (changed && !this.#disposed) this.#emit();
     }
 
     /** Stops the connection for `id`. */
@@ -667,6 +827,7 @@ export class RemoteService implements RemoteActions {
 
     /** Connects `id` without touching any other connection or the window's primary daemon. */
     async #connect(id: string, { timeoutMs }: { timeoutMs?: number } = {}): Promise<RemoteStatus> {
+        if (this.#paused) return { state: 'idle' };
         const environment = this.#deps.store.get(id);
 
         if (!environment) throw new RemoteInputError('That environment does not exist');
@@ -675,12 +836,13 @@ export class RemoteService implements RemoteActions {
 
         await this.#end(id);
 
-        if (this.#disposed) return { state: 'idle' };
+        if (this.#disposed || this.#paused || generation !== this.#generation(id)) return { state: 'idle' };
 
         let connection: RemoteConnection;
         try {
             connection = await this.#create(environment);
         } catch (error) {
+            if (this.#paused || generation !== this.#generation(id)) return { state: 'idle' };
             const failed: RemoteStatus = {
                 state: 'failed',
                 failure: 'auth',
@@ -690,7 +852,7 @@ export class RemoteService implements RemoteActions {
             this.#emit();
             return failed;
         }
-        if (this.#disposed || generation !== this.#generation(id)) {
+        if (this.#disposed || this.#paused || generation !== this.#generation(id)) {
             connection.dispose();
             return { state: 'idle' };
         }

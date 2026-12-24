@@ -912,12 +912,26 @@ describe('ToolCard', () => {
         expect(container.querySelector('pre')?.textContent).toBe('$ rtk git diff\n\ndiff --git a/a.ts b/a.ts');
     });
 
-    it('discloses both actions and one unassigned output for a compound command', async () => {
-        const command = 'git diff --stat; tail -13 README.md';
-        const output = 'README.md\n 1 file changed, 4 insertions(+)';
+    it.each([
+        {
+            command: 'git diff --stat; tail -13 README.md',
+            output: 'README.md\n 1 file changed, 4 insertions(+)',
+            title: `${m.desktop_shell_git_stat()}; ${m.desktop_tool_verb_read_file()}`,
+        },
+        {
+            command: "sed -n '1,45p' hooks.ts; tail -32 Screen.tsx; cat config.ts list.ts root.ts; head hooks.ts",
+            output: "import { createContext } from 'react';",
+            title: m.desktop_tool_verb_read_files({ count: 5 }),
+        },
+        {
+            command: 'rg first src && rg second src; bun run test first; bun run test second; rg third src',
+            output: '1 pass\n0 fail',
+            title: `${m.desktop_shell_search_code()} ×2; ${m.desktop_shell_test()} ×2; ${m.desktop_shell_search_code()}`,
+        },
+    ])('summarizes $command and keeps its original output available', async ({ command, output, title }) => {
         await draw({ name: 'exec_command', input: { cmd: command }, output });
 
-        expect(header().textContent).toBe(`${m.desktop_shell_git_stat()}; ${m.desktop_tool_verb_read_file()}`);
+        expect(header().textContent).toBe(title);
         await act(async () => header().click());
         expect(container.querySelector('pre')?.textContent).toBe(`$ ${command}\n\n${output}`);
         expect(container.querySelector('[data-shell-result]')).toBeNull();

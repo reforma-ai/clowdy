@@ -9,14 +9,17 @@ import {
     RowControls,
     useCellEditMode,
 } from '@clowdy/components/List';
-import { PanelContent } from '@clowdy/components/Panel';
+import { PanelContent, PanelEmptyRow } from '@clowdy/components/Panel';
 import { Popover, PopoverTrigger, useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import {
     Archive,
+    AttentionCircle,
     Check,
     Close,
     CornerBottomLeft,
@@ -31,7 +34,7 @@ import {
 import { OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
-import { isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
+import { isTerminalRunStatus, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { when } from 'mobx';
 import {
     type CSSProperties,
@@ -45,15 +48,19 @@ import {
     useState,
 } from 'react';
 
+import { parseEnrolledDaemonId } from '../../bridge/daemons';
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { hotkeys, useCommands, useHotkeyScope } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { SidebarHeading, useRunLabel } from '../../shared';
 import { displayError } from '../../shared/i18nDaemon';
 import { useFileDragHover } from '../../shared/useFileDragHover';
+import { useLasting } from '../../shared/useLasting';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { canDiscardNewChatDraft, type NewChatDraft } from '../../stores/NewChatDrafts';
 import { foldFinishedWork } from '../../stream/turns';
+import { deviceOrder } from '../backends/deviceOrder';
 import {
     type BranchPullRequestKey,
     type BranchPullRequests,
@@ -65,7 +72,7 @@ import { ChatMenu } from '../chats/ChatMenu';
 import { chatProvider, chatWritability } from '../chats/chatProvider';
 import { isRunActive } from '../chats/chatRun';
 import { perform } from '../chats/commands';
-import { draftOf, hasDraftWords, messageOf, useDraftRevision } from '../chats/composerDrafts';
+import { draftOf, hasDraftWords, messageOf, newChatDraftKey, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
 import { deleteChat } from '../chats/deleteChat';
@@ -95,6 +102,7 @@ import {
     busySubagents,
     type ChatRow,
     chatDotTone,
+    createThreadVisibility,
     folderById,
     groupFolderOf,
     isActiveThread,
@@ -107,22 +115,22 @@ import {
 } from './agentTree';
 import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
+import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
-import { InvitationCard } from './InvitationCard';
 import { openNewChat } from './openNewChat';
+import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
-import { StarCard } from './StarCard';
 import { SubagentMenu } from './SubagentMenu';
 import { spaceSwitcher } from './spaceSwitcherPreference';
 import { useChatListOrder } from './useChatListOrder';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
+import { samePath, worktreeLabel } from './workspaceChoice';
 import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
 
 import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores';
-import type { NewChatDraft } from '../../stores/NewChatDrafts';
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 const NO_RUNS: readonly Run[] = [];
@@ -131,7 +139,6 @@ const NO_MISSING: ReadonlySet<FolderId> = new Set();
 /** The ids of the rows a grouped list adds: the heading of a folder's group, and the row of a group with no chat. Chat ids never look like them. */
 const GROUP_PREFIX = '@folder:';
 const EMPTY_PREFIX = '@empty:';
-const LOADING_PREFIX = '@loading:';
 const LINKED_THREAD_PREFIX = '@linked-thread:';
 const ARCHIVE_PREFIX = '@archive:';
 const DRAFT_PREFIX = '@draft:';
@@ -176,7 +183,6 @@ interface DeviceSection {
     daemonId: string;
     machineName: string;
     status: DaemonMachineChoice['status'];
-    loading?: boolean;
     error?: string;
     showHeader: boolean;
     entries: ListEntry[];
@@ -184,6 +190,21 @@ interface DeviceSection {
     state?: ProjectState;
     transport?: Transport;
 }
+
+type SyncDeviceState = 'loading' | 'done' | 'failed';
+
+interface SyncDeviceItem {
+    daemonId: string;
+    machineId?: string;
+    isLocal: boolean;
+    name: string;
+    state: SyncDeviceState;
+    /** Loading only because the device is (re)connecting, not because its Space is loading for the first time. */
+    reconnecting?: boolean;
+}
+
+/** How long a device stays connecting before the syncing card shows it. */
+const RECONNECTING_CARD_DELAY_MS = 3000;
 
 /** The key of a line's row in the grid list: a chat's id, a sub-agent's run id, or the id of a heading or a note. */
 const entryKey = (entry: ListEntry) =>
@@ -217,7 +238,7 @@ interface ChatActions {
  * started and the threads its agents started in one list, oldest first, folded until the person opens them, except a compact working summary row (with Show
  * working summary on) or what waits for the person. Archived chats are in the Space menu's archive and take their threads with them. `missing` are the
  * folders gone from the disk (`Screen` reads them once for the list and the new-chat page): their group is marked and its new-chat button is off. In the
- * folder layout, chats stand under a heading whose icon folds the group and whose name opens its actions.
+ * folder layout, chats stand under a heading whose chevron folds the group and whose name opens its checkout.
  */
 export function AgentList({
     selection,
@@ -235,6 +256,7 @@ export function AgentList({
     missingByDaemon,
     activeBinding,
     ensuringMachine,
+    devicesLoading = false,
     preview = false,
 }: {
     selection: AgentSelection;
@@ -253,6 +275,7 @@ export function AgentList({
     missingByDaemon?: ReadonlyMap<string, ReadonlySet<FolderId>>;
     activeBinding?: DaemonProjectBinding;
     ensuringMachine?: string | null;
+    devicesLoading?: boolean;
     preview?: boolean;
 }) {
     const root = useRootStore();
@@ -289,16 +312,41 @@ export function AgentList({
         status === 'offline' || status === 'revoked' || status === 'failed' || status === 'unavailable';
     const isDaemonConnecting = (daemonId: string) =>
         typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
+    const choiceRank = new Map((machineChoices ?? []).map((choice, index) => [choice.daemonId, index]));
+    const machineIdOf = (item: { daemonId: string; machineId?: string }) =>
+        item.machineId ?? parseEnrolledDaemonId(item.daemonId)?.machineId ?? item.daemonId;
+    const compareDevices = (
+        a: { daemonId: string; machineId?: string; isLocal: boolean; name: string },
+        b: { daemonId: string; machineId?: string; isLocal: boolean; name: string }
+    ) => {
+        if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+        const oa = deviceOrder.rankOf(machineIdOf(a));
+        const ob = deviceOrder.rankOf(machineIdOf(b));
+        if (oa !== undefined && ob !== undefined && oa !== ob) return oa - ob;
+        if (oa !== undefined && ob === undefined) return -1;
+        if (oa === undefined && ob !== undefined) return 1;
+        const ra = choiceRank.get(a.daemonId);
+        const rb = choiceRank.get(b.daemonId);
+        if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
+        if (ra !== undefined && rb === undefined) return -1;
+        if (ra === undefined && rb !== undefined) return 1;
+        return a.name.localeCompare(b.name) || a.daemonId.localeCompare(b.daemonId);
+    };
     const rawBindings = (bindings ?? [fallbackBinding]).filter(
         (binding): binding is DaemonProjectBinding & { state: ProjectState } =>
             Boolean(
-                binding.state && !binding.state.backendOnly && (binding.isLocal || binding.state.status === 'ready')
+                binding.state &&
+                    !binding.state.backendOnly &&
+                    (binding.isLocal || binding.state.status === 'ready') &&
+                    !root.isRemovedDevice?.(binding.daemonId)
             )
     );
-    const loadedBindings = [
-        ...rawBindings.filter(binding => binding.isLocal),
-        ...rawBindings.filter(binding => !binding.isLocal),
-    ];
+    const loadedBindings = [...rawBindings].sort((a, b) =>
+        compareDevices(
+            { daemonId: a.daemonId, machineId: a.machineId, isLocal: a.isLocal, name: root.daemonLabel(a.daemonId) },
+            { daemonId: b.daemonId, machineId: b.machineId, isLocal: b.isLocal, name: root.daemonLabel(b.daemonId) }
+        )
+    );
     const defaultBinding = loadedBindings[0] ?? fallbackBinding;
     const chatBinding = new Map<ChatId, DaemonProjectBinding & { state: ProjectState }>();
     const allChats = new Map<ChatId, Chat>();
@@ -443,25 +491,40 @@ export function AgentList({
     const openRun = selection.draft ? undefined : selection.run;
     const grouped = ui.groupByFolder;
     const groupedByWorktree = ui.groupByWorktree;
-    const draftItems = ui.newChatDrafts.drafts;
-    const latestBindingsRef = useRef({ loadedBindings, defaultBinding });
-    latestBindingsRef.current = { loadedBindings, defaultBinding };
-    const bindingKey = loadedBindings.map(b => b.daemonId).join(',');
+    const draftItems = ui.newChatDrafts.drafts.filter(
+        ({ daemonId }) =>
+            !daemonId ||
+            daemonId === root.daemons.primaryId ||
+            (!root.remoteDevicesPaused && !root.isRemovedDevice?.(daemonId))
+    );
+    const draftScopeProjectId = ui.projectId ?? project.id;
+    const draftKeyOf = (draft: NewChatDraft) => `${newChatDraftKey(draftScopeProjectId)}:${draft.id}`;
+    const draftAddress = (draft: NewChatDraft) => {
+        if (draft.daemonId && root.isRemovedDevice?.(draft.daemonId)) return undefined;
+        const binding = draft.daemonId
+            ? (bindings ?? [fallbackBinding]).find(item => item.daemonId === draft.daemonId)
+            : (loadedBindings.find(item => item.isLocal) ?? defaultBinding);
+        if (!binding) return undefined;
+        const projectId = binding.project.id;
+        const key = draftKeyOf(draft);
+        const draftId = rebindNewChatDraftKey(key, draftScopeProjectId, projectId);
+        if (draftId) return { transport: binding.transport, projectId, key, draftId };
+    };
+    const latestDraftAddress = useRef(draftAddress);
+    latestDraftAddress.current = draftAddress;
+    const bindingKey = loadedBindings.map(b => `${b.daemonId}:${b.project.id}`).join(',');
     useEffect(() => {
         const reconcile = () => {
-            const current = latestBindingsRef.current;
             for (const draft of ui.newChatDrafts.drafts) {
                 if (draft.annotationCaptures?.length && !draft.deleting) {
-                    const draftDaemonId = draft.daemonId ?? current.defaultBinding.daemonId;
-                    const draftState =
-                        current.loadedBindings.find(b => b.daemonId === draftDaemonId)?.state ??
-                        current.defaultBinding.state ??
-                        project;
-                    void reconcileAnnotationCaptures(
-                        root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId }),
-                        draftState.id,
-                        `@new-chat:${ui.projectId ?? project.id}:${draft.id}`
-                    ).catch(() => {});
+                    const address = latestDraftAddress.current(draft);
+                    if (address)
+                        void reconcileAnnotationCaptures(
+                            address.transport,
+                            address.projectId,
+                            address.key,
+                            address.draftId
+                        ).catch(() => {});
                 }
             }
         };
@@ -782,7 +845,7 @@ export function AgentList({
     allArchived.sort((a, b) => b.archivedAt - a.archivedAt);
     for (const list of archivedByCard.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
     const showDeviceHeader = (binding: DaemonProjectBinding) => Boolean(root.cloudOnly) || !binding.isLocal;
-    const devices: DeviceSection[] = [];
+    const loadedDevices: DeviceSection[] = [];
     const deviceDrafts = new Set<NewChatDraft>();
     let totalSimpleRows = 0;
 
@@ -817,10 +880,37 @@ export function AgentList({
         bArchived.sort((a, b) => b.archivedAt - a.archivedAt);
         for (const list of bArchivedByFolder.values()) list.sort((a, b) => b.archivedAt - a.archivedAt);
 
-        if (!root.cloudOnly && !binding.isLocal && !bChats.length && !bDrafts.length && !bArchived.length) continue;
+        if (
+            !binding.isLocal &&
+            !bChats.length &&
+            !bDrafts.length &&
+            !bArchived.length &&
+            !bShownCards.length &&
+            !bGroups.length
+        )
+            continue;
 
         let bEntries: ListEntry[];
         if (groupedByWorktree) {
+            const visibilityByState = new Map<ProjectState, ReturnType<typeof createThreadVisibility>>();
+            const visibilityOf = (cardState: ProjectState) => {
+                let visibility = visibilityByState.get(cardState);
+                if (!visibility) {
+                    const agentsByRoot = nativeAgentsByRoot(cardState.runs.values());
+                    visibility = createThreadVisibility({
+                        threadsOf: chatId => cardState.threadsOf(chatId),
+                        runs: cardState.runs,
+                        agentsOf: chat =>
+                            (chat.orchestratorRunId !== undefined && agentsByRoot.get(chat.orchestratorRunId)) ||
+                            NO_RUNS,
+                        showFinished: showFinishedThreads,
+                        openChatId,
+                        openRunId: openRun?.id,
+                    });
+                    visibilityByState.set(cardState, visibility);
+                }
+                return visibility;
+            };
             bEntries = bShownCards.map(card => {
                 const isCollapsed = ui.collapsedWorktrees.includes(card.key);
                 const cardState = card.projectState ?? bState;
@@ -846,7 +936,8 @@ export function AgentList({
                                   !card.roots.some(root => root.id === chat.id) &&
                                   !ancestorChats(cardState.chats, chat.id).some(ancestor =>
                                       card.roots.some(root => root.id === ancestor.id)
-                                  )
+                                  ) &&
+                                  visibilityOf(cardState).isThreadShown(chat)
                           ),
                 };
             });
@@ -894,7 +985,7 @@ export function AgentList({
             bEntries = [...bDrafts.map(draft => ({ kind: 'draft' as const, draft })), ...simpleRowEntries];
         }
 
-        devices.push({
+        loadedDevices.push({
             daemonId: binding.daemonId,
             machineName: root.daemonLabel(binding.daemonId),
             status: binding.status,
@@ -907,55 +998,10 @@ export function AgentList({
         });
     }
 
-    const seenDeviceIds = new Set(devices.map(device => device.daemonId));
-    for (const binding of bindings ?? []) {
-        if (binding.isLocal || seenDeviceIds.has(binding.daemonId)) continue;
-        if (binding.state && !binding.state.backendOnly && binding.state.status === 'ready') continue;
-        const loading =
-            ensuringMachine === binding.daemonId ||
-            binding.status === 'connecting' ||
-            (!isTerminalStatus(binding.status) &&
-                (!binding.state || binding.state.status === 'loading' || isDaemonConnecting(binding.daemonId)));
-        if (!root.cloudOnly && !loading) continue;
-        seenDeviceIds.add(binding.daemonId);
-        devices.push({
-            daemonId: binding.daemonId,
-            machineName: root.daemonLabel(binding.daemonId),
-            status: binding.status,
-            loading,
-            ...(binding.error && { error: binding.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
-    }
-    for (const choice of machineChoices ?? []) {
-        if (choice.isLocal || seenDeviceIds.has(choice.daemonId)) continue;
-        if (choice.binding?.state && !choice.binding.state.backendOnly && choice.binding.state.status === 'ready') {
-            continue;
-        }
-        const loading =
-            ensuringMachine === choice.daemonId ||
-            choice.status === 'connecting' ||
-            (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
-        if (!root.cloudOnly && !loading) continue;
-        seenDeviceIds.add(choice.daemonId);
-        devices.push({
-            daemonId: choice.daemonId,
-            machineName: choice.name || root.daemonLabel(choice.daemonId),
-            status: choice.status,
-            loading,
-            ...(choice.error && { error: choice.error }),
-            showHeader: true,
-            entries: [],
-            archived: [],
-        });
-    }
-
     if (!groupedByWorktree && !grouped && allArchived.length && !draftItems.length && totalSimpleRows === 0) {
         const archiveKeyFor = (daemonId: string) =>
             loadedBindings.length === 1 ? SIMPLE_ARCHIVE_KEY : `${SIMPLE_ARCHIVE_KEY}:${daemonId}`;
-        for (const device of devices) {
+        for (const device of loadedDevices) {
             if (device.archived.length === 0 || !device.state || !device.transport) continue;
             device.entries.push({
                 kind: 'archive',
@@ -967,11 +1013,82 @@ export function AgentList({
         }
     }
 
+    const devices = loadedDevices.filter(device => device.entries.length > 0);
+    const syncItems: SyncDeviceItem[] = [];
+    if (
+        bindings !== undefined ||
+        (machineChoices && machineChoices.length > 0) ||
+        devicesLoading ||
+        Boolean(ensuringMachine)
+    ) {
+        const seenSyncIds = new Set<string>();
+        const bindingById = new Map((bindings ?? []).map(binding => [binding.daemonId, binding]));
+        for (const binding of bindings ?? []) {
+            seenSyncIds.add(binding.daemonId);
+            if (root.isRemovedDevice?.(binding.daemonId)) continue;
+            const ensuring = ensuringMachine === binding.daemonId;
+            const loadingState =
+                !isTerminalStatus(binding.status) && (!binding.state || binding.state.status === 'loading');
+            const connecting =
+                binding.status === 'connecting' ||
+                (!isTerminalStatus(binding.status) && isDaemonConnecting(binding.daemonId));
+            const loading = ensuring || loadingState || connecting;
+            const failed = isTerminalStatus(binding.status) || binding.state?.status === 'failed';
+            syncItems.push({
+                daemonId: binding.daemonId,
+                machineId: binding.machineId,
+                isLocal: binding.isLocal,
+                name: root.daemonLabel(binding.daemonId),
+                state: loading ? 'loading' : failed ? 'failed' : 'done',
+                reconnecting: loading && !ensuring && !loadingState,
+            });
+        }
+        for (const choice of machineChoices ?? []) {
+            if (seenSyncIds.has(choice.daemonId) || bindingById.has(choice.daemonId)) continue;
+            const ensuring = ensuringMachine === choice.daemonId;
+            const loading =
+                ensuring ||
+                choice.status === 'connecting' ||
+                (!isTerminalStatus(choice.status) && choice.online && isDaemonConnecting(choice.daemonId));
+            const failed = isTerminalStatus(choice.status) && choice.status !== 'offline';
+            if (!loading && !choice.online && !failed) continue;
+            seenSyncIds.add(choice.daemonId);
+            syncItems.push({
+                daemonId: choice.daemonId,
+                machineId: choice.machineId,
+                isLocal: choice.isLocal,
+                name: choice.name || root.daemonLabel(choice.daemonId),
+                state: loading ? 'loading' : failed ? 'failed' : 'done',
+                reconnecting: loading && !ensuring,
+            });
+        }
+        syncItems.sort(compareDevices);
+    }
+    const isSyncing =
+        Boolean(devicesLoading) ||
+        (!root.remoteDevicesPaused && Boolean(ensuringMachine)) ||
+        syncItems.some(item => item.state === 'loading');
+    const remoteSyncItems = syncItems.filter(item => !item.isLocal);
+    // A device that is only reconnecting shows the card once that lasts: a flaky link flaps between states every few seconds.
+    const reconnectingLasts = useLasting(
+        remoteSyncItems.some(item => item.state === 'loading' && item.reconnecting),
+        RECONNECTING_CARD_DELAY_MS
+    );
+    const showsSyncCard =
+        !root.remoteDevicesPaused &&
+        (Boolean(devicesLoading && !root.bannerVisible) ||
+            Boolean(ensuringMachine) ||
+            remoteSyncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
+            reconnectingLasts);
+
     const orphanDrafts = draftItems.filter(draft => !deviceDrafts.has(draft));
     const entries: ListEntry[] = [
         ...orphanDrafts.map(draft => ({ kind: 'draft' as const, draft })),
         ...devices.flatMap(device => device.entries),
     ];
+    const hasReadyDevice = loadedBindings.some(
+        binding => binding.status === 'connected' && binding.state.status === 'ready'
+    );
 
     const visibleRows = new Map<string, AgentRow>();
     const navigationIds = entries.flatMap(entry => {
@@ -994,14 +1111,39 @@ export function AgentList({
               ]
             : [entryKey(entry)];
     });
-    // A sub-agent that has no row (its chat's folder group is folded, or it is no native sub-agent) leaves its chat's row as the open one, so the list never shows nothing open.
-    const selectedId = selection.draft
-        ? ui.draftId && navigationIds.includes(`${DRAFT_PREFIX}${ui.draftId}`)
-            ? `${DRAFT_PREFIX}${ui.draftId}`
-            : undefined
-        : openRun && navigationIds.includes(openRun.id)
-          ? openRun.id
-          : openChatId;
+    const checkout = ui.checkout;
+    const checkoutEntry =
+        checkout &&
+        entries.find(entry => {
+            if (entry.kind === 'group')
+                return (
+                    !checkout.workspace &&
+                    entry.group.folder.id === checkout.folder.id &&
+                    (entry.binding.isLocal ? null : entry.binding.daemonId) === checkout.daemonId
+                );
+            if (entry.kind !== 'worktree') return false;
+            const { card } = entry;
+            return (
+                (card.isLocal === false ? card.daemonId : null) === checkout.daemonId &&
+                card.folder.id === checkout.folder.id &&
+                (checkout.workspace
+                    ? !card.main &&
+                      (card.workspace?.id === checkout.workspace.id ||
+                          card.actual?.workspaceId === checkout.workspace.id ||
+                          samePath(card.path, checkout.workspace.path))
+                    : card.main)
+            );
+        });
+    // If the open sub-agent has no row, keep its chat visibly selected.
+    const selectedId = checkoutEntry
+        ? entryKey(checkoutEntry)
+        : selection.draft
+          ? ui.draftId && navigationIds.includes(`${DRAFT_PREFIX}${ui.draftId}`)
+              ? `${DRAFT_PREFIX}${ui.draftId}`
+              : undefined
+          : openRun && navigationIds.includes(openRun.id)
+            ? openRun.id
+            : openChatId;
     useFileDragHover(
         element => {
             const row = element.closest<HTMLElement>('[role="row"][data-key]');
@@ -1133,8 +1275,11 @@ export function AgentList({
     };
 
     // The row that is open is wanted on screen; when it is a chat's only because its sub-agent has no listed row, the chat is wanted, not the sub-agent's page.
-    const showSelected = () =>
-        openRun && openChatId !== undefined && selectedId === openChatId ? ui.openChat(openChatId) : ui.showChat();
+    const showSelected = () => {
+        ui.beginSidePanelNavigation();
+        if (openRun && openChatId !== undefined && selectedId === openChatId) ui.openChat(openChatId);
+        else ui.showChat();
+    };
 
     // The grid list keeps the arrows between rows; Right opens a fold and Left closes it. Read in the capture phase, because a row with buttons moves
     // the focus into them on these keys and stops the event there; one that toggles a fold does not reach the row.
@@ -1157,30 +1302,77 @@ export function AgentList({
         }
     };
 
-    // Row controls handle their own clicks; an open chat stays selected and a folded worktree opens.
+    // The grid does not report a selection when the open row is pressed again.
     const onClick = (event: MouseEvent) => {
         const target = event.target as Element;
         if (target.closest('button')) return;
         const key = target.closest('[role="row"]')?.getAttribute('data-key');
-        const entry = entries.find(candidate => entryKey(candidate) === key);
+        if (key && key === selectedId) showSelected();
+    };
 
-        if (
-            entry?.kind === 'worktree' &&
-            entry.isCollapsed &&
-            (entry.card.used || draftItems.some(draft => draftCardKey(draft) === entry.card.key))
-        )
-            ui.expandWorktree(entry.card.key);
-        else if (key === selectedId) showSelected();
+    const openCheckout = async (entry: Extract<ListEntry, { kind: 'worktree' | 'group' }>) => {
+        const version = ui.beginSidePanelNavigation();
+        const navigation = ui.navigationVersion;
+        const isCurrent = () =>
+            root.selectedProjectId === ui.projectId &&
+            ui.navigationVersion === navigation &&
+            ui.sidePanelPlaceVersion === version;
+
+        if (entry.kind === 'group') {
+            const { group, binding } = entry;
+            ui.openCheckout({
+                folder: group.folder,
+                title: group.name,
+                daemonId: binding.isLocal ? null : binding.daemonId,
+            });
+            return;
+        }
+
+        const { card } = entry;
+        const daemonId = card.isLocal === false ? (card.daemonId ?? null) : null;
+        if (card.main) {
+            ui.openCheckout({ folder: card.folder, title: card.folderName, daemonId });
+            return;
+        }
+
+        if (card.missing || card.pending) {
+            toast.error({
+                message: card.missing
+                    ? m.desktop_conversation_worktree_no_longer_exists()
+                    : m.desktop_conversation_worktree_not_prepared_yet(),
+            });
+            return;
+        }
+
+        const projectId = card.projectState?.id ?? project.id;
+        try {
+            const workspace =
+                card.workspace ??
+                (await openWorktreeWorkspace(card.transport ?? transport, projectId, card.folder.id, card.path));
+            if (!isCurrent()) return;
+            if (typeof root.rememberWorkspaceDaemon === 'function')
+                root.rememberWorkspaceDaemon(workspace.id, daemonId ?? root.daemons.primaryId);
+            ui.openCheckout({ folder: card.folder, workspace, title: worktreeLabel(card), daemonId });
+        } catch (error) {
+            if (isCurrent())
+                toast.error({
+                    message: error instanceof Error ? error.message : m.desktop_conversation_couldn_t_open_this_path(),
+                });
+        }
     };
 
     const select = (id: string) => {
+        const entry = entries.find(candidate => entryKey(candidate) === id);
+        if (entry?.kind === 'group' || entry?.kind === 'worktree') {
+            void openCheckout(entry);
+            return;
+        }
         const row = visibleRows.get(id);
         if (id.startsWith(ARCHIVE_PREFIX)) setArchiveOpenKey(id.slice(ARCHIVE_PREFIX.length));
         else if (id.startsWith(WORKING_SUMMARY_PREFIX)) expandFromSummary(id.slice(WORKING_SUMMARY_PREFIX.length), id);
         else if (id.startsWith(LINKED_THREAD_PREFIX)) ui.openChat(id.slice(LINKED_THREAD_PREFIX.length));
         else if (id.startsWith(DRAFT_PREFIX)) ui.openDraftId(id.slice(DRAFT_PREFIX.length));
         else if (row?.kind === 'subagent') ui.openRun(row.id);
-        // A heading is a label, not a page: only its chevron, and Right and Left on it, fold the group.
         else if (row?.kind === 'chat') ui.openChat(id);
     };
 
@@ -1269,12 +1461,8 @@ export function AgentList({
     };
 
     const renderDraft = (draft: NewChatDraft) => {
-        const draftKey = `@new-chat:${ui.projectId ?? project.id}:${draft.id}`;
-        const draftBinding = bindingOfDraft(draft);
-        const draftDaemonId = draft.daemonId ?? draftBinding?.daemonId ?? defaultBinding.daemonId;
-        const draftState = draftBinding?.state ?? project;
-        const draftTransport =
-            draftBinding?.transport ?? root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId });
+        const draftKey = draftKeyOf(draft);
+        const address = draftAddress(draft);
         const hasContent =
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
@@ -1301,17 +1489,11 @@ export function AgentList({
                 data-depth={0}
                 endAffix={
                     <span className={styles.draftActions}>
-                        {!isDraftSending(draftKey) &&
+                        {address &&
+                        !isDraftSending(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
-                        !draft.operation &&
-                        !draft.firstMessage &&
-                        !draft.createdChat &&
+                        canDiscardNewChatDraft(draft) &&
                         isUntouched(draft) &&
-                        !draft.attachments?.length &&
-                        !draft.annotations?.length &&
-                        !draft.annotationEdit &&
-                        !draft.annotationCaptures?.length &&
-                        !draft.reply &&
                         filesOf(draftKey).length === 0 &&
                         ui.pendingFilesFor(draft.id).length === 0 ? (
                             <RowControls className={styles.draftAction}>
@@ -1324,10 +1506,11 @@ export function AgentList({
                                             if (
                                                 await discardAnnotationDraft(
                                                     ui.newChatDrafts,
-                                                    draftTransport,
-                                                    draftState.id,
+                                                    address.transport,
+                                                    address.projectId,
                                                     draft.id,
-                                                    draftKey
+                                                    address.key,
+                                                    address.draftId
                                                 )
                                             ) {
                                                 if (ui.draftId === draft.id && !root.history.backInProject())
@@ -1344,7 +1527,8 @@ export function AgentList({
                                 />
                             </RowControls>
                         ) : null}
-                        {!isDraftSending(draftKey) &&
+                        {address &&
+                        !isDraftSending(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         !draft.deleting &&
                         draft.annotationCaptures?.length ? (
@@ -1357,7 +1541,13 @@ export function AgentList({
                                         try {
                                             const results = await Promise.allSettled(
                                                 draft.annotationCaptures!.map(pin =>
-                                                    abandonDraftCapture(draftTransport, draftState.id, draftKey, pin)
+                                                    abandonDraftCapture(
+                                                        address.transport,
+                                                        address.projectId,
+                                                        address.key,
+                                                        pin,
+                                                        address.draftId
+                                                    )
                                                 )
                                             );
                                             if (results.some(result => result.status === 'rejected'))
@@ -1736,6 +1926,7 @@ export function AgentList({
                     fullWidth
                     aria-label={m.desktop_conversation_new_chat()}
                     className={styles.newChat}
+                    isDisabled={root.remoteDevicesPaused && project.backendOnly}
                     onPress={() => {
                         const candidateState = activeBinding ? activeBinding.state : defaultBinding.state;
                         const targetState =
@@ -1766,6 +1957,15 @@ export function AgentList({
                         selectionMode="single"
                         disallowEmptySelection
                         selectedKeys={selectedId}
+                        renderEmptyState={() =>
+                            isSyncing ? null : (
+                                <PanelEmptyRow>
+                                    {hasReadyDevice
+                                        ? m.desktop_workspace_no_chats_yet()
+                                        : m.desktop_conversation_chats_unavailable()}
+                                </PanelEmptyRow>
+                            )
+                        }
                         onSelectionChange={keys => {
                             const [id] = keys === 'all' ? [] : keys;
 
@@ -1774,7 +1974,6 @@ export function AgentList({
                     >
                         {orphanDrafts.map(renderDraft)}
                         {devices.flatMap(device => {
-                            if (device.entries.length === 0 && !device.loading && !root.cloudOnly) return [];
                             if (!device.showHeader) return device.entries.map(renderEntry);
                             const sectionId = `@device:${device.daemonId}`;
                             const badgeStatus =
@@ -1784,7 +1983,7 @@ export function AgentList({
                                         device.status === 'failed' ||
                                         device.status === 'unavailable'
                                       ? 'offline'
-                                      : device.status === 'connecting' && !device.loading
+                                      : device.status === 'connecting'
                                         ? 'connecting'
                                         : undefined;
                             const statusLabel =
@@ -1809,7 +2008,6 @@ export function AgentList({
                                     className={styles.deviceSection}
                                     data-device-section={device.daemonId}
                                     data-device-status={device.status}
-                                    data-device-loading={device.loading || undefined}
                                 >
                                     <GridListHeader
                                         className={styles.deviceHeader}
@@ -1818,34 +2016,27 @@ export function AgentList({
                                     >
                                         <span className={styles.deviceLabel}>
                                             <DeviceIcon size={12} className={styles.deviceIcon} aria-hidden="true" />
-                                            <span className={styles.deviceName} title={device.machineName}>
-                                                {device.machineName}
-                                            </span>
-                                            {statusLabel && (
-                                                <span
-                                                    className={styles.deviceStatus}
-                                                    data-status={badgeStatus}
-                                                    title={device.error ?? statusLabel}
-                                                >
-                                                    {statusLabel}
-                                                </span>
-                                            )}
+                                            <span className={styles.deviceName}>{device.machineName}</span>
+                                            {statusLabel &&
+                                                (device.error && device.error !== statusLabel ? (
+                                                    <Tooltip content={device.error} nonInteractiveTrigger>
+                                                        <span
+                                                            className={styles.deviceStatus}
+                                                            data-status={badgeStatus}
+                                                            // biome-ignore lint/a11y/noNoninteractiveTabindex: The status badge has a keyboard-accessible tooltip.
+                                                            tabIndex={0}
+                                                        >
+                                                            {statusLabel}
+                                                        </span>
+                                                    </Tooltip>
+                                                ) : (
+                                                    <span className={styles.deviceStatus} data-status={badgeStatus}>
+                                                        {statusLabel}
+                                                    </span>
+                                                ))}
                                         </span>
                                     </GridListHeader>
-                                    {device.loading ? (
-                                        <GridListItem
-                                            key={`${LOADING_PREFIX}${device.daemonId}`}
-                                            id={`${LOADING_PREFIX}${device.daemonId}`}
-                                            text={m.desktop_loading_chats()}
-                                            icon={<Spinner size="xs" />}
-                                            className={styles.deviceLoading}
-                                            isDisabled
-                                        >
-                                            <span className={styles.title}>{m.desktop_loading_chats()}</span>
-                                        </GridListItem>
-                                    ) : (
-                                        device.entries.map(renderEntry)
-                                    )}
+                                    {device.entries.map(renderEntry)}
                                 </GridListSection>,
                             ];
                         })}
@@ -1853,8 +2044,42 @@ export function AgentList({
                 </div>
             </PanelContent>
 
-            <InvitationCard />
-            <StarCard />
+            <ChatListCard />
+
+            {showsSyncCard && (
+                <div className={styles.syncCard} role="status" data-syncing-devices>
+                    <div className={styles.syncHeader}>
+                        <Text variant="xs" weight="medium">
+                            {m.desktop_syncing_with_devices()}
+                        </Text>
+                    </div>
+                    {remoteSyncItems.length > 0 && (
+                        <ul className={styles.syncList}>
+                            {remoteSyncItems.map(item => (
+                                <li
+                                    key={item.daemonId}
+                                    className={styles.syncItem}
+                                    data-sync-device={item.daemonId}
+                                    data-sync-state={item.state}
+                                >
+                                    <span className={styles.syncIcon} aria-hidden="true">
+                                        {item.state === 'done' ? (
+                                            <Check size={12} />
+                                        ) : item.state === 'failed' ? (
+                                            <AttentionCircle size={12} />
+                                        ) : (
+                                            <Spinner size="unset" className={styles.syncSpinner} />
+                                        )}
+                                    </span>
+                                    <Text variant="xs" color={item.state === 'done' ? 'secondary' : 'default'} truncate>
+                                        {item.name}
+                                    </Text>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
 
             <Show when={contextMenu.isOpen ? menuChat : null}>
                 {chat => (
