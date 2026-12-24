@@ -36,6 +36,23 @@ export interface ProjectRowProps {
     onRemove?: () => void;
 }
 
+function exceptionBadge(projectId: string): { label: string; color: 'warning' | undefined } | undefined {
+    if (!backends.available || !backends.loaded) return undefined;
+
+    const { link, isSyncedRemote, isRemoteOffline, isAccountMismatch, needsSignIn } = spaceSyncStatus(
+        backends,
+        projectId
+    );
+
+    if (isSyncedRemote) return undefined;
+    if (needsSignIn) return { label: m.desktop_connections_sign_in(), color: 'warning' };
+    if (isRemoteOffline && !isAccountMismatch)
+        return { label: m.desktop_connections_offline_title(), color: undefined };
+    if (!link && backends.workerStatus !== 'ready') return undefined;
+
+    return { label: m.desktop_connections_not_connected(), color: 'warning' };
+}
+
 /**
  * One project of the list: what it holds as marks after its name, and where it is (its main folder, and how many it has besides). A click
  * opens its page in Settings, and its menu configures the project, opens it or removes it. The keys that open the project show before the menu's button.
@@ -52,10 +69,7 @@ export const ProjectRow = observer(function ProjectRow({
     const missing = info?.folders[0]?.exists === false;
     const path = mainFolder(project).path;
     const more = project.folders.length - 1;
-    const { isSyncedRemote, isRemoteOffline } = backends.available
-        ? spaceSyncStatus(backends, project.id)
-        : { isSyncedRemote: false, isRemoteOffline: false };
-    const synced = isSyncedRemote || isRemoteOffline;
+    const statusBadge = exceptionBadge(project.id);
 
     return (
         <CardRow
@@ -70,14 +84,9 @@ export const ProjectRow = observer(function ProjectRow({
             }
             marks={
                 <>
-                    {synced && (
-                        <Badge
-                            size="xs"
-                            color={isSyncedRemote ? 'success' : undefined}
-                            icon={<Cloud />}
-                            textValue={m.desktop_connections_synced()}
-                        >
-                            {m.desktop_connections_synced()}
+                    {statusBadge && (
+                        <Badge size="xs" color={statusBadge.color} icon={<Cloud />} textValue={statusBadge.label}>
+                            {statusBadge.label}
                         </Badge>
                     )}
                     {missing && (

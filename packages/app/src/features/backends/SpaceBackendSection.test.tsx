@@ -142,7 +142,7 @@ describe('Space backend section', () => {
         expect(text()).not.toContain('Backend unavailable');
     });
 
-    it('renders the Cloud badge in ProjectRow only for remote-linked Spaces', async () => {
+    it('hides the Cloud badge in ProjectRow when synced normally and shows Not connected when unlinked', async () => {
         const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
             import('../settings/projects/ProjectRow'),
             import('../../stores'),
@@ -157,7 +157,7 @@ describe('Space backend section', () => {
                 <ProjectRow
                     project={{
                         id: 'p1',
-                        name: 'Cloud Space',
+                        name: 'Synced Space',
                         folders: [{ id: 'f1', path: '/tmp/cloud' }],
                         taskPrefix: 'CLD',
                         settings: {},
@@ -171,7 +171,7 @@ describe('Space backend section', () => {
                 <ProjectRow
                     project={{
                         id: 'p_local',
-                        name: 'Local Space',
+                        name: 'Unlinked Space',
                         folders: [{ id: 'f2', path: '/tmp/local' }],
                         taskPrefix: 'LOC',
                         settings: {},
@@ -189,13 +189,14 @@ describe('Space backend section', () => {
         await settle();
 
         const buttons = [...container.querySelectorAll<HTMLElement>('[data-project-id]')];
-        expect(buttons[0]?.textContent).toContain('Cloud');
-        expect(buttons[0]?.querySelector('[data-tone="success"]')).not.toBeNull();
-        expect(buttons[1]?.textContent).not.toContain('Cloud');
+        expect(buttons[0]?.textContent).not.toContain('Cloud');
+        expect(buttons[0]?.textContent).not.toContain('Not connected');
+        expect(buttons[0]?.querySelector('[data-tone]')).toBeNull();
+        expect(buttons[1]?.textContent).toContain('Not connected');
         rootStore.dispose();
     });
 
-    it('shows Backend unavailable and neutral Cloud badge when a retained-ID connection is offline', async () => {
+    it('shows Backend unavailable and Offline badge when a retained-ID connection is offline', async () => {
         const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
             import('../settings/projects/ProjectRow'),
             import('../../stores'),
@@ -236,12 +237,12 @@ describe('Space backend section', () => {
         await settle();
 
         const row = container.querySelector<HTMLElement>('[data-project-id="p1"]');
-        expect(row?.textContent).toContain('Cloud');
+        expect(row?.textContent).toContain('Offline');
         expect(row?.querySelector('[data-tone="success"]')).toBeNull();
         rootStore.dispose();
     });
 
-    it('shows Sign in and neutral Cloud badge when a retained-ID connection is unauthorized', async () => {
+    it('shows Sign in badge and prompt when a retained-ID connection is unauthorized', async () => {
         const [{ ProjectRow }, { RootStore, RootStoreProvider }] = await Promise.all([
             import('../settings/projects/ProjectRow'),
             import('../../stores'),
@@ -278,9 +279,9 @@ describe('Space backend section', () => {
         act(() => root.render(<UnauthRow />));
         await settle();
 
-        const row = container.querySelector<HTMLElement>('[data-project-id="p1"]');
-        expect(row?.textContent).toContain('Cloud');
-        expect(row?.querySelector('[data-tone="success"]')).toBeNull();
+        const unauthRow = container.querySelector<HTMLElement>('[data-project-id="p1"]');
+        expect(unauthRow?.textContent).toContain('Sign in');
+        expect(unauthRow?.querySelector('[data-tone="success"]')).toBeNull();
         rootStore.dispose();
     });
 

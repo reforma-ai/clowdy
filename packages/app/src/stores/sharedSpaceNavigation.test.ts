@@ -305,3 +305,62 @@ it('starts offline with the Spaces and boards of the last time, takes a new task
         second.close();
     }
 }, 20_000);
+
+it('does not show saved remote copies of linked local Spaces while daemon worker links are still loading', async () => {
+    const linked = { id: 'space_linked', teamId: 'team_1', name: 'Flexbe' };
+    const remote = { id: 'space_remote', teamId: 'team_1', name: 'Docs' };
+    const bridge = mockBackends([TEAM_BACKEND], {});
+    bridge.request.mockImplementation(() => new Promise(() => undefined));
+    await bridge.writeCache!(
+        `${TEAM_BACKEND.backendId}:${TEAM_BACKEND.user!.id}:shared`,
+        JSON.stringify({
+            v: 1,
+            value: {
+                rawSpaces: [linked, remote],
+                organizations: [{ id: 'team_1', name: 'Acme', shortId: 'acme' }],
+                pendingInvitations: [],
+            },
+        })
+    );
+
+    let resolveWorker!: (worker: {
+        memberships: [];
+        links: Array<{ projectId: string; backendId: string; spaceId: string }>;
+    }) => void;
+    const workerReady = new Promise<{
+        memberships: [];
+        links: Array<{ projectId: string; backendId: string; spaceId: string }>;
+    }>(resolve => {
+        resolveWorker = resolve;
+    });
+    const transport = new FixtureTransport();
+    const localSnapshot = await transport.getRootSnapshot();
+    const localProject = { ...localSnapshot.projects[0]!, id: 'prj_flexbe', name: 'Flexbe', personal: false };
+    vi.spyOn(transport, 'getRootSnapshot').mockResolvedValue({ ...localSnapshot, projects: [localProject] });
+    vi.spyOn(transport, 'getBackendWorker').mockImplementation(() => workerReady);
+
+    const backends = new Backends();
+    const started = backends.start(bridge, transport);
+    const root = new RootStore(transport, { backends });
+    const stopShared = root.startSharedRefresh();
+    try {
+        await started.loaded;
+        await root.load();
+        await vi.waitFor(() => expect(root.organizations.map(org => org.id)).toEqual(['team_1']));
+
+        expect(root.sharedSpaces).toEqual([]);
+        expect(root.navigationProjects.map(project => project.name)).toEqual(['Flexbe']);
+
+        resolveWorker({
+            memberships: [],
+            links: [{ projectId: 'prj_flexbe', backendId: TEAM_BACKEND.backendId!, spaceId: 'space_linked' }],
+        });
+
+        await vi.waitFor(() => expect(root.sharedSpaces.map(choice => choice.space.id)).toEqual(['space_remote']));
+        expect(root.navigationProjects.map(project => project.name)).toEqual(['Flexbe', 'Docs']);
+    } finally {
+        stopShared();
+        started.stop();
+        root.dispose();
+    }
+});
