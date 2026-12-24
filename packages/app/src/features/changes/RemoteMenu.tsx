@@ -220,8 +220,11 @@ export function RemoteMenu({
     const initializing = repository.creating;
     const pending = running !== undefined || initializing || facts.changingBase || creating || activity !== undefined;
     const off = !pending && ((!recommendation && view.action === undefined) || facts.switching);
+    const offHint = facts.switching
+        ? m.desktop_workspace_the_branch_is_being_changed_text()
+        : (view.title ?? view.line);
     const tip = off || pending ? undefined : view.title;
-    const detail = off ? undefined : view.kind === 'push' || view.kind === 'pull' ? view.line : (tip ?? view.line);
+    const detail = off ? offHint : view.kind === 'push' || view.kind === 'pull' ? view.line : (tip ?? view.line);
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };

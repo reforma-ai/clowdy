@@ -7,6 +7,7 @@ import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
+import { setInteractionModality } from 'react-aria';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -681,20 +682,30 @@ describe('the sync button in the sidebar', () => {
     });
 
     it.each([
-        ['detached', 'blocked', 'HEAD is detached'],
-        ['unborn', 'blocked', 'No commits yet'],
-    ] as const)('holds Sync where it cannot run (%s) without showing a tooltip', async (script, kind, line) => {
-        await start({ gitWrites: { remote: script } });
+        ['detached', 'blocked', 'HEAD is detached', 'Check out a branch before syncing'],
+        ['unborn', 'blocked', 'No commits yet', 'Make your first commit before syncing'],
+    ] as const)(
+        'holds Sync where it cannot run (%s) with an accessible reason and no tooltip',
+        async (script, kind, line, reason) => {
+            await start({ gitWrites: { remote: script } });
 
-        expect(syncKind()).toBe(kind);
-        expect(syncButton().disabled).toBe(true);
-        expect(syncCopy()).toContain(line);
-        expect(syncButton().getAttribute('aria-label')).toBe('Sync');
-        expect(syncButton().closest('[role="button"][aria-disabled="true"]')).toBeNull();
-        expect(document.querySelector('[role="tooltip"]')).toBeNull();
-        await openMenu();
-        expect(isOff('Fetch origin')).toBe(false);
-    });
+            expect(syncKind()).toBe(kind);
+            expect(syncButton().disabled).toBe(true);
+            expect(syncCopy()).toContain(line);
+            expect(syncButton().getAttribute('aria-label')).toBe('Sync');
+            expect(syncDetail()).toBe(reason);
+            expect(syncButton().closest('[role="button"][aria-disabled="true"]')).toBeNull();
+            await act(async () => {
+                syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+                setInteractionModality('keyboard');
+                syncButton().focus();
+            });
+            await settle();
+            expect(document.querySelector('[role="tooltip"]')).toBeNull();
+            await openMenu();
+            expect(isOff('Fetch origin')).toBe(false);
+        }
+    );
 
     it('shows Resolve conflicts first on Sync without a yellow warning or tooltip when merging has conflicts', async () => {
         await start({ gitWrites: { remote: 'level' } });
@@ -708,7 +719,26 @@ describe('the sync button in the sidebar', () => {
         expect(syncKind()).toBe('blocked');
         expect(syncButton().disabled).toBe(true);
         expect(syncCopy()).toBe('SyncResolve conflicts first');
+        expect(syncDetail()).toBe('Resolve conflicts first');
         expect(sidebar().textContent).not.toContain('Merge has conflicts');
+        await act(async () => {
+            syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await settle();
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    });
+
+    it('does not show a tooltip when hovering or focusing an enabled Sync button with counts or recommendation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'diverged' } });
+
+        expect(syncKind()).toBe('sync');
+        expect(syncDetail()).toBe('2 commits to pull and 1 commit to push');
+        await act(async () => {
+            syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+            setInteractionModality('keyboard');
+            syncButton().focus();
+        });
+        await settle();
         expect(document.querySelector('[role="tooltip"]')).toBeNull();
     });
 
