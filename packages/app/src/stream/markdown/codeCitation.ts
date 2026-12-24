@@ -47,6 +47,11 @@ function isGlobPattern(text: string): boolean {
     return /[*?[\]{}]/.test(text);
 }
 
+/** A standalone ellipsis marks an omitted path segment. */
+export function hasPathEllipsis(path: string): boolean {
+    return /(?:^|[/\\])(?:\.{3}|…)(?:$|[/\\])/.test(path);
+}
+
 /** Whether streamdown should render inline/fenced path citations as file Chips. */
 export function isFilePathLike(text: string): boolean {
     const trimmed = normalizeFileReferencePath(text);
@@ -67,7 +72,7 @@ export function isFilePathLike(text: string): boolean {
         return false;
     }
 
-    if (isGlobPattern(trimmed)) {
+    if (isGlobPattern(trimmed) || hasPathEllipsis(trimmed)) {
         return false;
     }
 
