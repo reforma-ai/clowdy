@@ -93,6 +93,11 @@
     --clowdy-button-radius: var(--radius-md);
 }
 
+.checkoutRemove {
+    --clowdy-button-border: var(--color-danger-border);
+    --clowdy-button-border--hover: var(--color-danger-border-hover);
+}
+
 .checkoutButton svg,
 .checkoutPath svg {
     flex: none;

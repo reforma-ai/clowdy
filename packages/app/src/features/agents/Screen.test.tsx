@@ -4515,9 +4515,12 @@ describe('worktree cards', () => {
                 await draw();
                 await draw(() => ui().openChat('c-4'));
                 await draw(() => store.history.back());
-                const remove = [...overview().querySelectorAll('button')].find(
-                    button => button.textContent === m.desktop_workspace_remove_worktree()
+                const actions = overview().querySelector(
+                    `[role="group"][aria-label="${m.desktop_conversation_worktree_actions()}"]`
                 )!;
+                const remove = [...actions.querySelectorAll('button')].at(-1)!;
+                expect(remove.textContent).toBe(m.desktop_workspace_remove_worktree());
+                expect(remove.getAttribute('data-variant')).toBe('bordered');
                 await press(remove);
             } else {
                 if (entry === 'card') await openWorktreeMenu(workspaceKey());
