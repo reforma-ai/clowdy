@@ -117,6 +117,8 @@ export interface StreamViewProps {
      * work) instead of working. With `true`, the live line can preview a running tool in the last group or a command still running after the agent wrote.
      */
     working?: boolean | string;
+    /** Hide generic working feedback when a live checklist is visible. Running commands can still be previewed. */
+    showWorkingPlaceholder?: boolean;
     /** A usage limit that will resume: shown in the conversation until the run continues. */
     waitingNotice?: string;
     waitingUntil?: number;
@@ -188,6 +190,7 @@ export const StreamView = observer(function StreamView({
     questionOpen = false,
     active = false,
     working,
+    showWorkingPlaceholder = true,
     waitingNotice,
     waitingUntil,
     onAnswer,
@@ -434,7 +437,7 @@ export const StreamView = observer(function StreamView({
             : undefined;
     // A message or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
     const live = compacting || ((last?.kind === 'assistant' || last?.kind === 'reasoning') && !last.done);
-    const showWorking = !liveToolGroup && (Boolean(command) || (Boolean(working) && !live));
+    const showWorking = !liveToolGroup && (Boolean(command) || (showWorkingPlaceholder && Boolean(working) && !live));
 
     // A frame closed with the focus in it (Escape, the X) hands the focus back to its message's Edit button.
     const editedId = editing?.itemId;
@@ -583,7 +586,11 @@ export const StreamView = observer(function StreamView({
                                             case 'tools':
                                                 return (
                                                     <Fragment key={block.key}>
-                                                        <ToolGroup items={block.items} live={block === liveToolGroup} />
+                                                        <ToolGroup
+                                                            items={block.items}
+                                                            live={block === liveToolGroup}
+                                                            showWorkingPlaceholder={showWorkingPlaceholder}
+                                                        />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>
                                                 );

@@ -21,6 +21,7 @@ import {
     GateEngine,
     gateEngines,
     Harness,
+    latch,
     restartHarness,
     ScriptEngine,
     SHORT_TIMINGS,
@@ -29,7 +30,7 @@ import {
     waitFor,
 } from './helpers';
 
-import type { BackgroundItem, ClowdyEvent, RunStatus, StreamItemBody } from '@clowdy/protocol';
+import type { BackgroundItem, ClowdyEvent, RunStatus, StreamItemBody, WorkPlan } from '@clowdy/protocol';
 import type { ApprovalRequest } from '../src/engine/types';
 
 afterAll(cleanTempDirs);
@@ -38,6 +39,49 @@ const harnesses: Harness[] = [];
 
 afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
+});
+
+test('the agent checklist updates the live run without becoming a message and clears when the run ends', async () => {
+    const verify = latch();
+    const clear = latch();
+    const finish = latch();
+    const reviewed: WorkPlan = { id: 'main', steps: [{ title: 'Review the change', status: 'completed' }] };
+    const engine = new ScriptEngine(async function* ({ signal }) {
+        yield {
+            type: 'work_plan',
+            plan: { id: 'main', steps: [{ title: 'Review the change', status: 'in_progress' }] },
+        };
+        await verify.wait(signal);
+        yield { type: 'work_plan', plan: reviewed };
+        yield { type: 'work_plan', plan: { id: 'other', steps: [] } };
+        await clear.wait(signal);
+        yield { type: 'work_plan', plan: { id: 'main', steps: [] } };
+        await finish.wait(signal);
+        yield { type: 'work_plan', plan: reviewed };
+        yield { type: 'done', result: 'Reviewed' };
+    });
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    harnesses.push(h);
+    const { id: projectId } = h.openRepo();
+    const { chat } = h.ok('chat.create', { projectId, mode: 'default' });
+    const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Check the change' });
+
+    await waitFor(() => h.run(runId).workPlan?.steps[0]?.status === 'in_progress', 'the checklist to arrive');
+    verify.release();
+    await waitFor(() => h.run(runId).workPlan?.steps[0]?.status === 'completed', 'the checklist to update');
+
+    const published = h
+        .events()
+        .filter(event => event.data.type === 'run.upserted' && event.data.run.id === runId)
+        .at(-1)?.data;
+    expect(published).toMatchObject({ type: 'run.upserted', run: { workPlan: reviewed } });
+    expect(listItems(h.store.db, runId, 0).map(item => item.body.kind)).toEqual(['user']);
+
+    clear.release();
+    await waitFor(() => h.run(runId).workPlan === undefined, 'the provider to clear the checklist');
+    finish.release();
+    await waitFor(() => h.run(runId).status === 'succeeded', 'the run to end');
+    expect(h.run(runId).workPlan).toBeUndefined();
 });
 
 async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {

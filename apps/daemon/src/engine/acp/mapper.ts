@@ -8,6 +8,7 @@ import {
     QuotaBannerFilter,
     Thought,
     ToolLedger,
+    workPlanOf,
 } from './mapper-core';
 import { compactionFailureMessage, compactionMarkerOf } from './opencode-compaction';
 
@@ -152,6 +153,12 @@ export class UpdateMapper {
         }
 
         switch (update.sessionUpdate) {
+            case 'plan':
+                return [workPlanOf(update.entries)];
+            case 'plan_update':
+                return [workPlanOf(update.plan.type === 'items' ? update.plan.entries : [], update.plan.planId)];
+            case 'plan_removed':
+                return [workPlanOf([], update.planId)];
             case 'agent_message_chunk':
                 return update.content.type === 'text'
                     ? this.quota.push(update.content.text, update.messageId ?? undefined, this.message, this.thought)
@@ -174,7 +181,6 @@ export class UpdateMapper {
             case 'compaction_update':
                 return this.compactionUpdate(update);
             default:
-                // Plans, commands, modes, titles: nothing the runtime shows today.
                 return [];
         }
     }

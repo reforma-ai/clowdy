@@ -126,6 +126,7 @@ export const clientCapabilities = (
     suggestions = false
 ): ClientCapabilities => ({
     ...(suggestions && { session: { promptSuggestions: {} } }),
+    plan: {},
     fs: { readTextFile: false, writeTextFile: false },
     terminal: false,
     ...(agent.elicitation && { elicitation: { form: {} } }),

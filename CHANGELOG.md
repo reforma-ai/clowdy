@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-24
 
+- Follow an agent's live checklist above the message box. Expand it for step status, and see recent child-agent activity as it changes (awaiting integration).
 - Find tasks on the current Space's board by key, title or description in Quick Search and open them directly from the results (awaiting integration).
 - Generate a GitHub pull request or GitLab merge request to the destination selected in Merge into. The action is primary for a protected branch and available in the menu for another published branch (awaiting integration).
 - Source control recommends generating a GitHub pull request or GitLab merge request into a protected branch, or previewing a local merge into an unprotected branch. When the current branch has both incoming and outgoing commits, the primary action says Pull & Push and shows how many commits are ready to push (awaiting integration).

@@ -1363,6 +1363,17 @@ export function shownRunReason(run: Pick<Run, 'status' | 'awaitingUser' | 'statu
     return shownRunStatus(run) === run.status ? run.statusReason : 'Waiting for you';
 }
 
+export interface WorkPlanStep {
+    title: string;
+    status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+}
+
+export interface WorkPlan {
+    /** The provider's checklist ID, when it distinguishes checklists within a session. */
+    id?: string;
+    steps: WorkPlanStep[];
+}
+
 export interface Run {
     id: RunId;
     projectId: ProjectId;
@@ -1430,6 +1441,8 @@ export interface Run {
      * list. Absent when nothing is open, which is how most runs stay.
      */
     background?: BackgroundItem[];
+    /** Latest structured checklist reported by the run's own agent while working. */
+    workPlan?: WorkPlan;
     /**
      * Set while a question or a request for permission of the run is open to the person, whatever the run's status: a run that works is parked in
      * `waiting_user` for it, but one whose agent asks while the session rests for its background work (a turn the agent started by itself, a sub-agent

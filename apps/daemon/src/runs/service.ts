@@ -73,6 +73,7 @@ import type {
     RunUsage,
     StreamItem,
     Task,
+    WorkPlan,
 } from '@clowdy/protocol';
 import type { AgentFile } from '../attachments/message';
 import type { AttachmentsService } from '../attachments/service';
@@ -501,6 +502,10 @@ export class RunService {
 
             const now = Date.now();
             const next: Run = { ...run, status };
+
+            if (isTerminalRunStatus(status) || (status === 'queued' && run.status === 'waiting_background')) {
+                delete next.workPlan;
+            }
 
             if (reason) {
                 next.statusReason = reason;
@@ -1962,6 +1967,25 @@ export class RunService {
 
             return kept.length > 0 ? { ...rest, background: kept } : rest;
         });
+    }
+
+    /** Replaces the visible checklist. Clearing another provider checklist leaves this one alone. */
+    setWorkPlan(runId: string, workPlan: WorkPlan): void {
+        const run = this.require(runId);
+        if (isTerminalRunStatus(run.status)) return;
+
+        const current = run.workPlan;
+        if (
+            workPlan.steps.length === 0
+                ? !current || current.id !== workPlan.id
+                : JSON.stringify(current) === JSON.stringify(workPlan)
+        ) {
+            return;
+        }
+
+        this.update(runId, ({ workPlan: _previous, ...rest }) =>
+            workPlan.steps.length > 0 ? { ...rest, workPlan } : rest
+        );
     }
 
     /** Changes the run's one-line description. */

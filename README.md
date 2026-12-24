@@ -118,6 +118,8 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
 
+**Live work progress** (awaiting integration): When an agent reports a structured checklist, the message box shows the current step, completion count and recent child-agent activity. Expand the panel to see all the steps. Short requests without a checklist show the regular working indicator.
+
 ![Demo of answering an interactive agent question and enabling Autopilot](./assets/readme-autopilot.gif)
 
 ### A workspace built for parallel development

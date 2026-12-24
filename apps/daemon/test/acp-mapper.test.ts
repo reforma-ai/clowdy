@@ -46,6 +46,30 @@ function run(
 
 const tools = (events: EngineEvent[]) => events.filter(event => event.type === 'tool');
 
+test('ACP v1 publishes its execution checklist and an empty replacement', () => {
+    const { events } = run([
+        {
+            sessionUpdate: 'plan',
+            entries: [{ content: 'Verify the workflow', status: 'in_progress', priority: 'high' }],
+        },
+        {
+            sessionUpdate: 'plan_update',
+            plan: {
+                type: 'items',
+                planId: 'child',
+                entries: [{ content: 'Check the diff', status: 'in_progress', priority: 'medium' }],
+            },
+            _meta: { claudeCode: { parentToolUseId: 'review' } },
+        },
+        { sessionUpdate: 'plan', entries: [] },
+    ]);
+
+    expect(events.filter(event => event.type === 'work_plan')).toEqual([
+        { type: 'work_plan', plan: { steps: [{ title: 'Verify the workflow', status: 'in_progress' }] } },
+        { type: 'work_plan', plan: { steps: [] } },
+    ]);
+});
+
 test('optional browser row suppression retains ledger identity and unrelated tools', () => {
     const ledger = new ToolLedger(['browser', 'task_create'], ['browser']);
     expect(ledger.apply({ toolCallId: 'one', name: 'mcp__clowdy__browser', status: 'pending' })).toBeUndefined();
@@ -1268,6 +1292,48 @@ describe('updates of ACP v2', () => {
 
         return { mapper, events };
     }
+
+    test('publishes item checklists and removals by ID and leaves child checklists out of the parent run', () => {
+        const checklist: SessionUpdateV2 = {
+            sessionUpdate: 'plan_update',
+            plan: {
+                type: 'items',
+                planId: 'release',
+                entries: [{ content: 'Check the release', status: 'completed', priority: 'medium' }],
+            },
+        };
+        const { mapper, events } = run2([checklist, { sessionUpdate: 'plan_removed', planId: 'release' }]);
+
+        expect([...events.filter(event => event.type === 'work_plan'), ...mapper.update(checklist, 'child')]).toEqual([
+            {
+                type: 'work_plan',
+                plan: { id: 'release', steps: [{ title: 'Check the release', status: 'completed' }] },
+            },
+            { type: 'work_plan', plan: { id: 'release', steps: [] } },
+        ]);
+    });
+
+    test('keeps provider checklist IDs distinct when they share a long prefix', () => {
+        const prefix = 'plan-'.repeat(100);
+        const { events } = run2([
+            {
+                sessionUpdate: 'plan_update',
+                plan: {
+                    type: 'items',
+                    planId: `${prefix}a`,
+                    entries: [{ content: 'Verify', status: 'pending', priority: 'medium' }],
+                },
+            },
+            { sessionUpdate: 'plan_removed', planId: `${prefix}b` },
+            { sessionUpdate: 'plan_removed', planId: `${prefix}a` },
+        ]);
+        const ids = events.flatMap(event => (event.type === 'work_plan' ? [event.plan.id] : []));
+
+        expect(ids).toHaveLength(3);
+        expect(ids[0]).toBeDefined();
+        expect(ids[1]).not.toBe(ids[0]);
+        expect(ids[2]).toBe(ids[0]);
+    });
 
     test('a result that is only an image block, an array with no words, is JSON with the data left out', () => {
         const data = `iVBORw0KGgo${'A'.repeat(1000)}`;

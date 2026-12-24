@@ -411,6 +411,8 @@
     "desktop_conversation_where_it_runs_git_unavailable": "Where it runs: Git unavailable",
     "desktop_conversation_where_the_chat_works": "Where the chat works",
     "desktop_conversation_work_in_progress": "Work in progress",
+    "desktop_conversation_work_progress": "Work progress",
+    "desktop_conversation_work_progress_completed": "{completed} of {total} done",
     "desktop_conversation_workspace": "Workspace",
     "desktop_conversation_worktree_actions": "Worktree actions",
     "desktop_conversation_worktrees_of_the_space": "Worktrees of the space",

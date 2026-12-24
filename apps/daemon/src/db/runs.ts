@@ -4,7 +4,16 @@ import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
-import type { BackgroundItem, Run, RunContext, RunOrigin, RunRole, RunTaskLink, RunUsage } from '@clowdy/protocol';
+import type {
+    BackgroundItem,
+    Run,
+    RunContext,
+    RunOrigin,
+    RunRole,
+    RunTaskLink,
+    RunUsage,
+    WorkPlan,
+} from '@clowdy/protocol';
 
 interface RunRow {
     id: string;
@@ -34,6 +43,7 @@ interface RunRow {
     usage: string | null;
     context: string | null;
     background: string | null;
+    work_plan: string | null;
     archived_at: number | null;
     created_at: number;
     started_at: number | null;
@@ -88,6 +98,7 @@ const toRun = (row: RunRow): Run =>
             usage: parseJson<RunUsage>(row.usage),
             context: parseJson<RunContext>(row.context),
             background: parseJson<BackgroundItem[]>(row.background),
+            workPlan: parseJson<WorkPlan>(row.work_plan),
             archivedAt: row.archived_at,
             createdAt: row.created_at,
             startedAt: row.started_at,
@@ -167,12 +178,13 @@ export function upsertRun(db: Database, run: Run): void {
     db.query(`
         INSERT INTO runs (id, project_id, parent_run_id, root_run_id, chat_id, role, origin, parent_tool_call_id, can_stop_alone, awaiting_user, name, summary, status,
             status_reason, usage_limit_until, engine, model, effort, fast, session_id, worktree, result, error, failure_code, usage, context, background, archived_at, created_at, started_at, active_since,
-            finished_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            finished_at, work_plan)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET summary = excluded.summary, status = excluded.status, status_reason = excluded.status_reason, usage_limit_until = excluded.usage_limit_until,
             engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast, session_id = excluded.session_id, worktree = excluded.worktree, result = excluded.result,
             error = excluded.error, failure_code = excluded.failure_code, usage = excluded.usage, context = excluded.context, background = excluded.background,
-            awaiting_user = excluded.awaiting_user, started_at = excluded.started_at, active_since = excluded.active_since, finished_at = excluded.finished_at
+            awaiting_user = excluded.awaiting_user, started_at = excluded.started_at, active_since = excluded.active_since, finished_at = excluded.finished_at,
+            work_plan = excluded.work_plan
     `).run(
         run.id,
         run.projectId,
@@ -205,7 +217,8 @@ export function upsertRun(db: Database, run: Run): void {
         run.createdAt,
         run.startedAt ?? null,
         run.activeSince ?? null,
-        run.finishedAt ?? null
+        run.finishedAt ?? null,
+        toJson(run.workPlan)
     );
 }
 

@@ -1292,4 +1292,10 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 74,
+        up(db) {
+            db.run('ALTER TABLE runs ADD COLUMN work_plan TEXT');
+        },
+    },
 ];

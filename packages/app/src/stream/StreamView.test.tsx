@@ -685,26 +685,34 @@ describe('runs of tool calls', () => {
         expect(container.textContent).not.toContain('whoami');
     });
 
-    it('previews only the most recent running call and falls back to the previous one when it finishes', async () => {
-        const drawCalls = (state: 'running' | 'done') =>
-            act(async () =>
-                root.render(
-                    <StreamView items={[asked, bash(1, 'whoami', 'running'), bash(2, 'date', state)]} active working />
-                )
-            );
+    it.each([true, false])(
+        'previews the most recent running call with the generic working line enabled: %s',
+        async (showWorkingPlaceholder: boolean) => {
+            const drawCalls = (state: 'running' | 'done') =>
+                act(async () =>
+                    root.render(
+                        <StreamView
+                            items={[asked, bash(1, 'whoami', 'running'), bash(2, 'date', state)]}
+                            active
+                            working
+                            showWorkingPlaceholder={showWorkingPlaceholder}
+                        />
+                    )
+                );
 
-        await drawCalls('running');
-        expect(group('Tools')!.getAttribute('aria-expanded')).toBe('false');
-        expect(status()?.getAttribute('aria-label')).toBe('Running command date');
-        // The line of what runs is not a step of the list: no rule runs to it from the group above.
-        expect(status()?.hasAttribute('data-unconnected')).toBe(true);
-        expect(container.textContent).not.toContain('whoami');
+            await drawCalls('running');
+            expect(group('Tools')!.getAttribute('aria-expanded')).toBe('false');
+            expect(status()?.getAttribute('aria-label')).toBe('Running command date');
+            // The line of what runs is not a step of the list: no rule runs to it from the group above.
+            expect(status()?.hasAttribute('data-unconnected')).toBe(true);
+            expect(container.textContent).not.toContain('whoami');
 
-        await drawCalls('done');
-        expect(group('Ran 1 command')!.getAttribute('aria-expanded')).toBe('false');
-        expect(status()?.getAttribute('aria-label')).toBe('Running command whoami');
-        expect(container.textContent).not.toContain('date');
-    });
+            await drawCalls('done');
+            expect(group('Ran 1 command')!.getAttribute('aria-expanded')).toBe('false');
+            expect(status()?.getAttribute('aria-label')).toBe('Running command whoami');
+            expect(container.textContent).not.toContain('date');
+        }
+    );
 
     it('keeps a command visible under the assistant message until the command finishes', async () => {
         const command = (state: 'running' | 'done') =>
