@@ -2,7 +2,8 @@ name: Release Dev bundles
 
 on:
     schedule:
-        - cron: '23 6 * * *'
+        - cron: '0 6 * * *'
+          timezone: America/Montevideo
     workflow_dispatch: {}
 
 # A running publish completes before another starts. Archives stay available for clients holding an older manifest.
