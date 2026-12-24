@@ -1,7 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 
 import type { TextColor } from '@clowdy/components/Text';
-import type { GitChangeKind, GitHubAccess, GitHubRepo, GitPullRequestState } from '@clowdy/protocol';
+import type { GitChangeKind, GitPullRequestState } from '@clowdy/protocol';
 import type { BranchSummary } from './gitFacts';
 
 /** How a pull request's state is worded. */
@@ -90,52 +90,3 @@ export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `
 
 /** `13 files`, `1 file`. */
 export const filesWords = (count: number) => m.common_file_count({ count });
-
-/**
- * Actionable guidance when GitHub.com or a GitLab host (`provider`) cannot be asked: `gh` is missing or signed out (the default, Git and GitHub CLI), or a repository switched to the Clowdy GitHub App is not granted.
- * Other hosts cannot be identified reliably from their addresses.
- */
-export function accessHint(
-    access: GitHubAccess | undefined,
-    repo: GitHubRepo | undefined,
-    provider?: 'gitlab'
-): string | undefined {
-    // GitLab (any host the daemon reads as one): `glab` is missing or not signed in on the repository's host.
-    if (provider === 'gitlab') {
-        if (access === 'no_gh') return m.desktop_git_access_install_glab();
-        if (access === 'not_signed_in') return m.desktop_git_access_sign_in_glab();
-
-        return undefined;
-    }
-
-    if (repo?.host !== 'github.com') return undefined;
-
-    if (access === 'no_gh') return m.desktop_git_access_install_gh();
-    if (access === 'not_signed_in') return m.desktop_git_access_sign_in_gh();
-    if (access === 'grant_required') return m.desktop_git_access_grant_github();
-
-    return undefined;
-}
-
-/** What the hint's tooltip tells the person pressing it does: it opens Settings > Source control, where GitHub is set up. */
-export function accessHintTitle(
-    access: GitHubAccess | undefined,
-    repo: GitHubRepo | undefined,
-    provider?: 'gitlab'
-): string | undefined {
-    if (provider === 'gitlab') {
-        if (access === 'no_gh') return m.desktop_git_access_settings_install_gitlab();
-        if (access === 'not_signed_in')
-            return m.desktop_git_access_settings_sign_in_named({ host: repo?.host ?? 'GitLab' });
-
-        return undefined;
-    }
-
-    if (repo?.host !== 'github.com') return undefined;
-
-    if (access === 'no_gh') return m.desktop_git_access_settings_install_github();
-    if (access === 'not_signed_in') return m.desktop_git_access_settings_sign_in_github();
-    if (access === 'grant_required') return m.desktop_git_access_grant_repository();
-
-    return undefined;
-}

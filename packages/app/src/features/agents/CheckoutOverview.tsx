@@ -160,8 +160,6 @@ export const CheckoutOverview = observer(function CheckoutOverview({
             preview: actual,
             previewLabel: branch,
         })[0];
-    const removeLabel = removal?.label ?? m.desktop_connections_remove_from_space();
-
     return (
         <div className={styles.checkoutScroll}>
             <div className={styles.checkout}>
@@ -294,18 +292,24 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                             <Text truncate>{m.desktop_connections_locate()}</Text>
                         </Button>
                     )}
-                </div>
-                {(removal || repair?.remove) && (
-                    <footer className={styles.checkoutFooter}>
+                    {removal && (
                         <Button
-                            variant="filling"
-                            color="danger"
-                            size="md"
+                            className={`${styles.checkoutButton} ${styles.checkoutRemove}`}
+                            variant="bordered"
+                            fullWidth
                             truncate
-                            onPress={removal ? removal.run : repair?.remove}
+                            onPress={removal.run}
                         >
-                            {removal ? removal.icon : <Close aria-hidden="true" />}
-                            <Text truncate>{removeLabel}</Text>
+                            {removal.icon}
+                            <Text truncate>{removal.label}</Text>
+                        </Button>
+                    )}
+                </div>
+                {repair?.remove && (
+                    <footer className={styles.checkoutFooter}>
+                        <Button variant="filling" color="danger" size="md" truncate onPress={repair.remove}>
+                            <Close aria-hidden="true" />
+                            <Text truncate>{m.desktop_connections_remove_from_space()}</Text>
                         </Button>
                     </footer>
                 )}

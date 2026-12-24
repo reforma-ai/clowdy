@@ -182,6 +182,14 @@ export function RemoteMenu({
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
+    const githubAccess = hasOrigin ? github : undefined;
+    const pullRequest = showPullRequestActions && (
+        <CreatePullRequest
+            facts={facts}
+            inline={!!githubAccess}
+            accessSwitching={githubAccess?.switching !== undefined}
+        />
+    );
     const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
     const initializing = repository.creating;
@@ -279,7 +287,13 @@ export function RemoteMenu({
                         size="sm"
                         onAction={key => run(String(key))}
                     >
-                        {showPullRequestActions && <CreatePullRequest facts={facts} inMenu />}
+                        {githubAccess && (
+                            <>
+                                <GitHubModeMenu controller={githubAccess} disabled={remote.busy || creating} />
+                                {pullRequest}
+                                <MenuSeparator />
+                            </>
+                        )}
                         {actions.map(action => (
                             <MenuItem
                                 key={action.id}
@@ -302,9 +316,7 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
-                        {github && hasOrigin && (
-                            <GitHubModeMenu controller={github} disabled={remote.busy || creating} />
-                        )}
+                        {!githubAccess && pullRequest}
                         <MenuSeparator />
                         <MenuItem
                             id="merge-from"

@@ -8,7 +8,6 @@ import { restingItems } from './LastRunBanner';
 import { SummaryLastRun, useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
-import { SummaryPullRequests } from './SummaryBlocks';
 import { SummaryBranchLists } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
 import { WorkspaceMenuButton } from './SummaryEnvironment';
@@ -63,8 +62,7 @@ export function SummaryContent({
                     children={null}
                 />
             )}
-            <SummaryChanges git={git} pickerKey={pickerKey} />
-            <SummaryPullRequests key={`pr:${JSON.stringify([checkout, git.branch])}`} git={git} />
+            <SummaryChanges git={git} chatId={chat?.id} pickerKey={pickerKey} />
             {progress && chat && <TasksBanner key={`tasks:${chat.id}`} progress={progress} />}
             {chat && <RunningAgents key={`agents:${chat.id}`} chat={chat} />}
             {chat && lastRun && (

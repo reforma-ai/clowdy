@@ -129,16 +129,25 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
 });
 
 /** The same repository target and access controller are used by Sync and the setup card in Changes. */
-export function useSourceControlRepository(facts: PlaceFacts, git: ReturnType<typeof useFolderGit>, gitlab?: 'gitlab') {
+export function useSourceControlRepository(
+    projectId: string,
+    place: Place,
+    facts: PlaceFacts | undefined,
+    git: ReturnType<typeof useFolderGit>,
+    gitlab?: 'gitlab'
+) {
     const transport = usePlaceTransport();
     const remote = resolveRemoteRepository(git, gitlab);
-    const refreshAccess = useCallback(() => gitFactsOf(transport).refresh(facts.key), [transport, facts.key]);
+    const key = facts?.key;
+    const refreshAccess = useCallback(() => {
+        if (key) gitFactsOf(transport).refresh(key);
+    }, [transport, key]);
     const github = useGitHubRepositoryAccess({
         transport,
-        projectId: facts.key.projectId,
-        place: placeRef(facts.key),
+        projectId,
+        place: placeRef({ projectId, folderId: place.folder.id, workspaceId: place.workspace?.id }),
         onAccessChanged: refreshAccess,
-        enabled: remote?.provider === 'GitHub' && !git?.gone,
+        enabled: key !== undefined && remote?.provider === 'GitHub' && !git?.gone,
     });
     return { remote, github };
 }

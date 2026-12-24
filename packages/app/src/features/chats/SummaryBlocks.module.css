@@ -24,12 +24,3 @@
 .meter[data-tone='primary'] {
     --clowdy-progress-fill: var(--color-text);
 }
-
-/* The cards and the list highlight share the same inset from the group heading. */
-.pullRequests {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-8);
-    margin-inline: var(--spacing-lg);
-    min-width: 0;
-}
