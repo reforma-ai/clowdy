@@ -597,8 +597,8 @@ async function checkViewport(base, otherBase, BrowserViews) {
     const viewHeight = 500;
     const left = Math.floor((700 - viewWidth) / 2);
     assert.deepEqual(page.container.getBounds(), { x: area.x + left, y: area.y, width: viewWidth, height: viewHeight });
-    assert.deepEqual(page.view.getBounds(), { x: 0, y: 0, width: viewWidth, height: viewHeight });
-    assert.deepEqual(page.mask.getBounds(), { x: 0, y: 0, width: viewWidth, height: viewHeight });
+    assert.deepEqual(page.view.getBounds(), { x: 12, y: 12, width: viewWidth, height: viewHeight });
+    assert.deepEqual(page.mask.getBounds(), { x: -12, y: -12, width: viewWidth + 24, height: viewHeight + 24 });
     assert.equal(page.contents.debugger.isAttached(), true, 'the tab holds no session for the size it was given');
     // The size is the tab’s: the one that was not given one is still Auto.
     const second = await open(`${base}/viewport?second`);
@@ -658,8 +658,9 @@ async function checkViewport(base, otherBase, BrowserViews) {
         width: wideWidth,
         height: wideHeight,
     });
-    // Its top is not at the area's, so the page floats and all four corners are rounded: the mask no longer reaches above.
-    assert.deepEqual(page.view.getBounds(), { x: 0, y: 0, width: wideWidth, height: wideHeight });
+    // Emulated pages keep square corners by extending the rounded mask past the view on all sides.
+    assert.deepEqual(page.view.getBounds(), { x: 12, y: 12, width: wideWidth, height: wideHeight });
+    assert.deepEqual(page.mask.getBounds(), { x: -12, y: -12, width: wideWidth + 24, height: wideHeight + 24 });
     assert.equal(browser.agentInputScale(page.id), wideScale);
     const wideHit = await press(page.contents, Math.round(200 * wideScale), Math.round(350 * wideScale));
     assert.equal(wideHit[0]?.[2], 'target');
