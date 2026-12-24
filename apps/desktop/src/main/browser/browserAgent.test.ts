@@ -2536,3 +2536,162 @@ it('releases the new lease and debugger when the tab stays invisible on open', a
     expect(view.agentState?.('tab')).toBeUndefined();
     expect(contents.debugger.isAttached()).toBe(false);
 });
+
+it('releases a user-attached tab for other chats after its lease ends while rejecting concurrent attaches', async () => {
+    const { view, contents } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test', attachSelected: true }),
+                leaseId: 'other-active',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow(BROWSER_ERROR.otherChat);
+
+    agent.end('l');
+    await vi.waitFor(() => expect(contents.debugger.isAttached()).toBe(false));
+
+    const attached = await agent.execute(
+        {
+            ...request({ type: 'open', url: 'https://example.test', tabId: 'tab' }),
+            leaseId: 'other-idle',
+            chatId: 'other',
+        },
+        view
+    );
+    expect(attached.tabId).toBe('tab');
+    agent.end('other-idle');
+});
+
+it('keeps created tabs exclusive even after the same chat reattaches via attachSelected', async () => {
+    const { view, contents } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'https://example.test', newTab: true }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(contents.debugger.isAttached()).toBe(false));
+
+    await agent.execute(
+        { ...request({ type: 'open', url: 'https://example.test', attachSelected: true }), leaseId: 'reattach' },
+        view
+    );
+    agent.end('reattach');
+    await vi.waitFor(() => expect(contents.debugger.isAttached()).toBe(false));
+
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test', attachSelected: true }),
+                leaseId: 'other',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow(BROWSER_ERROR.otherChat);
+});
+
+it('preserves the previous owner attachment when a cross-chat takeover fails validation or debugger attach', async () => {
+    const url = 'file:///fixture/page.html';
+    let attached = false;
+    let blockAttach = false;
+    let failEnable = false;
+    const debug = Object.assign(new EventEmitter(), {
+        attach: () => {
+            if (blockAttach) throw new Error('attach blocked');
+            attached = true;
+        },
+        detach: () => {
+            attached = false;
+        },
+        isAttached: () => attached,
+        sendCommand: async (method: string) => {
+            if (failEnable && method === 'Runtime.enable') throw new Error('enable failed');
+            return method === 'Page.getFrameTree'
+                ? { frameTree: { frame: { id: 'root', url, loaderId: 'fixture' } } }
+                : {};
+        },
+    });
+    const contents = Object.assign(new EventEmitter(), {
+        debugger: debug,
+        mainFrame: { processId: 1, frameToken: 'selected', detached: false },
+        isDestroyed: () => false,
+        getURL: () => url,
+        getTitle: () => 'Fixture',
+    });
+    const view = {
+        agentTab: () => ({ id: 'tab', contents }),
+        agentVisible: () => true,
+        agentChanged: () => {},
+    } as unknown as BrowserViews;
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(attached).toBe(false));
+
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url, tabId: 'tab' }),
+                leaseId: 'other-local',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow(BROWSER_ERROR.localAttachmentRequired);
+
+    blockAttach = true;
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url, attachSelected: true }),
+                leaseId: 'other-attach',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow('attach blocked');
+    blockAttach = false;
+
+    failEnable = true;
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url, attachSelected: true }),
+                leaseId: 'other-enable',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow('enable failed');
+    failEnable = false;
+    await vi.waitFor(() => expect(attached).toBe(false));
+
+    await agent.execute({ ...request({ type: 'open', url, resume: true }), leaseId: 'resumed' }, view);
+    const context = await agent.execute({ ...request({ type: 'context' }), leaseId: 'resumed' }, view);
+    expect(context.top.kind).toBe('local-file');
+    agent.end('resumed');
+});
+
+it('refuses cross-chat takeover of a user-attached tab while isolated or pending handoff', async () => {
+    const { view, contents } = sizedTab();
+    const agent = new BrowserAgent(() => {});
+    await agent.execute(request({ type: 'open', url: 'about:blank', attachSelected: true }), view);
+    await agent.execute(request({ type: 'handoff', reason: 'authentication' }), view);
+    agent.end('l');
+    await vi.waitFor(() => expect(contents.debugger.isAttached()).toBe(false));
+
+    await expect(
+        agent.execute(
+            {
+                ...request({ type: 'open', url: 'https://example.test', attachSelected: true }),
+                leaseId: 'other',
+                chatId: 'other',
+            },
+            view
+        )
+    ).rejects.toThrow(BROWSER_ERROR.otherChat);
+});

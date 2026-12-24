@@ -1732,3 +1732,29 @@ test('only automatic navigation thumbnails carry the daemon capture fallback', a
     expect(explicitCapture.every(message => !('navigationThumbnail' in message))).toBe(true);
     await expect(repl.execute('await tab.screenshot({navigationThumbnail:true})', signal())).rejects.toThrow();
 });
+
+test('surfaces safe contract errors from desktop through the REPL while masking unknown strings', async () => {
+    const broker = new BrowserBroker();
+    let nextError = '';
+    const connection: BrowserConnection = {
+        send(message) {
+            if (message.type !== 'action') return;
+            queueMicrotask(() => broker.reply(connection, message.leaseId, message.actionId, undefined, nextError));
+        },
+        close() {},
+    };
+    broker.connect(connection);
+    broker.hello(connection, { type: 'hello', version: BROWSER_CONTRACT_VERSION, actions: [...BROWSER_ACTION_TYPES] });
+    const repl = new BrowserRepl(broker, owner, async () => true);
+    for (const [raw, expected] of [
+        [BROWSER_ERROR.otherChat, BROWSER_ERROR.otherChat],
+        [BROWSER_ERROR.debuggerUnavailable, BROWSER_ERROR.debuggerUnavailable],
+        [BROWSER_ERROR.localAttachmentRequired, BROWSER_ERROR.localAttachmentRequired],
+        [BROWSER_ERROR.optionUnavailable, BROWSER_ERROR.optionUnavailable],
+        [BROWSER_ERROR.dialogOpen, BROWSER_ERROR.dialogOpen],
+        ['https://secret.example/leaked', 'Browser action failed'],
+    ]) {
+        nextError = raw;
+        await expect(repl.execute('await tab.attachSelected()', signal())).rejects.toThrow(expected);
+    }
+});

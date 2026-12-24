@@ -6,6 +6,7 @@ import {
     browserContextSchema,
     browserTabInventorySchema,
     MAX_ATTACHMENTS_PER_MESSAGE,
+    safeBrowserError,
 } from '@clowdy/protocol';
 
 import { cut } from '../runs/tool-kit';
@@ -1087,37 +1088,7 @@ ${MANUAL.replace(
                 this.locationUnknown = true;
                 this.localAttachment = undefined;
                 const message = error instanceof Error ? error.message : '';
-                const safe: string[] = [
-                    BROWSER_ERROR.paused,
-                    BROWSER_ERROR.userIntervened,
-                    BROWSER_ERROR.tabHidden,
-                    BROWSER_ERROR.noSelectedPage,
-                    BROWSER_ERROR.updateRequired,
-                    BROWSER_ERROR.remoteUnavailable,
-                    BROWSER_ERROR.unsupported,
-                    BROWSER_ERROR.invalidAction,
-                    'This element does not support text selection',
-                    'Secure fields require user input',
-                    'Text selection must match exactly once',
-                    'Text selection failed',
-                ];
-                const refs = [
-                    'ref' in request ? request.ref : undefined,
-                    'target' in request && 'ref' in request.target ? request.target.ref : undefined,
-                    'from' in request && 'ref' in request.from ? request.from.ref : undefined,
-                    'to' in request && 'ref' in request.to ? request.to.ref : undefined,
-                ];
-                for (const ref of refs) {
-                    if (typeof ref === 'number')
-                        safe.push(
-                            BROWSER_ERROR.staleRef(ref),
-                            BROWSER_ERROR.missingRef(ref),
-                            BROWSER_ERROR.offscreenRef(ref),
-                            BROWSER_ERROR.disabledRef(ref),
-                            BROWSER_ERROR.hiddenRef(ref)
-                        );
-                }
-                throw new Error(safe.includes(message) ? message : 'Browser action failed');
+                throw new Error(safeBrowserError(message, request));
             }
             const result = response.result;
             try {
