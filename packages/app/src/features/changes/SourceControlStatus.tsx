@@ -4,7 +4,7 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
-import { AttentionCircle, Globe, MergeBase } from '@clowdy/icons/14';
+import { AttentionCircle, Globe } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useId, useState } from 'react';
@@ -43,11 +43,9 @@ export function headName(status: GitStatus | undefined): string | undefined {
 const ComparisonBaseControl = observer(function ComparisonBaseControl({
     facts,
     current,
-    compact,
 }: {
     facts: PlaceFacts;
     current: string;
-    compact?: boolean;
 }) {
     const root = useRootStore();
     const [isOpen, setIsOpen] = useState(false);
@@ -64,21 +62,20 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
         (base?.state === 'ready' && !facts.status.stale
             ? m.desktop_workspace_comparison_relation_up_to_date()
             : undefined);
-    const comparison = !compact && relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
+    const comparison = relation !== undefined ? `${current} ${relation} ${baseLabel}` : undefined;
 
     return (
         <div className={styles.baseControl}>
-            {!compact && relation && (
+            {relation && (
                 <Text color="secondary" truncate className={styles.baseRelation}>
                     {relation}
                 </Text>
             )}
             <PopoverTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
                 <Button
-                    variant={compact ? 'filling' : 'inline'}
+                    variant="inline"
                     color="secondary"
-                    size={compact ? 'xs' : 'unset'}
-                    iconOnly={compact}
+                    size="unset"
                     truncate
                     className={branchStyles.trigger}
                     contentClassName={branchStyles.content}
@@ -92,16 +89,10 @@ const ComparisonBaseControl = observer(function ComparisonBaseControl({
                     tooltipPlacement="bottom"
                     tooltipDisabled={isOpen}
                 >
-                    {compact ? (
-                        <MergeBase aria-hidden="true" />
-                    ) : (
-                        <>
-                            <Text weight="medium" truncate className={branchStyles.label}>
-                                {baseLabel}
-                            </Text>
-                            <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
-                        </>
-                    )}
+                    <Text weight="medium" truncate className={branchStyles.label}>
+                        {baseLabel}
+                    </Text>
+                    <ChevronDown size={8} aria-hidden="true" className={branchStyles.chevron} />
                 </Button>
                 <Popover
                     placement="bottom start"
@@ -172,6 +163,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     onProblemPress?: () => void;
     showPullRequestActions?: boolean;
 }) {
+    const root = useRootStore();
     const status = facts.status.value;
     const branch = git?.gone ? archivedBranch : headName(status);
     const branchName = git?.gone
@@ -200,6 +192,9 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                             facts={facts}
                             label={branch}
                             repository={repository ? { url: repository, provider } : undefined}
+                            onPickComparisonBase={
+                                status.atDefaultBase ? base => void changeComparisonBase(root, facts, base) : undefined
+                            }
                         />
                     ) : (
                         <div className={styles.fallbackBranchRow}>
@@ -246,9 +241,6 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                                 </Button>
                             )}
                         </div>
-                    )}
-                    {canPickBranch && status.atDefaultBase && (
-                        <ComparisonBaseControl facts={facts} current={branch} compact />
                     )}
                 </div>
             )}

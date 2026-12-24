@@ -1240,11 +1240,11 @@ describe('the rows of the environment', () => {
         expect(document.querySelector('input[placeholder="Filter branches"]')).toBeNull();
     });
 
-    it('offers the compact comparison picker at the default base', async () => {
+    it('shows just the current branch at the default base', async () => {
         await start({ chat: CHECKOUT_CHAT_ID });
         await open();
         expect(rowIn('Source control', 'Current branch: main')).not.toBeNull();
-        expect(rowIn('Source control', 'Comparison base: main')).not.toBeNull();
+        expect(rowIn('Source control', 'Comparison base: main')).toBeNull();
         expect(text('Source control')).not.toContain('is up to date');
     });
 

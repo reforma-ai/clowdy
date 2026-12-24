@@ -810,19 +810,34 @@ describe('comparison base', () => {
         expect(baseButton().hasAttribute('aria-describedby')).toBe(false);
     });
 
-    it('can change the default base from the compact picker while checked out on it', async () => {
+    it('can change the base from the branch picker while checked out on the default base', async () => {
         await start({ chat: null });
         await draw();
 
-        expect(button('Current branch: main')).toBeTruthy();
-        expect(button('Current branch: main').textContent).toBe('main');
-        const base = button('Comparison base: main');
-        expect(base.textContent).toBe('');
-        expect(base.hasAttribute('aria-describedby')).toBe(false);
-        await press(base);
+        const branch = button('Current branch: main');
+        expect(branch.textContent).toBe('main');
+        expect(button('Comparison base: main')).toBeNull();
+        await act(async () => branch.focus());
+        await press(branch);
+        const changeBase = [...document.querySelectorAll('button')].find(
+            element => element.textContent === 'Change base'
+        );
+        expect(changeBase).toBeTruthy();
+        await press(changeBase!);
         await vi.waitFor(() => expect(document.querySelector('[role="option"][data-key="dev"]')).toBeTruthy());
         expect(document.querySelector('[role="option"][data-key="main"]')).not.toBeNull();
-        await press(document.querySelector('[role="option"][data-key="dev"]')!);
+        const original = store.command.bind(store);
+        const save = Promise.withResolvers<void>();
+        vi.spyOn(store, 'command').mockImplementationOnce(async command => {
+            await save.promise;
+            return original(command);
+        });
+        try {
+            await press(document.querySelector('[role="option"][data-key="dev"]')!);
+            await vi.waitFor(() => expect(document.activeElement).toBe(branch));
+        } finally {
+            save.resolve();
+        }
         await vi.waitFor(() => expect(button('Comparison base: dev')).toBeTruthy());
     });
 });
