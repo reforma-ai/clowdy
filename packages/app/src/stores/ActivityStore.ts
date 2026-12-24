@@ -69,6 +69,7 @@ interface ActivityContext {
     connected: () => boolean;
     peerConnected?: () => boolean;
     isLocalDaemon?: (daemonId?: string) => boolean;
+    isRemovedDevice?: (daemonId: string) => boolean;
     syncReadState?: (daemonId: string | undefined, projectId: ProjectId, update: ChatReadUpdate) => void;
     flushPendingReadState?: (
         daemonId: string | undefined,
@@ -873,6 +874,7 @@ export class ActivityStore {
             const seenNewDraftIds = new Set<string>();
             for (const draft of newChatDrafts.drafts) {
                 seenNewDraftIds.add(draft.id);
+                if (draft.daemonId && this.context.isRemovedDevice?.(draft.daemonId)) continue;
                 if (
                     !messageOf(draft.doc) &&
                     !draft.files?.length &&

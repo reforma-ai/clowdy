@@ -961,6 +961,7 @@ export class RootStore {
                 [...this.enrolled.values()].some(
                     peer => peer.phase === 'ready' && this.daemons.entryOf(peer.daemonId)?.status === 'connected'
                 ),
+            isRemovedDevice: daemonId => this.isRemovedDevice(daemonId),
             isLocalDaemon: daemonId => {
                 if (this.cloudOnly) return false;
                 if (daemonId && daemonId !== this.daemons.primaryId) return false;
@@ -2132,9 +2133,10 @@ export class RootStore {
         return 'Remote machine';
     }
 
-    /** A device removed from the cloud: its access was revoked and its backend's machine list no longer has it, so lists leave it out. */
+    /** A remembered device that is no longer in its backend's successfully read machine list. */
     isRemovedDevice(daemonId: string): boolean {
-        if (this.daemons.entryOf(daemonId)?.status !== 'revoked') return false;
+        const status = this.daemons.entryOf(daemonId)?.status;
+        if (status === 'connected' || status === 'connecting') return false;
         const parsed = parseEnrolledDaemonId(daemonId);
         const directory = parsed && this.#backends?.directories.get(parsed.connectionId);
         // A failed read leaves an empty or old list: only a list the cloud did give can say the device is gone.
@@ -2412,11 +2414,12 @@ export class RootStore {
         const bindings = this.projectBindings(uiProjectId);
         if (bindings.length === 0) return undefined;
         const ui = this.ui.forProject(uiProjectId);
+        const availableBindings = bindings.filter(binding => !this.isRemovedDevice(binding.daemonId));
         const preferredReady = () =>
-            bindings.find(binding => binding.isLocal && binding.state?.status === 'ready') ??
-            bindings.find(binding => binding.state?.status === 'ready') ??
-            bindings.find(binding => binding.isLocal && binding.state) ??
-            bindings[0];
+            availableBindings.find(binding => binding.isLocal && binding.state?.status === 'ready') ??
+            availableBindings.find(binding => binding.state?.status === 'ready') ??
+            availableBindings.find(binding => binding.isLocal && binding.state) ??
+            availableBindings[0];
         if (ui.checkout || ui.draft) {
             const daemonId = ui.checkout?.daemonId ?? ui.draftDaemonId;
             return daemonId ? bindings.find(binding => binding.daemonId === daemonId) : preferredReady();
@@ -2433,7 +2436,7 @@ export class RootStore {
             const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
             if (owner) return owner;
         }
-        for (const binding of bindings) {
+        for (const binding of availableBindings) {
             if (binding.state && visibleChats([...binding.state.chats.values()], ui.chatOrder).length > 0) {
                 return binding;
             }
