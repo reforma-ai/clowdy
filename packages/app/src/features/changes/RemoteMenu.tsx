@@ -11,6 +11,7 @@ import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { branchMergeOptions, openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
 import { cachedBranchListing } from './branchListings';
+import { CreatePullRequest } from './CreatePullRequest';
 import {
     commitsWords,
     createRepositoryButton,
@@ -98,6 +99,7 @@ export function RemoteMenu({
     protectedBranch,
     folderPath,
     github,
+    showPullRequestActions,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
@@ -105,6 +107,7 @@ export function RemoteMenu({
     /** The folder's path, whose last part is the name Publish repository offers for the repository. */
     folderPath: string;
     github?: GitHubAccessController;
+    showPullRequestActions?: boolean;
 }) {
     const root = useRootStore();
     const transport = usePlaceTransport();
@@ -266,7 +269,7 @@ export function RemoteMenu({
                 }}
                 // Everything in the menu is of a repository: the folder that is none has the one button.
                 showMenu={status?.isRepository === true}
-                isMenuDisabled={creating || facts.changingBase}
+                isMenuDisabled={(creating && !showPullRequestActions) || facts.changingBase}
                 menuLabel="More source control actions"
                 menuTooltip={m.desktop_workspace_source_control_actions()}
                 menuWidth={260}
@@ -276,6 +279,7 @@ export function RemoteMenu({
                         size="sm"
                         onAction={key => run(String(key))}
                     >
+                        {showPullRequestActions && <CreatePullRequest facts={facts} inMenu />}
                         {actions.map(action => (
                             <MenuItem
                                 key={action.id}

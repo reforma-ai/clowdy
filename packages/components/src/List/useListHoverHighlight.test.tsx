@@ -108,6 +108,24 @@ describe('useListHoverHighlight', () => {
         expect(plate()).toEqual({ shown: true, top: '10px' });
     });
 
+    it('measures the gap from the row edge when the plate is inset', () => {
+        const title = document.createElement('span');
+        title.setAttribute('data-list-highlight-target', '');
+        title.getBoundingClientRect = () =>
+            ({ top: 53, left: 4, width: 42, height: 24, right: 46, bottom: 77 }) as DOMRect;
+        row('b').append(title);
+        row('c').getBoundingClientRect = () =>
+            ({ top: 82, left: 0, width: 100, height: 30, right: 100, bottom: 112 }) as DOMRect;
+        title.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 55 }));
+        list().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 81 }));
+
+        expect(plate()).toEqual({ shown: true, top: '53px' });
+
+        list().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 45 }));
+
+        expect(plate().shown).toBe(false);
+    });
+
     it('gives the plate back to the row a key chose once the scroll that key caused is over', async () => {
         focusByKeyboard('b');
         list().dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
