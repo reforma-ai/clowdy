@@ -400,12 +400,13 @@ describe('the sync button in the sidebar', () => {
         expect(buttonOf(updateLabel)).toBeUndefined();
         await openMenu();
         expect(items().map(candidate => candidate.textContent)).toEqual([
+            'GitHub accessGitHub CLI',
             'Fetch origin',
             'Pull origin',
             'Push origin',
-            'GitHub accessGitHub CLI',
             ...mergeLabels,
         ]);
+        expect(item('Fetch origin').previousElementSibling?.getAttribute('role')).toBe('separator');
         expect(isOff('Fetch origin')).toBe(false);
         expect(isOff('Pull origin')).toBe(true);
         await press(dropdown());

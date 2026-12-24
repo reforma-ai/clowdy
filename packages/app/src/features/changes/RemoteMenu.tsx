@@ -279,6 +279,12 @@ export function RemoteMenu({
                         size="sm"
                         onAction={key => run(String(key))}
                     >
+                        {github && hasOrigin && (
+                            <>
+                                <GitHubModeMenu controller={github} disabled={remote.busy || creating} />
+                                <MenuSeparator />
+                            </>
+                        )}
                         {showPullRequestActions && <CreatePullRequest facts={facts} />}
                         {actions.map(action => (
                             <MenuItem
@@ -302,9 +308,6 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
-                        {github && hasOrigin && (
-                            <GitHubModeMenu controller={github} disabled={remote.busy || creating} />
-                        )}
                         <MenuSeparator />
                         <MenuItem
                             id="merge-from"
