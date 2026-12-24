@@ -111,15 +111,23 @@ function wrapTextMarks(text: string, marks: JSONContent['marks']): string {
 export function docToPlainText(doc: ComposerDoc, serializeMention?: RichInputMentionSerializer): string {
     const parts: string[] = [];
 
-    const walkInline = (node: JSONContent, target = parts) => {
+    const walkInline = (node: JSONContent, target = parts, state = { lastMention: false }) => {
         if (node.type === 'hardBreak') {
             target.push('  \n');
+            state.lastMention = false;
 
             return;
         }
 
         if (node.type === 'text' && node.text) {
-            target.push(wrapTextMarks(node.text, node.marks));
+            const wrapped = wrapTextMarks(node.text, node.marks);
+
+            if (state.lastMention && target.at(-1)?.endsWith('`') && wrapped.startsWith('`')) {
+                target.push(' ');
+            }
+
+            target.push(wrapped);
+            state.lastMention = false;
 
             return;
         }
@@ -128,14 +136,19 @@ export function docToPlainText(doc: ComposerDoc, serializeMention?: RichInputMen
             const text = serializeMention?.(mentionAttrsFromNode(node.attrs ?? {}));
 
             if (text) {
+                if (state.lastMention || (target.at(-1)?.endsWith('`') && text.startsWith('`'))) {
+                    target.push(' ');
+                }
+
                 target.push(text);
+                state.lastMention = true;
             }
 
             return;
         }
 
         for (const child of node.content ?? []) {
-            walkInline(child, target);
+            walkInline(child, target, state);
         }
     };
 

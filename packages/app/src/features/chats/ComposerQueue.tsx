@@ -23,7 +23,12 @@ import {
 } from '../../stream/personMarkdown';
 import { workflowLine, worstOutcome } from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
-import { ATTACHMENT_REFERENCE, COMMENT_REFERENCE } from './attachmentReferences';
+import {
+    ADJACENT_REFERENCE_RUN,
+    ADJACENT_REFERENCE_RUN_SOURCE,
+    ATTACHMENT_REFERENCE,
+    COMMENT_REFERENCE,
+} from './attachmentReferences';
 import styles from './ComposerQueue.module.css';
 import { chatEngine } from './chatProvider';
 import { perform } from './commands';
@@ -52,13 +57,47 @@ const WORKFLOW_OUTCOME: Record<WorkflowEndState, ThreadOutcome> = {
 
 const filesLabel = (count: number) => m.common_file_count({ count });
 
-const QUEUED_TOKEN = new RegExp(`${INLINE_CODE_SPAN}|${FILE_MENTION}|${CHAT_ID_MENTION}`, 'g');
+const QUEUED_TOKEN = new RegExp(
+    `${ADJACENT_REFERENCE_RUN_SOURCE}|${INLINE_CODE_SPAN}|${FILE_MENTION}|${CHAT_ID_MENTION}`,
+    'g'
+);
 
 export interface QueuedLabelLookups {
     chatOfId?: (chatId: string) => Pick<Chat, 'id' | 'title'> | undefined;
 }
 
 const chatTitle = (chat: Pick<Chat, 'title'> | undefined) => (chat?.title.trim() ? chat.title : undefined);
+
+function resolveQueuedReference(
+    token: string,
+    attachments: readonly Attachment[],
+    comments: readonly BrowserAnnotation[],
+    chatOfId?: QueuedLabelLookups['chatOfId']
+): string | undefined {
+    const commentMatch = COMMENT_REFERENCE.exec(token);
+
+    if (commentMatch) {
+        const index = comments.findIndex(comment => comment.id === commentMatch[1]);
+
+        if (index < 0) return undefined;
+
+        const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
+
+        return text
+            ? m.desktop_queue_comment_with_text({ number: index + 1, text })
+            : m.desktop_queue_comment_number({ number: index + 1 });
+    }
+
+    const attachmentMatch = ATTACHMENT_REFERENCE.exec(token);
+
+    if (attachmentMatch) {
+        const file = attachments.find(candidate => candidate.id === attachmentMatch[1]);
+
+        return file ? attachmentMatch[2]! : undefined;
+    }
+
+    return chatTitle(chatOfId?.(token.trim()));
+}
 
 function normalizeQueuedLine(
     line: string,
@@ -79,32 +118,19 @@ function normalizeQueuedLine(
             if (multiSpan !== undefined) return match;
 
             if (singleInner !== undefined) {
-                const commentMatch = COMMENT_REFERENCE.exec(singleInner);
-
-                if (commentMatch) {
-                    const index = comments.findIndex(comment => comment.id === commentMatch[1]);
-
-                    if (index < 0) return match;
-
-                    const text = comments[index]!.comment.trim().replace(/\s+/g, ' ');
-
-                    return text
-                        ? m.desktop_queue_comment_with_text({ number: index + 1, text })
-                        : m.desktop_queue_comment_number({ number: index + 1 });
-                }
-
-                const attachmentMatch = ATTACHMENT_REFERENCE.exec(singleInner);
-
-                if (attachmentMatch) {
-                    const file = attachments.find(candidate => candidate.id === attachmentMatch[1]);
-
-                    return file ? attachmentMatch[2]! : match;
-                }
-
-                return chatTitle(chatOfId?.(singleInner.trim())) ?? match;
+                return resolveQueuedReference(singleInner, attachments, comments, chatOfId) ?? match;
             }
 
-            if (match.startsWith('`')) return match;
+            if (match.startsWith('`')) {
+                if (!ADJACENT_REFERENCE_RUN.test(match)) return match;
+
+                const tokens = match.slice(1, -1).split('``');
+                const resolved = tokens.map(token => resolveQueuedReference(token, attachments, comments, chatOfId));
+
+                if (resolved.every(label => label === undefined)) return match;
+
+                return resolved.map((label, index) => label ?? `\`${tokens[index]}\``).join(' ');
+            }
 
             if (chatId !== undefined) return chatTitle(chatOfId?.(chatId)) ?? match;
 

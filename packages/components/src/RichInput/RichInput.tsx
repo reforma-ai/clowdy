@@ -823,7 +823,13 @@ export const RichInput = observer(function RichInput({
                 const dropPos =
                     position ?? (inside ? editor.view.posAtCoords({ left: point.x, top: point.y })?.pos : undefined);
                 const pos = clamp(1, dropPos ?? lastPosRef.current, editor.state.doc.content.size);
-                editor.chain().insertContentAt(pos, attrs.flatMap(mentionNodes)).focus().run();
+                const needsSpace = editor.state.doc.resolve(pos).nodeBefore?.type.name === 'composerMention';
+                const nodes = attrs.flatMap(mentionNodes);
+                editor
+                    .chain()
+                    .insertContentAt(pos, needsSpace ? [{ type: 'text', text: ' ' }, ...nodes] : nodes)
+                    .focus()
+                    .run();
                 rememberPos(editor);
             },
             appendText: (text: string) => {
