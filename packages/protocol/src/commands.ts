@@ -4,8 +4,11 @@ import { GLOBAL_PERMISSION_PRESETS, MAX_SIGN_IN_CODE_CHARS, PERMISSION_PRESETS }
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PROJECT_FOLDERS, MAX_PROJECT_ICON_LENGTH } from './api';
 import { browserAnnotationSchema, MAX_BROWSER_COMMENTS } from './browserAnnotations';
 import {
+    isSafeTaskOutputUrl,
     LAST_USED,
     MAX_TASK_LABEL_NAME,
+    MAX_TASK_OUTPUT_TITLE,
+    MAX_TASK_OUTPUT_URL,
     MAX_TASK_REFERENCE_PATH,
     MAX_TASK_REFERENCES,
     NO_PROJECT_ICON,
@@ -133,10 +136,27 @@ const chatWorkspaceChoice = z.union([
     z.object({ mode: z.literal('main'), branch: z.string().max(1000) }).strict(),
 ]);
 const effort = z.string().min(1).max(64);
-/** A file or folder a task points at; the daemon settles the path (separators, `./`, `..`) and refuses a folder the space does not have. */
-const taskReference = z
-    .object({ folderId: z.string().min(1), path: z.string().min(1).max(MAX_TASK_REFERENCE_PATH) })
+/** A task output: a file or folder inside a Space folder, or an HTTP(S) URL (such as a PR or external link). */
+const taskFileReference = z
+    .object({
+        kind: z.literal('file').optional(),
+        folderId: z.string().min(1),
+        path: z.string().min(1).max(MAX_TASK_REFERENCE_PATH),
+    })
     .strict();
+const taskUrlReference = z
+    .object({
+        kind: z.literal('url'),
+        url: z
+            .string()
+            .trim()
+            .min(1)
+            .max(MAX_TASK_OUTPUT_URL)
+            .refine(isSafeTaskOutputUrl, 'URL must use http or https without credentials'),
+        title: z.string().trim().min(1).max(MAX_TASK_OUTPUT_TITLE).optional(),
+    })
+    .strict();
+const taskReference = z.union([taskFileReference, taskUrlReference]);
 const taskReferences = z.array(taskReference).max(MAX_TASK_REFERENCES);
 /** A label's name; the daemon trims it and refuses one that is empty or that another label of the project has ignoring case. */
 const labelName = z.string().max(MAX_TASK_LABEL_NAME * 4);

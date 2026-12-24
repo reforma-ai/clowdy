@@ -378,11 +378,20 @@ export interface BackendTaskLabel {
     name: string;
     color: string;
 }
-/** A path relative to a logical Space folder; workers map the folder to a checkout. */
-export interface BackendTaskReference {
-    folderId: BackendFolderId;
-    path: string;
-}
+/** A task output on a Space: a path relative to a logical Space folder, or an HTTP(S) URL (PR/link). */
+export type BackendTaskReference =
+    | {
+          kind?: 'file';
+          folderId: BackendFolderId;
+          path: string;
+      }
+    | {
+          kind: 'url';
+          url: string;
+          title?: string;
+      };
+
+export type BackendTaskOutput = BackendTaskReference;
 /** A machine-qualified place where the task's work lives. */
 export interface BackendTaskLocation extends BackendExecutionRef {
     id: string;

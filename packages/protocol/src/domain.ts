@@ -1092,17 +1092,46 @@ export const MAX_TASK_REFERENCES = 50;
 /** How long the path of one reference is, at most. */
 export const MAX_TASK_REFERENCE_PATH = 1000;
 
-/**
- * A file or folder of the space that a task points at: the plan or research the work starts from, a spec, the code it changes. The task panel lists them and a press
- * opens each, and an agent started on the task is told where they are. It names the folder, not a machine path, so it keeps working when the space is opened on another
- * machine.
- */
-export interface TaskReference {
-    /** The folder of the space that holds it. */
-    folderId: FolderId;
-    /** Where it is inside the folder: `/`-separated, with no leading slash and no `.` or `..` part; a trailing `/` marks a folder. */
-    path: string;
+/** How long a URL output or its title is, at most. */
+export const MAX_TASK_OUTPUT_URL = 2048;
+export const MAX_TASK_OUTPUT_TITLE = 200;
+
+/** Checks that a task output URL is HTTP(S), has a hostname, and embeds no credentials. */
+export function isSafeTaskOutputUrl(value: string): boolean {
+    try {
+        const parsed = new URL(value);
+        return (
+            (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+            Boolean(parsed.hostname) &&
+            !parsed.username &&
+            !parsed.password
+        );
+    } catch {
+        return false;
+    }
 }
+
+/**
+ * A deliverable or pointer attached to a task (`Outputs`): either a repo-relative file/folder in a Space folder,
+ * or an HTTP(S) URL (such as a pull request or external link).
+ */
+export type TaskReference =
+    | {
+          kind?: 'file';
+          /** The folder of the space that holds it. */
+          folderId: FolderId;
+          /** Where it is inside the folder: `/`-separated, with no leading slash and no `.` or `..` part; a trailing `/` marks a folder. */
+          path: string;
+      }
+    | {
+          kind: 'url';
+          /** An HTTP(S) URL (such as a pull request or external link) without embedded credentials. */
+          url: string;
+          /** Optional display title for the link. */
+          title?: string;
+      };
+
+export type TaskOutput = TaskReference;
 
 /**
  * The name of the label that says a task is not finished and waits for a decision or input only the person can give. Every project has it: the daemon makes it
