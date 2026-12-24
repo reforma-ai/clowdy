@@ -490,12 +490,16 @@ export function AgentList({
     const openRun = selection.draft ? undefined : selection.run;
     const grouped = ui.groupByFolder;
     const groupedByWorktree = ui.groupByWorktree;
-    const draftItems = root.remoteDevicesPaused
-        ? ui.newChatDrafts.drafts.filter(draft => !draft.daemonId || draft.daemonId === root.daemons.primaryId)
-        : ui.newChatDrafts.drafts;
+    const draftItems = ui.newChatDrafts.drafts.filter(
+        ({ daemonId }) =>
+            !daemonId ||
+            daemonId === root.daemons.primaryId ||
+            (!root.remoteDevicesPaused && !root.isRemovedDevice?.(daemonId))
+    );
     const draftScopeProjectId = ui.projectId ?? project.id;
     const draftKeyOf = (draft: NewChatDraft) => `${newChatDraftKey(draftScopeProjectId)}:${draft.id}`;
     const draftAddress = (draft: NewChatDraft) => {
+        if (draft.daemonId && root.isRemovedDevice?.(draft.daemonId)) return undefined;
         const binding = draft.daemonId
             ? (bindings ?? [fallbackBinding]).find(item => item.daemonId === draft.daemonId)
             : (loadedBindings.find(item => item.isLocal) ?? defaultBinding);

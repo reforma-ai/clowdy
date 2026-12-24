@@ -5,6 +5,7 @@ import { plainTextToDoc } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
 import { classifyBackendWorkspaceRoute, ROUTES } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
+import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1560,4 +1561,75 @@ describe('Enrolled machines in one Space', () => {
         releaseRemoteProject();
         root.dispose();
     });
+
+    it.each(['revoked while open', 'absent when reopening'] as const)(
+        'hides drafts from a removed device and clears its selection: %s',
+        async scenario => {
+            const { root, backends, bridge } = createMultiMachineSetup();
+            const daemonId = 'enrolled:team:machine_build';
+            const remoteDoc = plainTextToDoc('Draft on the removed device');
+            const ObservedScreen = observer(Screen);
+            try {
+                await backends.start(bridge).loaded;
+                await backends.refreshDirectory(backends.connectionOf('team')!);
+                const directory = backends.directories.get('team')!;
+                const removeFromDirectory = () => backends.directories.set('team', { ...directory, machines: [] });
+                runInAction(() => {
+                    backends.worker = {
+                        memberships: [],
+                        links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                    };
+                    if (scenario === 'absent when reopening') removeFromDirectory();
+                });
+                await root.load();
+                root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+                if (scenario === 'revoked while open') {
+                    await vi.waitFor(() => expect(root.enrolled.has(daemonId)).toBe(true));
+                    await root
+                        .projectBindings(FIXTURE_PROJECT_ID)
+                        .find(b => b.daemonId === daemonId)
+                        ?.state?.load();
+                } else {
+                    expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+                }
+
+                const ui = root.projectUi(FIXTURE_PROJECT_ID);
+                ui.openNewDraftWithDoc(plainTextToDoc('Local draft'));
+                const localDraftId = ui.draftId!;
+                ui.openNewDraftWithDoc(remoteDoc, null, null, daemonId);
+                const removedDraftId = ui.draftId!;
+                const row = (draftId: string) => container.querySelector(`[data-key="@draft:${draftId}"]`);
+                await act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <ObservedScreen />
+                        </RootStoreProvider>
+                    )
+                );
+
+                if (scenario === 'revoked while open') {
+                    await act(async () => root.applyWorkspaceStatus({ daemonId, status: 'revoked' }));
+                    await act(async () =>
+                        runInAction(() =>
+                            backends.directories.set('team', { ...directory, machines: [], machinesError: 'Offline' })
+                        )
+                    );
+                    expect(row(removedDraftId)).not.toBeNull();
+                    expect(ui.draftId).toBe(removedDraftId);
+                    await act(async () => runInAction(removeFromDirectory));
+                }
+
+                expect(row(removedDraftId)).toBeNull();
+                expect(row(localDraftId)).not.toBeNull();
+                expect(ui.draftId).toBeNull();
+                expect(ui.newChatDrafts.get(removedDraftId)).toMatchObject({ daemonId, doc: remoteDoc });
+                expect(container.textContent).not.toContain('Cannot reach the daemon');
+                const entries = root.activity.spaces.flatMap(space => space.entries);
+                expect(entries.some(entry => entry.newDraftId === removedDraftId)).toBe(false);
+                expect(entries.some(entry => entry.newDraftId === localDraftId)).toBe(true);
+            } finally {
+                root.dispose();
+            }
+        }
+    );
 });

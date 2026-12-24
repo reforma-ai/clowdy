@@ -51,6 +51,15 @@ export function Screen() {
     const [machineError, setMachineError] = useState<string | null>(null);
     const pickAttemptRef = useRef(0);
 
+    const removedDraftDaemonId =
+        ui.draft && ui.draftDaemonId && root.isRemovedDevice?.(ui.draftDaemonId) ? ui.draftDaemonId : undefined;
+    useEffect(() => {
+        const daemonId = ui.draftDaemonId;
+        if (removedDraftDaemonId && ui.draft && daemonId === removedDraftDaemonId && root.isRemovedDevice(daemonId)) {
+            ui.openChat(null);
+        }
+    }, [root, ui, removedDraftDaemonId]);
+
     const activeBinding = root.activePlaceBinding(spaceProject.id);
     const requestedUnavailableDaemonId = (() => {
         if (activeBinding && !activeBinding.isLocal && activeBinding.status !== 'connected') {
