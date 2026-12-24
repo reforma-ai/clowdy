@@ -471,13 +471,37 @@ describe('the cards', () => {
         expect(card('Codex').textContent).toContain('Not installed');
         expect(card('Codex').textContent).not.toContain('turn on to install');
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
+        const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(button(dialog, 'Open installation guide')?.getAttribute('href')).toBe('https://example.org/setup');
+        expect(button(dialog, 'Check again')).toBeUndefined();
         expect(dialog.textContent).not.toContain('Install in the selected environment');
-        const command = vi.spyOn(store, 'command');
-        await press(button(dialog, 'Check again'));
+    });
+
+    it('enables a missing provider directly when the pre-dialog check finds it installed', async () => {
+        const data = createFixtureData();
+        const codex = data.agents.find(agent => agent.id === 'codex')!;
+        codex.status = 'missing';
+        codex.enabled = false;
+        codex.canInstall = true;
+        delete codex.path;
+        await start(new FixtureTransport({ data }));
+        const origCommand = store.command.bind(store);
+        const command = vi.spyOn(store, 'command').mockImplementation(async cmd => {
+            if (cmd.type === 'agents.refresh') {
+                codex.status = 'ready';
+                codex.path = '/usr/bin/codex';
+            }
+            return origCommand(cmd);
+        });
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+        await vi.waitFor(() =>
+            expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', enabled: true })
+        );
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 
     it('confirms installation when turning on a missing provider and refreshes when ready', async () => {
@@ -491,9 +515,11 @@ describe('the cards', () => {
         );
         const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
-        expect(command).not.toHaveBeenCalled();
+        expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(dialog.textContent).toContain('Would you like to install Codex?');
+        expect(button(dialog, 'Check again')).toBeUndefined();
         await press(button(dialog, 'Install'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id: 'codex', enabled: true });
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'install' });
@@ -513,11 +539,15 @@ describe('the cards', () => {
         );
         const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
-        expect(command).not.toHaveBeenCalled();
-        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-        expect(dialog.textContent).toContain('Runs curl -fsSL https://example.org/install.sh | bash');
-        await press(button(dialog, 'Install'));
         expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog.textContent).toContain('This command will be run:');
+        expect(dialog.querySelector('pre code')?.textContent).toBe('curl -fsSL https://example.org/install.sh | bash');
+        expect(dialog.textContent).not.toContain('Runs ');
+        expect(button(dialog, 'Check again')).toBeUndefined();
+        await press(button(dialog, 'Install'));
+        expect(command).toHaveBeenCalledTimes(2);
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
         await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
@@ -2159,17 +2189,84 @@ describe('the missing provider dialog', () => {
         });
     });
 
-    it('offers the installation guide and Check again inside the confirmation dialog', async () => {
+    it('checks before opening the confirmation dialog and offers the installation guide without Check again', async () => {
         await start(missing());
         expect(button(card('Codex'), 'Install')).toBeUndefined();
         expect(button(card('Codex'), 'Open installation guide')).toBeUndefined();
         expect(card('Codex').textContent).not.toContain('Install in the selected environment');
+        const command = vi.spyOn(store, 'command');
         await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(button(dialog, 'Open installation guide')?.getAttribute('href')).toBe('https://example.org/setup');
-        const command = vi.spyOn(store, 'command');
-        await press(button(dialog, 'Check again'));
-        expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+        expect(button(dialog, 'Check again')).toBeUndefined();
+    });
+
+    it('does not open the missing provider dialog when switching devices while the pre-dialog check is pending', async () => {
+        let resolveRefresh!: (result: CommandResult) => void;
+        const firstTransport = overrideTransport(
+            withAgent('codex', agent => {
+                agent.status = 'missing';
+                agent.enabled = false;
+                agent.canInstall = true;
+            }),
+            {
+                command: input =>
+                    input.type === 'agents.refresh'
+                        ? new Promise<CommandResult>(resolve => {
+                              resolveRefresh = resolve;
+                          })
+                        : Promise.resolve({ ok: true, requestId: '1', data: {} }),
+            }
+        );
+        const secondTransport = withAgent('codex', agent => {
+            agent.status = 'ready';
+            agent.enabled = true;
+        });
+        store = new RootStore(transport, {
+            storage,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4555',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: ({ daemonId }) =>
+                daemonId === enrolledDaemonId('conn_1', 'mach_1') ? firstTransport : secondTransport,
+        });
+        await store.load();
+        const peer1 = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_1',
+            backendId: 'bk_1',
+        });
+        const peer2 = await store.openEnrolledDaemon({
+            connectionId: 'conn_1',
+            machineId: 'mach_2',
+            backendId: 'bk_1',
+        });
+        await vi.waitFor(() => expect(peer1.agentsStatus).toBe('ready'));
+        await vi.waitFor(() => expect(peer2.agentsStatus).toBe('ready'));
+
+        const renderWith = (target: Transport) =>
+            act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={store}>
+                        <PlaceTransportProvider value={target}>
+                            <ProvidersPage />
+                        </PlaceTransportProvider>
+                    </RootStoreProvider>
+                );
+            });
+
+        await renderWith(peer1.gatedTransport);
+        await press(switchOf(card('Codex'), 'Use Codex in Clowdy'));
+        expect(resolveRefresh).toBeTypeOf('function');
+        await renderWith(peer2.gatedTransport);
+        await act(async () => {
+            resolveRefresh({ ok: true, requestId: '1', data: {} });
+        });
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 });
 

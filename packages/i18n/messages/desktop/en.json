@@ -3968,6 +3968,7 @@
     "desktop_settings_account_sign_in_failed": "Sign-in failed",
     "desktop_settings_provider_version": "Version {version}",
     "desktop_settings_provider_run_command": "Runs {command}",
+    "desktop_settings_provider_command_will_be_run": "This command will be run:",
     "desktop_settings_provider_update_command": "Runs {command} to get version {version}",
     "desktop_settings_github_app_access_short": "Manage",
     "desktop_settings_github_app_disconnect_short": "Disconnect",

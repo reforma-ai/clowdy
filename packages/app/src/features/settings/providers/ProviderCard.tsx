@@ -47,6 +47,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
     const changeOpen = operation.changeOpen;
     const update = () => void maintain('update');
     const rescanning = commands.pending.has('rescan');
+    const checkingMissing = commands.pending.has('rescanMissing');
     const action = operation.operation?.action ?? agent.maintenance?.action ?? 'update';
     // From the press until the end: the command on its way, or the daemon says it runs.
     const running = !fresh || maintenance?.state === 'running';
@@ -206,8 +207,8 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         size="sm"
                         className={styles.switch}
                         isSelected={switchSelected}
-                        isDisabled={!canToggle || installing}
-                        isPending={commands.pending.has('enabled') || installing}
+                        isDisabled={!canToggle || installing || checkingMissing}
+                        isPending={commands.pending.has('enabled') || installing || checkingMissing}
                         aria-label={m.desktop_use_name_in_clowdy({ name: agent.name })}
                         onChange={enabled => {
                             if (unconfigured && isCustom) {
@@ -219,24 +220,32 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                 return;
                             }
                             if (!enabled) return;
-                            openFormDialog({
-                                width: 440,
-                                component: (
-                                    <MissingProviderDialog
-                                        agent={agent}
-                                        isChecking={rescanning}
-                                        onInstall={() => {
-                                            if (!agent.enabled) void commands.setEnabled(true);
-                                            void maintain('install');
-                                        }}
-                                        onInstallGlobally={() => {
-                                            if (!agent.enabled) void commands.setEnabled(true);
-                                            void maintain('install', 'global');
-                                        }}
-                                        onCheckAgain={() => void commands.rescan()}
-                                    />
-                                ),
-                            });
+                            void (async () => {
+                                const checked = await commands.rescanAgent();
+                                if (!checked) return;
+                                const latest = checked.agent ?? agent;
+                                const stillMissing = latest.status === 'missing' || latest.status === 'needs-runtime';
+                                if (!stillMissing) {
+                                    if (!latest.enabled) void commands.setEnabled(true);
+                                    return;
+                                }
+                                openFormDialog({
+                                    width: 440,
+                                    component: (
+                                        <MissingProviderDialog
+                                            agent={latest}
+                                            onInstall={() => {
+                                                if (!latest.enabled) void commands.setEnabled(true);
+                                                void maintain('install');
+                                            }}
+                                            onInstallGlobally={() => {
+                                                if (!latest.enabled) void commands.setEnabled(true);
+                                                void maintain('install', 'global');
+                                            }}
+                                        />
+                                    ),
+                                });
+                            })();
                         }}
                     />
                 </div>

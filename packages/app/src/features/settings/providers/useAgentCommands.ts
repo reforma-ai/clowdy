@@ -45,6 +45,8 @@ export function useAgentCommands(agentId: string) {
     const transport = useTargetTransport();
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const isMounted = useRef(true);
+    const transportRef = useRef(transport);
+    transportRef.current = transport;
 
     useEffect(() => {
         isMounted.current = true;
@@ -53,6 +55,10 @@ export function useAgentCommands(agentId: string) {
             isMounted.current = false;
         };
     }, []);
+
+    useEffect(() => {
+        setPending(new Set());
+    }, [transport]);
 
     /** Sends `input`; `settle` runs after the agents were fetched and keeps the key pending until it ends. */
     const send = useCallback(
@@ -68,13 +74,15 @@ export function useAgentCommands(agentId: string) {
                 await settle?.();
             } else toast.error({ message: displayError(result.error) });
 
-            setPending(keys => {
-                const rest = new Set(keys);
+            if (isMounted.current && transportRef.current === transport) {
+                setPending(keys => {
+                    const rest = new Set(keys);
 
-                rest.delete(key);
+                    rest.delete(key);
 
-                return rest;
-            });
+                    return rest;
+                });
+            }
 
             return result.ok;
         },
@@ -119,6 +127,17 @@ export function useAgentCommands(agentId: string) {
             });
         },
         rescan: () => send('rescan', { type: 'agents.refresh' }),
+        /** Refreshes the daemon's provider inventory and returns the updated agent snapshot when the check succeeds. */
+        rescanAgent: async () => {
+            const activeTransport = transport;
+            const ok = await send('rescanMissing', { type: 'agents.refresh' });
+            if (!ok || !isMounted.current || root.disposed || transportRef.current !== activeTransport) {
+                return undefined;
+            }
+            return {
+                agent: daemonAgentsState(root, activeTransport).agents.find(agent => agent.id === agentId),
+            };
+        },
         maintain: (action: 'install' | 'update', mode?: 'global') =>
             send(`maintain:${action}`, { type: 'agent.maintain', id: agentId, action, ...(mode && { mode }) }),
         /**
