@@ -29,7 +29,8 @@ const TASK_COMMANDS = new Set([
     'location-update',
     'location-remove',
     'create',
-    'start',
+    'claim',
+    'release',
     'update',
     'attach',
     'detach',
@@ -51,6 +52,7 @@ const BOARD_COMMANDS = new Set(['post', 'list']);
 const COMPUTER_COMMANDS = new Set(['js', 'cleanup']);
 /** The commands of `clowdy memory`, the daemon's memory tools marked as shell commands. */
 const MEMORY_COMMANDS = new Set(['list', 'read', 'write', 'delete']);
+const WORKTREE_COMMANDS = new Set(['name', 'move']);
 const LOCAL_COMMANDS = new Set(['with-lock']);
 const COMMANDS: Record<string, ReadonlySet<string>> = {
     task: TASK_COMMANDS,
@@ -60,6 +62,7 @@ const COMMANDS: Record<string, ReadonlySet<string>> = {
     git: GIT_COMMANDS,
     board: BOARD_COMMANDS,
     computer: COMPUTER_COMMANDS,
+    worktree: WORKTREE_COMMANDS,
     memory: MEMORY_COMMANDS,
     lock: new Set(),
 };
@@ -129,7 +132,7 @@ function lintText(label: string, text: string) {
     }
 
     for (const [, group, command] of text.matchAll(
-        /\bclowdy (task|thread|chat|workflow|git|board|computer|memory|lock) ([a-z][a-z-]*)/g
+        /\bclowdy (task|thread|chat|workflow|git|board|computer|worktree|memory|lock) ([a-z][a-z-]*)/g
     )) {
         if (!COMMANDS[group].has(command))
             problems.push(

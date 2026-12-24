@@ -2,6 +2,11 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-24
+
+- Desktop now signs in through a browser on a fullscreen login screen before opening a workspace, automatically pairs this computer and Personal Space to your account, and keeps custom server URL selection tucked in the bottom-right corner (awaiting integration).
+- Keep reading and updating tasks, notes, and Space settings when Cloud is unreachable or slow: local persistent caches and ordered outbox queues apply changes immediately and sync once the connection returns, while direct SSH tunnels to Linux hosts continue to work (awaiting integration).
+
 ## 2026-12-23
 
 - An agent can keep using a browser tab it already controls when you switch to another Space, and the tab is there when you return (awaiting integration).
