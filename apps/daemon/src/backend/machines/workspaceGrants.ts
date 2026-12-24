@@ -17,7 +17,7 @@ export interface BackendWorkspaceAuthorization {
     access: Exclude<BackendMachineWorkspaceAccess, 'none'>;
 }
 
-/** Full workspace authority: the active owner of their own machine on an approved client (or local backend). */
+/** Full workspace authority: the active owner of their own machine on an approved client. */
 export async function resolveWorkspaceAccess(
     tx: BackendTransaction,
     ctx: MachinePolicyContext,
@@ -26,7 +26,6 @@ export async function resolveWorkspaceAccess(
     credentialId?: string | null
 ): Promise<BackendMachineWorkspaceAccess> {
     if (!(await canUseMachine(tx, ctx.store, machine, userId))) return 'none';
-    if (ctx.local) return 'owner';
     // Undefined context is reserved for internal worker authorization, never remote callers.
     if (
         credentialId !== undefined &&

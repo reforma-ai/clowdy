@@ -13,7 +13,6 @@ import {
     listSpaceStatuses,
     MAX_LIST,
     queryByTaskIds,
-    recordTaskActivity,
     resolveStatus,
     resolveTaskRows,
     spacePrefix,
@@ -137,12 +136,6 @@ async function archiveTargets(
                 now,
                 ...chunk,
             ]);
-        }
-        if (ctx.store.journalActivity && tx.dialect === 'sqlite') {
-            for (const { member, category } of open) {
-                if (category && category !== canceled.category)
-                    await recordTaskActivity(tx, member, now, { from: category, to: canceled.category });
-            }
         }
     }
     for (let offset = 0; offset < batchIds.length; offset += HYDRATE_CHUNK_SIZE) {

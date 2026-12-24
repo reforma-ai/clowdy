@@ -135,13 +135,11 @@ function socialClient(env: Record<string, string | undefined>, provider: Backend
 
 /**
  * Reads the public account settings. Invalid or incomplete settings refuse startup rather than run with less protection.
- * The desktop's local backend stays private: `local` ignores every one of them.
  */
 export function readBackendPublicAuth(
     env: Record<string, string | undefined>,
-    { local, web }: { local: boolean; web: boolean }
+    { web }: { web: boolean }
 ): BackendPublicAuthConfig {
-    if (local) return { mode: 'token', registration: false };
     const explicit = text(env, 'CLOWDY_BACKEND_AUTH_MODE');
     if (explicit && !['token', 'closed', 'public'].includes(explicit))
         fail('CLOWDY_BACKEND_AUTH_MODE must be token, closed or public');

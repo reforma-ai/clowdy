@@ -3,6 +3,7 @@ import type { BackendAuth } from '../../auth';
 import type { BackendClientTrust } from '../../clientTrust';
 import type { BackendTransaction } from '../../database';
 import type { BackendGitHub, TeamGitHubIssuer } from '../../github';
+import type { BackendIdempotency } from '../../idempotency';
 import type { BackendInvitations } from '../../invitations';
 import type { BackendMachines } from '../../machines';
 import type { BackendMailer } from '../../mail';
@@ -29,6 +30,7 @@ export interface RouteContext {
     body: JsonObject;
     query: URLSearchParams;
     execution: BackendExecution;
+    idempotencyKey?: string;
 }
 
 export type RouteHandler = (context: RouteContext) => unknown;
@@ -47,6 +49,7 @@ export interface BackendRouteServices {
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer };
     github: BackendGitHub;
     githubIssuer?: TeamGitHubIssuer;
+    idempotency: BackendIdempotency;
     invitations: BackendInvitations;
     profiles: BackendProfiles;
     clientTrust: BackendClientTrust;

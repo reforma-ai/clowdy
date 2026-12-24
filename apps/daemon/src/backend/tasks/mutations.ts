@@ -16,10 +16,8 @@ import {
     MAX_TITLE,
     mapAsync,
     newId,
-    recordTaskActivity,
     requireMember,
     resolveStatus,
-    statusCategory,
     taskArchivedAt,
     text,
     withSpaceWrite,
@@ -262,8 +260,6 @@ export async function createTask(
             revision: 1,
         };
         await applyTaskInput(ctx, tx, space, row, input, now);
-        if (ctx.store.journalActivity && tx.dialect === 'sqlite')
-            await recordTaskActivity(tx, row, now, { status: await statusCategory(tx, row.statusId) });
         return await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
     });
 }
@@ -286,15 +282,9 @@ export async function updateTask(
         const row = await findTaskRow(tx, spaceId, reference);
         if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision)
             throw new BackendError('conflict', `Task changed since revision ${input.expectedRevision}`);
-        const previousStatusId = row.statusId;
         const now = Date.now();
         row.revision += 1;
         await applyTaskInput(ctx, tx, space, row, input, now);
-        if (ctx.store.journalActivity && tx.dialect === 'sqlite' && previousStatusId !== row.statusId) {
-            const from = await statusCategory(tx, previousStatusId);
-            const to = await statusCategory(tx, row.statusId);
-            if (from !== to) await recordTaskActivity(tx, row, now, { from, to });
-        }
         return await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
     });
 }

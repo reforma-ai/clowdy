@@ -22,7 +22,6 @@ export interface MachineRow {
 
 export interface MachinePolicyContext {
     readonly store: BackendStore;
-    readonly local: boolean;
     cleanup(tx: BackendTransaction): Promise<void>;
 }
 

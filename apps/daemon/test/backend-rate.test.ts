@@ -93,19 +93,22 @@ test('TLS primary accepts administrative bearer from loopback peers', async () =
     ).toBe(200);
 });
 
-test.each(['192.0.2.1', null])('network listener refuses administrative bearer for peer %s', async peer => {
+test.each(['192.0.2.1', null])('TLS listener refuses administrative bearer for peer %s', async peer => {
     const { dir, store, local } = await fixture();
     const server = startBackend(store, {
-        network: { hostname: '127.0.0.1', port: 0, tls: certificate(dir), allowedHosts: ['127.0.0.1'] },
+        hostname: '127.0.0.1',
+        port: 0,
+        tls: certificate(dir),
+        allowedHosts: ['127.0.0.1'],
     });
     cleanup.push(() => server.stop(true));
     const headers = { authorization: `Bearer ${local.admin.token}`, 'x-clowdy-backend-protocol': '1' };
-    expect((await fetch(`http://127.0.0.1:${server.port}/v1/users`, { headers })).status).toBe(200);
-    const socket = spyOn(server.network!, 'requestIP').mockReturnValue(
+    const url = `https://127.0.0.1:${server.port}/v1/users`;
+    expect((await fetch(url, { headers, tls: { rejectUnauthorized: false } })).status).toBe(200);
+    const socket = spyOn(server, 'requestIP').mockReturnValue(
         peer === null ? null : { address: peer, family: 'IPv4', port: 12345 }
     );
     cleanup.push(() => socket.mockRestore());
-    const url = `https://127.0.0.1:${server.network!.port}/v1/users`;
     const denied = await fetch(url, {
         headers: { ...headers, 'x-forwarded-for': '127.0.0.1' },
         tls: { rejectUnauthorized: false },

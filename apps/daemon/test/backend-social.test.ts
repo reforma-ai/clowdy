@@ -259,7 +259,7 @@ test('provider configuration fails closed and social-only signup needs no mail',
     writeFileSync(emptyFile, '\n');
     const base = { CLOWDY_BACKEND_PUBLIC_URL: 'https://clowdy.example.com' };
     const google = { CLOWDY_BACKEND_GOOGLE_CLIENT_ID: 'id.apps', CLOWDY_BACKEND_GOOGLE_CLIENT_SECRET_FILE: secretFile };
-    const read = (env: Record<string, string>, web = true) => readBackendPublicAuth(env, { local: false, web });
+    const read = (env: Record<string, string>, web = true) => readBackendPublicAuth(env, { web });
     expect(read({ ...base, ...google, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' })).toEqual({
         publicOrigin: 'https://clowdy.example.com',
         mode: 'public',
@@ -267,10 +267,6 @@ test('provider configuration fails closed and social-only signup needs no mail',
         social: { google: { clientId: 'id.apps', clientSecret: 'synthetic-google-secret' } },
     });
     expect(read({ ...base, ...google })).toMatchObject({ registration: false, social: { google: {} } });
-    expect(readBackendPublicAuth({ ...base, ...google }, { local: true, web: true })).toEqual({
-        mode: 'token',
-        registration: false,
-    });
     expect(() => read({ ...base, CLOWDY_BACKEND_GOOGLE_CLIENT_ID: 'id.apps' })).toThrow(/go together/);
     expect(() => read({ ...base, CLOWDY_BACKEND_GITHUB_CLIENT_SECRET_FILE: secretFile })).toThrow(/go together/);
     expect(() => read({ ...base, ...google, CLOWDY_BACKEND_GOOGLE_CLIENT_SECRET: 'inline' })).toThrow(/SECRET_FILE/);

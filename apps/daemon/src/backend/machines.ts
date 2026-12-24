@@ -59,13 +59,9 @@ export class BackendMachines {
     private nextCleanup = 0;
     private readonly context: MachinePolicyContext;
 
-    constructor(
-        private readonly store: BackendStore,
-        private readonly local = false
-    ) {
+    constructor(private readonly store: BackendStore) {
         this.context = {
             store: this.store,
-            local: this.local,
             cleanup: tx => this.cleanup(tx),
         };
     }

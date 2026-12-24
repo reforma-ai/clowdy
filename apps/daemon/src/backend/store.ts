@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 
-import { ACTIVITY_JOURNAL_SCHEMA } from '../db/activity';
 import { BackendAccess } from './access';
 import { BackendAttachmentQuota } from './attachmentQuota';
 import { queryOne, SqliteBackendDatabase } from './database';
@@ -76,7 +75,6 @@ export class BackendStore {
         readonly db: BackendDatabase,
         readonly backendId: string,
         readonly directory: string,
-        readonly journalActivity: boolean,
         attachmentQuota?: BackendAttachmentQuotaOptions,
         readonly upgradeBackup?: string
     ) {
@@ -88,7 +86,6 @@ export class BackendStore {
         database: BackendDatabase,
         options: {
             directory?: string;
-            journalActivity?: boolean;
             attachmentQuota?: BackendAttachmentQuotaOptions;
             upgradeBackup?: string;
         } = {}
@@ -104,7 +101,6 @@ export class BackendStore {
             database,
             backendId,
             options.directory ?? '',
-            options.journalActivity ?? false,
             options.attachmentQuota,
             options.upgradeBackup
         );
@@ -113,12 +109,10 @@ export class BackendStore {
     static async openSqlite(
         directory: string,
         options: {
-            journalActivity?: boolean;
             attachmentQuota?: BackendAttachmentQuotaOptions;
         } = {}
     ): Promise<BackendStore> {
         const opened = openBackendSqlite(directory);
-        if (options.journalActivity) opened.db.exec(ACTIVITY_JOURNAL_SCHEMA);
         opened.db.close();
         const database = new SqliteBackendDatabase(join(directory, 'backend.sqlite'));
         try {

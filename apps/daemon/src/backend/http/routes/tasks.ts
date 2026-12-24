@@ -1,10 +1,16 @@
 import { aiMemberSchema, TASK_RETENTION_DAYS, taskEstimate, taskPriority } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { BackendError } from '../../errors';
+import { idempotencyKeySchema } from '../../idempotency';
 import { preserveImportedTaskArchive } from '../../taskRetention';
+import { assertChatOwner } from '../../tasks';
 import { emptyBodySchema, parseJson, safeNonNegativeInt } from '../validation';
 
-import type { BackendSpaceImport, BackendTaskInput } from '@clowdy/protocol';
+import type { BackendPrincipal, BackendSpaceImport, BackendTaskInput } from '@clowdy/protocol';
+import type { BackendTransaction } from '../../database';
+import type { BackendMachines } from '../../machines';
+import type { BackendExecution } from '../../tasks';
 import type { BackendRouteServices, RouteEntry } from './types';
 
 const retentionDaysSchema = z.union([
@@ -49,19 +55,26 @@ const taskBaseFields = {
     assigneeUserId: z.string().nullable().optional(),
 };
 
+const optionalIdempotencyBodySchema = z.strictObject({
+    idempotencyKey: idempotencyKeySchema.optional(),
+});
+
 const createTaskSchema = z.strictObject({
     title: z.unknown().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
     ...taskBaseFields,
 });
 
 const updateTaskSchema = z.strictObject({
     title: z.string().optional(),
     expectedRevision: z.number().int().safe().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
     ...taskBaseFields,
 });
 
 const commentBodySchema = z.strictObject({
     body: z.string(),
+    idempotencyKey: idempotencyKeySchema.optional(),
 });
 
 const settleClaimSchema = z.strictObject({
@@ -72,30 +85,36 @@ const settleClaimSchema = z.strictObject({
 const addLocationSchema = z.strictObject({
     path: z.string(),
     prUrl: z.string().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
 });
 
 const updateLocationSchema = z.strictObject({
     path: z.string().optional(),
     prUrl: z.string().nullable().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
 });
 
 const createLabelSchema = z.strictObject({
     name: z.string(),
     color: z.string().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
 });
 
 const updateLabelSchema = z.strictObject({
     name: z.string().optional(),
     color: z.string().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
 });
 
 const archiveSingleSchema = z.strictObject({
     cancel: z.boolean().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
 });
 
 const archiveBatchSchema = z.strictObject({
     taskIds: z.unknown().optional(),
     cancel: z.unknown().optional(),
+    idempotencyKey: idempotencyKeySchema.optional(),
 });
 
 const localChatSchema = z.strictObject({
@@ -194,7 +213,50 @@ const spaceImportSchema = z.strictObject({
 });
 
 export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, tasks, retention } = services;
+    const { store, idempotency, tasks, retention } = services;
+
+    async function runSpaceIdempotent<T>(options: {
+        tx: BackendTransaction;
+        actor: BackendPrincipal;
+        machines: BackendMachines;
+        space: string;
+        access: 'actor' | 'member' | 'worker';
+        execution?: BackendExecution;
+        headerKey?: string;
+        bodyKey?: unknown;
+        route: string;
+        payload: unknown;
+        work: () => Promise<T>;
+    }): Promise<T> {
+        const key = idempotency.resolveKey(options.headerKey, options.bodyKey);
+        if (!key) return options.work();
+        const { machine } = await store.spaceFor(options.tx, options.actor, options.space);
+        if (options.access === 'member' && (machine || options.actor.kind !== 'client')) {
+            throw new BackendError('forbidden', 'Only a member can do this');
+        }
+        if (options.access === 'worker' && !machine) {
+            throw new BackendError('forbidden', 'Only a worker machine acts for an execution');
+        }
+        if (options.actor.kind === 'worker' && options.execution?.ownerUserId !== undefined) {
+            await assertChatOwner(
+                store,
+                options.machines,
+                options.tx,
+                machine!.id,
+                options.execution.ownerUserId,
+                options.space
+            );
+        }
+        await store.assertSpaceWritable(options.tx, options.space);
+        return idempotency.run(options.tx, {
+            scope: `space:${options.space}`,
+            actor: options.actor,
+            key,
+            route: options.route,
+            payload: options.payload,
+            work: options.work,
+        });
+    }
 
     return [
         [
@@ -328,69 +390,172 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/labels$/,
-            ({ tx, actor, params: [space], body }) =>
-                tasks.createLabel(tx, actor, space!, parseJson(body, createLabelSchema)),
+            ({ tx, actor, machines, params: [space], body, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, createLabelSchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'member',
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `POST /v1/spaces/${space!}/labels`,
+                    payload: input,
+                    work: () => tasks.createLabel(tx, actor, space!, input),
+                });
+            },
         ],
         [
             'PATCH',
             /^\/v1\/spaces\/([^/]+)\/labels\/([^/]+)$/,
-            ({ tx, actor, params: [space, label], body }) =>
-                tasks.updateLabel(tx, actor, space!, label!, parseJson(body, updateLabelSchema)),
+            ({ tx, actor, machines, params: [space, label], body, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, updateLabelSchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'member',
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `PATCH /v1/spaces/${space!}/labels/${label!}`,
+                    payload: input,
+                    work: () => tasks.updateLabel(tx, actor, space!, label!, input),
+                });
+            },
         ],
         [
             'DELETE',
             /^\/v1\/spaces\/([^/]+)\/labels\/([^/]+)$/,
-            ({ tx, actor, params: [space, label] }) => tasks.deleteLabel(tx, actor, space!, label!),
+            ({ tx, actor, machines, params: [space, label], idempotencyKey }) =>
+                runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'member',
+                    headerKey: idempotencyKey,
+                    route: `DELETE /v1/spaces/${space!}/labels/${label!}`,
+                    payload: null,
+                    work: () => tasks.deleteLabel(tx, actor, space!, label!),
+                }),
         ],
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/archive$/,
-            async ({ tx, actor, params: [space], body, execution }) =>
-                tasks.archiveBatch(tx, actor, space!, parseJson(body, archiveBatchSchema), execution),
+            async ({ tx, actor, machines, params: [space], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, archiveBatchSchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `POST /v1/spaces/${space!}/tasks/archive`,
+                    payload: input,
+                    work: () => tasks.archiveBatch(tx, actor, space!, input, execution),
+                });
+            },
         ],
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/archive$/,
-            async ({ tx, actor, params: [space, task], body, execution }) => {
-                const { cancel } = parseJson(body, archiveSingleSchema);
-                return tasks.archive(tx, actor, space!, task!, cancel === true, execution);
+            async ({ tx, actor, machines, params: [space, task], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, archiveSingleSchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `POST /v1/spaces/${space!}/tasks/${task!}/archive`,
+                    payload: input,
+                    work: () => tasks.archive(tx, actor, space!, task!, input.cancel === true, execution),
+                });
             },
         ],
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/unarchive$/,
-            ({ tx, actor, params: [space, task], body }) => {
-                parseJson(body, emptyBodySchema);
-                return tasks.unarchive(tx, actor, space!, task!);
+            ({ tx, actor, machines, params: [space, task], body, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey } = parseJson(body, optionalIdempotencyBodySchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `POST /v1/spaces/${space!}/tasks/${task!}/unarchive`,
+                    payload: {},
+                    work: () => tasks.unarchive(tx, actor, space!, task!),
+                });
             },
         ],
         [
             'PATCH',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments\/([^/]+)$/,
-            ({ tx, actor, params: [space, task, comment], body, execution }) => {
-                const parsed = parseJson(body, commentBodySchema);
-                return tasks.editComment(tx, actor, space!, task!, comment!, parsed.body, execution);
+            ({ tx, actor, machines, params: [space, task, comment], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, commentBodySchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `PATCH /v1/spaces/${space!}/tasks/${task!}/comments/${comment!}`,
+                    payload: input,
+                    work: () => tasks.editComment(tx, actor, space!, task!, comment!, input.body, execution),
+                });
             },
         ],
         [
             'DELETE',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments\/([^/]+)$/,
-            ({ tx, actor, params: [space, task, comment], execution }) =>
-                tasks.deleteComment(tx, actor, space!, task!, comment!, execution),
+            ({ tx, actor, machines, params: [space, task, comment], execution, idempotencyKey }) =>
+                runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    route: `DELETE /v1/spaces/${space!}/tasks/${task!}/comments/${comment!}`,
+                    payload: null,
+                    work: () => tasks.deleteComment(tx, actor, space!, task!, comment!, execution),
+                }),
         ],
         [
             'PATCH',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/locations\/([^/]+)$/,
-            ({ tx, actor, params: [space, task, location], body, execution }) =>
-                tasks.updateLocation(
+            ({ tx, actor, machines, params: [space, task, location], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, updateLocationSchema);
+                return runSpaceIdempotent({
                     tx,
                     actor,
-                    space!,
-                    task!,
-                    location!,
-                    parseJson(body, updateLocationSchema),
-                    execution
-                ),
+                    machines,
+                    space: space!,
+                    access: 'worker',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `PATCH /v1/spaces/${space!}/tasks/${task!}/locations/${location!}`,
+                    payload: input,
+                    work: () => tasks.updateLocation(tx, actor, space!, task!, location!, input, execution),
+                });
+            },
         ],
         [
             'GET',
@@ -420,14 +585,23 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks$/,
-            ({ tx, actor, params: [space], body, execution }) =>
-                tasks.create(
+            ({ tx, actor, machines, params: [space], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, createTaskSchema);
+                return runSpaceIdempotent({
                     tx,
                     actor,
-                    space!,
-                    parseJson(body, createTaskSchema) as BackendTaskInput & { title: string },
-                    execution
-                ),
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `POST /v1/spaces/${space!}/tasks`,
+                    payload: input,
+                    work: () =>
+                        tasks.create(tx, actor, space!, input as BackendTaskInput & { title: string }, execution),
+                });
+            },
         ],
         [
             'GET',
@@ -437,15 +611,41 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'PATCH',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/,
-            ({ tx, actor, params: [space, task], body, execution }) =>
-                tasks.update(tx, actor, space!, task!, parseJson(body, updateTaskSchema), execution),
+            ({ tx, actor, machines, params: [space, task], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, updateTaskSchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `PATCH /v1/spaces/${space!}/tasks/${task!}`,
+                    payload: input,
+                    work: () => tasks.update(tx, actor, space!, task!, input, execution),
+                });
+            },
         ],
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/comments$/,
-            ({ tx, actor, params: [space, task], body, execution }) => {
-                const parsed = parseJson(body, commentBodySchema);
-                return tasks.comment(tx, actor, space!, task!, parsed.body, execution);
+            ({ tx, actor, machines, params: [space, task], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, commentBodySchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `POST /v1/spaces/${space!}/tasks/${task!}/comments`,
+                    payload: input,
+                    work: () => tasks.comment(tx, actor, space!, task!, input.body, execution),
+                });
             },
         ],
         [
@@ -467,16 +667,42 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/locations$/,
-            ({ tx, actor, params: [space, task], body, execution }) =>
-                tasks.addLocation(tx, actor, space!, task!, parseJson(body, addLocationSchema), execution),
+            ({ tx, actor, machines, params: [space, task], body, execution, idempotencyKey }) => {
+                const { idempotencyKey: bodyKey, ...input } = parseJson(body, addLocationSchema);
+                return runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'worker',
+                    execution,
+                    headerKey: idempotencyKey,
+                    bodyKey,
+                    route: `POST /v1/spaces/${space!}/tasks/${task!}/locations`,
+                    payload: input,
+                    work: () => tasks.addLocation(tx, actor, space!, task!, input, execution),
+                });
+            },
         ],
         [
             'DELETE',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/locations\/([^/]+)$/,
-            async ({ tx, actor, params: [space, task, location] }) => {
-                await tasks.removeLocation(tx, actor, space!, task!, location!);
-                return { ok: true };
-            },
+            ({ tx, actor, machines, params: [space, task, location], execution, idempotencyKey }) =>
+                runSpaceIdempotent({
+                    tx,
+                    actor,
+                    machines,
+                    space: space!,
+                    access: 'actor',
+                    execution,
+                    headerKey: idempotencyKey,
+                    route: `DELETE /v1/spaces/${space!}/tasks/${task!}/locations/${location!}`,
+                    payload: null,
+                    work: async () => {
+                        await tasks.removeLocation(tx, actor, space!, task!, location!);
+                        return { ok: true };
+                    },
+                }),
         ],
     ];
 }

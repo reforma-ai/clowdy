@@ -88,7 +88,7 @@ describe('roles', () => {
             { mode: 0o600 }
         );
         const env = {
-            CLOWDY_BACKEND_LOCAL: '1',
+            CLOWDY_BACKEND_POSTGRES_URL: '',
             CLOWDY_SERVER_BACKEND_ENV_FILE: settings,
             CLOWDY_SERVER_DIR: join(home, 'server'),
         };

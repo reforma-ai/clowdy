@@ -98,20 +98,16 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 20));
 const tokenIn = (message: BackendMailMessage | undefined, purpose: string) =>
     new RegExp(`#${purpose}=([A-Za-z0-9_-]+)`).exec(message?.text ?? '')?.[1];
 
-// Break: turn a flow on without explicit configuration, accept partial settings, or let local mode read them.
-test('configuration fails closed and the local backend stays private', async () => {
+// Break: turn a flow on without explicit configuration or accept partial settings.
+test('configuration fails closed on incomplete settings', async () => {
     const smtp = {
         CLOWDY_BACKEND_PUBLIC_URL: 'https://clowdy.example.com',
         CLOWDY_BACKEND_MAIL: 'smtp',
         CLOWDY_BACKEND_MAIL_FROM: 'Clowdy <no-reply@clowdy.example.com>',
         CLOWDY_BACKEND_SMTP_HOST: 'smtp.example.com',
     };
-    const read = (env: Record<string, string>, web = true) => readBackendPublicAuth(env, { local: false, web });
+    const read = (env: Record<string, string>, web = true) => readBackendPublicAuth(env, { web });
     expect(read({})).toEqual({ mode: 'closed', registration: false });
-    expect(readBackendPublicAuth({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' }, { local: true, web: true })).toEqual({
-        mode: 'token',
-        registration: false,
-    });
     expect(read({ ...smtp, CLOWDY_BACKEND_PUBLIC_SIGNUP: '1' })).toEqual({
         publicOrigin: 'https://clowdy.example.com',
         mode: 'public',
@@ -524,7 +520,7 @@ test('requests that send no mail do not count against the backend', async () => 
 });
 
 test('explicit modes default closed, preserve legacy signup and refuse conflicts', async () => {
-    const read = (env: Record<string, string>, local = false) => readBackendPublicAuth(env, { local, web: true });
+    const read = (env: Record<string, string>) => readBackendPublicAuth(env, { web: true });
     expect(read({}).mode).toBe('closed');
     expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'token' })).toEqual({ mode: 'token', registration: false });
     expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'closed', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }).mode).toBe('closed');
@@ -536,7 +532,6 @@ test('explicit modes default closed, preserve legacy signup and refuse conflicts
         (async () => read({ CLOWDY_BACKEND_AUTH_MODE: 'public', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }))()
     ).rejects.toThrow('conflicts');
     await expect((async () => read({ CLOWDY_BACKEND_AUTH_MODE: 'other' }))()).rejects.toThrow('must be');
-    expect(read({ CLOWDY_BACKEND_AUTH_MODE: 'public', CLOWDY_BACKEND_PUBLIC_SIGNUP: '0' }, true).mode).toBe('token');
 });
 
 test('token mode offers only capabilities and preserves native bearer APIs and pairing', async () => {
