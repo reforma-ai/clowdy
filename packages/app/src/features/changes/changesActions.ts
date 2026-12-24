@@ -288,9 +288,14 @@ export function syncButton(
                       },
                   }
                 : merging && {
-                      line: m.desktop_workspace_merge_in_progress_text(),
+                      line:
+                          merging.conflicts > 0
+                              ? m.desktop_workspace_resolve_conflicts_first_text()
+                              : m.desktop_workspace_merge_in_progress_text(),
                       get title() {
-                          return m.desktop_workspace_complete_or_abort_the_merge_first_text();
+                          return merging.conflicts > 0
+                              ? m.desktop_workspace_resolve_conflicts_first_text()
+                              : m.desktop_workspace_complete_or_abort_the_merge_first_text();
                       },
                   };
 

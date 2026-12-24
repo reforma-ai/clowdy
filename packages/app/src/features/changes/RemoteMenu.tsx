@@ -137,7 +137,7 @@ export function RemoteMenu({
         inline: !!githubRepository,
         accessSwitching,
     });
-    const { generation } = requestActions;
+    const { generation, browser } = requestActions;
     const recommendation =
         !hasOpenPullRequest &&
         !accessSwitching &&
@@ -154,6 +154,13 @@ export function RemoteMenu({
                   !!showPullRequestActions && !!generation && !generation.disabled
               )
             : undefined;
+    const creating = facts.creatingPullRequest;
+    const activity = remote.activityLabel;
+    const creatingLabel = creating
+        ? generation?.generating
+            ? generation.detail
+            : (browser?.progress ?? m.desktop_git_request_creating({ request: forgeWords(facts.provider).short }))
+        : undefined;
     const view: SyncView | undefined =
         changingBase && normalView
             ? {
@@ -162,19 +169,32 @@ export function RemoteMenu({
                       return m.desktop_conversation_changing_base();
                   },
               }
-            : recommendation?.action === 'generate' && generation?.count
+            : creatingLabel && normalView
               ? {
-                    kind: 'generate',
-                    label: generation.label,
-                    line: m.desktop_git_commits_into_base({ commits: generation.count, branch: recommendation.branch }),
+                    kind: 'running',
+                    label: creatingLabel,
                 }
-              : recommendation?.action === 'merge'
+              : activity && normalView
                 ? {
-                      kind: 'merge',
-                      label: m.desktop_git_merge_into_target({ branch: recommendation.branch }),
-                      line: status?.isRepository ? lastFetchedWords(status.lastFetchedAt, now) : undefined,
+                      kind: 'running',
+                      label: activity,
                   }
-                : normalView;
+                : recommendation?.action === 'generate' && generation?.count
+                  ? {
+                        kind: 'generate',
+                        label: generation.label,
+                        line: m.desktop_git_commits_into_base({
+                            commits: generation.count,
+                            branch: recommendation.branch,
+                        }),
+                    }
+                  : recommendation?.action === 'merge'
+                    ? {
+                          kind: 'merge',
+                          label: m.desktop_git_merge_into_target({ branch: recommendation.branch }),
+                          line: status?.isRepository ? lastFetchedWords(status.lastFetchedAt, now) : undefined,
+                      }
+                    : normalView;
 
     const failure = remote.failure;
     useEffect(() => {
@@ -197,25 +217,11 @@ export function RemoteMenu({
         <CreatePullRequest actions={requestActions} inline={!!githubRepository} />
     );
     const { running, notice } = remote;
-    const creating = facts.creatingPullRequest;
     const initializing = repository.creating;
-    const off =
-        running === undefined &&
-        !initializing &&
-        !facts.changingBase &&
-        (creating || (!recommendation && view.action === undefined) || facts.switching);
-    const offHint = creating
-        ? m.desktop_git_request_creating({ request: forgeWords(facts.provider).request })
-        : facts.switching
-          ? m.desktop_workspace_the_branch_is_being_changed_text()
-          : view.title;
-    const tip = off || running !== undefined ? undefined : view.title;
+    const pending = running !== undefined || initializing || facts.changingBase || creating || activity !== undefined;
+    const off = !pending && ((!recommendation && view.action === undefined) || facts.switching);
+    const tip = off || pending ? undefined : view.title;
     const detail = off ? undefined : view.kind === 'push' || view.kind === 'pull' ? view.line : (tip ?? view.line);
-    const diverged = view.kind === 'sync';
-    const tooltip =
-        diverged && status?.isRepository
-            ? `${view.line}. ${lastFetchedWords(status.lastFetchedAt, now)}`
-            : (tip ?? view.label);
     const sync = () => {
         if (current !== undefined) void remote.sync({ branch: current });
     };
@@ -253,17 +259,12 @@ export function RemoteMenu({
                 fullWidth
                 contentClassName={styles.content}
                 isDisabled={off}
-                disabledReason={off ? offHint : undefined}
-                isPending={running !== undefined || initializing || facts.changingBase}
+                isPending={pending}
                 spinnerPlacement="none"
                 aria-label={view.label}
                 aria-describedby={detail ? detailId : undefined}
-                // Keep the tooltip wrapper mounted so changing the action does not drop button focus.
-                tooltip={tooltip}
-                tooltipDisabled={(!recommendation && !diverged) || facts.changingBase || running !== undefined}
-                tooltipPlacement="bottom"
                 onPress={() => {
-                    if (creating || facts.switching || facts.changingBase) return;
+                    if (pending || facts.switching) return;
                     if (view.action === 'init') void repository.create();
                     else if (view.action === 'publish_repository')
                         openPublishRepositoryDialog({
@@ -379,9 +380,7 @@ export function RemoteMenu({
                 }
             >
                 <SyncWords label={view.label} line={view.line} tone={view.tone} />
-                {(running !== undefined || initializing || facts.changingBase) && (
-                    <Spinner size="xxs" className={styles.spinner} aria-hidden />
-                )}
+                {pending && <Spinner size="xxs" className={styles.spinner} aria-hidden />}
             </SplitButton>
             {detail && (
                 <span id={detailId} hidden>

@@ -241,6 +241,11 @@ describe('syncButton', () => {
             line: 'Merge in progress',
             title: 'Complete or abort the merge first',
         });
+        expect(sync(status({ merging: { conflicts: 2 } }))).toMatchObject({
+            kind: 'blocked',
+            line: 'Resolve conflicts first',
+            title: 'Resolve conflicts first',
+        });
         expect(sync(status({ rebasing: true }))).toMatchObject({
             kind: 'blocked',
             line: 'Rebase in progress',

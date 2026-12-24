@@ -24,7 +24,7 @@ import { refreshFolderGit } from '../openWith';
 import styles from './BranchMergeDialog.module.css';
 import { cachedBranchListing, readBranchListing } from './branchListings';
 import { usePullRequestCreation } from './CreatePullRequest';
-import { SYNC_WORDS } from './changesActions';
+import { RUNNING_WORDS, SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
@@ -532,6 +532,13 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
 
         setPending(request.action);
         setFailure(undefined);
+        const initialLabel =
+            request.action === 'sync'
+                ? m.desktop_workspace_syncing()
+                : request.operation === 'rebase'
+                  ? m.desktop_workspace_aborting_rebase()
+                  : RUNNING_WORDS.abort;
+        const activity = remote.trackActivity(initialLabel);
 
         const sync = async (branch: string, commit: string) => {
             const synced = await transport.syncGit(
@@ -540,6 +547,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                 { branch, commit, destination: true },
                 progress => {
                     setSyncPhase(progress.phase);
+                    activity.setLabel(SYNC_WORDS[progress.phase]);
                     if (progress.phase === 'push') {
                         setResult({ state: 'done', target: branch, commit: progress.commit, canPush: true });
                     }
@@ -562,23 +570,32 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
         };
 
         try {
-            await enqueueRepoAction(transport, projectId, placeKey.folderId, async () => {
-                if (request.action === 'sync') {
-                    await sync(request.target, request.commit);
-                    return;
+            await enqueueRepoAction(
+                transport,
+                projectId,
+                placeKey.folderId,
+                async () => {
+                    if (request.action === 'sync') {
+                        await sync(request.target, request.commit);
+                        return;
+                    }
+
+                    const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
+                    if (response.state !== 'aborted') throw new Error(m.desktop_git_apply_branch_action_failed());
+
+                    modal.cancel();
+                    toast.info({
+                        message:
+                            response.operation === 'rebase'
+                                ? m.desktop_git_rebase_aborted({ target: response.target })
+                                : m.desktop_git_merge_aborted({ target: response.target }),
+                    });
+                },
+                {
+                    onQueued: () => activity.setLabel(m.desktop_git_waiting_in_queue()),
+                    onStart: () => activity.setLabel(initialLabel),
                 }
-
-                const response = await transport.branchMergeGit(projectId, placeRef(placeKey), request);
-                if (response.state !== 'aborted') throw new Error(m.desktop_git_apply_branch_action_failed());
-
-                modal.cancel();
-                toast.info({
-                    message:
-                        response.operation === 'rebase'
-                            ? m.desktop_git_rebase_aborted({ target: response.target })
-                            : m.desktop_git_merge_aborted({ target: response.target }),
-                });
-            });
+            );
         } catch (error) {
             const cause = failureOf(error);
             setFailure(
@@ -587,6 +604,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                     : cause
             );
         } finally {
+            activity.done();
             refreshFolderGit(placeKey.projectId, placeKey.folderId);
             gitFactsOf(transport).refreshFolder(placeKey);
             setPending(undefined);
@@ -638,6 +656,14 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
             strategy === 'rebase' ? m.desktop_workspace_rebasing_branches() : m.desktop_workspace_merging_branches();
         let phase: string = activeLabel;
         const progress = toast.progress({ title: phase, total: 1, initialValue: null, format: () => phase });
+        const gitFacts = gitFactsOf(transport);
+        const release = gitFacts.observe(placeKey);
+        const activity = remote.trackActivity(activeLabel);
+        const setPhase = (next: string) => {
+            phase = next;
+            activity.setLabel(next);
+            progress.update(null);
+        };
         modal.cancel();
         void (async () => {
             let outcome: MergeOutcome | undefined;
@@ -692,8 +718,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                                         },
                                     });
                             } else if (response.canPush && autoSync) {
-                                phase = m.desktop_workspace_syncing();
-                                progress.update(null);
+                                setPhase(m.desktop_workspace_syncing());
                                 const synced =
                                     response.sync ??
                                     (await transport.syncGit(
@@ -701,9 +726,8 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                                         placeRef(placeKey),
                                         { branch: response.target, commit: response.commit, destination: true },
                                         next => {
-                                            phase = SYNC_WORDS[next.phase];
                                             if (next.phase === 'push') outcome = { ...response, commit: next.commit };
-                                            progress.update(null);
+                                            setPhase(SYNC_WORDS[next.phase]);
                                         }
                                     ));
                                 if (synced.state === 'conflicts') {
@@ -750,14 +774,8 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                         } else throw new Error(m.desktop_git_apply_branch_action_failed());
                     },
                     {
-                        onQueued: () => {
-                            phase = m.desktop_git_waiting_in_queue();
-                            progress.update(null);
-                        },
-                        onStart: () => {
-                            phase = activeLabel;
-                            progress.update(null);
-                        },
+                        onQueued: () => setPhase(m.desktop_git_waiting_in_queue()),
+                        onStart: () => setPhase(activeLabel),
                     }
                 );
             } catch (error) {
@@ -793,9 +811,11 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                         },
                     });
             } finally {
+                activity.done();
                 refreshFolderGit(placeKey.projectId, placeKey.folderId);
-                gitFactsOf(transport).refreshFolder(placeKey);
+                gitFacts.refreshFolder(placeKey);
                 progress.close();
+                release();
                 notice?.();
             }
         })();
