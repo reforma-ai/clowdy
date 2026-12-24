@@ -101,6 +101,13 @@ export class ProjectState implements TaskHost {
     commentsRevisions = new Map<TaskId, number>();
     /** Counts the snapshots taken in: after a reload the event feed may have missed comment events, so every task's comments are read again. */
     commentsReload = 0;
+    /**
+     * Durable task timeline events are not in the snapshot: each `task.event.added`, `task.upserted` and `task.deleted` of a task counts here, under that task
+     * (read it with `eventsRevision`).
+     */
+    eventsRevisions = new Map<TaskId, number>();
+    /** Counts snapshots and board refreshes so open timelines re-read events after any missed stream events. */
+    eventsReload = 0;
     /** Bumped on `chat.pullRequests.changed` events so sidebars and summaries reload chat-linked PRs. */
     chatPullRequestsRevisions = new Map<ChatId, number>();
     chatPullRequestsReload = 0;
@@ -156,6 +163,7 @@ export class ProjectState implements TaskHost {
             chatTaskLinks: observableShallow,
             runTaskLinks: observableShallow,
             commentsRevisions: observableShallow,
+            eventsRevisions: observableShallow,
             chatPullRequestsRevisions: observableShallow,
             backendExtras: observableShallow,
             source: observableRef,
@@ -227,6 +235,7 @@ export class ProjectState implements TaskHost {
         this.status = 'ready';
         this.error = '';
         this.commentsReload++;
+        this.eventsReload++;
         this.chatPullRequestsReload++;
         this.onSnapshot?.(snapshot);
 
@@ -317,6 +326,7 @@ export class ProjectState implements TaskHost {
                     this.archiveRevision++;
                 }
 
+                this.#bumpEvents(data.task.id);
                 break;
             case 'task.deleted': {
                 // A task that is not on the board is in the archive, or nowhere.
@@ -329,6 +339,7 @@ export class ProjectState implements TaskHost {
                 this.#forgetKey(deleted);
                 this.#dropLinks(link => link.taskId === data.taskId);
                 this.#bumpComments(data.taskId);
+                this.#bumpEvents(data.taskId);
                 break;
             }
             case 'task.attachment.upserted':
@@ -342,6 +353,9 @@ export class ProjectState implements TaskHost {
                 break;
             case 'task.comment.deleted':
                 this.#bumpComments(data.taskId);
+                break;
+            case 'task.event.added':
+                this.#bumpEvents(data.event.taskId);
                 break;
             case 'chat.pullRequests.changed':
                 this.#bumpChatPullRequests(data.chatId);
@@ -432,6 +446,7 @@ export class ProjectState implements TaskHost {
 
         // The comments of a task are read from the backend, and a comment moves the Space's revision without the task's: every read of a board that moved may bring new ones.
         this.commentsReload++;
+        this.eventsReload++;
 
         // Archived tasks may change without moving any task on the active board.
         this.archiveRevision++;
@@ -450,6 +465,7 @@ export class ProjectState implements TaskHost {
             this.tasks.delete(task.id);
             this.backendExtras.delete(task.id);
             this.rememberArchived([task]);
+            this.#bumpEvents(task.id);
             this.archiveRevision++;
 
             return;
@@ -460,6 +476,7 @@ export class ProjectState implements TaskHost {
         this.tasks.set(task.id, task);
         this.backendExtras.set(task.id, extras);
         this.#taskIdsByKey.set(task.key, task.id);
+        this.#bumpEvents(task.id);
     }
 
     /** A task the backend deleted: gone from the board, the archive the window knows and the keys. */
@@ -471,6 +488,7 @@ export class ProjectState implements TaskHost {
         this.archivedKnown.delete(taskId);
         this.#forgetKey(deleted);
         this.#bumpComments(taskId);
+        this.#bumpEvents(taskId);
         this.archiveRevision++;
     }
 
@@ -500,6 +518,8 @@ export class ProjectState implements TaskHost {
         this.#reading.clear();
         this.commentsRevisions.clear();
         this.commentsReload++;
+        this.eventsRevisions.clear();
+        this.eventsReload++;
         this.archiveRevision++;
         this.statuses = [];
         this.labels = [];
@@ -551,6 +571,10 @@ export class ProjectState implements TaskHost {
 
     #bumpComments(taskId: TaskId): void {
         this.commentsRevisions.set(taskId, (this.commentsRevisions.get(taskId) ?? 0) + 1);
+    }
+
+    #bumpEvents(taskId: TaskId): void {
+        this.eventsRevisions.set(taskId, (this.eventsRevisions.get(taskId) ?? 0) + 1);
     }
 
     #bumpChatPullRequests(chatId: ChatId): void {
@@ -803,6 +827,13 @@ export class ProjectState implements TaskHost {
      */
     commentsRevision(taskId: TaskId): number {
         return this.commentsReload + (this.commentsRevisions.get(taskId) ?? 0);
+    }
+
+    /**
+     * A number that differs whenever the durable timeline events of the task may have changed (`task.event.added`, `task.upserted`, `task.deleted`, or a reload).
+     */
+    eventsRevision(taskId: TaskId): number {
+        return this.eventsReload + (this.eventsRevisions.get(taskId) ?? 0);
     }
 
     chatPullRequestsRevision(chatId: ChatId): number {

@@ -721,7 +721,7 @@ describe('the Comments section', () => {
         Element.prototype.scrollIntoView = vi.fn();
     });
 
-    it('shows the loader while the comments are read, then the comments of the task oldest first with their count', async () => {
+    it('shows the loader while the comments are read, then the unified timeline oldest first with its count', async () => {
         await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
 
         expect(panel('CAR-32').querySelector('[role="status"][aria-label="Loading"]')).not.toBeNull();
@@ -731,22 +731,23 @@ describe('the Comments section', () => {
         await draw();
 
         expect(commentIds()).toEqual(['cmt_A001', 'cmt_A002', 'cmt_A003']);
-        expect(sectionOf('CAR-32', 'Comments').firstElementChild!.textContent).toBe('Comments3');
+        expect(sectionOf('CAR-32', 'Activity').firstElementChild!.textContent).toBe('Activity5');
+        expect(sectionOf('CAR-32', 'Activity').textContent).toContain('moved from To do to In progress');
         expect(panel('CAR-32').querySelector('[role="status"][aria-label="Loading"]')).toBeNull();
     });
 
-    it('is the last section, under the activity and above the footer', async () => {
+    it('renders one unified Activity timeline as the last section above the footer', async () => {
         await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
 
         const sections = [...panel('CAR-32').querySelectorAll('section')].map(found =>
             found.firstElementChild?.textContent?.replace(/\d+$/, '')
         );
 
-        expect(sections.at(-1)).toBe('Comments');
-        expect(sections.at(-2)).toBe('Activity');
+        expect(sections.at(-1)).toBe('Activity');
+        expect(sections).not.toContain('Comments');
     });
 
-    it('names the person "You" and an agent by its run, which opens in Agents, and knows when the run is gone', async () => {
+    it('names the person "You" and an agent by its chat title with provider mark, opens its chat, and knows when the run is gone', async () => {
         const gone: TaskComment = {
             id: 'cmt_gone',
             taskId: 't-32',
@@ -767,13 +768,102 @@ describe('the Comments section', () => {
         const link = articles()[1].querySelector<HTMLElement>('header button')!;
 
         expect(link.textContent).toBe('Simplify booking');
+        expect(articles()[1].querySelector('header svg[data-provider]')).not.toBeNull();
         expect(articles().at(-1)!.querySelector('header')!.textContent).toMatch(/^Agent/);
         expect(articles().at(-1)!.querySelector('header button')).toBeNull();
 
         await click(link);
 
-        // A chat's orchestrator is its chat: the Agents section opens on it.
-        expect(ui().runId).toBe('r-orch-1');
+        // Clicking an agent comment's chat title opens the owning chat directly.
+        expect(ui().chatId).toBe('c-1');
+    });
+
+    it('refreshes the live timeline when the task status changes', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
+        await wait(250);
+        await draw();
+
+        const done = project().statuses.find(status => status.category === 'done')!;
+        await click(pillOf('Status', panel('CAR-28'))!);
+        await wait(100);
+        await pick(done.name);
+        await refresh();
+
+        expect(sectionOf('CAR-28', 'Activity').textContent).toContain('moved from Backlog to Done');
+    });
+
+    it('refetches durable events automatically on task.event.added without a manual redraw', async () => {
+        const extraEvent = {
+            id: 'evt_live_added',
+            taskId: 't-28',
+            actor: { kind: 'user' as const },
+            kind: 'edited' as const,
+            field: 'description' as const,
+            createdAt: Date.now() + 1000,
+        };
+        let includeExtra = false;
+        let detailCalls = 0;
+
+        await mountScreen({
+            prepare: window => window.openTask('t-28'),
+            transport: base =>
+                overrideTransport(daemon(base), {
+                    getTaskDetail: async taskId => {
+                        const detail = await base.getTaskDetail(taskId);
+                        if (taskId !== 't-28') return detail;
+                        detailCalls++;
+                        return includeExtra ? { ...detail, events: [...(detail.events ?? []), extraEvent] } : detail;
+                    },
+                }),
+        });
+        await wait(250);
+
+        const callsBefore = detailCalls;
+        expect(sectionOf('CAR-28', 'Activity').textContent).not.toContain('edited description');
+
+        includeExtra = true;
+        await act(async () => {
+            project().applyEvent({
+                cursor: project().cursor + 1,
+                at: extraEvent.createdAt,
+                projectId: FIXTURE_PROJECT_ID,
+                data: { type: 'task.event.added', event: extraEvent },
+            });
+        });
+        // No manual draw() call: MobX reaction inside useTaskEvents must trigger the debounced refetch itself.
+        await wait(REFRESH_DELAY_MS + 80);
+
+        expect(detailCalls).toBeGreaterThan(callsBefore);
+        expect(sectionOf('CAR-28', 'Activity').textContent).toContain('edited description');
+    });
+
+    it('surfaces an activity event read failure and retries cleanly', async () => {
+        let failEvents = true;
+
+        await mountScreen({
+            prepare: window => window.openTask('t-32'),
+            transport: base =>
+                overrideTransport(daemon(base), {
+                    getTaskDetail: async taskId => {
+                        if (failEvents && taskId === 't-32') throw new Error('Events offline');
+                        return base.getTaskDetail(taskId);
+                    },
+                }),
+        });
+        await wait(250);
+        await draw();
+
+        const activity = sectionOf('CAR-32', 'Activity');
+        const alert = activity.querySelector('[role="alert"]')!;
+        expect(alert.textContent).toContain('Activity did not load');
+
+        failEvents = false;
+        await click(buttonNamed('Retry', alert));
+        await wait(250);
+        await draw();
+
+        expect(sectionOf('CAR-32', 'Activity').querySelector('[role="alert"]')).toBeNull();
+        expect(sectionOf('CAR-32', 'Activity').textContent).toContain('moved from To do to In progress');
     });
 
     it("offers Edit and Delete on the person's comments and not on the agent's", async () => {
@@ -802,7 +892,7 @@ describe('the Comments section', () => {
         ]);
         expect(commentIds()).toHaveLength(4);
         expect(articles().at(-1)!.textContent).toContain('Ship it.');
-        expect(sectionOf('CAR-32', 'Comments').firstElementChild!.textContent).toBe('Comments4');
+        expect(sectionOf('CAR-32', 'Activity').firstElementChild!.textContent).toBe('Activity6');
         expect(composer().editor.getMarkdown()).toBe('');
         expect(scrolled()).toHaveLength(1);
         expect(scrolled()[0].contains(composer())).toBe(true);
@@ -917,10 +1007,10 @@ describe('the Comments section', () => {
             { type: 'task.comment.delete', taskId: 't-32', commentId: 'cmt_A001' },
         ]);
         expect(commentIds()).toEqual(['cmt_A002', 'cmt_A003']);
-        expect(sectionOf('CAR-32', 'Comments').firstElementChild!.textContent).toBe('Comments2');
+        expect(sectionOf('CAR-32', 'Activity').firstElementChild!.textContent).toBe('Activity4');
     });
 
-    it('says there are none for a task without comments, and shows the comments of the task that is open when the person moves on', async () => {
+    it('shows the creation event for a task without comments, and clears comments from the previous task when moving on', async () => {
         await mountScreen({ prepare: window => window.openTask('t-32'), transport: daemon });
         await wait(250);
         await draw();
@@ -933,7 +1023,8 @@ describe('the Comments section', () => {
         await wait(250);
         await draw();
 
-        expect(panel('CAR-33').textContent).toContain('No comments yet');
+        expect(panel('CAR-33').querySelectorAll('article')).toHaveLength(0);
+        expect(sectionOf('CAR-33', 'Activity').textContent).toContain('created this task');
     });
 
     it('keeps the comment typed and not sent when another task opens, and puts it back when the task opens again', async () => {
@@ -982,7 +1073,7 @@ describe('the Comments section', () => {
         expect(reads).toHaveLength(130);
         expect(reads[0].textContent).toContain('Note 0');
         expect(reads.at(-1)!.textContent).toContain('Note 129');
-        expect(sectionOf('CAR-33', 'Comments').firstElementChild!.textContent).toBe('Comments130');
+        expect(sectionOf('CAR-33', 'Activity').firstElementChild!.textContent).toBe('Activity131');
     });
 
     it('says the comments did not load, and reads them again on Retry', async () => {

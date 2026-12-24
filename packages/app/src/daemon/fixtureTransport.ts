@@ -200,6 +200,8 @@ import type {
     TaskArchivePage,
     TaskCommentsPage,
     TaskDetail,
+    TaskEvent,
+    TaskEventField,
     TaskId,
     TerminalCreate,
     TerminalId,
@@ -2455,6 +2457,85 @@ export class FixtureTransport implements Transport {
     }
 
     #taskFiles = new Map<string, import('@clowdy/protocol').TaskAttachment>();
+    #taskEvents = new Map<TaskId, TaskEvent[]>();
+
+    #statusNameOf(projectId: ProjectId, statusId: string): string {
+        const statuses = this.#data.statuses[projectId] ?? DEFAULT_STATUSES;
+        return statuses.find(status => status.id === statusId)?.name ?? statusId;
+    }
+
+    #ensureTaskEvents(task: Task): TaskEvent[] {
+        let list = this.#taskEvents.get(task.id);
+        if (!list) {
+            list = [
+                {
+                    id: `evt_created_${task.id}`,
+                    taskId: task.id,
+                    actor: task.createdBy,
+                    kind: 'created',
+                    createdAt: task.createdAt,
+                },
+            ];
+            if (task.id === 't-32') {
+                list.push({
+                    id: 'evt_demo_t32_status',
+                    taskId: task.id,
+                    actor: { kind: 'run', runId: 'r-orch-1' },
+                    kind: 'edited',
+                    field: 'status',
+                    from: 'To do',
+                    to: 'In progress',
+                    createdAt: task.createdAt + 60_000,
+                });
+            }
+            this.#taskEvents.set(task.id, list);
+        }
+        return list;
+    }
+
+    #appendTaskEvent(task: Task, entry: Omit<TaskEvent, 'id' | 'taskId'>): void {
+        const list = this.#ensureTaskEvents(task);
+        list.push({
+            id: this.#id('evt'),
+            taskId: task.id,
+            ...entry,
+        });
+    }
+
+    #recordUpdateEvents(before: Task, after: Task): void {
+        const now = after.updatedAt;
+        const push = (field: TaskEventField, from?: string, to?: string) =>
+            this.#appendTaskEvent(after, {
+                actor: { kind: 'user' },
+                kind: 'edited',
+                field,
+                ...(from !== undefined && { from }),
+                ...(to !== undefined && { to }),
+                createdAt: now,
+            });
+        if (before.title !== after.title) push('title', before.title, after.title);
+        if (before.description !== after.description) push('description');
+        if (before.statusId !== after.statusId) {
+            push(
+                'status',
+                this.#statusNameOf(after.projectId, before.statusId),
+                this.#statusNameOf(after.projectId, after.statusId)
+            );
+        }
+        if (before.priority !== after.priority) push('priority', before.priority, after.priority);
+        if (before.estimate !== after.estimate) push('estimate', before.estimate, after.estimate);
+        if (before.assigneeUserId !== after.assigneeUserId) {
+            push('assignee', before.assigneeUserId, after.assigneeUserId);
+        }
+        if (before.parentId !== after.parentId) {
+            const parentKey = (id: string | undefined) =>
+                id ? this.#data.tasks.find(candidate => candidate.id === id)?.key : undefined;
+            push('parent', parentKey(before.parentId), parentKey(after.parentId));
+        }
+        if ((before.labelIds ?? []).join() !== (after.labelIds ?? []).join()) push('labels');
+        if (before.dependsOn.join() !== after.dependsOn.join()) push('dependencies');
+        if (JSON.stringify(before.references ?? []) !== JSON.stringify(after.references ?? [])) push('references');
+    }
     #removedTaskFiles = new Map<string, import('@clowdy/protocol').TaskAttachment>();
     #taskDemoSeeded = false;
     async uploadTaskAttachment(taskId: TaskId, file: File): Promise<import('@clowdy/protocol').TaskAttachment> {
@@ -2500,6 +2581,7 @@ export class FixtureTransport implements Transport {
             taskId,
             task,
             attachments: [...this.#taskFiles.values()].filter(file => file.taskId === taskId),
+            events: this.#ensureTaskEvents(task),
             chatIds: data.chatTaskLinks.filter(link => link.taskId === taskId).map(link => link.chatId),
             runIds: data.runTaskLinks.filter(link => link.taskId === taskId).map(link => link.runId),
             artifacts: data.artifacts.filter(artifact => artifact.taskId === taskId),
@@ -4470,22 +4552,71 @@ export class FixtureTransport implements Transport {
                 this.#emit(task.projectId, { type: 'task.upserted', task });
                 return ok({ task, location });
             }
-            case 'task.create':
-                return this.#tasks.create(command);
-            case 'task.update':
-                return this.#tasks.update(command);
-            case 'task.delete':
-                return this.#tasks.delete(command);
+            case 'task.create': {
+                const outcome = this.#tasks.create(command);
+                if (outcome.ok) {
+                    const created = (outcome.data as { task: Task }).task;
+                    this.#ensureTaskEvents(created);
+                }
+                return outcome;
+            }
+            case 'task.update': {
+                const existing = this.#data.tasks.find(candidate => candidate.id === command.taskId);
+                const before = existing ? structuredClone(existing) : undefined;
+                if (existing) this.#ensureTaskEvents(existing);
+                const outcome = this.#tasks.update(command);
+                if (outcome.ok && before) {
+                    const after = (outcome.data as { task: Task }).task;
+                    this.#recordUpdateEvents(before, after);
+                }
+                return outcome;
+            }
+            case 'task.delete': {
+                const outcome = this.#tasks.delete(command);
+                if (outcome.ok) this.#taskEvents.delete(command.taskId);
+                return outcome;
+            }
             case 'task.label.create':
                 return this.#tasks.createLabel(command);
             case 'task.label.update':
                 return this.#tasks.updateLabel(command);
             case 'task.label.delete':
                 return this.#tasks.deleteLabel(command);
-            case 'task.archive':
-                return this.#tasks.archive(command);
-            case 'task.unarchive':
-                return this.#tasks.unarchive(command);
+            case 'task.archive': {
+                const outcome = this.#tasks.archive(command);
+                if (outcome.ok) {
+                    const { archived } = outcome.data as { archived: string[] };
+                    for (const id of archived) {
+                        const member = this.#data.tasks.find(candidate => candidate.id === id);
+                        if (member) {
+                            this.#appendTaskEvent(member, {
+                                actor: { kind: 'user' },
+                                kind: 'archived',
+                                createdAt: member.archivedAt ?? Date.now(),
+                            });
+                        }
+                    }
+                }
+                return outcome;
+            }
+            case 'task.unarchive': {
+                const outcome = this.#tasks.unarchive(command);
+                if (outcome.ok) {
+                    const { restored } = outcome.data as { restored: string[] };
+                    const now = Date.now();
+                    for (const id of restored) {
+                        const member = this.#data.tasks.find(candidate => candidate.id === id);
+                        if (member) {
+                            this.#appendTaskEvent(member, {
+                                actor: { kind: 'user' },
+                                kind: 'restored',
+                                createdAt: now,
+                            });
+                        }
+                    }
+                }
+                return outcome;
+            }
             case 'task.start':
                 return this.#startTask(command.taskId, command.force === true);
             case 'task.comment.add':

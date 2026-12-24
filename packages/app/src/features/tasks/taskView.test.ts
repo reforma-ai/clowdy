@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { UNASSIGNED_ID } from './taskAssignees';
+import { buildTaskTimeline, eventActionText, runActionText } from './taskTimeline';
 import {
     activeExecutors,
     adjacentStatus,
@@ -29,7 +30,7 @@ import {
     toggleDependency,
 } from './taskView';
 
-import type { Artifact, Run, RunTaskLink, Task, TaskStatus } from '@clowdy/protocol';
+import type { Artifact, Run, RunTaskLink, Task, TaskComment, TaskEvent, TaskStatus } from '@clowdy/protocol';
 
 const MINUTE = 60_000;
 
@@ -596,5 +597,107 @@ describe('task grid', () => {
 
         expect(columns.map(column => column.status.id)).toEqual(['todo', 'active', 'done']);
         expect(taskGrid('board', tasks, statuses)).toEqual(columns.map(column => column.tasks.map(item => item.id)));
+    });
+});
+
+describe('buildTaskTimeline', () => {
+    it('merges durable events, local run events, and comments oldest first', () => {
+        const item = task(1, { createdAt: 100 });
+        const events: TaskEvent[] = [
+            { id: 'evt-1', taskId: item.id, actor: { kind: 'user' }, kind: 'created', createdAt: 100 },
+            {
+                id: 'evt-2',
+                taskId: item.id,
+                actor: { kind: 'user' },
+                kind: 'edited',
+                field: 'status',
+                from: 'To do',
+                to: 'In progress',
+                createdAt: 300,
+            },
+        ];
+        const taskRuns: Run[] = [
+            run('r-1', 'succeeded', { startedAt: 200, finishedAt: 450, result: 'Done' }),
+            run('claim:cl-1', 'running', { startedAt: 250 }),
+        ];
+        const comments: TaskComment[] = [
+            { id: 'c-1', taskId: item.id, author: { kind: 'user' }, body: 'First', createdAt: 250 },
+            { id: 'c-2', taskId: item.id, author: { kind: 'run', runId: 'r-1' }, body: 'Second', createdAt: 500 },
+        ];
+
+        const timeline = buildTaskTimeline({ task: item, events, taskRuns, comments });
+
+        expect(timeline.map(entry => entry.id)).toEqual([
+            'evt-1',
+            'run:r-1:started',
+            'c-1',
+            'evt-2',
+            'run:r-1:finished',
+            'c-2',
+        ]);
+    });
+
+    it('synthesizes a fallback created event when durable events do not include one', () => {
+        const item = task(2, { createdAt: 100, createdBy: { kind: 'provider', provider: 'linear' } });
+        const timeline = buildTaskTimeline({ task: item, events: [], taskRuns: [], comments: [] });
+
+        expect(timeline).toHaveLength(1);
+        expect(timeline[0]).toMatchObject({
+            type: 'event',
+            synthetic: true,
+            at: 100,
+            event: { kind: 'created', actor: { kind: 'provider', provider: 'linear' } },
+        });
+    });
+
+    it('formats durable and run event actions without trailing periods', () => {
+        const samples: TaskEvent[] = [
+            { id: '1', taskId: 't-1', actor: { kind: 'user' }, kind: 'created', createdAt: 1 },
+            { id: '2', taskId: 't-1', actor: { kind: 'provider', provider: 'linear' }, kind: 'created', createdAt: 2 },
+            {
+                id: '3',
+                taskId: 't-1',
+                actor: { kind: 'user' },
+                kind: 'edited',
+                field: 'status',
+                from: 'To do',
+                to: 'In progress',
+                createdAt: 3,
+            },
+            { id: '4', taskId: 't-1', actor: { kind: 'user' }, kind: 'edited', field: 'description', createdAt: 4 },
+            {
+                id: '5',
+                taskId: 't-1',
+                actor: { kind: 'user' },
+                kind: 'edited',
+                field: 'priority',
+                from: 'low',
+                to: 'high',
+                createdAt: 5,
+            },
+            { id: '6', taskId: 't-1', actor: { kind: 'user' }, kind: 'archived', createdAt: 6 },
+            { id: '7', taskId: 't-1', actor: { kind: 'user' }, kind: 'restored', createdAt: 7 },
+        ];
+
+        const texts = [
+            ...samples.map(eventActionText),
+            runActionText('waiting'),
+            runActionText('started'),
+            runActionText('succeeded'),
+            runActionText('failed'),
+            runActionText('cancelled'),
+            runActionText('interrupted'),
+        ];
+
+        expect(texts[0]).toBe('created this task');
+        expect(texts[1]).toBe('imported this task');
+        expect(texts[2]).toBe('moved from To do to In progress');
+        expect(texts[3]).toBe('edited description');
+        expect(texts[4]).toBe('changed priority from low to high');
+        expect(texts[5]).toBe('archived this task');
+        expect(texts[6]).toBe('restored this task');
+        for (const text of texts) {
+            expect(text.endsWith('.')).toBe(false);
+        }
     });
 });

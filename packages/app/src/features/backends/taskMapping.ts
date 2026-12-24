@@ -8,10 +8,12 @@ import type {
     BackendTaskBoard,
     BackendTaskClaim,
     BackendTaskComment,
+    BackendTaskEvent,
     Run,
     Task,
     TaskAttachment,
     TaskComment,
+    TaskEvent,
     TaskLabel,
     TaskStatus,
 } from '@clowdy/protocol';
@@ -21,6 +23,7 @@ export interface BackendTaskExtras {
     revision: number;
     assigneeUserId: string | null;
     claim: BackendTaskClaim | null;
+    createdBy?: BackendActor;
 }
 
 export interface MappedBoard {
@@ -65,6 +68,7 @@ export const extrasOf = (task: BackendTask): BackendTaskExtras => ({
     revision: task.revision,
     assigneeUserId: task.assigneeUserId,
     claim: task.claim,
+    createdBy: task.createdBy,
 });
 
 export function mapBoard(board: BackendTaskBoard, uiProjectId: string): MappedBoard {
@@ -85,6 +89,19 @@ export function mapComment(comment: BackendTaskComment): TaskComment {
         body: comment.body,
         createdAt: comment.createdAt,
         ...(comment.editedAt !== undefined && { editedAt: comment.editedAt }),
+    };
+}
+
+export function mapEvent(event: BackendTaskEvent): TaskEvent {
+    return {
+        id: event.id,
+        taskId: event.taskId,
+        actor: mapActor(event.actor),
+        kind: event.kind,
+        ...(event.field !== undefined && { field: event.field }),
+        ...(event.from !== undefined && { from: event.from }),
+        ...(event.to !== undefined && { to: event.to }),
+        createdAt: event.createdAt,
     };
 }
 

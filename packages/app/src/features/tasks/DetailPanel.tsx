@@ -4,7 +4,6 @@ import { useFileDrag } from '@clowdy/components/hooks';
 import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
-import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Archive, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
@@ -12,9 +11,6 @@ import { type ReactNode, type Ref, useState } from 'react';
 import { commandTooltip } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { backends } from '../backends/backendsStore';
-import { resolveBackendFolderId } from '../backends/spaceSync';
-import { localChatResolver } from '../backends/taskChatActivity';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import { AssigneeProperty } from './AssigneeProperty';
 import { archiveTasks } from './archiveActions';
@@ -24,7 +20,7 @@ import { copyWithToast, sendCommand, startTask } from './commands';
 import { DependenciesProperty } from './DependenciesProperty';
 import { DescriptionField } from './DescriptionField';
 import styles from './DetailPanel.module.css';
-import { LatestActivity, Results, Section, TaskChats } from './DetailSections';
+import { Results, Section, TaskChats } from './DetailSections';
 import { EditableText } from './EditableText';
 import { LabelsProperty } from './LabelsProperty';
 import { LocationsSection } from './LocationsSection';
@@ -35,6 +31,7 @@ import { ReferencesSection } from './ReferencesSection';
 import { SharedTaskChats } from './SharedTaskChats';
 import { StatusProperty } from './StatusProperty';
 import { SubtasksSection } from './SubtasksSection';
+import { buildSharedChatResolvers } from './sharedChatResolvers';
 import { pickTaskAttachments, TaskAttachments } from './TaskAttachments';
 import { ChecklistChip } from './TaskChips';
 import { taskChatRows } from './taskChats';
@@ -43,7 +40,7 @@ import { taskNav } from './taskNav';
 import { withoutReference, withReference } from './taskReferences';
 import { checklistOf, parentCandidates, type TaskTree } from './taskTree';
 import { sendWithUndo } from './taskUndo';
-import { activeExecutors, dependencyCandidates, startBlockedReason, taskActivity } from './taskView';
+import { activeExecutors, dependencyCandidates, startBlockedReason } from './taskView';
 import { useTaskReadings } from './useTaskReadings';
 
 import type { Run, Task, TaskReference } from '@clowdy/protocol';
@@ -130,6 +127,8 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     const canDelete = source?.supports('delete') ?? true;
 
     const openRun = (runId: string) => void openRunInAgents(root, project, ui, runId);
+    const openChatById = (chatId: string) => void openChat(root, project, ui, chatId);
+    const sharedChats = buildSharedChatResolvers(root, project, ui, source);
 
     // A closed task goes to the archive with everything inside it; one with open work asks first, and says how many open tasks it cancels.
     const { action: archiveLabel } = archiveWording([task], openWork(task, tree, project.statuses).length > 0);
@@ -256,102 +255,13 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                 />
 
                 {source ? (
-                    <SharedTaskChats
-                        taskId={task.id}
-                        source={source}
-                        localChatOf={localChatResolver(
-                            source.target.backendId,
-                            backends.worker.memberships,
-                            project.chats
-                        )}
-                        remoteChatOf={(machineId, localChatId) => {
-                            const binding = root
-                                .projectBindings(project.id)
-                                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
-                            if (binding?.state && binding.state.status === 'ready') {
-                                const chat = binding.state.chats.get(localChatId);
-                                if (!chat) return undefined;
-                                return {
-                                    title: chat.title,
-                                    engine: chat.engine,
-                                    canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
-                                };
-                            }
-                            if (binding?.state) {
-                                return {
-                                    canOpen: binding.status !== 'offline' && binding.status !== 'revoked',
-                                };
-                            }
-                            const choice = root
-                                .spaceMachineChoices(project.id)
-                                .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
-                            return choice?.online && choice.status !== 'revoked' ? { canOpen: true } : undefined;
-                        }}
-                        onOpenLocal={localChatId => {
-                            // The member's own local chat lives in the linked project's local chats, not in the shared ones.
-                            if (project.backendOnly) return;
-                            void openChat(root, project, ui, localChatId);
-                        }}
-                        onOpenRemote={(machineId, chatId) => {
-                            void (async () => {
-                                const existing = root
-                                    .projectBindings(project.id)
-                                    .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
-                                if (
-                                    existing?.state?.status === 'ready' &&
-                                    existing.status !== 'offline' &&
-                                    existing.status !== 'revoked'
-                                ) {
-                                    if (existing.state.chats.has(chatId))
-                                        await openChat(root, existing.state, ui, chatId);
-                                    else toast.error({ message: m.desktop_workspace_chat_unavailable() });
-                                    return;
-                                }
-                                const choice = root
-                                    .spaceMachineChoices(project.id)
-                                    .find(candidate => !candidate.isLocal && candidate.machineId === machineId);
-                                if (!choice?.connectionId || !choice.online || choice.status === 'revoked') {
-                                    toast.error({ message: m.desktop_workspace_this_remote_machine_is_unavailable() });
-                                    return;
-                                }
-                                try {
-                                    const sourceFolders = [...(source.folders?.values() ?? [])];
-                                    const localFolders = project.project.folders ?? [];
-                                    const firstFolderId = localFolders[0]?.id;
-                                    const resolvedFolderId =
-                                        (firstFolderId
-                                            ? resolveBackendFolderId(sourceFolders, localFolders, firstFolderId)
-                                            : undefined) ??
-                                        sourceFolders.find(f => Boolean(f.git?.url))?.id ??
-                                        sourceFolders[0]?.id;
-                                    const ensured = await root.ensureEnrolledSpace({
-                                        connectionId: choice.connectionId,
-                                        machineId,
-                                        backendId: choice.backendId,
-                                        spaceId: source.target.spaceId,
-                                        ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
-                                    });
-                                    const { state } = ensured;
-                                    if (state.status !== 'ready') await state.load();
-                                    if (state.chats.has(chatId)) await openChat(root, state, ui, chatId);
-                                    else toast.error({ message: m.desktop_workspace_chat_unavailable() });
-                                } catch (error) {
-                                    toast.error({
-                                        message:
-                                            error instanceof Error
-                                                ? error.message
-                                                : m.desktop_workspace_this_remote_machine_is_unavailable(),
-                                    });
-                                }
-                            })();
-                        }}
-                    />
+                    <SharedTaskChats taskId={task.id} source={source} {...sharedChats} />
                 ) : (
                     !project.backendOnly &&
                     !root.backendOnlySelected && (
                         <TaskChats
                             rows={taskChatRows(project.chatsOfTask(task.id), taskRuns, project.chats)}
-                            onOpen={chatId => void openChat(root, project, ui, chatId)}
+                            onOpen={openChatById}
                         />
                     )
                 )}
@@ -376,9 +286,15 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
 
                 {!source && <LocationsSection task={task} />}
 
-                <LatestActivity activity={taskActivity(task, taskRuns, project.runs, labelOf)} />
-
-                <CommentsSection taskId={task.id} onOpenRun={openRun} onOpenTask={id => nav.openTask(id)} />
+                <CommentsSection
+                    taskId={task.id}
+                    task={task}
+                    taskRuns={taskRuns}
+                    onOpenChat={openChatById}
+                    onOpenRun={openRun}
+                    onOpenTask={id => nav.openTask(id)}
+                    {...sharedChats}
+                />
             </div>
 
             <div className={styles.foot}>

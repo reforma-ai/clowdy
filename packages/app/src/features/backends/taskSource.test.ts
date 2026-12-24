@@ -325,13 +325,50 @@ describe('BackendTaskSource board', () => {
         expect(state.commentsRevision('task_1')).toBe(before);
     });
 
-    it('reads the comments of a task from its detail', async () => {
+    it('reads the comments and durable events of a task from its detail and keeps raw actors', async () => {
         await setup();
 
-        const { comments, total } = await source.comments('task_1');
+        const agentActor = {
+            kind: 'agent' as const,
+            machineId: 'machine_mac',
+            ownerUserId: 'user_max',
+            chatId: 'chat_local_1',
+            runId: 'run_1',
+        };
+        const answer = bridge.request.getMockImplementation()!;
+        bridge.request.mockImplementationOnce(async req =>
+            req.method === 'GET' && req.path === `${SPACE}/tasks/task_1`
+                ? ok({
+                      task: tasks[0],
+                      comments: [{ id: 'c1', taskId: 'task_1', author: agentActor, body: 'Hello', createdAt: 5 }],
+                      events: [
+                          {
+                              id: 'evt_1',
+                              taskId: 'task_1',
+                              actor: agentActor,
+                              kind: 'edited',
+                              field: 'status',
+                              from: 'Todo',
+                              to: 'Done',
+                              createdAt: 4,
+                          },
+                      ],
+                      children: [],
+                      dependents: [],
+                  })
+                : answer(req)
+        );
+
+        const { comments, events, total } = await source.comments('task_1');
 
         expect(total).toBe(1);
-        expect(comments[0]).toMatchObject({ id: 'c1', body: 'Hello', author: { kind: 'user' } });
+        expect(comments[0]).toMatchObject({ id: 'c1', body: 'Hello', author: { kind: 'provider', provider: 'agent' } });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ id: 'evt_1', kind: 'edited', field: 'status', from: 'Todo', to: 'Done' });
+        expect(source.commentActor('c1')).toEqual(agentActor);
+        expect(source.eventActor('evt_1')).toEqual(agentActor);
+        expect(source.events.get('task_1')).toHaveLength(1);
+        expect(source.taskEvents('task_1')).toHaveLength(1);
     });
 });
 

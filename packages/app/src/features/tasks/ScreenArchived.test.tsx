@@ -314,16 +314,29 @@ describe('the panel of an archived task', () => {
         expect(panel('CAR-38')!.hasAttribute('data-archived')).toBe(true);
     });
 
-    it('reads its comments, and has no composer and no Edit or Delete on them', async () => {
+    it('reads its timeline, and has no composer and no Edit or Delete on comments', async () => {
         await mountScreen({ prepare: window => window.openTask('t-38'), transport: recording });
         await wait(0);
         await draw();
 
-        const comments = sectionOf('CAR-38', 'Comments');
+        const activity = sectionOf('CAR-38', 'Activity');
 
-        expect(comments).toBeDefined();
-        expect(comments.querySelector('[contenteditable="true"]')).toBeNull();
-        expect(buttonNamed('Send', comments)).toBeUndefined();
+        expect(activity).toBeDefined();
+        expect(activity.querySelector('[contenteditable="true"]')).toBeNull();
+        expect(buttonNamed('Send', activity)).toBeUndefined();
+    });
+
+    it('includes associated run lifecycle activity in the archived timeline', async () => {
+        const data = createFixtureData();
+        data.runTaskLinks.push({ runId: 'r-orch-1', taskId: 't-38', relation: 'assigned' });
+
+        await mountScreen({ data, prepare: window => window.openTask('t-38') });
+        await wait(250);
+        await draw();
+
+        const activity = sectionOf('CAR-38', 'Activity');
+        expect(activity.textContent).toContain('Simplify booking');
+        expect(activity.textContent).toContain('started working');
     });
 
     it('shows declared locations on an archived task', async () => {
@@ -360,7 +373,7 @@ describe('the panel of an archived task', () => {
         expect(buttonNamed(/^Remove reference/, references)).toBeUndefined();
     });
 
-    it('opens the agent that wrote one of its comments in Agents, as the panel of a task on the board does', async () => {
+    it('opens the chat of the agent that wrote one of its comments, as the panel of a task on the board does', async () => {
         const agent: TaskComment = {
             id: 'cmt_agent',
             taskId: 't-38',
@@ -377,12 +390,12 @@ describe('the panel of an archived task', () => {
         await wait(250);
         await draw();
 
-        const link = sectionOf('CAR-38', 'Comments').querySelector<HTMLElement>('header button')!;
+        const link = sectionOf('CAR-38', 'Activity').querySelector<HTMLElement>('article header button')!;
 
         expect(link.textContent).toBe('Simplify booking');
 
         await click(link);
-        expect(ui().runId).toBe('r-orch-1');
+        expect(ui().chatId).toBe('c-1');
     });
 
     it('goes when the task is deleted from elsewhere, and nothing stands in its place', async () => {

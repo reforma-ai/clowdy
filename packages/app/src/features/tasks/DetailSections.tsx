@@ -4,17 +4,16 @@ import { GridList, GridListItem } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Box, CodeBraces, Commit, Page, Terminal, Tool } from '@clowdy/icons/14';
-import { type ComponentType, type ReactNode, type SVGProps, useEffect, useState } from 'react';
+import { CodeBraces, Commit, Page, Terminal, Tool } from '@clowdy/icons/14';
 
 import { RunStatusPill, StatusDot } from '../../shared';
-import { AgentAvatar } from '../../stream';
 import { ChatIcon } from '../agents/ChatIcon';
 import styles from './DetailSections.module.css';
-import { type Activity, formatAgo, type ResultRow, resultRows } from './taskView';
+import { type ResultRow, resultRows } from './taskView';
 import { useTaskArtifacts } from './useTaskArtifacts';
 
 import type { Artifact, TaskId } from '@clowdy/protocol';
+import type { ComponentType, ReactNode, SVGProps } from 'react';
 import type { TaskChatRow } from './taskChats';
 
 export interface SectionProps {
@@ -164,53 +163,6 @@ export function Results({
                     ))}
                 </GridList>
             )}
-        </Section>
-    );
-}
-
-/** A minute-resolution clock for "2 minutes ago". */
-function useNow(): number {
-    const [now, setNow] = useState(Date.now);
-
-    useEffect(() => {
-        const timer = setInterval(() => setNow(Date.now()), 30_000);
-
-        return () => clearInterval(timer);
-    }, []);
-
-    return now;
-}
-
-/** The newest things that happened to the task. */
-export function LatestActivity({ activity }: { activity: readonly Activity[] }) {
-    const now = useNow();
-
-    if (activity.length === 0) return null;
-
-    return (
-        <Section title={m.desktop_workspace_activity()}>
-            <div className={styles.events}>
-                {activity.map(event => (
-                    <div
-                        key={event.id}
-                        className={styles.activity}
-                        title={event.detail ? `${event.text}\n${event.detail}` : undefined}
-                    >
-                        {event.run ? (
-                            <AgentAvatar role={event.run.role} className={styles.eventIcon} />
-                        ) : (
-                            <span aria-hidden className={styles.eventIcon}>
-                                <Box />
-                            </span>
-                        )}
-                        <span className={styles.event}>
-                            {event.text}
-                            {event.detail && <span className={styles.eventDetail}> {event.detail}</span>}
-                        </span>
-                        <span className={styles.eventTime}>{formatAgo(event.at, now)}</span>
-                    </div>
-                ))}
-            </div>
         </Section>
     );
 }

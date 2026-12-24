@@ -11,6 +11,7 @@ import {
     mapAttachment,
     mapBoard,
     mapComment,
+    mapEvent,
     mapTask,
 } from './taskMapping';
 
@@ -24,6 +25,7 @@ import type {
     BackendTaskChatActivity,
     BackendTaskComment,
     BackendTaskDetail,
+    BackendTaskEvent,
     BackendTaskInput,
     BackendTaskLabel,
     CommandResult,
@@ -33,6 +35,7 @@ import type {
     TaskAssignee,
     TaskAttachment,
     TaskComment,
+    TaskEvent,
     TaskLabel,
     TaskStatus,
 } from '@clowdy/protocol';
@@ -194,6 +197,10 @@ export class BackendTaskSource {
     readonly machineNames = observable.map<string, string>({}, { deep: false });
     /** Who wrote each comment read so far, by comment id: the local comment has no user id, the backend's has. */
     readonly commentAuthors = observable.map<string, BackendActor>({}, { deep: false });
+    /** Who produced each durable timeline event read so far, by event id. */
+    readonly eventActors = observable.map<string, BackendActor>({}, { deep: false });
+    /** Durable timeline events read so far for each task, oldest first. */
+    readonly events = observable.map<string, BackendTaskEvent[]>({}, { deep: false });
     readonly folderNames = observable.map<string, string>({}, { deep: false });
     readonly folders = observable.map<string, BackendFolder>({}, { deep: false });
     #pendingStatuses = observable.map<
@@ -325,6 +332,8 @@ export class BackendTaskSource {
         this.folders.clear();
         this.machineNames.clear();
         this.commentAuthors.clear();
+        this.eventActors.clear();
+        this.events.clear();
     }
 
     #currentAccount(): SourceAccount | undefined {
@@ -589,6 +598,8 @@ export class BackendTaskSource {
         this.folders.clear();
         this.machineNames.clear();
         this.commentAuthors.clear();
+        this.eventActors.clear();
+        this.events.clear();
     }
 
     /**
@@ -661,14 +672,25 @@ export class BackendTaskSource {
         }
     }
 
-    /** The comments of a task, oldest first. */
-    async comments(taskId: string): Promise<{ comments: TaskComment[]; total: number }> {
+    /** The comments (and durable timeline events) of a task, oldest first. */
+    async comments(taskId: string): Promise<{ comments: TaskComment[]; events: TaskEvent[]; total: number }> {
         const detail = await this.#request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`);
         const comments = detail.comments.map(mapComment);
+        const rawEvents = detail.events ?? [];
+        const events = rawEvents.map(mapEvent);
 
-        runInAction(() => detail.comments.forEach(comment => this.commentAuthors.set(comment.id, comment.author)));
+        runInAction(() => {
+            detail.comments.forEach(comment => this.commentAuthors.set(comment.id, comment.author));
+            this.events.set(taskId, rawEvents);
+            rawEvents.forEach(event => this.eventActors.set(event.id, event.actor));
+        });
 
-        return { comments, total: comments.length };
+        return { comments, events, total: comments.length };
+    }
+
+    /** Mapped durable events already read for a task, oldest first. */
+    taskEvents(taskId: string): TaskEvent[] {
+        return (this.events.get(taskId) ?? []).map(mapEvent);
     }
 
     /** The attachments of a task, oldest first. */
@@ -714,21 +736,34 @@ export class BackendTaskSource {
         return author?.kind === 'user' && me !== undefined && author.userId === me;
     }
 
-    /** Who wrote the comment, in words: `You` only for the connection's own member, the member's name, or the agent with its machine. */
-    authorLabel(commentId: string): string {
-        const author = this.commentAuthors.get(commentId);
+    /** Who a backend actor is, in words: `You` only for the connection's own member, the member's name, or the agent with its machine. */
+    actorLabel(actor: BackendActor | undefined): string {
+        if (!actor) return 'Member';
 
-        if (!author) return 'Member';
-
-        if (author.kind === 'agent') {
-            const machine = this.machineNames.get(author.machineId);
+        if (actor.kind === 'agent') {
+            const machine = this.machineNames.get(actor.machineId);
 
             return machine ? m.desktop_connections_agent_on_v0({ v0: machine }) : 'Agent';
         }
 
-        if (author.userId === this.connection?.user?.id) return 'You';
+        if (actor.userId === this.connection?.user?.id) return 'You';
 
-        return this.assignees.find(user => user.id === author.userId)?.name ?? 'Member';
+        return this.assignees.find(user => user.id === actor.userId)?.name ?? 'Member';
+    }
+
+    /** Who wrote the comment, in words: `You` only for the connection's own member, the member's name, or the agent with its machine. */
+    authorLabel(commentId: string): string {
+        return this.actorLabel(this.commentAuthors.get(commentId));
+    }
+
+    /** The raw backend actor who wrote a comment, when loaded. */
+    commentActor(commentId: string): BackendActor | undefined {
+        return this.commentAuthors.get(commentId);
+    }
+
+    /** The raw backend actor who produced a timeline event, when loaded. */
+    eventActor(eventId: string): BackendActor | undefined {
+        return this.eventActors.get(eventId);
     }
 
     /** A page of the Space's archive, latest batch first. The backend counts no total: `total` is what was loaded with this page. */
@@ -919,6 +954,7 @@ export class BackendTaskSource {
                             revision: (extras?.revision ?? 0) + 1,
                             assigneeUserId: extras?.assigneeUserId ?? null,
                             claim: null,
+                            ...(extras?.createdBy && { createdBy: extras.createdBy }),
                         }
                     );
                 } else {

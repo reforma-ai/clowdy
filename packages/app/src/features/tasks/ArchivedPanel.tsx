@@ -8,7 +8,7 @@ import { type ReactNode, useState } from 'react';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { Markdown } from '../../stream/Markdown';
 import { type StreamLinks, StreamLinksContext } from '../../stream/StreamLinks';
-import { openRun as openRunInAgents } from '../chats/archiveChat';
+import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import styles from './ArchivedPanel.module.css';
 import { AssigneeProperty } from './AssigneeProperty';
 import { restoreTask } from './archiveActions';
@@ -23,10 +23,11 @@ import { EstimateProperty, PriorityProperty } from './PriorityProperty';
 import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusProperty } from './StatusProperty';
+import { buildSharedChatResolvers } from './sharedChatResolvers';
 import { ChecklistChip } from './TaskChips';
 import { taskNav } from './taskNav';
 import { checklistOf } from './taskTree';
-import { formatAgo } from './taskView';
+import { formatAgo, runsByTask } from './taskView';
 import { useTaskById, useTaskReadings } from './useTaskReadings';
 
 import type { Task } from '@clowdy/protocol';
@@ -67,8 +68,11 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
     // A key in the description is a chip that opens the task, as in a comment.
     const links: StreamLinks = { taskOfKey: key => project.taskOfKey(key), onOpenTask: id => nav.openTask(id) };
 
-    // The agent that wrote a comment opens in Agents, as it does from the panel of a task on the board.
+    // An agent that wrote a comment or event opens its chat (falling back to Agents when no chat exists).
     const openRun = (runId: string) => void openRunInAgents(root, project, ui, runId);
+    const openChatById = (chatId: string) => void openChat(root, project, ui, chatId);
+    const sharedChats = buildSharedChatResolvers(root, project, ui, project.source);
+    const taskRuns = runsByTask(project.runTaskLinks.values(), project.runs).get(task.id) ?? [];
 
     const restore = async () => {
         setIsRestoring(true);
@@ -149,7 +153,16 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                     onRemove={() => undefined}
                 />
 
-                <CommentsSection taskId={task.id} isReadOnly onOpenRun={openRun} onOpenTask={id => nav.openTask(id)} />
+                <CommentsSection
+                    taskId={task.id}
+                    task={task}
+                    taskRuns={taskRuns}
+                    isReadOnly
+                    onOpenChat={openChatById}
+                    onOpenRun={openRun}
+                    onOpenTask={id => nav.openTask(id)}
+                    {...sharedChats}
+                />
             </div>
 
             <div className={panelStyles.foot}>
