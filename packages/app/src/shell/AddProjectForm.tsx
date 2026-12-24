@@ -174,7 +174,8 @@ export const AddProjectForm = observer(function AddProjectForm({
     root: RootStore;
     initialDaemonId?: string;
 }) {
-    const machines = root.availableCreateMachines?.() ?? [];
+    const machines =
+        root.availableCreateMachines?.({ ...(initialDaemonId && { preferredDaemonId: initialDaemonId }) }) ?? [];
     if (root.cloudOnly && machines.length === 0 && root.webAuth) {
         return <CloudSpaceCreateForm root={root} />;
     }

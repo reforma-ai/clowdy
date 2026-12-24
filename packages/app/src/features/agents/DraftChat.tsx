@@ -123,7 +123,9 @@ export function DraftChat({
     const canSetUpGit =
         repository.status === 'failed' &&
         repository.gitNotInstalled &&
-        root.availableCreateMachines({ ownerOnly: true }).some(machine => machine.daemonId === daemonId);
+        root
+            .availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId })
+            .some(machine => machine.daemonId === daemonId);
     const folderHead = useFolderGit(project.id, targetFolderId ?? '', undefined, placeReady && Boolean(targetFolderId));
     const selected = ui.draftWorkspace;
     // The daemon validates an existing path. A stale listing must never send the first message to the main checkout instead.

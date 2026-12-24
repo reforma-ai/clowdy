@@ -22,20 +22,28 @@ export const MACHINE_SCOPED_SETTINGS_PAGES: ReadonlySet<SettingsPage> = new Set(
 ]);
 
 function machineSelection(root: ReturnType<typeof useRootStore>) {
-    const choices = root.availableCreateMachines?.({ ownerOnly: true }) ?? [];
     const selectedId = root.ui.settingsDaemonId;
+    const choices = root.availableCreateMachines?.({ ownerOnly: true, preferredDaemonId: selectedId }) ?? [];
+    const keyOf = (daemonId: string, backendId?: string | null, machineId?: string) =>
+        root.deviceIdentityKey?.(backendId, machineId) ?? machineId ?? daemonId;
     const devices = new Map<string, (typeof choices)[number]>();
     for (const choice of choices) {
-        const key = choice.machineId ?? choice.daemonId;
+        const key = keyOf(choice.daemonId, choice.backendId, choice.machineId);
         // Keep a selected route while it is available, including when Settings was opened from a chat.
         if (!devices.has(key) || choice.daemonId === selectedId) devices.set(key, choice);
     }
     const selectedRoute = choices.find(choice => choice.daemonId === selectedId);
     const savedRoute = parseEnrolledDaemonId(selectedId);
+    const savedBackendId = savedRoute?.connectionId
+        ? root.backends?.connectionOf(savedRoute.connectionId)?.backendId
+        : undefined;
     const available = [...devices.values()];
     return {
         choices: available,
-        selected: selectedRoute ?? (savedRoute && devices.get(savedRoute.machineId)) ?? available[0],
+        selected:
+            selectedRoute ??
+            (savedRoute && devices.get(keyOf(selectedId, savedBackendId, savedRoute.machineId))) ??
+            available[0],
     };
 }
 

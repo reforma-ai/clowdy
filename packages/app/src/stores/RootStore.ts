@@ -49,6 +49,7 @@ import { branchPrefix } from '../features/chats/branchPrefix';
 import { readAutopilotProfiles } from '../features/chats/chatModeMemory';
 import { composerDraftSync } from '../features/chats/draftSync';
 import { MemorySettingsStore } from '../features/memory/memoryDelivery';
+import { remoteEnvironments } from '../features/remote/remoteStore';
 import { thisComputerName } from '../features/remote/remoteView';
 import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
@@ -2454,8 +2455,41 @@ export class RootStore {
             : undefined;
     }
 
+    /** Paired SSH environment matching `(backendId, machineId)`, when this window manages SSH hosts. */
+    #pairedSshEnvironment(backendId?: string | null, machineId?: string) {
+        if (this.cloudOnly || !machineId) return undefined;
+        if (backendId) {
+            return remoteEnvironments.environments.find(env => env.remoteMachineIds?.[backendId] === machineId);
+        }
+        return remoteEnvironments.environments.find(env =>
+            Object.values(env.remoteMachineIds ?? {}).includes(machineId)
+        );
+    }
+
+    /** Canonical identity key merging paired SSH and Cloud routes for the same physical machine. */
+    deviceIdentityKey(backendId?: string | null, machineId?: string): string | undefined {
+        const ssh = this.#pairedSshEnvironment(backendId, machineId);
+        return ssh ? `ssh:${ssh.id}` : machineId;
+    }
+
+    /** Keys used to match a device against `deviceOrder`, spanning paired SSH and Cloud registrations. */
+    deviceOrderKeys(choice: { daemonId: string; machineId?: string; backendId?: string }): string | readonly string[] {
+        const parsed = parseEnrolledDaemonId(choice.daemonId);
+        const machineId = choice.machineId ?? parsed?.machineId;
+        const connBackendId = parsed ? this.#backends?.connectionOf(parsed.connectionId)?.backendId : undefined;
+        const ssh = this.#pairedSshEnvironment(connBackendId ?? choice.backendId, machineId);
+        if (!ssh) return machineId ?? choice.daemonId;
+        return [
+            ...new Set([
+                ...(machineId ? [machineId] : []),
+                ...Object.values(ssh.remoteMachineIds ?? {}),
+                `ssh:${ssh.id}`,
+            ]),
+        ];
+    }
+
     /** Online local and connected remote/SSH machines available when creating a Space or configuring a device. */
-    availableCreateMachines(_options?: { ownerOnly?: boolean }): Array<{
+    availableCreateMachines(options?: { ownerOnly?: boolean; preferredDaemonId?: string }): Array<{
         daemonId: string;
         name: string;
         isLocal: boolean;
@@ -2463,19 +2497,22 @@ export class RootStore {
         machineId?: string;
         backendId?: string;
     }> {
-        const choices: Array<{
+        type CreateMachineChoice = {
             daemonId: string;
             name: string;
             isLocal: boolean;
             connectionId?: string;
             machineId?: string;
             backendId?: string;
-        }> = this.cloudOnly ? [] : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
-        if (!this.#backends || this.remoteDevicesPaused) return choices;
-        const seenMachineIds = new Set<string>();
+        };
+        const localChoices: CreateMachineChoice[] = this.cloudOnly
+            ? []
+            : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
+        if (!this.#backends || this.remoteDevicesPaused) return localChoices;
+        const byKey = new Map<string, CreateMachineChoice>();
         const ordered = [
-            ...this.#backends.connected.filter(c => c.kind === 'local'),
             ...this.#backends.connected.filter(c => c.kind !== 'local'),
+            ...this.#backends.connected.filter(c => c.kind === 'local'),
         ];
         for (const conn of ordered) {
             const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
@@ -2484,10 +2521,12 @@ export class RootStore {
                 if (machine.id === ownId || !machine.online) continue;
                 const access = machine.workspace?.access;
                 if (access !== 'owner') continue;
-                if (seenMachineIds.has(machine.id)) continue;
-                seenMachineIds.add(machine.id);
-                choices.push({
-                    daemonId: enrolledDaemonId(conn.id, machine.id),
+                const daemonId = enrolledDaemonId(conn.id, machine.id);
+                const key = this.deviceIdentityKey(conn.backendId, machine.id) ?? machine.id;
+                const existing = byKey.get(key);
+                if (existing && daemonId !== options?.preferredDaemonId) continue;
+                byKey.set(key, {
+                    daemonId,
                     name: machine.name,
                     isLocal: false,
                     connectionId: conn.id,
@@ -2496,11 +2535,7 @@ export class RootStore {
                 });
             }
         }
-        const localChoices = choices.filter(choice => choice.isLocal);
-        const remoteChoices = deviceOrder.sort(
-            choices.filter(choice => !choice.isLocal),
-            choice => choice.machineId ?? choice.daemonId
-        );
+        const remoteChoices = deviceOrder.sort([...byKey.values()], choice => this.deviceOrderKeys(choice));
         return [...localChoices, ...remoteChoices];
     }
 
@@ -2508,12 +2543,12 @@ export class RootStore {
     spaceMachineChoices(uiProjectId: ProjectId): DaemonMachineChoice[] {
         const bindings = this.projectBindings(uiProjectId);
         const space = this.spaceForUiProject(uiProjectId);
-        const choices: DaemonMachineChoice[] = [];
+        const localChoices: DaemonMachineChoice[] = [];
         const seen = new Set<string>();
         const localBinding = bindings.find(binding => binding.isLocal);
         if (localBinding) {
             seen.add(localBinding.daemonId);
-            choices.push({
+            localChoices.push({
                 daemonId: localBinding.daemonId,
                 isLocal: true,
                 name: thisComputerName(),
@@ -2526,7 +2561,7 @@ export class RootStore {
                 binding: localBinding,
             });
         }
-        if (this.remoteDevicesPaused) return choices;
+        if (this.remoteDevicesPaused) return localChoices;
         const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
         const isRemoteSpace = Boolean(space && (!localBackendId || space.backendId !== localBackendId));
         const spaceConn = space && isRemoteSpace ? this.#backends?.connectionOfBackend(space.backendId) : undefined;
@@ -2541,7 +2576,19 @@ export class RootStore {
                         ...this.#backends.connected.filter(c => c.kind === 'local'),
                     ]
                   : [];
-        const seenMachineIds = new Set<string>(choices.flatMap(choice => (choice.machineId ? [choice.machineId] : [])));
+        const seenDeviceKeys = new Set<string>(
+            localChoices.flatMap(choice => {
+                const key = this.deviceIdentityKey(choice.backendId, choice.machineId);
+                return key ? [key] : [];
+            })
+        );
+        const byDeviceKey = new Map<string, DaemonMachineChoice>();
+        const prefersCandidate = (existing: DaemonMachineChoice | undefined, next: DaemonMachineChoice): boolean => {
+            if (!existing) return true;
+            if (next.online !== existing.online) return next.online;
+            if (next.linked !== existing.linked) return next.linked;
+            return false;
+        };
         for (const conn of machineConnections) {
             const ownMachineId = this.#backends?.worker.memberships.find(
                 m => m.backendId === conn.backendId
@@ -2553,9 +2600,8 @@ export class RootStore {
                 if (access !== 'owner') continue;
                 const binding = bindings.find(candidate => candidate.machineId === machine.id);
                 const daemonId = binding?.daemonId ?? `enrolled:${conn.id}:${machine.id}`;
-                if (seen.has(daemonId) || seenMachineIds.has(machine.id)) continue;
-                seen.add(daemonId);
-                seenMachineIds.add(machine.id);
+                const deviceKey = this.deviceIdentityKey(conn.backendId, machine.id) ?? machine.id;
+                if (seen.has(daemonId) || seenDeviceKeys.has(deviceKey)) continue;
                 const entry = this.daemons.entryOf(daemonId);
                 const effectiveStatus: DaemonEntryStatus =
                     binding?.status ?? entry?.status ?? (machine.online ? 'connected' : 'offline');
@@ -2566,7 +2612,7 @@ export class RootStore {
                     effectiveStatus !== 'revoked' &&
                     effectiveStatus !== 'failed' &&
                     effectiveStatus !== 'unavailable';
-                choices.push({
+                const candidate: DaemonMachineChoice = {
                     daemonId,
                     isLocal: false,
                     name: machine.name,
@@ -2579,19 +2625,21 @@ export class RootStore {
                     status: effectiveStatus,
                     ...(effectiveError && { error: effectiveError }),
                     ...(binding && { binding }),
-                });
+                };
+                if (!prefersCandidate(byDeviceKey.get(deviceKey), candidate)) continue;
+                seen.add(daemonId);
+                byDeviceKey.set(deviceKey, candidate);
             }
         }
         for (const binding of bindings) {
-            if (
-                seen.has(binding.daemonId) ||
-                (binding.machineId && seenMachineIds.has(binding.machineId)) ||
-                this.isRemovedDevice(binding.daemonId)
-            )
+            const parsed = parseEnrolledDaemonId(binding.daemonId);
+            const connBackendId = parsed ? this.#backends?.connectionOf(parsed.connectionId)?.backendId : undefined;
+            const deviceKey = binding.machineId
+                ? (this.deviceIdentityKey(connBackendId ?? binding.backendId, binding.machineId) ?? binding.machineId)
+                : binding.daemonId;
+            if (seen.has(binding.daemonId) || seenDeviceKeys.has(deviceKey) || this.isRemovedDevice(binding.daemonId))
                 continue;
-            seen.add(binding.daemonId);
-            if (binding.machineId) seenMachineIds.add(binding.machineId);
-            choices.push({
+            const candidate: DaemonMachineChoice = {
                 daemonId: binding.daemonId,
                 isLocal: binding.isLocal,
                 name: this.daemonLabel(binding.daemonId),
@@ -2603,13 +2651,12 @@ export class RootStore {
                 status: binding.status,
                 ...(binding.error && { error: binding.error }),
                 binding,
-            });
+            };
+            if (!prefersCandidate(byDeviceKey.get(deviceKey), candidate)) continue;
+            seen.add(binding.daemonId);
+            byDeviceKey.set(deviceKey, candidate);
         }
-        const localChoices = choices.filter(choice => choice.isLocal);
-        const remoteChoices = deviceOrder.sort(
-            choices.filter(choice => !choice.isLocal),
-            choice => choice.machineId ?? choice.daemonId
-        );
+        const remoteChoices = deviceOrder.sort([...byDeviceKey.values()], choice => this.deviceOrderKeys(choice));
         return [...localChoices, ...remoteChoices];
     }
 

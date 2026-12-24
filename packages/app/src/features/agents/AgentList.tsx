@@ -196,6 +196,7 @@ type SyncDeviceState = 'loading' | 'done' | 'failed';
 interface SyncDeviceItem {
     daemonId: string;
     machineId?: string;
+    backendId?: string;
     isLocal: boolean;
     name: string;
     state: SyncDeviceState;
@@ -313,15 +314,17 @@ export function AgentList({
     const isDaemonConnecting = (daemonId: string) =>
         typeof root.isEnrolledDaemonConnecting === 'function' && root.isEnrolledDaemonConnecting(daemonId);
     const choiceRank = new Map((machineChoices ?? []).map((choice, index) => [choice.daemonId, index]));
-    const machineIdOf = (item: { daemonId: string; machineId?: string }) =>
-        item.machineId ?? parseEnrolledDaemonId(item.daemonId)?.machineId ?? item.daemonId;
+    const orderKeysOf = (item: { daemonId: string; machineId?: string; backendId?: string }) =>
+        typeof root.deviceOrderKeys === 'function'
+            ? root.deviceOrderKeys(item)
+            : (item.machineId ?? parseEnrolledDaemonId(item.daemonId)?.machineId ?? item.daemonId);
     const compareDevices = (
-        a: { daemonId: string; machineId?: string; isLocal: boolean; name: string },
-        b: { daemonId: string; machineId?: string; isLocal: boolean; name: string }
+        a: { daemonId: string; machineId?: string; backendId?: string; isLocal: boolean; name: string },
+        b: { daemonId: string; machineId?: string; backendId?: string; isLocal: boolean; name: string }
     ) => {
         if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
-        const oa = deviceOrder.rankOf(machineIdOf(a));
-        const ob = deviceOrder.rankOf(machineIdOf(b));
+        const oa = deviceOrder.rankOf(orderKeysOf(a));
+        const ob = deviceOrder.rankOf(orderKeysOf(b));
         if (oa !== undefined && ob !== undefined && oa !== ob) return oa - ob;
         if (oa !== undefined && ob === undefined) return -1;
         if (oa === undefined && ob !== undefined) return 1;
@@ -343,8 +346,20 @@ export function AgentList({
     );
     const loadedBindings = [...rawBindings].sort((a, b) =>
         compareDevices(
-            { daemonId: a.daemonId, machineId: a.machineId, isLocal: a.isLocal, name: root.daemonLabel(a.daemonId) },
-            { daemonId: b.daemonId, machineId: b.machineId, isLocal: b.isLocal, name: root.daemonLabel(b.daemonId) }
+            {
+                daemonId: a.daemonId,
+                machineId: a.machineId,
+                backendId: a.backendId,
+                isLocal: a.isLocal,
+                name: root.daemonLabel(a.daemonId),
+            },
+            {
+                daemonId: b.daemonId,
+                machineId: b.machineId,
+                backendId: b.backendId,
+                isLocal: b.isLocal,
+                name: root.daemonLabel(b.daemonId),
+            }
         )
     );
     const defaultBinding = loadedBindings[0] ?? fallbackBinding;
@@ -1037,6 +1052,7 @@ export function AgentList({
             syncItems.push({
                 daemonId: binding.daemonId,
                 machineId: binding.machineId,
+                ...(binding.backendId && { backendId: binding.backendId }),
                 isLocal: binding.isLocal,
                 name: root.daemonLabel(binding.daemonId),
                 state: loading ? 'loading' : failed ? 'failed' : 'done',
@@ -1056,6 +1072,7 @@ export function AgentList({
             syncItems.push({
                 daemonId: choice.daemonId,
                 machineId: choice.machineId,
+                ...(choice.backendId && { backendId: choice.backendId }),
                 isLocal: choice.isLocal,
                 name: choice.name || root.daemonLabel(choice.daemonId),
                 state: loading ? 'loading' : failed ? 'failed' : 'done',
