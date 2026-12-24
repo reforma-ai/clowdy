@@ -24,6 +24,8 @@ export interface ProvidersOptions {
     announce: () => void;
     /** Discard model data when a login changes the account. */
     onSignedIn?: (id: string) => void;
+    /** Discard model data when maintenance installs or updates an agent binary. */
+    onModelsStale?: (id: string) => void;
     onUsage?: (id: string, usage: AgentUsage, startedAt: number) => void;
     providers?: readonly Provider[];
     fetch?: typeof fetch;
@@ -81,7 +83,9 @@ export class ProvidersService {
             options.now,
             options.fetch,
             undefined,
-            options.operationRunner
+            options.operationRunner,
+            undefined,
+            options.onModelsStale
         );
         this.releases = new ReleaseChecks(
             this.providers,

@@ -1262,4 +1262,16 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 72,
+        up(db) {
+            db.run(`
+                CREATE TABLE agent_models_cache (
+                    agent_id TEXT PRIMARY KEY,
+                    models_json TEXT NOT NULL,
+                    fetched_at INTEGER NOT NULL
+                );
+            `);
+        },
+    },
 ];

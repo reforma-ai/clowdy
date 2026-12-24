@@ -321,10 +321,7 @@ export function CreatePullRequest({
             ? m.desktop_workspace_pushing_origin()
             : m.desktop_git_request_creating({ request: words.short });
     const ProviderIcon = browserKind === 'gitlab' ? Gitlab : Github;
-    const menuLabel =
-        browserKind === 'gitlab'
-            ? m.desktop_workspace_create_merge_request()
-            : m.desktop_workspace_create_pull_request();
+    const menuLabel = browserKind === 'gitlab' ? site : m.desktop_workspace_create_pull_request();
     const generateOrStop = () => {
         if (creation.request) {
             runInAction(() => {

@@ -14,3 +14,12 @@ export function announceAgentsChanged(store: Store): void {
         }
     });
 }
+
+/** Tells every project's clients that an agent's cached model list changed after a background refresh. */
+export function announceModelsChanged(store: Store, agentId: string): void {
+    store.tx(() => {
+        for (const project of listProjects(store.db)) {
+            store.emit(project.id, { type: 'models.changed', agentId }, `${project.id}:models:${agentId}`);
+        }
+    });
+}

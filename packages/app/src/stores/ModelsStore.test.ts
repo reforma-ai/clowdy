@@ -11,6 +11,7 @@ import { RootStore } from './RootStore';
 
 import type { AgentModels } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
+import type { KeyValueStorage } from './storage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -278,6 +279,68 @@ describe('ModelsStore', () => {
         expect(claude.models?.models[0].id).toBe('after the change');
         expect(store.of('codex').status).toBe('idle');
     });
+
+    it('persists cached models in storage, hydrates immediately, and refreshes stale lists in the background without dropping rows on failure', async () => {
+        const backing = new Map<string, string>();
+        const storage: KeyValueStorage = {
+            getItem: key => backing.get(key) ?? null,
+            setItem: (key, value) => backing.set(key, value),
+        };
+        let time = 1_000;
+        let phase = 0;
+        const getAgentModels = vi.fn(async () => {
+            phase++;
+            if (phase === 1) return { state: 'ok' as const, models: [{ id: 'opus', name: 'Opus' }] };
+            if (phase === 2) throw new Error('offline');
+            if (phase === 3) throw new Error('still offline');
+            return { state: 'ok' as const, models: [{ id: 'sonnet', name: 'Sonnet' }], fetchedAt: time };
+        });
+        const transport = { getAgentModels } as unknown as Transport;
+
+        const firstStore = new ModelsStore(transport, {
+            storage,
+            scopeKey: 'local',
+            now: () => time,
+            freshMs: 60_000,
+            retryMs: 20_000,
+        });
+        await firstStore.of('claude').load();
+        expect(firstStore.of('claude').models?.models.map(m => m.id)).toEqual(['opus']);
+        expect(firstStore.of('claude').models?.fetchedAt).toBe(1_000);
+
+        // A new window hydrates immediately from storage and verifies in the background; a transient failure keeps the cached list ready.
+        const secondStore = new ModelsStore(transport, {
+            storage,
+            scopeKey: 'local',
+            now: () => time,
+            freshMs: 60_000,
+            retryMs: 20_000,
+        });
+        const hydrated = secondStore.of('claude');
+        expect(hydrated.models?.models.map(m => m.id)).toEqual(['opus']);
+        await hydrated.load();
+        expect(hydrated.status).toBe('ready');
+        expect(hydrated.models?.models.map(m => m.id)).toEqual(['opus']);
+        expect(getAgentModels).toHaveBeenCalledTimes(2);
+
+        // Within retryMs backoff after failure, repeated loads do not hammer the transport.
+        time += 10_000;
+        await hydrated.load();
+        expect(getAgentModels).toHaveBeenCalledTimes(2);
+
+        // Past retryMs, load retries and backs off again on failure; then past another retryMs succeeds and updates storage.
+        time += 15_000;
+        await hydrated.load();
+        expect(getAgentModels).toHaveBeenCalledTimes(3);
+
+        time += 25_000;
+        await hydrated.load();
+        expect(getAgentModels).toHaveBeenCalledTimes(4);
+        expect(hydrated.models?.models.map(m => m.id)).toEqual(['sonnet']);
+
+        const thirdStore = new ModelsStore(transport, { storage, scopeKey: 'local', now: () => time, freshMs: 60_000 });
+        expect(thirdStore.of('claude').models?.models.map(m => m.id)).toEqual(['sonnet']);
+    });
 });
 
 describe('the models the root store reloads', () => {
@@ -287,8 +350,9 @@ describe('the models the root store reloads', () => {
         stores.splice(0).forEach(root => root.dispose());
     });
 
-    function make(getAgentModels: Transport['getAgentModels']) {
-        const root = new RootStore(overrideTransport(new FixtureTransport(), { getAgentModels }), {
+    function make(getAgentModels: Transport['getAgentModels'], getAgents?: Transport['getAgents']) {
+        const base = new FixtureTransport();
+        const root = new RootStore(overrideTransport(base, { getAgentModels, ...(getAgents && { getAgents }) }), {
             storage: { getItem: () => null, setItem: () => undefined },
         });
 
@@ -297,21 +361,55 @@ describe('the models the root store reloads', () => {
         return root;
     }
 
-    it('reads the opened lists once when the daemon announces the change for every project', async () => {
+    it('skips model reloads on usage-only agents.changed events, reloads only the changed agent, and honors models.changed', async () => {
+        const base = new FixtureTransport();
+        let agentsSnapshot = await base.getAgents();
         const getAgentModels = vi.fn(async () => answer('opus'));
-        const root = make(getAgentModels);
+        const root = make(getAgentModels, async () => agentsSnapshot);
 
+        await root.refreshAgents();
         await root.models.of('claude').load();
-        root.models.of('codex');
+        await root.models.of('codex').load();
         getAgentModels.mockClear();
 
+        // Usage-only update on agents.changed must not reload any model list.
+        agentsSnapshot = agentsSnapshot.map(agent =>
+            agent.id === 'claude' && agent.usage
+                ? {
+                      ...agent,
+                      usage: {
+                          ...agent.usage,
+                          windows: agent.usage.windows.map(w => ({ ...w, usedPercent: w.usedPercent + 5 })),
+                      },
+                  }
+                : agent
+        );
         root.handleEvent({ cursor: 1, at: 0, projectId: 'p-car', data: { type: 'agents.changed' } });
         root.handleEvent({ cursor: 2, at: 0, projectId: 'p-clowdy', data: { type: 'agents.changed' } });
-        root.handleEvent({ cursor: 3, at: 0, projectId: 'p-car', data: { type: 'notice', level: 'info', text: 'x' } });
-
         await new Promise(resolve => setTimeout(resolve, 0));
+        expect(getAgentModels).not.toHaveBeenCalled();
 
+        // Sign-in change on claude reloads claude only (not codex).
+        agentsSnapshot = agentsSnapshot.map(agent =>
+            agent.id === 'claude'
+                ? { ...agent, signIn: { status: 'signed-in', checkedAt: 2, account: { email: 'other@example.com' } } }
+                : agent
+        );
+        root.handleEvent({ cursor: 3, at: 0, projectId: 'p-car', data: { type: 'agents.changed' } });
+        await new Promise(resolve => setTimeout(resolve, 0));
         expect(getAgentModels.mock.calls).toEqual([['claude']]);
+
+        // Daemon background refresh announcing models.changed across multiple projects coalesces to one fetch per agent.
+        getAgentModels.mockClear();
+        root.handleEvent({ cursor: 4, at: 0, projectId: 'p-car', data: { type: 'models.changed', agentId: 'codex' } });
+        root.handleEvent({
+            cursor: 5,
+            at: 0,
+            projectId: 'p-clowdy',
+            data: { type: 'models.changed', agentId: 'codex' },
+        });
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(getAgentModels.mock.calls).toEqual([['codex']]);
     });
 
     describe('useAgentModels', () => {

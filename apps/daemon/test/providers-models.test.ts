@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startDaemon } from '../src/daemon';
+import { openDatabase } from '../src/db/connection';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
 import { claudeModelsError, parseClaudeModels } from '../src/providers/claude/models';
@@ -732,22 +733,25 @@ describe('Cursor models', () => {
 });
 
 describe('ModelCatalog', () => {
-    test('keeps a list for ten minutes, does not keep a failure, and starts one read for callers that ask together', async () => {
+    test('keeps a list for one hour, serves stale lists while refreshing in the background, does not keep an initial failure, and shares reads', async () => {
         let calls = 0;
         let time = 1_000;
+        const changed: string[] = [];
         const answers: AgentModels[] = [
             { state: 'error', models: [], detail: 'offline' },
             { state: 'ok', models: [{ id: 'a', name: 'A' }], fetchedAt: 1 },
+            { state: 'ok', models: [{ id: 'b', name: 'B' }], fetchedAt: 2 },
         ];
         const catalog = new ModelCatalog({
             registry: registryOf({ claude: '/bin/claude' }),
             now: () => time,
+            onChanged: id => changed.push(id),
             providers: [
                 {
                     ...testSpec('claude'),
                     models: async () => {
                         await new Promise(resolve => setTimeout(resolve, 20));
-                        return answers[Math.min(calls++, 1)]!;
+                        return answers[Math.min(calls++, answers.length - 1)]!;
                     },
                 },
             ],
@@ -760,21 +764,143 @@ describe('ModelCatalog', () => {
         expect((await catalog.get('claude')).state).toBe('ok');
         expect(calls).toBe(2);
 
-        time += 9 * 60_000;
+        time += 59 * 60_000;
         await catalog.get('claude');
         await catalog.get('claude', true);
 
         expect(calls).toBe(2);
 
         time += 2 * 60_000;
-        await catalog.get('claude');
+        const staleRead = await catalog.get('claude');
+        expect(staleRead.models.map(model => model.id)).toEqual(['a']);
 
+        await new Promise(resolve => setTimeout(resolve, 40));
         expect(calls).toBe(3);
+        expect(changed).toEqual(['claude']);
+        expect((await catalog.get('claude')).models.map(model => model.id)).toEqual(['b']);
 
         catalog.forget('claude');
         await catalog.get('claude');
 
         expect(calls).toBe(4);
+    });
+
+    test('persists cached models in SQLite across restarts, keeps cached models if background refresh fails, and removes them on forget', async () => {
+        let time = 10_000;
+        let calls = 0;
+        const changed: string[] = [];
+        const db = openDatabase(join(root, 'clowdy.db'));
+        const makeCatalog = (answers: AgentModels[]) => {
+            let index = 0;
+            return new ModelCatalog({
+                registry: registryOf({ claude: '/bin/claude' }),
+                db,
+                now: () => time,
+                freshMs: 60_000,
+                retryMs: 30_000,
+                onChanged: id => changed.push(id),
+                providers: [
+                    {
+                        ...testSpec('claude'),
+                        models: async () => {
+                            await new Promise(resolve => setTimeout(resolve, 15));
+                            calls++;
+                            return answers[Math.min(index++, answers.length - 1)]!;
+                        },
+                    },
+                ],
+            });
+        };
+
+        const first = makeCatalog([{ state: 'ok', models: [{ id: 'a', name: 'A' }] }]);
+        const initial = await first.get('claude');
+        expect(initial.models.map(m => m.id)).toEqual(['a']);
+        expect(calls).toBe(1);
+
+        // New instance restores from SQLite immediately without probing when fresh.
+        const second = makeCatalog([{ state: 'ok', models: [{ id: 'b', name: 'B' }] }]);
+        expect(second.known('claude')?.models.map(m => m.id)).toEqual(['a']);
+        expect((await second.get('claude')).models.map(m => m.id)).toEqual(['a']);
+        expect(calls).toBe(1);
+
+        // After TTL expires, background refresh failure preserves cached models and backs off for retryMs.
+        time += 70_000;
+        const third = makeCatalog([
+            { state: 'error', models: [], detail: 'offline' },
+            { state: 'ok', models: [{ id: 'a', name: 'A' }] },
+            { state: 'ok', models: [{ id: 'b', name: 'B' }] },
+        ]);
+        expect((await third.get('claude')).models.map(m => m.id)).toEqual(['a']);
+        await new Promise(resolve => setTimeout(resolve, 35));
+        expect(calls).toBe(2);
+        expect(changed).toEqual([]);
+        expect((await third.get('claude')).models.map(m => m.id)).toEqual(['a']);
+        expect(calls).toBe(2);
+
+        // After retryMs, background refresh succeeds with identical models -> no onChanged noise.
+        time += 35_000;
+        await third.get('claude');
+        await new Promise(resolve => setTimeout(resolve, 35));
+        expect(calls).toBe(3);
+        expect(changed).toEqual([]);
+
+        // After another freshMs, background refresh sees new models -> fires onChanged and persists them.
+        time += 70_000;
+        await third.get('claude');
+        await new Promise(resolve => setTimeout(resolve, 35));
+        expect(calls).toBe(4);
+        expect(changed).toEqual(['claude']);
+
+        const fourth = makeCatalog([]);
+        expect(fourth.known('claude')?.models.map(m => m.id)).toEqual(['b']);
+
+        fourth.forget('claude');
+        expect(fourth.known('claude')).toBeUndefined();
+        const fifth = makeCatalog([]);
+        expect(fifth.known('claude')).toBeUndefined();
+        db.close();
+    });
+
+    test('does not let an in-flight background refresh overwrite forget(id), and survives onChanged errors', async () => {
+        let time = 1_000;
+        let releaseSecond!: (value: AgentModels) => void;
+        let calls = 0;
+        const catalog = new ModelCatalog({
+            registry: registryOf({ claude: '/bin/claude' }),
+            now: () => time,
+            freshMs: 60_000,
+            onChanged: () => {
+                throw new Error('listener boom');
+            },
+            providers: [
+                {
+                    ...testSpec('claude'),
+                    models: async () => {
+                        calls++;
+                        if (calls === 1) return { state: 'ok', models: [{ id: 'a', name: 'A' }] };
+                        if (calls === 2) {
+                            return await new Promise<AgentModels>(resolve => {
+                                releaseSecond = resolve;
+                            });
+                        }
+                        return { state: 'ok', models: [{ id: 'c', name: 'C' }] };
+                    },
+                },
+            ],
+        });
+
+        expect((await catalog.get('claude')).models.map(m => m.id)).toEqual(['a']);
+
+        // Stale read triggers background refresh; forget() happens before it settles.
+        time += 70_000;
+        expect((await catalog.get('claude')).models.map(m => m.id)).toEqual(['a']);
+        catalog.forget('claude');
+        releaseSecond({ state: 'ok', models: [{ id: 'b', name: 'B' }] });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(catalog.known('claude')).toBeUndefined();
+
+        // Next get() fetches fresh ('c'); a subsequent stale refresh that changes to 'd' does not crash if onChanged throws.
+        expect((await catalog.get('claude')).models.map(m => m.id)).toEqual(['c']);
     });
 
     test('stop fires the signal its reads carry, so the programs of a read under way end with the daemon', async () => {

@@ -132,7 +132,8 @@ export class Maintenance {
         private fetcher: typeof fetch = fetch,
         private downloadTimeoutMs?: number,
         private operationRunner?: OperationRunner,
-        private platform = process.platform
+        private platform = process.platform,
+        private onModelsStale?: (id: string) => void
     ) {}
 
     /** What a running job last printed, for the card; and when the card was last told, so a chatty installer does not flood the clients. */
@@ -483,6 +484,7 @@ export class Maintenance {
             throw new Error(`WinGet finished, but ${provider.spec.name} could not be found and verified`);
         this.jobs.set(id, { state: 'done', action: 'install', message: `Installed ${after.version}` });
         this.ownDone.set(id, this.now());
+        this.onModelsStale?.(id);
         this.announce();
     }
 
@@ -602,6 +604,7 @@ export class Maintenance {
             this.registry.refresh();
             this.completed.set(id, { path: executable, version });
             this.jobs.set(id, { state: 'done', action });
+            this.onModelsStale?.(id);
             this.announce();
         } catch (error) {
             rmSync(dir, { recursive: true, force: true });
@@ -685,6 +688,7 @@ export class Maintenance {
               : `Updated to ${after.version}`;
         this.jobs.set(id, { state: 'done', action: 'update', message });
         this.ownDone.set(id, this.now());
+        if (!unchanged) this.onModelsStale?.(id);
         this.announce();
     }
 
@@ -736,6 +740,7 @@ export class Maintenance {
             message: after.version ? `Installed ${after.version}` : 'Installed',
         });
         this.ownDone.set(id, this.now());
+        this.onModelsStale?.(id);
         this.announce();
     }
 
@@ -806,6 +811,7 @@ export class Maintenance {
             message: after.version ? `Installed ${after.version}` : 'Installed',
         });
         this.ownDone.set(id, this.now());
+        this.onModelsStale?.(id);
         this.announce();
     }
 
