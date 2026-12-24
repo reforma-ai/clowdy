@@ -375,8 +375,7 @@ export async function cancelControlForwards(
     target: SshTarget,
     paths: SshPaths,
     localPort: number,
-    remotePort: number,
-    reverse?: ReverseForward
+    remotePort: number
 ): Promise<void> {
     if (!sshControlSocket(target, paths)) return;
 
@@ -389,7 +388,6 @@ export async function cancelControlForwards(
                 'cancel',
                 '-L',
                 `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-                ...(reverse ? ['-R', `127.0.0.1:${reverse.remotePort}:127.0.0.1:${reverse.localPort}`] : []),
                 '--',
                 target.host,
             ],
@@ -420,34 +418,20 @@ export function configArguments(target: SshTarget, paths: SshPaths): string[] {
     return [...baseArguments(target, paths), '-G', '--', target.host];
 }
 
-export interface ReverseForward {
-    remotePort: number;
-    localPort: number;
-}
-
 /**
- * Held open on multiplexed SSH tunnels instead of `-N`: OpenSSH sends `-L`/`-R` to an existing `ControlMaster` and
+ * Held open on multiplexed SSH tunnels instead of `-N`: OpenSSH sends `-L` to an existing `ControlMaster` and
  * exits `0` immediately when `-N` is passed, whereas a stdin-blocking command stays alive as a supervised process.
  */
 export const TUNNEL_HOLD_COMMAND = "sh -c 'exec cat >/dev/null'";
 
 /**
- * The tunnel: one forward from a loopback port here to the daemon's loopback port there (and optionally a reverse
- * forward from a loopback port there to the local backend here), no session, no terminal.
+ * The tunnel: one forward from a loopback port here to the daemon's loopback port there, no session, no terminal.
  * `ClearAllForwardings=yes` is not an option: it clears these forwards as well (the command line is not exempt), so a
  * config's own forwards are refused instead (`resolveHost`), and `ClearAllForwardings=no` (in the common options) keeps
  * them when the config asks to clear all.
  */
-export function tunnelArguments(
-    target: SshTarget,
-    paths: SshPaths,
-    localPort: number,
-    remotePort: number,
-    reverse?: ReverseForward
-): string[] {
+export function tunnelArguments(target: SshTarget, paths: SshPaths, localPort: number, remotePort: number): string[] {
     if (!Number.isInteger(localPort) || !Number.isInteger(remotePort)) throw new Error('A forward needs two ports');
-    if (reverse && (!Number.isInteger(reverse.remotePort) || !Number.isInteger(reverse.localPort)))
-        throw new Error('A reverse forward needs two ports');
 
     const holdOpen = sshControlSocket(target, paths) !== undefined;
 
@@ -456,7 +440,6 @@ export function tunnelArguments(
         ...(holdOpen ? ['-T'] : ['-N', '-T']),
         '-L',
         `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-        ...(reverse ? ['-R', `127.0.0.1:${reverse.remotePort}:127.0.0.1:${reverse.localPort}`] : []),
         '--',
         target.host,
         ...(holdOpen ? [TUNNEL_HOLD_COMMAND] : []),

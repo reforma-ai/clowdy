@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs';
 import path from 'node:path';
+import { PROTOCOL_HEADER } from '@clowdy/protocol';
 
 import { getLoopback } from './remote/probe';
 
@@ -182,4 +183,25 @@ export async function waitForDetachedStart<T>({
     }
 
     return { kind: 'failed', exit };
+}
+
+export type DaemonCall = (method: string, path: string, body?: unknown) => Promise<{ status: number; body: unknown }>;
+
+/** The daemon's API from main, by the address `daemon.json` gave. */
+export function daemonCaller(info: { port: number; token: string; protocol: number }): DaemonCall {
+    return async (method, urlPath, body) => {
+        const response = await fetch(`http://127.0.0.1:${info.port}${urlPath}`, {
+            method,
+            headers: {
+                authorization: `Bearer ${info.token}`,
+                [PROTOCOL_HEADER]: String(info.protocol),
+                ...(body !== undefined && { 'content-type': 'application/json' }),
+            },
+            body: body === undefined ? undefined : JSON.stringify(body),
+            signal: AbortSignal.timeout(20_000),
+            redirect: 'manual',
+        });
+
+        return { status: response.status, body: await response.json().catch(() => null) };
+    };
 }

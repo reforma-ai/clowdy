@@ -46,7 +46,6 @@ import { createAppIcon } from './appIcon';
 import { startUpdates } from './appUpdates';
 import { allowAskOverlay, askOverlayOwner, attachAskOverlay, registerAskOverlayIpc } from './askOverlay';
 import { type BackendService, createBackendService } from './backends';
-import { daemonCaller } from './backends/localBackend';
 import { type BootWindow, showBootWindow } from './bootWindow';
 import {
     attachAnnotationSurface,
@@ -81,6 +80,7 @@ import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, forwardConnectionLogs, startKeeper } from './daemonLifecycle';
 import { registerIpc } from './ipc';
 import { initLocale } from './locale';
+import { daemonCaller } from './localProcess';
 import { createMcpOAuthBroker } from './mcpOAuth';
 import { type AppMenuOptions, createAppMenu, createUpdateMenuState } from './menu';
 import { NativeActivity } from './nativeActivity';
@@ -704,13 +704,11 @@ function start(): void {
         if (canSelectDev) changeUpdateStatus({ channel: release.channel });
         const knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'remote', 'known_hosts'));
         let backendsRef: BackendService | undefined;
-        let lastLocalBackendPort: number | undefined;
         // The environments of remote hosts and their SSH tunnels. Made first: a relaunch ends them too.
         const remote = await createRemoteService({
             dir: path.join(app.getPath('userData'), 'remote'),
             known: knownHosts,
             overrides: {
-                reverseTarget: () => backendsRef?.localBackendTarget()?.port,
                 daemonChanged: (environmentId, address) => {
                     backendsRef?.updateSshDaemonAddress(environmentId, address);
                 },
@@ -724,29 +722,14 @@ function start(): void {
                         token: address.token,
                         protocol: PROTOCOL_VERSION,
                     });
-                    let localMachineId: string | undefined;
-                    if (address.relayPort !== undefined) {
-                        const result = await backendsRef.pairLocalDaemon({
-                            daemon: sshDaemon,
-                            name: environment.name,
-                            relayPort: address.relayPort,
-                        });
-                        if (result.kind === 'failed') throw new Error(result.detail);
-                        localMachineId = result.machineId;
-                    }
                     if (!isCurrent()) return;
                     await backendsRef.enrollSshDaemon({
                         environmentId: environment.id,
                         name: environment.name,
                         address,
                         daemon: sshDaemon,
-                        localMachineId,
                         remoteMachineIds: environment.remoteMachineIds,
                     });
-                    return localMachineId ? { machineId: localMachineId } : undefined;
-                },
-                onMachineRemoved: async machineId => {
-                    await backendsRef?.revokeLocalMachine(machineId);
                 },
             },
             log: message => console.info(`[remote] ${message}`),
@@ -883,11 +866,9 @@ function start(): void {
             });
         setPackageSource();
         const context = currentContext(runtime);
-        // The collaboration backends: saved remote ones now, the local one once the daemon is looked for (below).
+        // The built-in cloud backend and saved remote connections.
         const backends = await createBackendService({
             dir: path.join(app.getPath('userData'), 'backends'),
-            runtime,
-            bundleVersion: bundle.dir && bundle.version > 0 ? String(bundle.version) : undefined,
             daemon: context,
             storage: safeStorage,
             // The sign-in page is an app action: it always opens in the system browser, never the browser panel.
@@ -907,11 +888,6 @@ function start(): void {
         backends.onWorkspaceStatus(event => toAppWindows(BACKEND_CHANNELS.workspaceStatus, event));
         app.on('will-quit', () => backends.dispose());
         backends.onChange(connections => {
-            const localPort = backends.localBackendTarget()?.port;
-            if (localPort !== undefined && localPort !== lastLocalBackendPort) {
-                lastLocalBackendPort = localPort;
-                remote.syncLocalBackend(localPort);
-            }
             toAppWindows(BACKEND_CHANNELS.changed, connections);
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
@@ -1173,13 +1149,8 @@ function start(): void {
         powerMonitor.on('resume', onResume);
         app.on('will-quit', () => powerMonitor.off('resume', onResume));
 
-        // Pair the local backend after the initial daemon startup or replacement, without delaying the window.
-        // Wait for local backend readiness before auto-connecting SSH tunnels so `-R` is included on the first connect.
-        const localBackendReady = backends.prepareLocalWorkspace().catch(() => undefined);
         void backends.start();
-        void localBackendReady.finally(() => {
-            void remote.connectAuto();
-        });
+        void remote.connectAuto();
 
         const window = openWindow();
 

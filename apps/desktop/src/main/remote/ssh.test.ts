@@ -129,13 +129,6 @@ describe('the arguments of every ssh run', () => {
         expect(args).toEqual(expect.arrayContaining(['-N', '-T']));
         expect(() => tunnelArguments(TARGET, PATHS, 51000, Number.NaN)).toThrow();
 
-        const withReverse = tunnelArguments(TARGET, PATHS, 51000, 4310, { remotePort: 45123, localPort: 6200 });
-        expect(withReverse.filter(arg => arg === '-R')).toHaveLength(1);
-        expect(withReverse[withReverse.indexOf('-R') + 1]).toBe('127.0.0.1:45123:127.0.0.1:6200');
-        expect(() =>
-            tunnelArguments(TARGET, PATHS, 51000, 4310, { remotePort: Number.NaN, localPort: 6200 })
-        ).toThrow();
-
         const muxPaths = sshPaths('/Users/me/known_hosts', 'darwin', '/tmp/clowdy-ssh-501');
         const muxTunnel = tunnelArguments(TARGET, muxPaths, 51000, 4310);
         expect(muxTunnel).not.toContain('-N');
@@ -202,19 +195,10 @@ describe('the arguments of every ssh run', () => {
         };
         const paths = { ...PATHS, controlDir: '/tmp/clowdy-ssh-501' };
 
-        await cancelControlForwards(runner, TARGET, paths, 51000, 4310, { remotePort: 45123, localPort: 6200 });
+        await cancelControlForwards(runner, TARGET, paths, 51000, 4310);
         await closeControlMaster(runner, TARGET, paths);
 
-        expect(runs[0]).toEqual(
-            expect.arrayContaining([
-                '-O',
-                'cancel',
-                '-L',
-                '127.0.0.1:51000:127.0.0.1:4310',
-                '-R',
-                '127.0.0.1:45123:127.0.0.1:6200',
-            ])
-        );
+        expect(runs[0]).toEqual(expect.arrayContaining(['-O', 'cancel', '-L', '127.0.0.1:51000:127.0.0.1:4310']));
         expect(runs[1]).toEqual(expect.arrayContaining(['-O', 'exit', '--', 'build.example.com']));
     });
 

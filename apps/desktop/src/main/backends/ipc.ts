@@ -5,6 +5,7 @@ import {
     type BackendSignInInput,
     type BackendsBridge,
 } from '../../shared/backends';
+import { cacheFilename, checkCacheValue } from './cache';
 import { BackendInputError } from './service';
 import { checkBackendSsh } from './ssh';
 
@@ -142,6 +143,19 @@ export function registerBackendsIpc(
     assertTrusted: (event: IpcMainInvokeEvent) => void,
     service: BackendsBridge
 ): void {
+    ipcMain.handle(BACKEND_CHANNELS.readCache, (event, key: unknown) => {
+        assertTrusted(event);
+        cacheFilename(key);
+        if (!service.readCache) throw new BackendInputError('Cache storage is unavailable');
+        return service.readCache(key as string);
+    });
+    ipcMain.handle(BACKEND_CHANNELS.writeCache, (event, key: unknown, value: unknown) => {
+        assertTrusted(event);
+        cacheFilename(key);
+        checkCacheValue(value);
+        if (!service.writeCache) throw new BackendInputError('Cache storage is unavailable');
+        return service.writeCache(key as string, value);
+    });
     ipcMain.handle(BACKEND_CHANNELS.openAdministration, (event, id: unknown, scope: unknown) => {
         assertTrusted(event);
         if (

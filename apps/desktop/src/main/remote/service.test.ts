@@ -52,8 +52,6 @@ interface Script {
     outcome: 'connected' | 'needs-trust' | 'failed' | 'no-daemon' | 'hang';
     port?: number;
     token?: string;
-    relayPort?: number;
-    reverseLocalPort?: number;
     distro?: string;
 }
 
@@ -85,10 +83,6 @@ class FakeConnection {
             this.address = {
                 url: `http://127.0.0.1:${this.script.port ?? 51000}`,
                 token: this.script.token ?? 'token-a',
-                ...(this.script.relayPort !== undefined && {
-                    relayPort: this.script.relayPort,
-                    reverseLocalPort: this.script.reverseLocalPort ?? 5500,
-                }),
             };
             this.#set({
                 state: 'connected',
@@ -812,69 +806,32 @@ test('refuses new Direct connection inputs', async () => {
     expect(store.list()).toEqual([]);
 });
 
-test('pairs connected SSH environments into the local backend and revokes removed ones', async () => {
-    let backendPort: number | undefined = 5500;
-    const pairDaemon = vi.fn(async (env: RemoteEnvironment) => ({ machineId: `m_${env.host}` }));
-    const onMachineRemoved = vi.fn(async () => undefined);
+test('enrolls connected SSH environments through the direct tunnel and re-enrolls changed addresses', async () => {
+    const pairDaemon = vi.fn(async () => undefined);
     const scripts: Record<string, Script> = {
-        build: { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5500 },
+        build: { outcome: 'connected', port: 51000 },
     };
-    const { service, connections } = await setup(scripts, runner, undefined, {
-        reverseTarget: () => backendPort,
-        pairDaemon,
-        onMachineRemoved,
-    });
+    const { service } = await setup(scripts, runner, undefined, { pairDaemon });
     const env = await service.save({ name: 'Build GPU', host: 'build' });
 
     await service.connect(env.id);
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
     expect(pairDaemon).toHaveBeenCalledWith(
         expect.objectContaining({ id: env.id, name: 'Build GPU' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 }),
+        expect.objectContaining({ url: 'http://127.0.0.1:51000' }),
         expect.any(Function)
     );
 
-    // Local backend restarting on a new port re-wires the SSH tunnel and re-pairs it.
-    backendPort = 5600;
-    scripts.build = { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5600 };
-    service.syncLocalBackend(5600);
-    await vi.waitFor(() => expect(connections).toHaveLength(2));
-    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
-
-    await service.remove(env.id);
-    expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
-});
-
-test('calls pairDaemon without a relayPort when no local backend is running, then re-pairs once syncLocalBackend supplies one', async () => {
-    let backendPort: number | undefined;
-    const pairDaemon = vi.fn(async () => ({ machineId: 'm_cloud_only' }));
-    const scripts: Record<string, Script> = {
-        build: { outcome: 'connected', port: 51000 },
-    };
-    const { service, connections } = await setup(scripts, runner, undefined, {
-        reverseTarget: () => backendPort,
-        pairDaemon,
-    });
-    const env = await service.save({ name: 'Cloud Only SSH', host: 'build' });
-
+    scripts.build = { outcome: 'connected', port: 51001 };
     await service.connect(env.id);
-    await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
-    expect(pairDaemon).toHaveBeenCalledWith(
-        expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.not.objectContaining({ relayPort: expect.any(Number) }),
-        expect.any(Function)
-    );
-
-    backendPort = 5600;
-    scripts.build = { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5600 };
-    service.syncLocalBackend(5600);
-    await vi.waitFor(() => expect(connections).toHaveLength(2));
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
     expect(pairDaemon).toHaveBeenLastCalledWith(
-        expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 }),
+        expect.objectContaining({ id: env.id }),
+        expect.objectContaining({ url: 'http://127.0.0.1:51001' }),
         expect.any(Function)
     );
+    await service.remove(env.id);
+    expect(service.state().environments).toHaveLength(0);
 });
 
 test('sets automatic updates through the specified authenticated SSH tunnel only', async () => {
@@ -926,12 +883,11 @@ test('reports source checkouts without a trusted release key as unavailable', as
     expect(fetch).not.toHaveBeenCalled();
 });
 
-test('uninstalls the server over SSH, clears local pairing, and leaves the host saved as no-daemon', async () => {
+test('uninstalls the server over SSH and leaves the host saved as no-daemon', async () => {
     const scripts: Record<string, Script> = {
-        build: { outcome: 'connected', port: 51000, relayPort: 45100, reverseLocalPort: 5500 },
+        build: { outcome: 'connected', port: 51000 },
     };
     const commands: string[] = [];
-    const onMachineRemoved = vi.fn(async () => undefined);
     const { service, known } = await setup(
         scripts,
         {
@@ -945,9 +901,7 @@ test('uninstalls the server over SSH, clears local pairing, and leaves the host 
         },
         undefined,
         {
-            reverseTarget: () => 5500,
             pairDaemon: async () => ({ machineId: 'm_build' }),
-            onMachineRemoved,
         }
     );
     const env = await service.save({ host: 'build' });
@@ -959,7 +913,6 @@ test('uninstalls the server over SSH, clears local pairing, and leaves the host 
     await service.uninstall(env.id, true);
 
     expect(commands.some(cmd => cmd.includes('uninstall --yes --purge'))).toBe(true);
-    expect(onMachineRemoved).toHaveBeenCalledWith('m_build');
     expect(service.state().environments).toHaveLength(1);
     expect(service.state().statuses[env.id]).toMatchObject({ state: 'failed', failure: 'no-daemon' });
 });

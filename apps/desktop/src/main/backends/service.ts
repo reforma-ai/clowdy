@@ -8,19 +8,13 @@ import {
     ROUTES,
 } from '@clowdy/protocol';
 
-import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME, LOCAL_BACKEND_CONNECTION_ID } from '../../shared/backends';
+import { CLOUD_BACKEND_CONNECTION_ID, CLOUD_BACKEND_NAME } from '../../shared/backends';
 import { enrolledDaemonId, parseEnrolledDaemonId } from '../../shared/daemons';
+import { type DaemonCall, daemonCaller } from '../localProcess';
 import { administrationAvailable } from './administration';
 import { BACKEND_BUSY, type BackendLane, BackendPool, type BackendTarget } from './client';
 import { newBackendConnectionId } from './ids';
 import { InteractiveBackendPool } from './interactive';
-import {
-    type DaemonCall,
-    daemonCaller,
-    ensureLocalWorkerPairing,
-    type LocalBackendResult,
-    type LocalPairingResult,
-} from './localBackend';
 import { BACKEND_TOKEN, type BackendSecrets } from './secrets';
 import { DesktopSignIn, isCancelled, revokeOwnCredential, type SignedIn } from './signIn';
 import { BackendTunnels, checkBackendSsh } from './ssh';
@@ -51,7 +45,6 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_IMPORT_BODY_BYTES = 32 * 1024 * 1024;
 const IMPORT_TIMEOUT_MS = 60_000;
 const MAX_CA = 64 * 1024;
-const LOCAL_NAME = 'This computer';
 const REVOCATION_PENDING_DETAIL = 'This computer is disconnected here but still enrolled on the backend';
 const SIGNED_OUT_DETAIL = 'Sign in to use this backend';
 
@@ -161,11 +154,10 @@ export interface CloudBackendConfig {
 }
 
 export interface BackendServiceDeps {
+    cache?: { read(key: string): Promise<string | null>; write(key: string, value: string | null): Promise<void> };
     tunnels?: BackendTunnels;
     store: ConnectionStore;
     secrets: BackendSecrets;
-    /** Starts or finds the local backend; resolves with what is there. */
-    startLocal: () => Promise<LocalBackendResult>;
     /** Optional built-in cloud backend preset (always shown, non-removable). */
     cloud?: CloudBackendConfig;
     /** This computer's daemon API (its worker memberships), or undefined while no daemon runs. Used to leave a backend. */
@@ -190,7 +182,6 @@ interface SshDaemonEntry {
     name: string;
     address: DaemonAddress;
     daemon: DaemonCall;
-    localMachineId?: string;
     remoteMachineIds: Record<string, string>;
 }
 
@@ -215,7 +206,7 @@ export interface WorkspaceContext {
 }
 
 /**
- * The backends this app is connected to: the local one, and the self-hosted ones the person added. It owns every credential;
+ * The cloud and self-hosted backends this app is connected to. It owns every credential;
  * the page names a connection by its id and main adds the bearer (`request`). A status follows what the last request found.
  */
 export class BackendService implements BackendsBridge {
@@ -236,7 +227,7 @@ export class BackendService implements BackendsBridge {
     readonly #store: ConnectionStore;
     readonly #secrets: BackendSecrets;
     readonly #cloud?: { name: string; url: string; ca: string | null };
-    readonly #startLocal: () => Promise<LocalBackendResult>;
+    readonly #cache?: BackendServiceDeps['cache'];
     readonly #call: NonNullable<BackendServiceDeps['call']>;
     readonly #pool: BackendPool;
     readonly #daemon: NonNullable<BackendServiceDeps['daemon']>;
@@ -265,20 +256,11 @@ export class BackendService implements BackendsBridge {
     readonly #abort = new AbortController();
     #credentialQueue: Promise<unknown> = Promise.resolve();
     readonly #shared = new Set<Promise<void>>();
-    #local: Entry & { url: string; token: string | null; networkUrl?: string } = {
-        status: 'starting',
-        backendId: null,
-        user: null,
-        url: '',
-        token: null,
-    };
-    #localRun: Promise<void> | undefined;
-
     constructor({
         store,
         tunnels,
         secrets,
-        startLocal,
+        cache,
         cloud,
         daemon = async () => undefined,
         pool = new InteractiveBackendPool(),
@@ -299,7 +281,7 @@ export class BackendService implements BackendsBridge {
                   ca: checkCa(cloud.ca),
               }
             : undefined;
-        this.#startLocal = startLocal;
+        this.#cache = cache;
         this.#pool = pool;
         this.#call = (target, request) => {
             if (this.#closed) return Promise.reject(new BackendInputError('Backend connections are shutting down'));
@@ -319,42 +301,14 @@ export class BackendService implements BackendsBridge {
         this.#log = log;
     }
 
-    /** Local readiness only: selected local-backed workspaces must not wait for unrelated hosted/SSH checks. */
-    prepareLocalWorkspace(): Promise<void> {
-        this.#assertOpen();
-        return this.#runLocal();
+    readCache(key: string): Promise<string | null> {
+        if (!this.#cache) throw new BackendInputError('Cache storage is unavailable');
+        return this.#cache.read(key);
     }
 
-    /** Current loopback target of the local backend when running, or undefined. */
-    localBackendTarget(): { backendId: string; url: string; port: number; token: string } | undefined {
-        const { status, backendId, url, token } = this.#local;
-        if (status !== 'connected' || !backendId || !url || !token) return undefined;
-        return { backendId, url, port: Number(new URL(url).port), token };
-    }
-
-    /** Pairs an SSH-tunneled daemon with the local backend via its reverse-forwarded loopback URL. */
-    async pairLocalDaemon(options: {
-        daemon: DaemonCall;
-        name: string;
-        relayPort: number;
-    }): Promise<LocalPairingResult> {
-        if (this.#closed) return { kind: 'failed', detail: 'Backend connections are shutting down' };
-        if (!this.localBackendTarget()) {
-            await this.prepareLocalWorkspace().catch(() => undefined);
-        }
-        const target = this.localBackendTarget();
-        if (!target) {
-            return { kind: 'failed', detail: this.#local.detail ?? 'The local backend is unavailable' };
-        }
-        const relayUrl = `http://127.0.0.1:${options.relayPort}`;
-        const result = await ensureLocalWorkerPairing({
-            endpoint: { backendId: target.backendId, url: relayUrl, port: options.relayPort, pid: 0 },
-            backend: call => this.#call({ url: target.url, ca: null, token: target.token }, call),
-            daemon: options.daemon,
-            name: options.name,
-        });
-        if (result.kind === 'paired') this.#emit();
-        return result;
+    writeCache(key: string, value: string | null): Promise<void> {
+        if (!this.#cache) throw new BackendInputError('Cache storage is unavailable');
+        return this.#cache.write(key, value);
     }
 
     /** Registers a live SSH tunnel target and enrolls it into the active remote backend when signed in. */
@@ -363,7 +317,6 @@ export class BackendService implements BackendsBridge {
         name: string;
         address: DaemonAddress;
         daemon?: DaemonCall;
-        localMachineId?: string;
         remoteMachineIds?: Record<string, string>;
     }): Promise<Record<string, string>> {
         if (this.#closed) return { ...options.remoteMachineIds };
@@ -380,7 +333,6 @@ export class BackendService implements BackendsBridge {
             name: options.name,
             address: { ...options.address },
             daemon,
-            localMachineId: options.localMachineId ?? existing?.localMachineId,
             remoteMachineIds: { ...existing?.remoteMachineIds, ...options.remoteMachineIds },
         };
         this.#sshDaemons.set(options.environmentId, entry);
@@ -429,15 +381,6 @@ export class BackendService implements BackendsBridge {
 
     #directTargetFor(selection: Readonly<WorkspaceSelection>): DaemonAddress | undefined {
         // Direct SSH only resolves for this desktop user's own SSH-enrolled machines (never shared non-owner spaces).
-        if (selection.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
-            if (selection.backendId !== this.#local.backendId || this.#local.user?.id !== selection.userId) {
-                return undefined;
-            }
-            for (const entry of this.#sshDaemons.values()) {
-                if (entry.localMachineId === selection.machineId) return entry.address;
-            }
-            return undefined;
-        }
         const stored =
             selection.connectionId === CLOUD_BACKEND_CONNECTION_ID
                 ? this.#cloudStored()
@@ -462,10 +405,7 @@ export class BackendService implements BackendsBridge {
             if (typeof key !== 'string' || !parseEnrolledDaemonId(key)) continue;
             const backendId = workspace.selection.backendId;
             const machineId = workspace.selection.machineId;
-            if (
-                (backendId === this.#local.backendId && entry.localMachineId === machineId) ||
-                entry.remoteMachineIds[backendId] === machineId
-            ) {
+            if (entry.remoteMachineIds[backendId] === machineId) {
                 workspace.refreshDirect();
             }
         }
@@ -577,18 +517,6 @@ export class BackendService implements BackendsBridge {
         }
     }
 
-    /** Removes a machine record from the local backend (best-effort when deleting an SSH connection). */
-    async revokeLocalMachine(machineId: string): Promise<void> {
-        if (this.#closed) return;
-        const target = this.localBackendTarget();
-        if (!target) return;
-        await this.#call(
-            { url: target.url, ca: null, token: target.token },
-            { method: 'DELETE', path: `/v1/machines/${encodeURIComponent(machineId)}`, timeoutMs: 8000 }
-        ).catch(() => undefined);
-    }
-
-    /** Starts the local backend and checks every saved connection, in the background. Never rejects. */
     start(): Promise<void> {
         return this.#concurrent(() => this.#start());
     }
@@ -599,7 +527,7 @@ export class BackendService implements BackendsBridge {
             .filter(c => c.id !== CLOUD_BACKEND_CONNECTION_ID || this.#cloudStored()?.id === c.id)
             .map(c => this.#check(c.id));
 
-        return Promise.all([this.#runLocal(), ...remotes]).then(() => undefined);
+        return Promise.all(remotes).then(() => undefined);
     }
 
     dispose(): void {
@@ -642,9 +570,8 @@ export class BackendService implements BackendsBridge {
                 throw new BackendInputError('Workspace access is unavailable');
             }
             const identity = await this.#identity(resolved.target, 'control');
-            const entry = connectionId === LOCAL_BACKEND_CONNECTION_ID ? this.#local : this.#remote(connectionId);
-            const userId =
-                connectionId === LOCAL_BACKEND_CONNECTION_ID ? this.#local.user?.id : this.#remote(connectionId).userId;
+            const entry = this.#remote(connectionId);
+            const userId = entry.userId;
             if (
                 identity.backendId !== entry.backendId ||
                 identity.principal.kind !== 'client' ||
@@ -748,14 +675,10 @@ export class BackendService implements BackendsBridge {
         if (inflight) return inflight;
 
         const opening = (async (): Promise<BackendWorkspaceBinding> => {
-            if (input.connectionId === LOCAL_BACKEND_CONNECTION_ID && !this.#local.backendId) {
-                await this.prepareLocalWorkspace();
-            }
             assertEnabled();
             this.#assertOpen();
-            const local = input.connectionId === LOCAL_BACKEND_CONNECTION_ID;
-            const backendId = local ? this.#local.backendId : this.#remote(input.connectionId).backendId;
-            const userId = local ? this.#local.user?.id : this.#remote(input.connectionId).userId;
+            const backendId = this.#remote(input.connectionId).backendId;
+            const userId = this.#remote(input.connectionId).userId;
             if (!backendId || !userId) {
                 throw new BackendInputError('The workspace backend is not connected');
             }
@@ -856,9 +779,7 @@ export class BackendService implements BackendsBridge {
                 },
                 resolve: async () => {
                     assertCurrent();
-                    const local = selected.connectionId === LOCAL_BACKEND_CONNECTION_ID;
-                    const stored = local ? undefined : this.#remote(selected.connectionId);
-                    const localBinding = local ? { url: this.#local.url, token: this.#local.token } : undefined;
+                    const stored = this.#remote(selected.connectionId);
                     const resolved = await this.#target(selected.connectionId);
                     assertCurrent();
                     if ('failure' in resolved) {
@@ -880,24 +801,13 @@ export class BackendService implements BackendsBridge {
                         this.#disconnect(selected.connectionId);
                         throw new BackendInputError('Backend or account identity changed');
                     }
-                    if (localBinding) {
-                        if (
-                            this.#local.url !== localBinding.url ||
-                            this.#local.token !== localBinding.token ||
-                            resolved.target.url !== localBinding.url ||
-                            resolved.target.token !== localBinding.token
-                        ) {
-                            throw new BackendInputError('The local workspace backend changed');
-                        }
-                    } else {
-                        const current = this.#remote(selected.connectionId);
-                        if (
-                            !stored ||
-                            !this.#sameTarget(current, stored.url, stored.ca, stored.ssh) ||
-                            (await this.#secrets.get(selected.connectionId)) !== resolved.target.token
-                        ) {
-                            throw new BackendInputError('The workspace connection changed');
-                        }
+                    const current = this.#remote(selected.connectionId);
+                    if (
+                        !stored ||
+                        !this.#sameTarget(current, stored.url, stored.ca, stored.ssh) ||
+                        (await this.#secrets.get(selected.connectionId)) !== resolved.target.token
+                    ) {
+                        throw new BackendInputError('The workspace connection changed');
                     }
                     assertCurrent();
                     return resolved.target;
@@ -931,17 +841,6 @@ export class BackendService implements BackendsBridge {
             this.#blocked.has(selection.connectionId)
         ) {
             throw new BackendInputError('The workspace selection changed');
-        }
-        if (selection.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
-            if (
-                this.#localRun ||
-                this.#local.backendId !== selection.backendId ||
-                this.#local.user?.id !== selection.userId ||
-                !this.#local.token ||
-                !this.#local.url
-            )
-                throw new BackendInputError('The local workspace backend changed');
-            return;
         }
         const stored = this.#store.get(selection.connectionId);
         if (
@@ -1080,10 +979,6 @@ export class BackendService implements BackendsBridge {
         try {
             const identity = await this.#identity(target);
 
-            if (identity.backendId === this.#local.backendId) {
-                throw new BackendInputError("That is this computer's own backend");
-            }
-
             const userId = (identity.principal as { userId: string }).userId;
             if (existing && (identity.backendId !== existing.backendId || userId !== existing.userId)) {
                 throw new BackendInputError('Backend or account identity changed');
@@ -1211,8 +1106,6 @@ export class BackendService implements BackendsBridge {
     }
 
     async #remove(id: string): Promise<void> {
-        if (id === LOCAL_BACKEND_CONNECTION_ID)
-            throw new BackendInputError('The backend of this computer cannot be removed');
         if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud)
             throw new BackendInputError(`${this.#cloud.name} cannot be removed`);
 
@@ -1254,10 +1147,6 @@ export class BackendService implements BackendsBridge {
     }
 
     async #leaveById(id: string): Promise<BackendConnection> {
-        if (id === LOCAL_BACKEND_CONNECTION_ID) {
-            throw new BackendInputError('This computer is always paired with its own backend');
-        }
-
         return this.#leave(this.#remote(id));
     }
 
@@ -1271,23 +1160,12 @@ export class BackendService implements BackendsBridge {
         for (const workspace of this.#workspaces.values()) workspace.refreshDirect();
         for (const id of [...this.#retryTimers.keys()]) {
             this.#clearRetryTimer(id);
-            const task =
-                id === LOCAL_BACKEND_CONNECTION_ID
-                    ? this.#concurrent(() => this.#runLocal())
-                    : this.#concurrent(() => this.#check(id));
+            const task = this.#concurrent(() => this.#check(id));
             void task.catch(() => undefined);
         }
     }
 
     async #retry(id: string): Promise<BackendConnection> {
-        if (id === LOCAL_BACKEND_CONNECTION_ID) {
-            this.#local = { ...this.#local, status: 'starting', detail: undefined };
-            this.#emit();
-            await this.#runLocal();
-
-            return this.#localConnection();
-        }
-
         if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud && !this.#cloudStored()) {
             return this.#cloudConnection();
         }
@@ -1320,7 +1198,6 @@ export class BackendService implements BackendsBridge {
         const path = checkBackendPath(request.path);
         if (
             typeof connectionId === 'string' &&
-            connectionId !== LOCAL_BACKEND_CONNECTION_ID &&
             this.#store.get(connectionId)?.ssh &&
             path.split('?')[0]!.replace(/\/+$/, '').toLowerCase() === '/v1/pairings'
         ) {
@@ -1378,7 +1255,7 @@ export class BackendService implements BackendsBridge {
     }
 
     async #confirmLocalDesktop(connectionId: string, target: BackendTarget, machineId: string): Promise<boolean> {
-        if (connectionId === LOCAL_BACKEND_CONNECTION_ID || !target.token) return false;
+        if (!target.token) return false;
         const stored =
             connectionId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(connectionId);
         if (!stored?.backendId || stored.ssh || stored.url !== target.url) return false;
@@ -1441,11 +1318,7 @@ export class BackendService implements BackendsBridge {
         failedSeq: number
     ): Promise<void> {
         const stored =
-            connectionId === LOCAL_BACKEND_CONNECTION_ID
-                ? undefined
-                : connectionId === CLOUD_BACKEND_CONNECTION_ID
-                  ? this.#cloudStored()
-                  : this.#store.get(connectionId);
+            connectionId === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(connectionId);
         const verifyLive =
             !response.ok &&
             response.status === 0 &&
@@ -1484,10 +1357,6 @@ export class BackendService implements BackendsBridge {
         };
 
         if ('connectionId' in input) {
-            if (input.connectionId === LOCAL_BACKEND_CONNECTION_ID) {
-                throw new BackendInputError('The backend of this computer needs no sign-in');
-            }
-
             if (input.connectionId === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
                 target = {
                     url: this.#cloud.url,
@@ -1554,9 +1423,6 @@ export class BackendService implements BackendsBridge {
                 if (existing && backendId !== existing.backendId) {
                     throw new BackendInputError('This address now answers as another backend');
                 }
-
-                if (backendId === this.#local.backendId)
-                    throw new BackendInputError("That is this computer's own backend");
             },
         });
         const attempt: SignInAttempt = {
@@ -1621,9 +1487,6 @@ export class BackendService implements BackendsBridge {
 
     async signOut(id: string): Promise<BackendConnection> {
         return this.#workspaceMutation(id, async () => {
-            if (id === LOCAL_BACKEND_CONNECTION_ID)
-                throw new BackendInputError('The backend of this computer needs no sign-in');
-
             const stored = this.#remote(id);
             if (this.#signIn?.connectionId === id) void this.#signIn.flow.cancel();
 
@@ -1846,14 +1709,12 @@ export class BackendService implements BackendsBridge {
     }
 
     async #openAdministration(id: string, scope?: { organizationId: string; spaceId?: string }): Promise<void> {
-        if (id !== LOCAL_BACKEND_CONNECTION_ID && this.#remote(id).ssh) {
+        if (this.#remote(id).ssh) {
             throw new BackendInputError('Browser administration is unavailable over SSH');
         }
         const connection = this.#connections().find(value => value.id === id);
         if (!connection || connection.status !== 'connected' || !connection.backendId)
             throw new BackendInputError('Backend administration unavailable: connect the backend first');
-        if (connection.kind === 'local')
-            throw new BackendInputError('This computer uses native settings; web administration is unavailable');
         const resolved = await this.#target(id);
         if ('failure' in resolved) throw new BackendInputError('Backend administration unavailable');
         const identity = await this.#identity(resolved.target);
@@ -1909,7 +1770,7 @@ export class BackendService implements BackendsBridge {
             .filter(stored => stored.id !== CLOUD_BACKEND_CONNECTION_ID)
             .map(stored => this.#connection(stored));
 
-        return [this.#localConnection(), ...(this.#cloud ? [this.#cloudConnection()] : []), ...remotes];
+        return [...(this.#cloud ? [this.#cloudConnection()] : []), ...remotes];
     }
 
     #cloudStored(): StoredConnection | undefined {
@@ -1944,24 +1805,6 @@ export class BackendService implements BackendsBridge {
             name: cloud.name,
             url: cloud.url,
             ca: cloud.ca,
-        };
-    }
-
-    #localConnection(): BackendConnection {
-        const { status, detail, backendId, user, url, networkUrl } = this.#local;
-
-        return {
-            id: LOCAL_BACKEND_CONNECTION_ID,
-            kind: 'local',
-            builtin: true,
-            name: LOCAL_NAME,
-            url,
-            backendId,
-            user,
-            ca: null,
-            ...(networkUrl && { networkUrl }),
-            status,
-            ...(detail && { detail }),
         };
     }
 
@@ -2029,32 +1872,19 @@ export class BackendService implements BackendsBridge {
             this.#clearRetryTimer(id);
             return;
         }
-        if (id === LOCAL_BACKEND_CONNECTION_ID) {
-            if (this.#local.status !== 'unreachable') {
-                this.#clearRetryTimer(id);
-                return;
-            }
-        } else {
-            const stored = id === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(id);
-            const entry = this.#entry(id);
-            if (!stored || stored.ssh || entry.status !== 'unreachable') {
-                this.#clearRetryTimer(id);
-                return;
-            }
+        const stored = id === CLOUD_BACKEND_CONNECTION_ID ? this.#cloudStored() : this.#store.get(id);
+        const entry = this.#entry(id);
+        if (!stored || stored.ssh || entry.status !== 'unreachable') {
+            this.#clearRetryTimer(id);
+            return;
         }
         if (this.#retryTimers.has(id)) return;
         const timer = setTimeout(() => {
             this.#retryTimers.delete(id);
             if (this.#closed) return;
-            const stillUnreachable =
-                id === LOCAL_BACKEND_CONNECTION_ID
-                    ? this.#local.status === 'unreachable'
-                    : this.#entry(id).status === 'unreachable';
+            const stillUnreachable = this.#entry(id).status === 'unreachable';
             if (!stillUnreachable) return;
-            const task =
-                id === LOCAL_BACKEND_CONNECTION_ID
-                    ? this.#concurrent(() => this.#runLocal())
-                    : this.#concurrent(() => this.#check(id));
+            const task = this.#concurrent(() => this.#check(id));
             void task.catch(() => undefined);
         }, this.#reconnectIntervalMs);
         timer.unref();
@@ -2062,22 +1892,16 @@ export class BackendService implements BackendsBridge {
     }
 
     #syncRetryTimers(): void {
-        const ids = new Set<string>([
-            LOCAL_BACKEND_CONNECTION_ID,
-            ...this.#entries.keys(),
-            ...this.#retryTimers.keys(),
-        ]);
+        const ids = new Set<string>([...this.#entries.keys(), ...this.#retryTimers.keys()]);
         for (const id of ids) this.#syncRetryTimer(id);
     }
 
     #set(id: string, next: { status: BackendConnectionStatus; detail?: string }): void {
-        const local = id === LOCAL_BACKEND_CONNECTION_ID;
-        const current = local ? this.#local : this.#entry(id);
+        const current = this.#entry(id);
 
         if (current.status === next.status && current.detail === next.detail) return;
 
-        if (local) this.#local = { ...this.#local, ...next };
-        else this.#entries.set(id, { ...current, ...next });
+        this.#entries.set(id, { ...current, ...next });
 
         this.#emit();
     }
@@ -2092,27 +1916,6 @@ export class BackendService implements BackendsBridge {
     }
 
     async #target(id: string): Promise<{ target: BackendTarget } | { failure: BackendResponse }> {
-        if (id === LOCAL_BACKEND_CONNECTION_ID) {
-            const { status, token, url, detail } = this.#local;
-
-            if (status === 'unavailable') {
-                return { failure: { ok: false, status: 0, error: 'unavailable', message: detail } };
-            }
-
-            if (!token || !url) {
-                return {
-                    failure: {
-                        ok: false,
-                        status: 0,
-                        error: 'unreachable',
-                        message: detail ?? 'The local backend is not running',
-                    },
-                };
-            }
-
-            return { target: { url, token, scope: id } };
-        }
-
         if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud && !this.#cloudStored()) {
             return {
                 failure: { ok: false, status: 401, error: 'unauthorized', message: SIGNED_OUT_DETAIL },
@@ -2295,56 +2098,6 @@ export class BackendService implements BackendsBridge {
     }
 
     // ---- checks
-
-    #runLocal(): Promise<void> {
-        if (!this.#localRun) {
-            this.#invalidateWorkspace(LOCAL_BACKEND_CONNECTION_ID);
-            void this.stopWorkspace(LOCAL_BACKEND_CONNECTION_ID);
-        }
-        this.#localRun ??= this.#startLocal()
-            .then(result => {
-                if (result.kind === 'running') {
-                    const { endpoint, credentials } = result;
-                    this.#blocked.delete(LOCAL_BACKEND_CONNECTION_ID);
-
-                    this.#local = {
-                        status: 'connected',
-                        backendId: endpoint.backendId,
-                        user: { id: credentials.userId, name: credentials.userName ?? credentials.userId },
-                        url: endpoint.url,
-                        ...(endpoint.networkUrl && { networkUrl: endpoint.networkUrl }),
-                        token: credentials.token,
-                    };
-                    void this.#syncOnConnected(LOCAL_BACKEND_CONNECTION_ID);
-                } else {
-                    this.#local = {
-                        status: result.kind === 'unavailable' ? 'unavailable' : 'unreachable',
-                        detail: result.detail,
-                        backendId: null,
-                        user: null,
-                        url: '',
-                        token: null,
-                    };
-                }
-            })
-            .catch((error: unknown) => {
-                this.#local = {
-                    status: 'unreachable',
-                    detail: error instanceof Error ? error.message : 'The local backend could not be started',
-                    backendId: null,
-                    user: null,
-                    url: '',
-                    token: null,
-                };
-            })
-            .finally(() => {
-                this.#localRun = undefined;
-                this.#emit();
-                this.#syncRetryTimer(LOCAL_BACKEND_CONNECTION_ID);
-            });
-
-        return this.#localRun;
-    }
 
     #check(id: string): Promise<void> {
         let running = this.#checks.get(id);

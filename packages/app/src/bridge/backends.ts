@@ -150,6 +150,10 @@ export interface BackendWorkspaceBinding {
 
 /** `window.desktop.backends`. */
 export interface BackendsBridge {
+    /** Desktop: reads durable JSON for an account-scoped key; absent entries return null. */
+    readCache?: (key: string) => Promise<string | null>;
+    /** Desktop: atomically persists JSON for an account-scoped key; null deletes the entry. */
+    writeCache?: (key: string, value: string | null) => Promise<void>;
     list: () => Promise<BackendConnection[]>;
     /** Opens only the registered backend origin after checking identity and the requested scope */
     openAdministration: (connectionId: string, scope?: { organizationId: string; spaceId?: string }) => Promise<void>;
@@ -211,6 +215,8 @@ export interface BackendsBridge {
 }
 
 export const BACKEND_CHANNELS = {
+    readCache: 'desktop:backends-read-cache',
+    writeCache: 'desktop:backends-write-cache',
     list: 'desktop:backends-list',
     openAdministration: 'desktop:backends-open-administration',
     addRemote: 'desktop:backends-add-remote',
