@@ -55,6 +55,8 @@ export type MenuItemProps<T extends object = object> = Omit<AriaMenuItemProps<T>
     MenuItemSlots & {
         className?: string;
         text?: string;
+        /** Native tooltip on the row, including on disabled items. */
+        title?: string;
         isDanger?: boolean;
         /** Keep the action text visible while its end affix truncates. */
         preserveLabel?: boolean;
@@ -102,8 +104,10 @@ export function MenuItem<T extends object>({
     stacked,
     children,
     className,
+    title,
     isDanger,
     preserveLabel,
+    render,
     ref,
     ...props
 }: MenuItemProps<T> & { ref?: Ref<HTMLDivElement> }) {
@@ -147,6 +151,18 @@ export function MenuItem<T extends object>({
             className={cn(styles.item, stacked && styles.itemStacked, isDanger && styles.itemDanger, className)}
             textValue={textValue}
             data-preserve-label={preserveLabel || undefined}
+            render={
+                title === undefined
+                    ? render
+                    : (domProps, state) => {
+                          if (render) return render({ ...domProps, title }, state);
+                          return 'href' in domProps ? (
+                              <a {...domProps} title={title} />
+                          ) : (
+                              <div {...domProps} title={title} />
+                          );
+                      }
+            }
             {...props}
         >
             {renderListRowItemContent(children, {

@@ -751,8 +751,7 @@ export function RemoteMachineSshRow({
                                     id="edit"
                                     text={m.desktop_connections_edit_ssh_connection()}
                                     icon={<EditPen />}
-                                    stacked={Boolean(editBlocked)}
-                                    description={editBlocked}
+                                    title={editBlocked}
                                     isDisabled={Boolean(editBlocked)}
                                 />
                                 <MenuSeparator />

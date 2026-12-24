@@ -1515,7 +1515,8 @@ describe('Machines page', () => {
         );
         const removeDuringUpdate = updatingMenu.find(node => node.textContent?.includes(m.common_remove()));
         expect(editItem?.getAttribute('aria-disabled')).toBe('true');
-        expect(editItem?.textContent).toContain(m.desktop_updating());
+        expect(editItem?.getAttribute('title')).toBe(m.desktop_updating());
+        expect(editItem?.textContent).toBe(m.desktop_connections_edit_ssh_connection());
         expect(removeDuringUpdate?.getAttribute('aria-disabled')).not.toBe('true');
         await press(removeDuringUpdate);
         await settle();
@@ -1684,7 +1685,7 @@ describe('Machines page', () => {
 
         const unavailable = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
         expect(unavailable.getAttribute('aria-disabled')).toBe('true');
-        expect(unavailable.textContent).toContain(m.desktop_connections_automatic_updates_unavailable());
+        expect(unavailable.getAttribute('title')).toBe(m.desktop_connections_automatic_updates_unavailable());
     });
 
     it('shows a loading spinner and an in-flight pending switch while saving automatic updates', async () => {
@@ -1772,6 +1773,9 @@ describe('Machines page', () => {
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
         });
+        const unsupported = 'This server does not support managed updates';
+        ssh.checkServerUpdate = vi.fn(async () => ({ supported: false as const, reason: unsupported }));
+        ssh.applyServerUpdate = vi.fn();
         ssh.serverAutoUpdate.mockRejectedValueOnce(new Error('Daemon offline')).mockResolvedValueOnce(null);
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
@@ -1781,15 +1785,23 @@ describe('Machines page', () => {
         await press(buttonNamed(container, `${BUILD.name} actions`));
         await settle();
 
+        const check = document.body.querySelector('[role="menuitem"][data-key="server-update"]')!;
+        expect(check.textContent).toBe(m.desktop_connections_check_for_server_updates());
+        expect(check.getAttribute('title')).toBe(unsupported);
+        expect(check.hasAttribute('data-disabled')).toBe(true);
+
         const errored = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
-        expect(errored.textContent).toContain('Daemon offline');
+        expect(errored.textContent).toBe(m.desktop_connections_automatic_updates());
+        expect(errored.getAttribute('title')).toBe('Daemon offline');
 
         await press(errored);
         await settle();
 
         const unavailable = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
         expect(unavailable.getAttribute('aria-disabled')).toBe('true');
-        expect(unavailable.textContent).toContain(m.desktop_connections_automatic_updates_unavailable());
+        expect(unavailable.hasAttribute('data-disabled')).toBe(true);
+        expect(unavailable.textContent).toBe(m.desktop_connections_automatic_updates());
+        expect(unavailable.getAttribute('title')).toBe(m.desktop_connections_automatic_updates_unavailable());
     });
 
     it('uses an authorized Cloud registration for auto-updates when a merged device has no SSH tunnel', async () => {
