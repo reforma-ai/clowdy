@@ -1,10 +1,28 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { sha256 } from '../bundleManifest';
+import { signServerManifest } from '../serverManifest';
+
+const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+});
+const bytes = Buffer.from('signed package');
+const archiveEntry = (arch: string) => ({
+    name: `clowdy-server-42-linux-${arch}.tar.gz`,
+    size: bytes.length,
+    sha256: sha256(bytes),
+});
+const signed = signServerManifest(
+    { version: 42, protocol: 7, archives: { x64: archiveEntry('x64'), arm64: archiveEntry('arm64') } },
+    privateKey
+);
+
 import { installCommand, installServer } from './install';
 import { INSTALL_PROBE_COMMAND } from './installProbe';
 
@@ -130,11 +148,8 @@ it.each([
                 shellVersion: '1.0.0',
                 bundleVersion: 42,
                 protocol: 7,
-                publicKey: '',
-                fetch: async () => {
-                    throw new Error('unexpected download');
-                },
-                buildLocalPackage: async () => Buffer.from('local package'),
+                publicKey,
+                fetch: async url => new Response(url.endsWith('.json') ? signed : bytes),
             }
         )
     ).rejects.toThrow(message);

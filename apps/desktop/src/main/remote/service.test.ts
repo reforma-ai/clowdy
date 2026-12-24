@@ -990,53 +990,23 @@ test('sets automatic updates through the specified authenticated SSH tunnel only
     }
 });
 
-test('supports local dev package builds without a publicKey for install and update', async () => {
-    const scripts: Record<string, Script> = {
-        build: { outcome: 'no-daemon' },
-    };
-    const commands: string[] = [];
-    const buildLocalPackage = vi.fn(async () => Buffer.from('dev-tarball'));
-    const { service, known } = await setup(
-        scripts,
-        {
-            ...runner,
-            run: async (_program, args) => {
-                if (args.includes('-G'))
-                    return { code: 0, signal: null, stdout: 'hostname build\nport 22\n', stderr: '' };
-                const cmd = args.at(-1)!;
-                commands.push(cmd);
-                return {
-                    code: 0,
-                    signal: null,
-                    stdout: cmd.includes('readlink') ? 'x64 41' : 'x64',
-                    stderr: '',
-                };
-            },
-        },
-        0
-    );
+test('reports source checkouts without a trusted release key as unavailable', async () => {
+    const { service, known } = await setup({ build: { outcome: 'no-daemon' } });
+    const fetch = vi.fn(async () => new Response('unexpected'));
     service.setPackageSource({
         repo: 'example/repo',
         shellVersion: '1.0.0',
         bundleVersion: 42,
         protocol: 1,
         publicKey: '',
-        fetch: async () => new Response('unexpected'),
-        buildLocalPackage,
+        fetch,
     });
     const env = await service.save({ host: 'build' });
     await known.add('build', shownKey, env.id);
     await service.connect(env.id);
-
-    scripts.build = { outcome: 'connected', port: 51000 };
-    await service.install(env.id);
-    expect(buildLocalPackage).toHaveBeenCalledWith('x64', expect.any(AbortSignal));
-    expect(service.state().statuses[env.id]?.state).toBe('connected');
-
-    await expect(service.checkUpdate(env.id)).resolves.toEqual({ version: 41, available: true });
-    await service.update(env.id);
-    expect(buildLocalPackage).toHaveBeenCalledTimes(2);
-    expect(commands.some(cmd => cmd.includes('--update-only'))).toBe(true);
+    await expect(service.install(env.id)).rejects.toThrow();
+    await expect(service.update(env.id)).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
 });
 
 test('uninstalls the server over SSH, clears local pairing, and leaves the host saved as no-daemon', async () => {
@@ -1207,6 +1177,21 @@ test('setRemoteMachineIds emits updated state on change and skips redundant emit
 });
 
 test('remove aborts an in-progress server update instead of waiting for it to finish', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const bytes = Buffer.from('server archive');
+    const entry = (arch: string) => ({
+        name: `clowdy-server-42-linux-${arch}.tar.gz`,
+        size: bytes.length,
+        sha256: sha256(bytes),
+    });
+    const signed = signServerManifest(
+        { version: 42, protocol: 1, archives: { x64: entry('x64'), arm64: entry('arm64') } },
+        privateKey
+    );
+
     const scripts: Record<string, Script> = {
         build: { outcome: 'connected', port: 51000 },
     };
@@ -1239,9 +1224,8 @@ test('remove aborts an in-progress server update instead of waiting for it to fi
         shellVersion: '1.0.0',
         bundleVersion: 42,
         protocol: 1,
-        publicKey: '',
-        fetch: async () => new Response('unexpected'),
-        buildLocalPackage: async () => Buffer.from('dev-tarball'),
+        publicKey,
+        fetch: async url => new Response(url.endsWith('.json') ? signed : bytes),
     });
     const env = await service.save({ host: 'build' });
     await known.add('build', shownKey, env.id);

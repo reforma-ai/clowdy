@@ -101,6 +101,8 @@ export interface OtaOptions {
     protocol: number;
     /** The Ed25519 key manifests must be signed with (SPKI PEM); empty turns OTA off and ignores installed bundles. */
     publicKey: string;
+    /** Built-in channel keys accepted only for retained cached bundles. */
+    trustedPublicKeys?: string[];
     /** Where `manifest.json` and the archives are published, without a trailing slash; empty turns checks off. */
     feed: string;
     /** The immutable bootstrap assets published with this shell. */
@@ -133,7 +135,10 @@ export type Ota = ReturnType<typeof createOta>;
  * (`fromOlderBundle`): it may have moved the database past what the previous bundle's daemon opens.
  */
 export function createOta(options: OtaOptions) {
-    const { own, updates, publicKey, feed, log = () => undefined } = options;
+    const { own, updates, log = () => undefined } = options;
+    let { publicKey, feed, bootstrapFeed } = options;
+    let generation = 0;
+    const trustedKeys = [...new Set([options.publicKey, ...(options.trustedPublicKeys ?? [])].filter(Boolean))];
     const bundles = path.join(updates, 'bundles');
     let running: RunningBundle = own;
     /** The running bundle took over at this launch and has not called `ready()` yet. */
@@ -150,11 +155,11 @@ export function createOta(options: OtaOptions) {
     /** `state.json` changes one at a time, each from what the one before left: the page's `ready()` and a daemon coming up meet at start. */
     const stateTurn = oneAtATime();
 
-    const enabled = Boolean(publicKey && feed);
+    const enabled = () => Boolean(publicKey && feed);
 
     /** The newest installed bundle that verifies, is not rejected, and this shell can run; otherwise the app's own copy. */
     async function choose(): Promise<RunningBundle> {
-        if (!publicKey) return (running = own);
+        if (!trustedKeys.length) return (running = own);
 
         const state = await readState();
 
@@ -294,7 +299,7 @@ export function createOta(options: OtaOptions) {
      */
     function check(): Promise<number | null> {
         // A bundle on trial is never replaced: it would escape its rollback, and `previous` would be unproven.
-        if (!enabled || onTrial) return Promise.resolve(null);
+        if (!enabled() || onTrial) return Promise.resolve(null);
 
         checking ??= (async () => {
             // The shell release can hold a newer compatible bundle than the OTA feed immediately after an upgrade.
@@ -327,7 +332,7 @@ export function createOta(options: OtaOptions) {
      * the selected bundle starts and `check` retries in the background. Resolves true when a bundle was installed.
      */
     async function catchUp(onProgress: (fraction: number) => void): Promise<boolean> {
-        if (!enabled) return false;
+        if (!enabled()) return false;
 
         try {
             if (!(await markShellSeen()) || onTrial) return false;
@@ -345,8 +350,7 @@ export function createOta(options: OtaOptions) {
 
     /** Installs the newest usable first bundle from the current feed or this shell's bootstrap. */
     async function bootstrap(onProgress: (fraction: number) => void): Promise<void> {
-        if (!publicKey || !feed || !options.bootstrapFeed)
-            throw new Error('This app has no update feed or verification key');
+        if (!publicKey || !feed) throw new Error('This app has no update feed or verification key');
 
         const waiting = { onProgress, wait: options.catchUpMs ?? CATCH_UP_MS, shellVersion: options.shellVersion };
         if ((await installBest(waiting)) === null) throw new Error('No compatible bundle is available');
@@ -367,14 +371,16 @@ export function createOta(options: OtaOptions) {
         waiting: Waiting,
         installBudget: 'per-source' | 'shared' = 'per-source'
     ): Promise<number | null> {
+        const selectedGeneration = generation;
+        const selectedKey = publicKey;
         const errors: Array<{ source: string; message: string }> = [];
 
         const candidates = await Promise.all(
-            [feed, options.bootstrapFeed]
+            [feed, bootstrapFeed]
                 .filter((source): source is string => Boolean(source))
                 .map(async source => {
                     try {
-                        return await candidate(source, waiting);
+                        return await candidate(source, waiting, selectedKey);
                     } catch (error) {
                         errors.push({ source, message: errorText(error) });
                         return undefined;
@@ -386,6 +392,7 @@ export function createOta(options: OtaOptions) {
         // An optional catch-up has one download budget before it needs to open the cached bundle.
         const deadline = installBudget === 'shared' ? performance.now() + waiting.wait.install : undefined;
         for (const item of usable) {
+            if (selectedGeneration !== generation) return null;
             const install = deadline === undefined ? waiting.wait.install : Math.ceil(deadline - performance.now());
             if (install <= 0) break;
 
@@ -404,7 +411,7 @@ export function createOta(options: OtaOptions) {
         return null;
     }
 
-    async function candidate(source: string, waiting: Waiting) {
+    async function candidate(source: string, waiting: Waiting, key: string) {
         const response = await fetchBody(`${source}/${MANIFEST_FILE}`, MANIFEST_LIMIT, waiting.wait.manifest);
 
         // Nothing published yet, or the repository is still private.
@@ -413,7 +420,7 @@ export function createOta(options: OtaOptions) {
         if (!response.ok) throw new Error(`The bundle manifest answered ${response.status}`);
 
         const signed = new TextDecoder().decode(response.body);
-        const manifest = openManifest(signed, publicKey);
+        const manifest = openManifest(signed, key);
         const state = await readState();
 
         if (
@@ -452,7 +459,11 @@ export function createOta(options: OtaOptions) {
         const target = path.join(bundles, String(manifest.version));
 
         // Installed by a run that ended before it wrote `state.json`.
-        if (await installed(manifest.version)) return;
+        if (await installed(manifest.version)) {
+            if ((await readFile(path.join(target, MANIFEST_FILE), 'utf8')) !== signed)
+                throw new Error('A different trusted bundle already uses this version');
+            return;
+        }
 
         const { name, sha256: archiveHash, size } = manifest.archive;
 
@@ -539,7 +550,17 @@ export function createOta(options: OtaOptions) {
         const dir = path.join(bundles, String(version));
 
         try {
-            const manifest = openManifest(await readFile(path.join(dir, MANIFEST_FILE), 'utf8'), publicKey);
+            const signed = await readFile(path.join(dir, MANIFEST_FILE), 'utf8');
+            let manifest: BundleManifest | undefined;
+            for (const key of trustedKeys) {
+                try {
+                    manifest = openManifest(signed, key);
+                    break;
+                } catch {
+                    /* Try the other built-in channel key */
+                }
+            }
+            if (!manifest) return null;
 
             if (manifest.version !== version || !compatible(manifest)) return null;
 
@@ -644,7 +665,30 @@ export function createOta(options: OtaOptions) {
     }
 
     return {
-        enabled,
+        get enabled() {
+            return enabled();
+        },
+        async setChannel(config: { publicKey: string; feed: string; bootstrapFeed?: string }): Promise<void> {
+            generation++;
+            await checking?.catch(() => undefined);
+            publicKey = config.publicKey;
+            feed = config.feed;
+            bootstrapFeed = config.bootstrapFeed;
+            installedVersion = null;
+            if (!onTrial) {
+                await changeState(state =>
+                    state.current === running.version || state.current === null
+                        ? state
+                        : {
+                              ...state,
+                              current: running.dir ? running.version : null,
+                              previous: null,
+                              unconfirmed: false,
+                              announceOnLaunch: false,
+                          }
+                );
+            }
+        },
         choose,
         catchUp,
         bootstrap,

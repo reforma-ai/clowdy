@@ -4336,5 +4336,7 @@
                 "category=*": "{count} running commands"
             }
         }
-    ]
+    ],
+    "desktop_settings_release_channel": "Release channel",
+    "desktop_settings_release_channel_description": "Updates apply when Clowdy restarts. Stable may wait until it catches up with Dev"
 }

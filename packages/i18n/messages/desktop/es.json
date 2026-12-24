@@ -4337,5 +4337,7 @@
                 "category=*": "{count} comandos en ejecución"
             }
         }
-    ]
+    ],
+    "desktop_settings_release_channel": "Canal de versiones",
+    "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Dev"
 }

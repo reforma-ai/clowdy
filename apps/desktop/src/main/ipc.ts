@@ -127,6 +127,7 @@ export interface IpcActions {
     checkForUpdates?: () => Promise<void> | undefined;
     /** What is known about updates now. */
     getUpdateStatus: () => UpdateStatus;
+    setReleaseChannel?: (channel: 'stable' | 'dev') => Promise<void>;
     /** Replaces an old daemon now, though it has agent runs in progress; without an old one, nothing happens. */
     replaceDaemon: () => Promise<void>;
     /** The editors and file managers this computer has. */
@@ -164,6 +165,7 @@ export function registerIpc(
         restartToUpdate,
         checkForUpdates,
         getUpdateStatus,
+        setReleaseChannel,
         replaceDaemon,
         listOpenApps,
         openPath,
@@ -466,6 +468,12 @@ export function registerIpc(
     ipcMain.handle(IPC_CHANNELS.checkForUpdates, event => {
         assertTrustedSender(event, trustedOrigin);
         return checkForUpdates?.();
+    });
+
+    ipcMain.handle(IPC_CHANNELS.setReleaseChannel, (event, channel: unknown) => {
+        assertTrustedSender(event, trustedOrigin);
+        if (channel !== 'stable' && channel !== 'dev') throw new Error('Invalid release channel');
+        return setReleaseChannel?.(channel);
     });
 
     ipcMain.handle(IPC_CHANNELS.getUpdateStatus, event => {

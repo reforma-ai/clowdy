@@ -43,9 +43,7 @@ export async function installServer(
         architecture = target.architecture;
     }
     signal?.throwIfAborted();
-    const bytes = source.buildLocalPackage
-        ? await source.buildLocalPackage(architecture, signal)
-        : await downloadServerPackage(source, architecture, signal);
+    const bytes = await downloadServerPackage(source, architecture, signal);
     signal?.throwIfAborted();
     const result = await runner.run(
         'ssh',

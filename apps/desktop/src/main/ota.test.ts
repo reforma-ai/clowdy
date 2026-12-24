@@ -88,7 +88,7 @@ function machine({
             daemonVersion = version;
         },
         /** A new process of the app. */
-        launch: async () => {
+        launch: async (selection = { publicKey: release.publicKey, feed: FEED, bootstrapFeed: BOOTSTRAP }) => {
             const ota = createOta({
                 updates,
                 dataDir,
@@ -96,9 +96,8 @@ function machine({
                 shellVersion,
                 minBundleVersion,
                 protocol: PROTOCOL,
-                publicKey: release.publicKey,
-                feed: FEED,
-                bootstrapFeed: BOOTSTRAP,
+                ...selection,
+                trustedPublicKeys: [release.publicKey, stranger.publicKey],
                 fetch,
                 daemonVersion: async () => {
                     if (daemonVersion instanceof Error) throw daemonVersion;
@@ -1136,4 +1135,52 @@ test('restart relaunches only into an installed bundle', async () => {
     await ota.check();
     ota.restart();
     expect(app.relaunch).toHaveBeenCalledOnce();
+});
+
+describe('channel changes', () => {
+    const DEV = 'https://feed.test/ota-dev';
+    const dev = { publicKey: stranger.publicKey, feed: DEV, bootstrapFeed: '' };
+    test('retains newer Dev across Stable selection and relaunch until compatible Stable supersedes it', async () => {
+        const app = machine();
+        app.publish(400, { source: DEV, key: stranger.privateKey });
+        const first = await app.launch(dev);
+        await first.ota.bootstrap(() => undefined);
+        const running = await app.launch(dev);
+        await running.ota.ready();
+        await running.ota.setChannel({ publicKey: release.publicKey, feed: FEED });
+        app.publish(300);
+        expect(await running.ota.check()).toBeNull();
+        expect((await app.launch()).bundle.version).toBe(400);
+        app.publish(500, { minShell: '99.0.0' });
+        expect(await running.ota.check()).toBeNull();
+        app.publish(501);
+        expect(await running.ota.check()).toBe(501);
+        expect((await app.launch()).bundle.version).toBe(501);
+    });
+
+    test('does not reuse a different channel cache entry with the same version', async () => {
+        const app = machine();
+        app.publish(300, { source: DEV, key: stranger.privateKey });
+        const running = await app.launch(dev);
+        await running.ota.check();
+        await running.ota.setChannel({ publicKey: release.publicKey, feed: FEED });
+        app.publish(300);
+        await expect(running.ota.check()).rejects.toThrow();
+        expect((await app.launch()).bundle.version).toBe(100);
+        expect(running.ota.pending()).toBeNull();
+    });
+
+    test('verifies Dev downloads only with Dev key while trusting Stable cached bundles', async () => {
+        const app = machine();
+        const running = await installAndConfirm(app, 200);
+        app.publish(250);
+        expect(await running.ota.check()).toBe(250);
+        await running.ota.setChannel(dev);
+        expect((await app.launch(dev)).bundle.version).toBe(200);
+        app.publish(300, { source: DEV });
+        await expect(running.ota.check()).rejects.toThrow();
+        expect(running.ota.pending()).toBeNull();
+        app.publish(300, { source: DEV, key: stranger.privateKey });
+        expect(await running.ota.check()).toBe(300);
+    });
 });

@@ -337,11 +337,7 @@ export class RemoteService implements RemoteActions {
     update = (id: unknown, operationId?: unknown): Promise<void> => this.#runInstall(id, operationId, 'update');
 
     #hasPackageSource(): this is { readonly packageSource: PackageSource } {
-        return Boolean(
-            this.#packageSource &&
-                this.#packageSource.bundleVersion &&
-                (this.#packageSource.publicKey || this.#packageSource.buildLocalPackage)
-        );
+        return Boolean(this.#packageSource && this.#packageSource.bundleVersion && this.#packageSource.publicKey);
     }
 
     uninstall = async (id: unknown, purge: unknown = false): Promise<void> => {

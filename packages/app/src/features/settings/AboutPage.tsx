@@ -1,4 +1,6 @@
 import { Button } from '@clowdy/components/Button';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
@@ -131,6 +133,29 @@ function UpdatesSection() {
             }
         >
             <SettingsLayout.Card divided>
+                {update?.channel && window.desktop?.setReleaseChannel && (
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_release_channel()}
+                        description={m.desktop_settings_release_channel_description()}
+                    >
+                        <Select
+                            aria-label={m.desktop_settings_release_channel()}
+                            selectedKey={update.channel}
+                            onSelectionChange={(key: unknown) => {
+                                if (key !== 'stable' && key !== 'dev') return;
+                                void window.desktop
+                                    ?.setReleaseChannel?.(key)
+                                    .catch(() => toast.error({ message: m.main_couldn_t_update_clowdy() }));
+                            }}
+                            items={[
+                                { id: 'stable', label: 'Stable' },
+                                { id: 'dev', label: 'Dev' },
+                            ]}
+                        >
+                            {item => <ListBoxItem id={item.id}>{item.label}</ListBoxItem>}
+                        </Select>
+                    </SettingsLayout.Row>
+                )}
                 {update && (
                     <SettingsLayout.Row
                         title={m.desktop_settings_extra_clowdy_app()}

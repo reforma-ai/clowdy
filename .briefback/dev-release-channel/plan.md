@@ -34,15 +34,15 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Depends on** None for publication. Integrate host feed discovery with Stage 1 before delivery.
 
-- [ ] Add the scheduled and manually dispatched workflow with a checkout of `next`, a separate Dev signing and publishing flow, and an early no-op when the revision is already published.
-- [ ] Extend release source validation and signed package verification for the Dev feed. Keep existing Stable archives and release tags readable. Do not run the shell build or publish a Latest release.
-- [ ] Document the Dev environment settings, immutable artifact retention and shell compatibility gating.
+- [x] Add the scheduled and manually dispatched workflow with a checkout of `next`, a separate Dev signing and publishing flow, and an early no-op when the revision is already published.
+- [x] Extend release source validation and signed package verification for the Dev feed. Keep existing Stable archives and release tags readable. Do not run the shell build or publish a Latest release.
+- [x] Document the Dev environment settings, immutable artifact retention and shell compatibility gating.
 
 **Files** `.github/workflows/release-dev.yml` (create), `.github/workflows/release-shell.yml` for the Dev public-key setting in the normal shell release, `apps/desktop/scripts/bundle.ts`, `apps/desktop/scripts/publish-ota.ts`, `apps/desktop/scripts/publish-ota-server.ts`, `apps/daemon/server/auto-update-setting.ts`, `apps/desktop/RELEASING.md` and focused release tests. Stage 1 owns the downloader implementation until its interface is integrated.
 
 **Verify** Focused release tests and a dry-run using test keys. Validate workflow YAML, Dev/Stable key isolation, candidate architecture and immutable tags. Do not publish real releases from this worktree.
 
-**Commits** None yet.
+**Commits** `4391d1668` publishes the Dev feeds. The worker and independent reviewer passed 37 focused release tests; a coordinator build in Dev mode verified OTA and both Linux packages at version 5201 with the throwaway Dev key. Live publication awaits GitHub settings and integration into the default branch.
 
 ## Stage 3 — Desktop Release channel and SSH bootstrap
 

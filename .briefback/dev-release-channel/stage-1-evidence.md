@@ -25,7 +25,11 @@ Independent read-only review identified cgroup restart survival, timeout, offlin
 
 The coordinator verified the source hashes below and built the real `launchServerUpdate` into a scratch harness. On a disposable Ubuntu 24.04 arm64 systemd container, a user service invoked the launcher. The transient update service checked the arguments and environment, stopped the calling daemon fixture, confirmed its PID exited, wrote its completion record and restarted the daemon fixture. The completion record and `systemctl --user is-active` checks passed. This proves cgroup survival with real systemd. It does not install a release.
 
-The complete HTTP apply lifecycle with a signed package, the Linux admission case, real flock contention, and publication to GitHub remain unverified. No user host or running desktop app was changed.
+The coordinator also verified a managed Dev update from 5200 to 5201 on a fresh, disposable Ubuntu 24.04 arm64 systemd host. The 5201 OTA and server packages came from the production build and signing scripts in Dev mode, with a throwaway key and the host updater from `c941817c2`. A scratch preload in the baseline runtime served the fixture manifests and package bytes for the exact Dev feed URLs without GitHub access. Loopback traffic used the normal HTTP implementation. The managed service ran with Automatic updates off.
+
+The initial fixture run (`/tmp/clowdy-managed-http.33Fl7P/smoke.sh`) exited 1 because its preload also intercepted the daemon's loopback health request. The coordinator corrected the fixture to allow loopback and restarted only the disposable daemon. `bash /tmp/clowdy-managed-http.33Fl7P/continue.sh` exited 0. It checked that GET discovered 5201 without fetching the package, POST accepted the selected version, the daemon PID changed, and GET returned the persisted successful operation and installed version 5201 after restart.
+
+Live GitHub feed configuration and publication, a package installation over a real enrolled Cloud connection, x64 execution and flock contention remain unverified. No user host or running desktop app was changed.
 
 New standalone tests cover distinct behaviors absent from neighboring tests: metadata-only discovery, stale selected candidates, Dev feed isolation, managed service dispatch and unsupported-host HTTP input rejection. Existing actor, Cloud tunnel and protocol authorization tests were extended.
 

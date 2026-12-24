@@ -7,6 +7,7 @@ describe('releaseConfig', () => {
         const env = { CLOWDY_UPDATE_FEED: 'http://127.0.0.1:4789/', CLOWDY_UPDATE_PUBLIC_KEY: 'KEY' };
 
         expect(releaseConfig(false, env)).toEqual({
+            channel: 'stable',
             repo: '',
             signed: false,
             otaPublicKey: 'KEY',
@@ -25,6 +26,10 @@ describe('releaseConfig', () => {
     test('a packaged app ignores the test feed and, built without a release repository, has no updates', () => {
         expect(
             releaseConfig(true, { CLOWDY_UPDATE_FEED: 'http://127.0.0.1:4789', CLOWDY_UPDATE_PUBLIC_KEY: 'KEY' })
-        ).toEqual({ repo: '', signed: false, otaPublicKey: '', otaFeed: '' });
+        ).toEqual({ channel: 'stable', repo: '', signed: false, otaPublicKey: '', otaFeed: '' });
     });
+});
+
+test('keeps Dev unavailable when its built-in key is absent', () => {
+    expect(releaseConfig(true, {}, 'dev')).toMatchObject({ channel: 'dev', otaPublicKey: '', otaFeed: '' });
 });
