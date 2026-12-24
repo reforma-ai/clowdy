@@ -50,7 +50,7 @@ import {
     RemoteMachineSshRow,
 } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
-import { cloudServerAutoUpdate, openServerAutoUpdateDialog } from './ServerAutoUpdateDialog';
+import { cloudServerAutoUpdate, ServerAutoUpdateMenuSection } from './ServerAutoUpdateMenu';
 
 import type {
     BackendClientTrustRequest,
@@ -786,6 +786,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                         status={remoteEnvironments.statusOf(entry.environment.id)}
                                         paired={entry.paired}
                                         cloudAutoUpdate={updateTarget && cloudAutoUpdate(updateTarget)}
+                                        cloudAutoUpdateKey={
+                                            updateTarget && `${updateTarget.connection.id}:${updateTarget.machine.id}`
+                                        }
                                         unpairTargets={entry.unpairTargets}
                                         onConfirmClient={conn => void confirmClient(conn)}
                                         isInstalling={sshState?.installingId === entry.environment.id}
@@ -865,15 +868,14 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 >
                                                     <More size={14} aria-hidden />
                                                 </Button>
-                                                <Popover placement="bottom end" width={180}>
+                                                <Popover placement="bottom end" width={220}>
                                                     <Menu
                                                         aria-label={`${item.name} actions`}
                                                         size="md"
+                                                        selectionAppearance="control"
                                                         onAction={key => {
                                                             if (key === 'rename') {
                                                                 openRenameMachineDialog(backends, connection, item);
-                                                            } else if (key === 'auto-update' && autoUpdate) {
-                                                                openServerAutoUpdateDialog(item.name, autoUpdate);
                                                             } else if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
                                                             }
@@ -885,10 +887,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                             icon={<EditPen />}
                                                         />
                                                         {autoUpdate && (
-                                                            <MenuItem
-                                                                id="auto-update"
-                                                                text={m.desktop_connections_automatic_updates()}
-                                                                icon={<Refresh />}
+                                                            <ServerAutoUpdateMenuSection
+                                                                targetKey={`${connection.id}:${item.id}`}
+                                                                request={autoUpdate}
                                                             />
                                                         )}
                                                         <MenuSeparator />
