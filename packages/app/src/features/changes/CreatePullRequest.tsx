@@ -94,7 +94,7 @@ function canGeneratePullRequest(facts: PlaceFacts): boolean {
  * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
  * Generate sends the request through `glab`, and Open in GitLab opens GitLab's form.
  */
-export function CreatePullRequest({
+export function usePullRequestCreation({
     facts,
     inline = false,
     accessSwitching = false,
@@ -300,8 +300,6 @@ export function CreatePullRequest({
               ? m.desktop_workspace_opening_gitlab()
               : openingSite;
     const canGenerate = !gitlabFallback && canGeneratePullRequest(facts);
-    if (!canGenerate && !browserAvailable) return null;
-
     const pushUnverified =
         !verifyingFacts && pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
     const generating = !!creation.request;
@@ -331,35 +329,70 @@ export function CreatePullRequest({
         } else void execute('generated');
     };
 
+    return {
+        generation: canGenerate
+            ? {
+                  label: generating ? stopLabel : generateLabel,
+                  text: generating ? stopLabel : inline ? generateLabel : m.desktop_git_generate(),
+                  actionLabel,
+                  detail: generating ? generationProgress : disabledReason,
+                  count: !facts.creatingPullRequest && !disabledReason ? commitCount : undefined,
+                  disabled,
+                  generating,
+                  run: generateOrStop,
+              }
+            : undefined,
+        browser: browserAvailable
+            ? {
+                  label: browserLabel,
+                  progress: facts.creatingPullRequest && !generating ? browserProgress : undefined,
+                  disabled: browserDisabled,
+                  run: openBrowser,
+              }
+            : undefined,
+        ProviderIcon,
+        menuLabel,
+    };
+}
+
+export function CreatePullRequest({
+    actions: { generation, browser, ProviderIcon, menuLabel },
+    inline,
+}: {
+    actions: ReturnType<typeof usePullRequestCreation>;
+    inline: boolean;
+}) {
+    if (!generation && !browser) return null;
+
     const rows = (
         <>
-            {canGenerate && (
+            {generation && (
                 <MenuItem
                     id="generate-pull-request"
-                    text={generating ? stopLabel : inline ? generateLabel : m.desktop_git_generate()}
+                    text={generation.text}
                     icon={<AiStar aria-hidden="true" />}
-                    aria-label={actionLabel}
-                    description={generating ? generationProgress : disabledReason}
+                    aria-label={generation.actionLabel}
+                    description={generation.detail}
                     endAffix={
-                        !facts.creatingPullRequest && !disabledReason && commitCount ? (
+                        generation.count ? (
                             <Text variant="xs" color="secondary">
-                                {commitCount}
+                                {generation.count}
                             </Text>
                         ) : undefined
                     }
-                    isDisabled={disabled}
-                    onAction={generateOrStop}
+                    isDisabled={generation.disabled}
+                    onAction={generation.run}
                 />
             )}
-            {browserAvailable && (
+            {browser && (
                 <MenuItem
                     id="open-pull-request-form"
-                    text={browserLabel}
-                    aria-label={browserLabel}
+                    text={browser.label}
+                    aria-label={browser.label}
                     icon={<ArrowUpRight aria-hidden="true" />}
-                    description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
-                    isDisabled={browserDisabled}
-                    onAction={openBrowser}
+                    description={browser.progress}
+                    isDisabled={browser.disabled}
+                    onAction={browser.run}
                 />
             )}
         </>

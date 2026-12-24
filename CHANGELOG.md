@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-24
+
+- Source control recommends generating a GitHub pull request or GitLab merge request into a protected branch, or previewing a local merge into an unprotected branch. When the current branch has both incoming and outgoing commits, the primary action says Pull & Push and shows how many commits are ready to push (awaiting integration).
+
 ## 2026-12-23
 
 - An agent can keep using a browser tab it already controls when you switch to another Space, and the tab is there when you return (awaiting integration).

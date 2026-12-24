@@ -153,6 +153,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     pickerKey,
     onProblemPress,
     showPullRequestActions,
+    hasOpenPullRequest,
 }: {
     facts: PlaceFacts;
     place: Place;
@@ -162,6 +163,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     pickerKey?: string;
     onProblemPress?: () => void;
     showPullRequestActions?: boolean;
+    hasOpenPullRequest?: boolean;
 }) {
     const root = useRootStore();
     const status = facts.status.value;
@@ -252,7 +254,6 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                     <RemoteMenu
                         facts={facts}
                         checkoutBranch={git?.checkoutBranch}
-                        protectedBranch={place.folder.settings?.baseBranch}
                         folderPath={place.folder.path}
                         github={
                             provider === 'GitHub' && repository
@@ -260,6 +261,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                                 : undefined
                         }
                         showPullRequestActions={showPullRequestActions}
+                        hasOpenPullRequest={hasOpenPullRequest}
                     />
                     {problem &&
                         (onProblemPress ? (
