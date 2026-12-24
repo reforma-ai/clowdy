@@ -8,9 +8,10 @@ import { Desktop, Laptop } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { type ReactNode, useEffect, useState } from 'react';
 
-import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
+import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../bridge/daemons';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type SettingsPage, useRootStore } from '../../stores';
+import { remoteEnvironments } from '../remote/remoteStore';
 import { ReadFailed } from './ReadFailed';
 
 /** Global settings pages whose state belongs to the selected daemon (this device or an owned remote machine). */
@@ -21,9 +22,30 @@ export const MACHINE_SCOPED_SETTINGS_PAGES: ReadonlySet<SettingsPage> = new Set(
     'mcp',
 ]);
 
-function machineChoices(root: ReturnType<typeof useRootStore>) {
-    if (typeof root.availableCreateMachines !== 'function') return [];
-    return root.availableCreateMachines({ ownerOnly: true });
+function machineSelection(root: ReturnType<typeof useRootStore>) {
+    const choices = root.availableCreateMachines?.({ ownerOnly: true }) ?? [];
+    const selectedId = root.ui.settingsDaemonId;
+    const environments = root.cloudOnly ? [] : remoteEnvironments.environments;
+    const deviceKey = (daemonId: string, backendId?: string | null, machineId?: string) => {
+        const ssh = backendId && machineId && environments.find(env => env.remoteMachineIds?.[backendId] === machineId);
+        return ssh ? `ssh:${ssh.id}` : daemonId;
+    };
+    const devices = new Map<string, (typeof choices)[number]>();
+    for (const choice of choices) {
+        const key = deviceKey(choice.daemonId, choice.backendId, choice.machineId);
+        // Keep a selected route while it is available, including when Settings was opened from a chat.
+        if (!devices.has(key) || choice.daemonId === selectedId) devices.set(key, choice);
+    }
+    const selectedRoute = choices.find(choice => choice.daemonId === selectedId);
+    const savedRoute = selectedRoute ?? parseEnrolledDaemonId(selectedId);
+    const backendId =
+        selectedRoute?.backendId ??
+        (savedRoute?.connectionId ? root.backends?.connectionOf(savedRoute.connectionId)?.backendId : undefined);
+    const available = [...devices.values()];
+    return {
+        choices: available,
+        selected: devices.get(deviceKey(selectedId, backendId, savedRoute?.machineId)) ?? available[0],
+    };
 }
 
 function choiceLabel(choice: { isLocal: boolean; name: string }): string {
@@ -33,10 +55,9 @@ function choiceLabel(choice: { isLocal: boolean; name: string }): string {
 /** Header device selector shared across Providers, Source Control, Skills, and MCPs when remote machines exist. */
 export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
     const root = useRootStore();
-    const choices = machineChoices(root);
-    if (choices.length <= 1) return null;
+    const { choices, selected } = machineSelection(root);
+    if (choices.length <= 1 || !selected) return null;
 
-    const selected = choices.find(choice => choice.daemonId === root.ui.settingsDaemonId) ?? choices[0]!;
     const Icon = selected.isLocal ? Laptop : Desktop;
 
     return (
@@ -66,10 +87,7 @@ export const MachineHeaderSelect = observer(function MachineHeaderSelect() {
  */
 export const SettingsDaemonScope = observer(function SettingsDaemonScope({ children }: { children: ReactNode }) {
     const root = useRootStore();
-    const choices = machineChoices(root);
-    const selected =
-        choices.find(choice => choice.daemonId === root.ui.settingsDaemonId) ??
-        (root.cloudOnly ? choices[0] : undefined);
+    const { selected } = machineSelection(root);
     const [openError, setOpenError] = useState<string>('');
     const [retryTick, setRetryTick] = useState(0);
 

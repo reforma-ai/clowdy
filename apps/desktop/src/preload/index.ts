@@ -40,6 +40,8 @@ const remote: RemoteBridge = {
     disconnect: id => ipcRenderer.invoke(REMOTE_CHANNELS.disconnect, id),
     trust: (id, fingerprint) => ipcRenderer.invoke(REMOTE_CHANNELS.trust, id, fingerprint),
     install: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.install, id, operationId),
+    checkServerUpdate: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkServerUpdate, id),
+    applyServerUpdate: (id, version) => ipcRenderer.invoke(REMOTE_CHANNELS.applyServerUpdate, id, version),
     checkUpdate: id => ipcRenderer.invoke(REMOTE_CHANNELS.checkUpdate, id),
     serverAutoUpdate: (id, enabled) => ipcRenderer.invoke(REMOTE_CHANNELS.serverAutoUpdate, id, enabled),
     update: (id, operationId) => ipcRenderer.invoke(REMOTE_CHANNELS.update, id, operationId),
@@ -391,6 +393,7 @@ const desktop: DesktopBridge = {
     restartToUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.restartToUpdate),
     checkForUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates),
     replaceDaemon: () => ipcRenderer.invoke(IPC_CHANNELS.replaceDaemon),
+    setReleaseChannel: channel => ipcRenderer.invoke(IPC_CHANNELS.setReleaseChannel, channel),
     getUpdateStatus: async () => {
         const status = parseUpdateStatus(await ipcRenderer.invoke(IPC_CHANNELS.getUpdateStatus));
 

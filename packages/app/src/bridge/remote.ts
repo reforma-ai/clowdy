@@ -4,7 +4,7 @@
  * Types only, plus the pure checks both sides share.
  */
 
-import type { ServerAutoUpdateSettings } from '@clowdy/protocol';
+import type { ServerAutoUpdateSettings, ServerUpdateOperation, ServerUpdateStatus } from '@clowdy/protocol';
 
 /** A remote host the app can connect to. Stored by the main process; the renderer never sees a secret (there is none: the key stays with SSH). */
 export interface RemoteEnvironment {
@@ -90,6 +90,8 @@ export interface RemoteBridge {
     /** Install only on a trusted, saved environment after checking for an existing server. */
     install: (id: string, operationId?: string) => Promise<void>;
     checkInstall: (id: string) => Promise<void>;
+    checkServerUpdate?: (id: string) => Promise<ServerUpdateStatus>;
+    applyServerUpdate?: (id: string, version: number) => Promise<ServerUpdateOperation>;
     checkUpdate: (id: string) => Promise<{ version: number; available: boolean }>;
     serverAutoUpdate: (id: string, enabled?: boolean) => Promise<ServerAutoUpdateSettings | null>;
     update: (id: string, operationId?: string) => Promise<void>;
@@ -108,6 +110,8 @@ export const REMOTE_CHANNELS = {
     install: 'desktop:remote-install',
     checkInstall: 'desktop:remote-check-install',
     checkUpdate: 'desktop:remote-check-update',
+    checkServerUpdate: 'desktop:remote-check-server-update',
+    applyServerUpdate: 'desktop:remote-apply-server-update',
     serverAutoUpdate: 'desktop:remote-server-auto-update',
     update: 'desktop:remote-update',
     uninstall: 'desktop:remote-uninstall',

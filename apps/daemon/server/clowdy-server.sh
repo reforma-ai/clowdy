@@ -474,7 +474,17 @@ SUPERSEDED_VERSION=
 BACKEND_HELD=
 
 # What a command that stops leaves behind: its unpacking folder, and a backend it stopped.
+MANUAL_UPDATE_ID=
+MANUAL_UPDATE_VERSION=
+MANUAL_UPDATE_FINISHED=0
+
 cleanup() {
+    local update_exit=$?
+    if [ -n "$MANUAL_UPDATE_ID" ] && [ "$MANUAL_UPDATE_FINISHED" = 0 ]; then
+        local update_status=failed
+        [ "$update_exit" != "$EXIT_ACTIVE_RUNS" ] || update_status=busy
+        ctl server-update-state "$SERVER_DIR" "$MANUAL_UPDATE_ID" "$MANUAL_UPDATE_VERSION" "$update_status" || true
+    fi
     if [ -n "$SUPERSEDED_VERSION" ] && [ "$(current_version || true)" != "$SUPERSEDED_VERSION" ] &&
         [ ! -e "$SERVER_DIR/releases/$SUPERSEDED_VERSION" ] && [ ! -L "$SERVER_DIR/releases/$SUPERSEDED_VERSION" ]; then
         mv "$STAGING/.superseded" "$SERVER_DIR/releases/$SUPERSEDED_VERSION" || warn "could not restore the superseded release"
@@ -506,7 +516,10 @@ acquire_lock() {
     mkdir -p "$SERVER_DIR"
     chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     exec 9>>"$SERVER_DIR/.lock"
-    flock -n 9 || die "another $PROG command is changing this installation: wait for it to finish"
+    if ! flock -n 9; then
+        [ -z "$MANUAL_UPDATE_ID" ] || exit "$EXIT_ACTIVE_RUNS"
+        die "another $PROG command is changing this installation: wait for it to finish"
+    fi
 }
 
 check_fresh_path() {
@@ -1728,6 +1741,7 @@ auto_update_idle() {
 }
 
 AUTO_UPGRADE=0
+MANUAL_UPGRADE=0
 AUTO_BACKGROUND_PID=
 skip_automatic_release() {
     local version="$1" skipped
@@ -1784,6 +1798,38 @@ cmd_auto_update() {
         ;;
     *) usage_error 'auto-update takes status, on, off or check' ;;
     esac
+}
+
+# Explicit updates use exactly the verified automatic installer, independent of its scheduling preference.
+cmd_server_update() {
+    local selected="${1:-}" operation="${2:-}" background_pid="${3:-}" current update version protocol
+    case $selected in '' | *[!0-9]*) usage_error 'server-update requires a numeric version' ;; esac
+    case $operation in '' | *[!A-Za-z0-9-]*) usage_error 'server-update requires an operation identifier' ;; esac
+    [ $# -eq 3 ] || usage_error 'server-update requires version, operation and daemon pid'
+    MANUAL_UPDATE_ID=$operation
+    MANUAL_UPDATE_VERSION=$selected
+    trap cleanup EXIT
+    ctl server-update-state "$SERVER_DIR" "$operation" "$selected" running "$$"
+    acquire_lock
+    current=$(current_version)
+    auto_update_idle "$current" "$background_pid" || exit "$EXIT_ACTIVE_RUNS"
+    UPDATE_DOWNLOAD=$(mktemp -d "$SERVER_DIR/.auto-update-XXXXXX")
+    update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" 0 "$UPDATE_DOWNLOAD/package.tar.gz" "$selected") ||
+        die 'could not verify the selected server update'
+    [ -n "$update" ] || die 'the selected server update is no longer available'
+    version=${update% *}
+    protocol=${update#* }
+    [ "$version" = "$selected" ] || die 'the advertised update changed'
+    unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
+    [ "$(cat "$UNPACKED/VERSION")" = "$version" ] && [ "$(cat "$UNPACKED/PROTOCOL")" = "$protocol" ] ||
+        die 'the signed update package has a different version or protocol'
+    AUTO_UPGRADE=1
+    MANUAL_UPGRADE=1
+    AUTO_BACKGROUND_PID=$background_pid
+    upgrade_from_dir "$UNPACKED" 0
+    [ "$(current_version)" = "$selected" ] || die 'the selected server update was not installed'
+    ctl server-update-state "$SERVER_DIR" "$operation" "$selected" successful
+    MANUAL_UPDATE_FINISHED=1
 }
 
 # Checks the tarball against `<tarball>.sha256` (sha256sum format) or an explicit hash, when there is one.
@@ -1937,12 +1983,16 @@ upgrade_from_dir() {
 
     [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
     if [ "$AUTO_UPGRADE" = 1 ]; then
-        [ "$was_active" = 1 ] && [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
-        auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" && [ "$(health_value pid)" = "$old_pid" ] || return 0
+        [ "$was_active" = 1 ] || return 0
+        [ "$MANUAL_UPGRADE" = 1 ] || [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
+        if ! auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" || [ "$(health_value pid)" != "$old_pid" ]; then
+            [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"
+            return 0
+        fi
         ctl prepare-auto-update "$SERVER_DIR" "$data" "$old_pid" "$$" || prepare_code=$?
         case $prepare_code in
         0) ;;
-        "$EXIT_ACTIVE_RUNS") return 0 ;;
+        "$EXIT_ACTIVE_RUNS") [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"; return 0 ;;
         *) die 'the daemon could not reserve a restart for the automatic update' ;;
         esac
         # Move an uncommitted attempt or locally built package aside. Only the freshly verified archive may be activated.
@@ -2624,6 +2674,7 @@ main() {
     backup) cmd_backup "$@" ;;
     upgrade) cmd_upgrade "$@" ;;
     auto-update) cmd_auto_update "$@" ;;
+    server-update) cmd_server_update "$@" ;;
     rollback) cmd_rollback "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
     roles) cmd_roles "$@" ;;

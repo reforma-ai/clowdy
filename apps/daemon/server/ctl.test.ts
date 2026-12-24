@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { backupDatabase, checkHealth, formatHealth, matchesWanted, waitHealthy } from './ctl';
+import { backupDatabase, checkHealth, formatHealth, main, matchesWanted, waitHealthy } from './ctl';
 
 let dir: string;
 let servers: { stop(force?: boolean): void }[] = [];
@@ -166,5 +166,28 @@ describe('the database backup', () => {
 
         await expect(backupDatabase(dir, join(dir, 'backups', 'taken.db'))).rejects.toThrow('exists already');
         expect(readFileSync(join(dir, 'backups', 'taken.db'), 'utf8')).toBe('precious');
+    });
+});
+
+describe('persistent explicit server update results', () => {
+    test('records the terminal result while preserving the operation identity and start time', async () => {
+        writeFileSync(
+            join(dir, 'server-update.json'),
+            JSON.stringify({ id: 'selected', version: 42, status: 'running', startedAt: 123 })
+        );
+        expect(await main(['server-update-state', dir, 'selected', '42', 'successful'])).toBe(0);
+        expect(JSON.parse(readFileSync(join(dir, 'server-update.json'), 'utf8'))).toEqual({
+            id: 'selected',
+            version: 42,
+            status: 'successful',
+            startedAt: 123,
+            finishedAt: expect.any(Number),
+        });
+    });
+    test('a stale updater cannot overwrite the latest operation', async () => {
+        const operation = { id: 'newer', version: 43, status: 'running', startedAt: 123 };
+        writeFileSync(join(dir, 'server-update.json'), JSON.stringify(operation));
+        expect(await main(['server-update-state', dir, 'older', '42', 'failed'])).toBe(1);
+        expect(JSON.parse(readFileSync(join(dir, 'server-update.json'), 'utf8'))).toEqual(operation);
     });
 });

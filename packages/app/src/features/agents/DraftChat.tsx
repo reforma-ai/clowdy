@@ -57,7 +57,7 @@ function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; b
  * The workspace control (`WorkspaceChips`) chooses the branch of the folder's checkout, a new worktree, or an existing one, from what git says of the folder (`useFolderRepository`) and what the person
  * chose (`ui.draftWorkspace`); the first message sends what that read bears out (`effectiveChoice`). A branch picked for the folder's own checkout is switched by the daemon as the chat is made
  * (`useMainBranch`): the message goes only once that is done, and a refusal keeps the words in the box and says why in the pill. A worktree that exists, once chosen, is also the place of the window's tabs (`useDraftWorkspaceRow`). `missing` are the folders gone from the disk, which the select lists and does not let be
- * picked. While the first message is on its way the same line keeps the place and will not change it: Send already spins, so the line does not say the message is sending. A message saved and waiting to go again says `Message ready to retry` beside the place.
+ * picked. While the first message is on its way the same line keeps the place and will not change it.
  * The chat this page makes keeps the line, with the folder and the place read only (`ChatFolder`).
  */
 export function DraftChat({
@@ -323,7 +323,6 @@ export function DraftChat({
                                                 selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
                                                 ensuring={Boolean(ensuringMachine)}
                                                 disabled={locked}
-                                                disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                                 disableRemoteReason={disableRemoteReason}
                                                 onPick={choice => {
                                                     if (!ui.draft && !ui.chatId && !ui.runId) {
@@ -366,9 +365,9 @@ export function DraftChat({
                                                     isRemoteMachine={isRemote}
                                                     disabled={locked || !placeReady}
                                                     disabledReason={
-                                                        locked
-                                                            ? m.desktop_conversation_the_place_stays_until_this_message_is_sent()
-                                                            : m.desktop_connecting_to_devices()
+                                                        !locked && !placeReady
+                                                            ? m.desktop_connecting_to_devices()
+                                                            : undefined
                                                     }
                                                     onPick={picked => {
                                                         if (!ui.draft && !ui.chatId && !ui.runId) openImplicitDraft();
@@ -420,7 +419,6 @@ export function DraftChat({
                                             }
                                             main={mainBranch.controls}
                                             disabled={locked}
-                                            disabledReason={m.desktop_conversation_the_place_stays_until_this_message_is_sent()}
                                             onChoose={choice => {
                                                 if (!ui.draft && !ui.chatId && !ui.runId) openImplicitDraft();
                                                 ui.setDraftWorkspace(choice);
@@ -435,9 +433,6 @@ export function DraftChat({
                                                     : undefined
                                             }
                                         />
-                                    )}
-                                    {locked && !sending && (
-                                        <Text color="secondary">{m.desktop_conversation_message_ready_to_retry()}</Text>
                                     )}
                                 </>
                             }

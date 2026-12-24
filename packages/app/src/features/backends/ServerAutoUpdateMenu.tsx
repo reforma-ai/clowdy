@@ -12,7 +12,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { reasonOf } from '../remote/remoteActions';
 import { BackendRequestError, backends } from './backendsStore';
 
-import type { ServerAutoUpdateSettings } from '@clowdy/protocol';
+import type { ServerAutoUpdateSettings, ServerUpdateOperation, ServerUpdateStatus } from '@clowdy/protocol';
 
 export type ServerAutoUpdateRequest = (enabled?: boolean) => Promise<ServerAutoUpdateSettings | null>;
 
@@ -166,6 +166,129 @@ export function ServerAutoUpdateMenuSection({
             }
             endAffix={state.kind === 'loading' ? <Spinner size="xs" aria-hidden="true" /> : undefined}
             onAction={state.kind === 'error' ? () => void load() : undefined}
+        />
+    );
+}
+
+export interface ServerUpdateRequest {
+    check: () => Promise<ServerUpdateStatus>;
+    apply: (version: number) => Promise<ServerUpdateOperation>;
+}
+
+export function cloudServerUpdate(connectionId: string, machineId: string): ServerUpdateRequest {
+    const route = `/v1/machines/${encodeURIComponent(machineId)}/daemon${ROUTES.serverUpdate}`;
+    return {
+        check: async () => (await backends.request(connectionId, 'GET', route)) as ServerUpdateStatus,
+        apply: async version =>
+            (await backends.request(connectionId, 'POST', route, { version })) as ServerUpdateOperation,
+    };
+}
+
+/** Metadata is requested only while the menu is open, including reconciliation after reconnect. */
+export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: string; request: ServerUpdateRequest }) {
+    const triggerState = useContext(OverlayTriggerStateContext);
+    const isOpen = triggerState?.isOpen ?? true;
+    const [status, setStatus] = useState<ServerUpdateStatus>();
+    const [error, setError] = useState<string>();
+    const [pending, setPending] = useState(false);
+    const requestRef = useRef(request);
+    requestRef.current = request;
+    const generation = useRef(0);
+    const checkSequence = useRef(0);
+    const inFlight = useRef<number | undefined>(undefined);
+    const load = useCallback(async () => {
+        if (inFlight.current === generation.current) return;
+        const seq = generation.current;
+        inFlight.current = seq;
+        const check = ++checkSequence.current;
+        try {
+            const result = await requestRef.current.check();
+            if (seq !== generation.current || check !== checkSequence.current) return;
+            setStatus(result);
+            setError(undefined);
+        } catch (failure) {
+            if (seq === generation.current && check === checkSequence.current) setError(reasonOf(failure));
+        } finally {
+            if (inFlight.current === seq && check === checkSequence.current) inFlight.current = undefined;
+        }
+    }, []);
+    useEffect(() => {
+        generation.current++;
+        setStatus(undefined);
+        setError(undefined);
+        setPending(false);
+        if (!isOpen) return;
+        void load();
+        return () => {
+            generation.current++;
+        };
+    }, [isOpen, targetKey, load]);
+    const running = pending || (status?.supported && status.operation?.status === 'running');
+    useEffect(() => {
+        if (!isOpen || !running || pending) return;
+        const timer = setInterval(() => void load(), 5000);
+        return () => clearInterval(timer);
+    }, [isOpen, running, pending, load]);
+    const version = status?.supported ? status.availableVersion : null;
+    const apply = async () => {
+        if (!version || running) return;
+        const seq = generation.current;
+        checkSequence.current++;
+        inFlight.current = undefined;
+        setPending(true);
+        const progress = toast.progress({
+            title: m.desktop_connections_updating_server(),
+            total: 1,
+            initialValue: null,
+        });
+        try {
+            const operation = await requestRef.current.apply(version);
+            if (seq === generation.current) {
+                setStatus(previous => (previous?.supported ? { ...previous, operation } : previous));
+                await load();
+            }
+        } catch (failure) {
+            if (seq === generation.current) setError(reasonOf(failure));
+        } finally {
+            progress.close();
+            if (seq === generation.current) setPending(false);
+        }
+    };
+    const description =
+        error ??
+        (status?.supported
+            ? [
+                  m.desktop_connections_server_versions({
+                      current: status.installedVersion,
+                      available: status.availableVersion ?? status.installedVersion,
+                  }),
+                  status.discoveryError,
+                  status.operation &&
+                      m.desktop_connections_server_operation({
+                          status: status.operation.status,
+                          version: status.operation.version,
+                      }),
+                  status.operation?.detail,
+              ]
+                  .filter(Boolean)
+                  .join(' — ')
+            : status?.reason);
+    return (
+        <MenuItem
+            id="server-update"
+            text={
+                running
+                    ? m.desktop_connections_updating_server()
+                    : version
+                      ? m.desktop_connections_update_server()
+                      : m.desktop_connections_check_for_server_updates()
+            }
+            icon={<Refresh />}
+            description={description}
+            stacked={Boolean(description)}
+            shouldCloseOnSelect={false}
+            isDisabled={Boolean(running) || status?.supported === false}
+            onAction={() => void (version && !error ? apply() : load())}
         />
     );
 }

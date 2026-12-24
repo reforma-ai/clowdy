@@ -145,3 +145,52 @@ To try the macOS script without a public repository, download `latest-mac.yml` a
 - **OTA update:** after a bundle is published, **Clowdy → Check for Updates…** asks "Clowdy is ready to update" with Restart and Later. Unasked, an "Update ready" card with Restart and View changelog appears below the Chats list once no agent run is in progress, and **Settings → About** has the same button at any time.
 - **Install script:** on a computer that has no Clowdy, the line of step 7 installs it, and `codesign --verify --deep --strict /Applications/Clowdy.app` passes. Run it again with Clowdy open and it stops with "Clowdy is running".
 - **Without GitHub:** `bun scripts/ota-local.ts` in `apps/desktop` serves a test bundle to a development run ([AGENTS.md → Releases](AGENTS.md#releases), "Trying OTA locally").
+
+
+## Daily Dev publication
+
+`release-dev.yml` runs at 06:23 UTC daily and by manual dispatch only. Install the
+workflow on the default branch: GitHub schedules run there, but checkout explicitly
+selects `next` with full history. Release targets use that checkout's HEAD SHA,
+not the default branch event SHA. Runs serialize independently of Stable and alpha.
+No desktop shell or alpha backend deployment runs in this workflow.
+
+Configure the `desktop-release` environment to allow the default branch for the
+scheduled job (and any explicitly permitted manual dispatch branch). Set variable
+`CLOWDY_DEV_OTA_PUBLIC_KEY` to the dedicated Ed25519 SPKI PEM public key and secret
+`CLOWDY_DEV_OTA_SIGNING_KEY` to its PKCS#8 PEM private key. Keep these distinct from
+the Stable keys. The public key must also be available as a repository variable
+for the regular shell workflow, whose build jobs receive it as an optional input.
+The signing secret is mapped only into the separate signing step; dependency
+installation and archive builds receive no signing key. The publish step receives
+the public key and a contents-write GitHub token, without the signing key.
+
+Dev publishes the desktop moving manifest to `ota-dev` and immutable Linux x64 and arm64
+archives and their signed manifest to `server-dev-<version>`. Release source JSON
+includes `channel: "dev"`; omission means Stable. Verification checks the embedded
+repository, public key, channel, protocol, version and ELF architecture. These are
+prereleases and never Latest. Existing Stable assets and manifests are untouched.
+The independent `server-dev/manifest.json` announcement reuses the signed bundle
+manifest format; server consumers read version and protocol, then verify the
+server-specific manifest and Linux archives from `server-dev-<version>`. It advances
+only after all immutable Linux assets are uploaded or verified, even if the desktop
+shell gate skips OTA. The current announcement is verified with the Dev key;
+equal or newer versions are retained, and equal-version protocol conflicts fail.
+A missing announcement requires retry, even with complete immutable assets.
+Retain all versioned archives indefinitely; retries accept only byte-identical
+assets. A complete existing server release plus a desktop gate that requires no
+publication skips rebuilding; interrupted uploads are retried.
+
+Future signed Stable and Dev bundles both use `git rev-list --count HEAD`, counting
+all reachable commits with a shallow-clone refusal. Do not rewrite older releases.
+The desktop gate still requires a published shell at least as new as minShell,
+a tag for that shell, unchanged shell-owned files, unchanged Bun version, protocol
+version and native addon headers, and a bundle version above the feed manifest.
+An incompatible desktop change can publish Linux packages alone. A regular shell
+release must ship the channel selector and Dev key before users can consume Dev
+OTA. Channel switching and host discovery require the other plan stages; returning
+to Stable must preserve the running bundle/database version floor.
+
+Local validation: `bun apps/desktop/scripts/publish-ota.ts --dry-run <temporary-dir>`
+builds OTA and both Linux archives, then generates throwaway signing keys and
+verifies them without publishing. Never supply a production signing key to a build.

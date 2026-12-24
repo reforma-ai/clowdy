@@ -1536,7 +1536,8 @@ describe('Machines page', () => {
             expect.objectContaining({ title: 'Updating server…', initialValue: null })
         );
         expect(progressClose).toHaveBeenCalled();
-        expect(toasts.success).toHaveBeenCalledWith({ message: 'Server updated' });
+        // Dispatch completion does not prove the host installation succeeded
+        expect(toasts.success).not.toHaveBeenCalled();
         expect(text(sshRow)).not.toContain('Server updated');
 
         await press(buttonNamed(sshRow, 'Build server actions'));
@@ -1588,6 +1589,61 @@ describe('Machines page', () => {
         expect(ssh.uninstall).toHaveBeenCalledExactlyOnceWith(BUILD.id, true);
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
+
+    it.each(['cloud-only', 'connected-ssh', 'reconnecting-ssh'] as const)(
+        'uses the available authorized host updater route: %s',
+        async route => {
+            const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverUpdate}`;
+            const status = { supported: true as const, installedVersion: 41, availableVersion: 42, operation: null };
+            const operation = { id: 'operation-42', version: 42, status: 'running' as const, startedAt: 1 };
+            const check = vi.fn(async () => status);
+            const apply = vi.fn(async () => operation);
+            if (route !== 'cloud-only') {
+                const environment = { ...BUILD, remoteMachineIds: { [CLOUD_IN.backendId!]: OTHER.id } };
+                const ssh = mockBridge({
+                    environments: [environment],
+                    statuses: {
+                        [BUILD.id]:
+                            route === 'connected-ssh'
+                                ? { state: 'connected', serverVersion: '41', protocol: 2 }
+                                : { state: 'reconnecting', since: 1, reason: 'Restarting' },
+                    },
+                });
+                ssh.checkServerUpdate = check;
+                ssh.applyServerUpdate = apply;
+                const startedRemote = remoteEnvironments.start(ssh);
+                stopRemote = startedRemote.stop;
+                await startedRemote.loaded;
+            }
+            await draw([CLOUD_IN], [{ ...OTHER, workspace: { access: 'owner' } }], [], {
+                [`GET ${path}`]: ok(status),
+                [`POST ${path}`]: ok(operation),
+            });
+            expect(check).not.toHaveBeenCalled();
+            expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ path }));
+            await press(buttonNamed(container, `${OTHER.name} actions`));
+            await settle();
+            const items = document.body.querySelectorAll<HTMLElement>('[role="menuitem"][data-key="server-update"]');
+            expect(items).toHaveLength(1);
+            await press(items[0]);
+            await settle();
+            if (route === 'connected-ssh') {
+                expect(check).toHaveBeenCalledWith(BUILD.id);
+                expect(apply).toHaveBeenCalledExactlyOnceWith(BUILD.id, 42);
+                expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ path }));
+            } else {
+                expect(check).not.toHaveBeenCalled();
+                expect(apply).not.toHaveBeenCalled();
+                expect(bridge.request).toHaveBeenCalledWith({ connectionId: CLOUD_IN.id, method: 'GET', path });
+                expect(bridge.request).toHaveBeenCalledWith({
+                    connectionId: CLOUD_IN.id,
+                    method: 'POST',
+                    path,
+                    body: { version: 42 },
+                });
+            }
+        }
+    );
 
     it('loads and saves automatic updates in the menu for the selected Cloud device', async () => {
         const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverAutoUpdate}`;

@@ -1117,12 +1117,15 @@ export function Composer({
                     ? [`@new-chat:${scopeProjectId}:`, `@new-chat:ask-${scopeProjectId}:`]
                     : []),
             ].find(prefix => sendKey.startsWith(prefix));
+        const draftId = draftPrefix && sendKey.slice(draftPrefix.length);
         const annotationDraftKey =
+            start &&
             journal &&
             draftPrefix &&
-            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-                sendKey.slice(draftPrefix.length)
-            );
+            draftId &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(draftId)
+                ? `${newChatDraftKey(draftPrefix.startsWith('@new-chat:ask-') ? `ask-${start.projectId}` : start.projectId)}:${draftId}`
+                : undefined;
         if (heldAnnotations.length && !annotationDraftKey) {
             toast.error({ message: m.desktop_conversation_comments_are_unavailable_in_this_draft() });
             return;
@@ -1242,7 +1245,7 @@ export function Composer({
                               projectId: start.projectId,
                               ...(annotationDraftKey && {
                                   annotationDraft: {
-                                      draftId: sendKey,
+                                      draftId: annotationDraftKey,
                                       screenshotIds: (firstMessage.annotations ?? []).map(item => item.screenshotId),
                                   },
                               }),
@@ -1282,9 +1285,9 @@ export function Composer({
                         typeof transport.getAnnotationDraft === 'function'
                     ) {
                         const binding = await transport
-                            .getAnnotationDraft(start.projectId, sendKey)
+                            .getAnnotationDraft(start.projectId, command.annotationDraft.draftId)
                             .catch(() => undefined);
-                        if (binding && binding.state !== 'unbound') {
+                        if (binding?.state === 'bound') {
                             const { annotationDraft: _, ...withoutDraft } = command;
                             const retry = {
                                 ...withoutDraft,

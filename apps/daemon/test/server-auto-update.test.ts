@@ -44,3 +44,20 @@ test.skipIf(process.platform !== 'linux')('an idle update reserves run admission
         await h.stop();
     }
 });
+
+test('server update routes distinguish unsupported hosts and reject artifact inputs', async () => {
+    const h = await startHarness();
+    try {
+        const status = await h.fetch(ROUTES.serverUpdate);
+        expect(status.status).toBe(200);
+        expect(await status.json()).toMatchObject({ supported: false });
+        const rejected = await h.fetch(ROUTES.serverUpdate, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ version: 42, url: 'https://example.com/package' }),
+        });
+        expect(rejected.status).toBe(400);
+    } finally {
+        await h.stop();
+    }
+});

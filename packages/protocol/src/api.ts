@@ -17,6 +17,26 @@ export const PROTOCOL_VERSION = 2;
 
 export const PROTOCOL_HEADER = 'x-clowdy-protocol';
 
+export interface ServerUpdateOperation {
+    id: string;
+    version: number;
+    status: 'running' | 'successful' | 'failed' | 'busy';
+    startedAt: number;
+    updaterPid?: number;
+    finishedAt?: number;
+    detail?: string;
+}
+
+export type ServerUpdateStatus =
+    | { supported: false; reason: string }
+    | {
+          supported: true;
+          installedVersion: number;
+          availableVersion: number | null;
+          discoveryError?: string;
+          operation: ServerUpdateOperation | null;
+      };
+
 export interface ServerAutoUpdateSettings {
     enabled: boolean;
 }
@@ -240,6 +260,7 @@ export interface RunPromptSuggestion {
 export const ROUTES = {
     health: '/v1/health',
     power: '/v1/power',
+    serverUpdate: '/v1/server-update',
     serverAutoUpdate: '/v1/server-auto-update',
     prepareServerAutoUpdate: '/v1/server-auto-update/prepare',
     database: '/v1/database',

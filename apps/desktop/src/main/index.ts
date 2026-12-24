@@ -88,9 +88,9 @@ import { attachNativeScroll } from './nativeScroll';
 import { createOpenWith, systemOpenWithDeps } from './openWith';
 import { createOta, type RunningBundle } from './ota';
 import { createProtocolHandler } from './protocol';
+import { readReleaseChannel, writeReleaseChannel } from './releaseChannel';
 import { releaseConfig } from './releaseConfig';
 import { createRemoteService, KnownHosts } from './remote';
-import { buildDevServerPackage, devCheckoutVersion } from './remote/devPackage';
 import {
     APP_ORIGIN,
     APP_SCHEME,
@@ -695,7 +695,13 @@ function start(): void {
         });
         refreshAppMenu();
 
-        const release = releaseConfig(app.isPackaged, process.env);
+        const channelFile = path.join(app.getPath('userData'), 'release-channel.json');
+        const stableRelease = releaseConfig(app.isPackaged, process.env, 'stable');
+        const devRelease = releaseConfig(app.isPackaged, process.env, 'dev');
+        const canSelectDev = app.isPackaged && Boolean(devRelease.otaFeed && devRelease.otaPublicKey);
+        const selectedChannel = canSelectDev ? await readReleaseChannel(channelFile) : 'stable';
+        let release = selectedChannel === 'dev' ? devRelease : stableRelease;
+        if (canSelectDev) changeUpdateStatus({ channel: release.channel });
         const knownHosts = new KnownHosts(path.join(app.getPath('userData'), 'remote', 'known_hosts'));
         let backendsRef: BackendService | undefined;
         let lastLocalBackendPort: number | undefined;
@@ -763,11 +769,13 @@ function start(): void {
             // Bundle 308 introduced the per-machine SSH state exposed by the preload.
             minBundleVersion: 308,
             protocol: PROTOCOL_VERSION,
+            trustedPublicKeys: [stableRelease.otaPublicKey, devRelease.otaPublicKey].filter(Boolean),
             publicKey: release.otaPublicKey,
             feed: release.otaFeed,
-            bootstrapFeed: release.repo
-                ? `https://github.com/${release.repo}/releases/download/v${app.getVersion()}`
-                : '',
+            bootstrapFeed:
+                release.channel === 'stable' && release.repo
+                    ? `https://github.com/${release.repo}/releases/download/v${app.getVersion()}`
+                    : '',
             fetch: (url, init) => net.fetch(url, init),
             daemonVersion: async () => {
                 const context = currentContext();
@@ -862,25 +870,18 @@ function start(): void {
 
             return undefined;
         });
-        const devRepoRoot = !app.isPackaged ? path.resolve(app.getAppPath(), '../..') : undefined;
-        const devVersion =
-            devRepoRoot && (!release.otaPublicKey || !bundle.version)
-                ? await devCheckoutVersion(devRepoRoot)
-                : undefined;
-
-        remote.setPackageSource({
-            repo: release.repo,
-            shellVersion: app.getVersion(),
-            bundleVersion: bundle.version || devVersion || 0,
-            protocol: PROTOCOL_VERSION,
-            publicKey: release.otaPublicKey,
-            fetch: (url, init) => net.fetch(url, init),
-            ...(devRepoRoot &&
-                devVersion && {
-                    buildLocalPackage: (arch, signal) =>
-                        buildDevServerPackage(devRepoRoot, devVersion, arch, { bun: runtime?.bun, signal }),
-                }),
-        });
+        let channelChange: Promise<unknown> = Promise.resolve();
+        const setPackageSource = () =>
+            remote.setPackageSource({
+                repo: release.repo,
+                channel: release.channel,
+                shellVersion: app.getVersion(),
+                bundleVersion: bundle.version,
+                protocol: PROTOCOL_VERSION,
+                publicKey: release.otaPublicKey,
+                fetch: (url, init) => net.fetch(url, init),
+            });
+        setPackageSource();
         const context = currentContext(runtime);
         // The collaboration backends: saved remote ones now, the local one once the daemon is looked for (below).
         const backends = await createBackendService({
@@ -1068,6 +1069,29 @@ function start(): void {
             restartToUpdate: () => ota.restart(),
             checkForUpdates: () => menuOptions.updateCheck?.start(),
             getUpdateStatus: () => ({ ...updateStatus }),
+            setReleaseChannel: channel => {
+                if (!canSelectDev) throw new Error('The Dev release channel is unavailable in this build');
+                const change = channelChange
+                    .catch(() => undefined)
+                    .then(async () => {
+                        const next = channel === 'dev' ? devRelease : stableRelease;
+                        await writeReleaseChannel(channelFile, channel);
+                        await ota.setChannel({
+                            publicKey: next.otaPublicKey,
+                            feed: next.otaFeed,
+                            bootstrapFeed:
+                                channel === 'stable' && next.repo
+                                    ? `https://github.com/${next.repo}/releases/download/v${app.getVersion()}`
+                                    : '',
+                        });
+                        release = next;
+                        setPackageSource();
+                        changeUpdateStatus({ channel, ready: null, canCheck: Boolean(release.repo || ota.enabled) });
+                        await ota.check();
+                    });
+                channelChange = change;
+                return change;
+            },
             replaceDaemon: async () => void (await keeper?.replaceNow()),
             listOpenApps: openWith.listApps,
             openPath: openWith.openPath,

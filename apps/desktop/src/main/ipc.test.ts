@@ -774,3 +774,13 @@ describe('locale IPC validation', () => {
         expect(() => handler(callFrom({ url: `${TRUSTED}/` }), 'fr')).toThrow('Invalid locale choice');
     });
 });
+
+test('only a trusted frame can select a valid release channel', async () => {
+    const setReleaseChannel = vi.fn(async () => undefined);
+    const select = register({ setReleaseChannel }).handlers.get(IPC_CHANNELS.setReleaseChannel)!;
+    const event = callFrom({ url: `${TRUSTED}/` });
+    await expect(select(event, 'dev')).resolves.toBeUndefined();
+    expect(setReleaseChannel).toHaveBeenCalledWith('dev');
+    expect(() => select(event, 'other')).toThrow('Invalid release channel');
+    expect(() => select(callFrom({ url: 'https://example.com/' }), 'stable')).toThrow('Untrusted sender');
+});

@@ -124,6 +124,8 @@ export type BackendWorkspaceOperation =
     | 'agent-sign-in-terminal'
     | 'git-auto-sync-get'
     | 'git-auto-sync-set'
+    | 'server-update-get'
+    | 'server-update-apply'
     | 'server-auto-update-get'
     | 'server-auto-update-set'
     | 'pull-request-attribution-get'
@@ -275,6 +277,8 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'agent-sign-in-terminal',
     'git-auto-sync-get',
     'git-auto-sync-set',
+    'server-update-get',
+    'server-update-apply',
     'server-auto-update-get',
     'server-auto-update-set',
     'pull-request-attribution-get',
@@ -338,6 +342,7 @@ const BYTE_BODIES = new Set<BackendWorkspaceOperation>([
 ]);
 
 const JSON_BODIES = [
+    'server-update-apply',
     'workspace-command',
     'fs-folder',
     'fs-move',
@@ -407,6 +412,8 @@ export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperatio
 }
 
 const SLOW = new Set<BackendWorkspaceOperation>([
+    'server-update-get',
+    'server-update-apply',
     'server-start',
     'server-stop',
     'agent-models',
@@ -473,6 +480,10 @@ export const backendWorkspaceDeadlineMs = (operation: BackendWorkspaceOperation)
 const ID_TEXT = '[A-Za-z0-9_-]{1,200}';
 const ID = new RegExp(`^${ID_TEXT}$`);
 const id = (value: string) => ID.test(value);
+const newChatDraftRef = new RegExp(
+    `^@new-chat:${ID_TEXT}:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`,
+    'i'
+);
 
 function relativePath(value: string): boolean {
     if (value === '') return true;
@@ -605,8 +616,16 @@ const SHAPES: Shape[] = [
 
     shape('annotation-draft-state-get', 'GET', `${P}/annotation-draft-state`, { draftId: id }),
     shape('annotation-draft-state-put', 'PUT', `${P}/annotation-draft-state`, { draftId: id }),
-    shape('annotation-drafts-get', 'GET', `${P}/annotation-drafts`, { draftId: id }),
-    shape('annotation-drafts-delete', 'DELETE', `${P}/annotation-drafts`, { draftId: id }),
+    shape('annotation-drafts-get', 'GET', `${P}/annotation-drafts`, { draftId: value => newChatDraftRef.test(value) }, [
+        'draftId',
+    ]),
+    shape(
+        'annotation-drafts-delete',
+        'DELETE',
+        `${P}/annotation-drafts`,
+        { draftId: value => newChatDraftRef.test(value) },
+        ['draftId']
+    ),
     shape('annotation-capture-pin-get', 'GET', `${P}/annotation-capture-pins/${ID_TEXT}`, {
         draftId: id,
         status: boolFlag,
@@ -742,6 +761,8 @@ const SHAPES: Shape[] = [
     shape('agent-sign-in-terminal', 'POST', `/v1/agents/${ID_TEXT}/sign-in-terminal`, {}, [], 'http', true),
     shape('git-auto-sync-get', 'GET', '/v1/git-auto-sync', {}, [], 'http', true),
     shape('git-auto-sync-set', 'POST', '/v1/git-auto-sync', {}, [], 'http', true),
+    shape('server-update-get', 'GET', '/v1/server-update', {}, [], 'http', true),
+    shape('server-update-apply', 'POST', '/v1/server-update', {}, [], 'http', true),
     shape('server-auto-update-get', 'GET', '/v1/server-auto-update', {}, [], 'http', true),
     shape('server-auto-update-set', 'POST', '/v1/server-auto-update', {}, [], 'http', true),
     shape('pull-request-attribution-get', 'GET', '/v1/pull-request-attribution', {}, [], 'http', true),
@@ -796,6 +817,11 @@ export function classifyBackendWorkspaceRoute(
     if (!row || row.transport !== transport) return null;
     const params = queryOf(query, row.query ?? {});
     if (!params || row.required?.some(key => !params.has(key))) return null;
+    if (row.operation === 'annotation-drafts-get' || row.operation === 'annotation-drafts-delete') {
+        const projectId = path.split('/')[3];
+        const scope = params.get('draftId')?.split(':')[1];
+        if (scope !== projectId && scope !== `ask-${projectId}`) return null;
+    }
     if (row.operation === 'project-worktrees' && params.has('folderId') !== params.has('path')) return null;
     if (row.operation === 'project-worktrees' && params.has('workspaceId') && !params.has('path')) return null;
     return {
@@ -1015,6 +1041,7 @@ const BODIES = {
         .strictObject({ cols: z.number(), rows: z.number() })
         .refine(value => isTerminalSize(value.cols, value.rows)),
     'git-auto-sync-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    'server-update-apply': z.strictObject({ version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
     'server-auto-update-set': z.strictObject({ enabled: z.boolean() }),
     'pull-request-attribution-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
     'github-install': z.strictObject({ tool: z.enum(GITHUB_TOOL_IDS) }),

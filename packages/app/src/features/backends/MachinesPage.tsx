@@ -52,7 +52,12 @@ import {
     RemoteMachineSshRow,
 } from './RemoteMachineSshRow';
 import { openRenameMachineDialog } from './RenameMachineDialog';
-import { cloudServerAutoUpdate, ServerAutoUpdateMenuSection } from './ServerAutoUpdateMenu';
+import {
+    cloudServerAutoUpdate,
+    cloudServerUpdate,
+    ServerAutoUpdateMenuSection,
+    ServerUpdateMenuSection,
+} from './ServerAutoUpdateMenu';
 
 import type {
     BackendClientTrustStatus,
@@ -776,6 +781,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                         status={remoteEnvironments.statusOf(entry.environment.id)}
                                         paired={entry.paired}
                                         cloudAutoUpdate={updateTarget && cloudAutoUpdate(updateTarget)}
+                                        cloudUpdate={
+                                            updateTarget &&
+                                            cloudServerUpdate(updateTarget.connection.id, updateTarget.machine.id)
+                                        }
                                         cloudAutoUpdateKey={
                                             updateTarget && `${updateTarget.connection.id}:${updateTarget.machine.id}`
                                         }
@@ -873,6 +882,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                                     >
                                                         {autoUpdate && (
                                                             <>
+                                                                <ServerUpdateMenuSection
+                                                                    targetKey={`cloud:${connection.id}:${item.id}`}
+                                                                    request={cloudServerUpdate(connection.id, item.id)}
+                                                                />
                                                                 <ServerAutoUpdateMenuSection
                                                                     targetKey={`${connection.id}:${item.id}`}
                                                                     request={autoUpdate}

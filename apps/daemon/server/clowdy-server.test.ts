@@ -1029,3 +1029,60 @@ describe_backend_failure() { echo 'backend not running'; }
         expect(res.code).toBe(0);
     });
 });
+
+describe('explicit server updates', () => {
+    test('busy managed daemons produce a persisted busy result before downloading', () => {
+        const result = sh(`
+            acquire_lock() { :; }
+            current_version() { echo 41; }
+            auto_update_idle() { return 1; }
+            ctl() { printf '%s\\n' "$*" >>"$HOME/update.log"; }
+            cmd_server_update 42 selected 123
+        `);
+        expect({
+            code: result.code,
+            operations: readFileSync(join(home, 'update.log'), 'utf8')
+                .trim()
+                .split('\n')
+                .map(line => line.split(' ').slice(2)),
+        }).toEqual({
+            code: 3,
+            operations: [
+                ['selected', '42', 'running', expect.any(String)],
+                ['selected', '42', 'busy'],
+            ],
+        });
+    });
+    test('installs a selected verified release even when periodic installation is disabled', () => {
+        mkdirSync(join(home, 'server'));
+        const result = sh(
+            `
+            acquire_lock() { :; }
+            current_version() { cat "$HOME/version"; }
+            echo 41 >"$HOME/version"
+            auto_update_idle() { :; }
+            host_arch() { echo x64; }
+            ctl() {
+                case $1 in
+                auto-update-download) printf '%s\\n' "$*" >"$HOME/download.log"; echo '42 1' ;;
+                server-update-state) printf '%s\\n' "$*" >>"$HOME/update.log" ;;
+                *) exit 99 ;;
+                esac
+            }
+            unpack_upgrade() { UNPACKED="$HOME/unpacked"; mkdir "$UNPACKED"; echo 42 >"$UNPACKED/VERSION"; echo 1 >"$UNPACKED/PROTOCOL"; }
+            upgrade_from_dir() { [ "$AUTO_UPGRADE:$MANUAL_UPGRADE" = 1:1 ]; echo 42 >"$HOME/version"; }
+            cmd_server_update 42 selected 123
+        `,
+            { CLOWDY_SERVER_DIR: join(home, 'server') }
+        );
+        expect({
+            code: result.code,
+            final: readFileSync(join(home, 'update.log'), 'utf8').trim().split('\n').at(-1)?.split(' ').slice(2),
+            selected: readFileSync(join(home, 'download.log'), 'utf8').trim().split(' ').at(-1),
+        }).toEqual({
+            code: 0,
+            final: ['selected', '42', 'successful'],
+            selected: '42',
+        });
+    });
+});

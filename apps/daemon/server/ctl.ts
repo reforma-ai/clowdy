@@ -20,9 +20,11 @@ import { dirname, join } from 'node:path';
 import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { holdsServerInstallLock } from '../src/runs/processes';
-import { downloadAutoUpdate } from './auto-update-download';
+import { discoverAutoUpdate, downloadAutoUpdate } from './auto-update-download';
 import { installedReleaseSource, readAutoUpdateSetting, writeAutoUpdateSetting } from './auto-update-setting';
 import { renderAutoUpdateService, renderAutoUpdateTimer, renderBackendUnit, renderUnit } from './unit';
+
+import type { ServerUpdateOperation } from '@clowdy/protocol';
 
 /** What `GET /v1/health` answers (`Health` in `packages/protocol`), the part this helper reads. */
 export interface HealthInfo {
@@ -394,8 +396,54 @@ export async function main(argv: string[]): Promise<number> {
             process.stdout.write(setting ? (setting.enabled ? 'on\n' : 'off\n') : 'unsupported\n');
             return 0;
         }
+        case 'server-update-discover': {
+            const [serverDir, arch, current] = args;
+            if (!serverDir || (arch !== 'arm64' && arch !== 'x64')) break;
+            const installedVersion = Number(current);
+            if (!Number.isSafeInteger(installedVersion) || installedVersion <= 0) break;
+            const source = await installedReleaseSource(serverDir);
+            if (!source) {
+                process.stdout.write('null\n');
+                return 0;
+            }
+            const update = await discoverAutoUpdate({ source, arch, installedVersion, skipThroughVersion: 0 });
+            process.stdout.write(
+                `${JSON.stringify(update ? { version: update.version, protocol: update.protocol } : null)}\n`
+            );
+            return 0;
+        }
+        case 'server-update-state': {
+            const [serverDir, id, selected, status, updater] = args;
+            const version = Number(selected);
+            if (
+                !serverDir ||
+                !id ||
+                !Number.isSafeInteger(version) ||
+                version <= 0 ||
+                !['running', 'successful', 'failed', 'busy'].includes(status) ||
+                (updater !== undefined && (!Number.isSafeInteger(Number(updater)) || Number(updater) <= 0))
+            )
+                break;
+            const file = join(serverDir, 'server-update.json');
+            const operation: ServerUpdateOperation = JSON.parse(readFileSync(file, 'utf8'));
+            if (operation.id !== id || operation.version !== version) return 1;
+            const next: ServerUpdateOperation = {
+                ...operation,
+                status: status as ServerUpdateOperation['status'],
+                ...(updater ? { updaterPid: Number(updater) } : {}),
+                ...(status === 'running' ? {} : { finishedAt: Date.now() }),
+            };
+            const temporary = `${file}.${randomUUID()}`;
+            try {
+                writeFileSync(temporary, `${JSON.stringify(next)}\n`, { flag: 'wx', mode: 0o600 });
+                renameSync(temporary, file);
+            } finally {
+                rmSync(temporary, { force: true });
+            }
+            return 0;
+        }
         case 'auto-update-download': {
-            const [serverDir, arch, current, floor, destination] = args;
+            const [serverDir, arch, current, floor, destination, selected] = args;
             if (!serverDir || (arch !== 'arm64' && arch !== 'x64') || !current || !destination) break;
             const installedVersion = Number(current);
             const skipThroughVersion = Number(floor) || 0;
@@ -408,6 +456,7 @@ export async function main(argv: string[]): Promise<number> {
                 installedVersion,
                 skipThroughVersion,
                 destination,
+                ...(selected ? { expectedVersion: Number(selected) } : {}),
             });
             if (update) process.stdout.write(`${update.version} ${update.protocol}\n`);
             return 0;

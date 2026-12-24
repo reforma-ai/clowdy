@@ -49,6 +49,8 @@ The installer downloads the latest release and checks its checksum. You can also
 
 Open Clowdy, install or sign in to a supported agent, add a Space with your project folders, and start a chat. Choose a worktree and an agent mode in the composer.
 
+The **Release channel** setting in **About** lets you choose Stable or daily Dev updates from `next`. Compatible desktop updates apply on relaunch (awaiting release integration).
+
 ## What makes Clowdy different
 
 ### One goal. A whole team of agents.
@@ -185,7 +187,7 @@ Clowdy brings the developer tools and the conversation together:
 
 In the remote execution preview, connect to a Linux machine over managed SSH or pair execution machines with your self-hosted collaboration backend. Start a remote chat and use the same Files, Terminal, Changes and project controls from your desktop. Agents can keep working on the server while your laptop is closed. Reconnect to pick up the same chat and worktree. Share Spaces and tasks with your team in the collaboration preview.
 
-Automatic updates for managed Linux devices are awaiting integration. New installations will install verified releases and restart when idle, with a setting for each device in **Cloud & Devices**.
+Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package; source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
 
 In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
 

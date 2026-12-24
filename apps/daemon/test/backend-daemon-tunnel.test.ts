@@ -77,6 +77,8 @@ test('Stage B2: unified tunnel streams interactive WS, blocks non-owners and adm
             })
         ).status
     ).toBe(404);
+    expect((await f.remote(bob.credential.token, 'server-update')).status).toBe(404);
+    expect((await f.remote(f.client.token, 'server-update')).status).toBe(200);
     const unsupportedUpdates = await f.remote(f.client.token, 'server-auto-update');
     expect(unsupportedUpdates.status).toBe(200);
     expect(await unsupportedUpdates.json()).toBeNull();

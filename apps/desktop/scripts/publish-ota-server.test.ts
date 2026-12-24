@@ -41,36 +41,40 @@ function packageBytes(
     );
 }
 
-test('signs and verifies both release archives and rejects a changed archive', async () => {
-    const keys = generateKeyPairSync('ed25519');
-    const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
-    const repo = 'fixture/clowdy';
-    const x64 = packageBytes('x64', 3, undefined, { repo, publicKey });
-    const arm64 = packageBytes('arm64', 3, undefined, { repo, publicKey });
-    const xname = 'clowdy-server-42-linux-x64.tar.gz';
-    const aname = 'clowdy-server-42-linux-arm64.tar.gz';
-    writeFileSync(path.join(dir, xname), x64);
-    writeFileSync(path.join(dir, aname), arm64);
-    writeFileSync(
-        path.join(dir, '.server-unsigned.json'),
-        JSON.stringify({
-            version: 42,
-            protocol: 3,
-            archives: {
-                x64: { name: xname, size: x64.length, sha256: sha256(x64) },
-                arm64: { name: aname, size: arm64.length, sha256: sha256(arm64) },
-            },
-        })
-    );
-    const expected = [xname, aname, 'server-manifest-42.json'].map(name => path.join(dir, name));
-    expect(await signServers(dir, 42, 3, privateKey, publicKey, repo)).toEqual(expected);
-    expect(await openServers(dir, publicKey, 42, 3, repo)).toEqual(expected);
-    expect(JSON.parse(readFileSync(expected[2], 'utf8')).signature).toBeTruthy();
-    await expect(openServers(dir, publicKey, 42, 3, 'different/clowdy')).rejects.toThrow();
-    writeFileSync(path.join(dir, aname), Buffer.from('bad'));
-    await expect(openServers(dir, publicKey, 42, 3)).rejects.toThrow();
-});
+test.each([undefined, 'dev'] as const)(
+    'signs and verifies %s archives and rejects a changed archive',
+    async channel => {
+        const keys = generateKeyPairSync('ed25519');
+        const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+        const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+        const repo = 'fixture/clowdy';
+        const x64 = packageBytes('x64', 3, undefined, { repo, publicKey, ...(channel ? { channel } : {}) });
+        const arm64 = packageBytes('arm64', 3, undefined, { repo, publicKey, ...(channel ? { channel } : {}) });
+        const xname = 'clowdy-server-42-linux-x64.tar.gz';
+        const aname = 'clowdy-server-42-linux-arm64.tar.gz';
+        writeFileSync(path.join(dir, xname), x64);
+        writeFileSync(path.join(dir, aname), arm64);
+        writeFileSync(
+            path.join(dir, '.server-unsigned.json'),
+            JSON.stringify({
+                version: 42,
+                protocol: 3,
+                archives: {
+                    x64: { name: xname, size: x64.length, sha256: sha256(x64) },
+                    arm64: { name: aname, size: arm64.length, sha256: sha256(arm64) },
+                },
+            })
+        );
+        const expected = [xname, aname, 'server-manifest-42.json'].map(name => path.join(dir, name));
+        expect(await signServers(dir, 42, 3, privateKey, publicKey, repo, channel)).toEqual(expected);
+        expect(await openServers(dir, publicKey, 42, 3, repo, channel)).toEqual(expected);
+        expect(JSON.parse(readFileSync(expected[2], 'utf8')).signature).toBeTruthy();
+        await expect(openServers(dir, publicKey, 42, 3, 'different/clowdy', channel)).rejects.toThrow();
+        await expect(openServers(dir, publicKey, 42, 3, repo, channel ? undefined : 'dev')).rejects.toThrow();
+        writeFileSync(path.join(dir, aname), Buffer.from('bad'));
+        await expect(openServers(dir, publicKey, 42, 3)).rejects.toThrow();
+    }
+);
 
 test.each([
     ['wrong protocol', packageBytes('x64', 4)],

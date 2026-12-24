@@ -61,6 +61,7 @@ function fakeDesktop(status: UpdateStatus) {
                 daemonChange = undefined;
             };
         },
+        setReleaseChannel: vi.fn(async () => undefined),
         restartToUpdate: vi.fn(async () => undefined),
         replaceDaemon: vi.fn(async () => undefined),
         checkForUpdates: vi.fn<() => Promise<void>>(async () => undefined),
@@ -97,6 +98,14 @@ describe('AboutPage', () => {
         await draw();
 
         expect(sections()).toEqual(['Clowdy', 'Updates', 'Maintenance', 'Credits']);
+    });
+
+    it('shows the selected release channel and follows pushed changes', async () => {
+        const desktop = fakeDesktop({ ...STATUS, channel: 'dev' });
+        await draw();
+        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Dev');
+        await desktop.change({ ...STATUS, channel: 'stable' });
+        expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Stable');
     });
 
     it('leaves archived-chat retention to Chat settings', async () => {

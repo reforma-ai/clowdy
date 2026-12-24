@@ -76,6 +76,7 @@ export const IPC_CHANNELS = {
     checkForUpdates: 'desktop:check-for-updates',
     /** Renderer to main: what is known about updates right now. */
     getUpdateStatus: 'desktop:get-update-status',
+    setReleaseChannel: 'desktop:set-release-channel',
     /** Main to renderer: that status changed. */
     updateStatus: 'desktop:update-status',
     /** Renderer to main: replace an old daemon now, though agent runs are in progress. */
@@ -114,7 +115,10 @@ export interface ComputerInfo {
 }
 
 /** What the app knows about its updates: the versions running, and what waits to be applied. Settings > About shows it. */
+export type ReleaseChannel = 'stable' | 'dev';
+
 export interface UpdateStatus {
+    channel?: ReleaseChannel;
     /** The shell's version. */
     shell: string;
     /** The running bundle's number; 0 when the app runs without one. */
@@ -133,7 +137,7 @@ export interface UpdateStatus {
 export function parseUpdateStatus(value: unknown): UpdateStatus | undefined {
     if (typeof value !== 'object' || value === null) return undefined;
 
-    const { shell, bundle, ready, daemonWaiting, devRevision, canCheck } = value as Record<string, unknown>;
+    const { shell, bundle, ready, daemonWaiting, devRevision, canCheck, channel } = value as Record<string, unknown>;
 
     if (typeof shell !== 'string' || !Number.isSafeInteger(bundle) || typeof daemonWaiting !== 'boolean') {
         return undefined;
@@ -143,6 +147,7 @@ export function parseUpdateStatus(value: unknown): UpdateStatus | undefined {
 
     return {
         shell,
+        ...(channel === 'stable' || channel === 'dev' ? { channel } : {}),
         bundle: bundle as number,
         ready: ready as number | null,
         daemonWaiting,
@@ -441,6 +446,7 @@ export interface DesktopBridge {
     ready: () => Promise<boolean | undefined>;
     /** What the app knows about its updates now. */
     getUpdateStatus: () => Promise<UpdateStatus>;
+    setReleaseChannel?: (channel: ReleaseChannel) => Promise<void>;
     /** Runs the native manual update check, shared with the app menu. Older shells omit it. */
     checkForUpdates?: () => Promise<void>;
     /** Called with the status each time it changes. Returns a function that stops listening. */
