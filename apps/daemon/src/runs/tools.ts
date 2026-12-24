@@ -15,6 +15,7 @@ import { coordinationTools } from './coordination-tools';
 import { gitTools } from './git-tools';
 import { mcpRegisterTool } from './mcp-tools';
 import { memoryRoleOf, memoryTools } from './memory-tools';
+import { planUpdateTool } from './plan-tool';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
 import { threadTools } from './thread-tools';
@@ -42,11 +43,17 @@ const asMcp = ({ cli: _shell, ...tool }: ToolDefinition): ToolDefinition => tool
  * of a workflow call that asks for a structured one), and asks the user (`ask_user`) only in chats in the default mode. The task tools are shell commands (`clowdy task`) for an agent that uses the `cli` door and MCP tools for one that uses `mcp`
  * (`AgentSpec.taskTools`), and so are the memory tools (`memory_*`, see `memory-tools.ts`); chat, thread and workflow tools are shell commands for every agent.
  */
-export function toolsFor(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel = 'cli'): ToolDefinition[] {
+export function toolsFor(
+    deps: ToolDeps,
+    run: Run,
+    mode: ChatMode,
+    taskChannel: TaskChannel = 'cli',
+    planChannel: TaskChannel = 'mcp'
+): ToolDefinition[] {
     // A delegated chat's role may deny Clowdy tools (`DelegationSnapshot.deny`). They are left out of the session: the bridge lists and calls only the
     // tools it was given, so neither the `clowdy` command nor the MCP server can reach them. A snapshot that cannot be read fails the turn.
     const denied = deniedToolNames(run.chatId ? getDelegationSnapshot(deps.store.db, run.chatId)?.deny : undefined);
-    return allTools(deps, run, mode, taskChannel).filter(
+    return allTools(deps, run, mode, taskChannel, planChannel).filter(
         tool => !denied.has(tool.name) && !(tool.name === 'task_start' && denied.has('thread_spawn'))
     );
 }
@@ -141,7 +148,13 @@ function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolD
     );
 }
 
-function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {
+function allTools(
+    deps: ToolDeps,
+    run: Run,
+    mode: ChatMode,
+    taskChannel: TaskChannel,
+    planChannel: TaskChannel
+): ToolDefinition[] {
     // A project linked to a collaboration backend Space has its canonical tasks there: the same tool names call the backend.
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
     const tasks = link ? linkedTaskTools(deps, run, link) : [];
@@ -149,6 +162,8 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
     // Memory: a root chat reads and writes, a thread reads, a workflow worker gets none; off, or with no scope reachable, none at all.
     const role = memoryRoleOf(chat);
     const memory = role ? memoryTools(deps, run, role) : [];
+    const planTool =
+        !chat?.workflowRunId && !run.parentRunId && run.origin !== 'native' ? planUpdateTool(deps, run) : undefined;
     const allowAskUser =
         !chat?.parentChatId &&
         Boolean(
@@ -178,6 +193,7 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
             : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(taskChannel === 'mcp' ? memory.map(asMcp) : memory),
+        ...(planTool ? [planChannel === 'mcp' ? asMcp(planTool) : planTool] : []),
         ...(run.chatId
             ? [
                   ...threadTools(deps, run),

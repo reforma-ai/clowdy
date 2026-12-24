@@ -860,7 +860,8 @@ export class RunDriver {
                     config.systemSkillsDir,
                     policy,
                     readGitAutoSync(this.deps.store.db),
-                    nativeSubagents
+                    nativeSubagents,
+                    this.deps.agents.planChannel(run.engine)
                 ),
                 memory,
                 !readClowdyWorkflowsEnabled(this.deps.store.db) &&
@@ -1164,6 +1165,14 @@ export class RunDriver {
             strictModel: work.strictModel,
             effort: run.effort,
             fast: run.fast,
+            initialWorkPlan: run.workPlan,
+            getWorkPlan: () => {
+                try {
+                    return runs.require(runId).workPlan;
+                } catch {
+                    return undefined;
+                }
+            },
             title: sessionTitle(store, run, prompt, () => this.deps.chatTitles.settled(run)),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
             ...(policy.permissions && { permissionPreset: policy.permissions }),

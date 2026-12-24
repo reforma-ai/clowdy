@@ -263,6 +263,49 @@ describe('ConversationView, the live line', () => {
         expect(working()).not.toBeNull();
     });
 
+    it('shows activeTitle in the collapsed header plus explanation, priority, and description when expanded', async () => {
+        const run = runOf('r-orch-1');
+        const stream = await streamOf(run.id);
+        runInAction(() => stream.truncate(0));
+        const group = () =>
+            container.querySelector(`[role="group"][aria-label="${m.desktop_conversation_work_progress()}"]`);
+
+        await draw({
+            run: {
+                ...run,
+                workPlan: {
+                    explanation: 'Validating provider checklists',
+                    steps: [
+                        {
+                            id: 's-1',
+                            title: 'Run tests',
+                            activeTitle: 'Running tests',
+                            status: 'in_progress',
+                            priority: 'high',
+                            description: 'Check mapper and UI specs',
+                        },
+                        {
+                            id: 's-1',
+                            title: 'Verify build',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            },
+            stream,
+        });
+
+        const toggle = group()?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        expect(toggle?.textContent).toContain('Running tests');
+
+        await act(async () => toggle?.click());
+        expect(group()?.textContent).toContain('Validating provider checklists');
+        expect(group()?.textContent).toContain('Run tests');
+        expect(group()?.textContent).toContain('Verify build');
+        expect(group()?.textContent).toContain('Check mapper and UI specs');
+        expect(group()?.querySelector('[role="img"][aria-label]')).not.toBeNull();
+    });
+
     it('updates the latest child-agent status while the parent checklist stays the same', async () => {
         const run: Run = {
             ...runOf('r-orch-1'),

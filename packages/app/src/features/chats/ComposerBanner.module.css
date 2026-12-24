@@ -42,6 +42,16 @@
     padding: var(--spacing-xxs) var(--spacing-xs);
 }
 
+.listNote {
+    padding: var(--spacing-2) var(--spacing-lg);
+}
+
+.stepEnd {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+}
+
 /* The label sits 8px inside the hover plate, which is 4px inside the banner. */
 .list {
     --clowdy-listbox-item-padding-inline: var(--spacing-md);

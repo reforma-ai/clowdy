@@ -2,8 +2,14 @@ import { createHash } from 'node:crypto';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 
 import { couldBeQuotaBannerPrefix, parseQuotaBanner } from './failure';
+import {
+    isSingleClowdyPlanCommand,
+    type NativeWorkPlanTracker,
+    normalizeWorkPlan,
+    type RawWorkPlanStep,
+} from './work-plan';
 
-import type { CacheUsage, ToolImageData, WorkPlanStep } from '@clowdy/protocol';
+import type { CacheUsage, ToolImageData, WorkPlan } from '@clowdy/protocol';
 import type { EngineEvent } from '../types';
 
 /*
@@ -230,7 +236,9 @@ export class ToolLedger {
     /** `toolNames`: the tools the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     constructor(
         private toolNames: readonly string[],
-        private suppressedToolNames: readonly string[] = []
+        private suppressedToolNames: readonly string[] = [],
+        private workPlans?: NativeWorkPlanTracker,
+        private getWorkPlan?: () => WorkPlan | undefined
     ) {}
 
     get(id: string): Tool | undefined {
@@ -307,6 +315,12 @@ export class ToolLedger {
      * nothing when the update changes nothing of what was last said.
      */
     apply(update: ToolFacts, agentId?: string): ToolEvent | undefined {
+        const events = this.applyEvents(update, agentId);
+        return events.find((event): event is ToolEvent => event.type === 'tool');
+    }
+
+    /** Takes one update of a tool call and returns any `work_plan` and `tool` events it produced. */
+    applyEvents(update: ToolFacts, agentId?: string): EngineEvent[] {
         const id = update.toolCallId;
         const known = this.tools.get(id);
         const tool: Tool = known ?? {
@@ -373,19 +387,75 @@ export class ToolLedger {
             server !== undefined
                 ? server === 'clowdy' && mcpTool === tool.name
                 : candidates.some(value => typeof value === 'string' && namesRuntimeTool(value, tool.name));
-        if (
+        const suppressPlanCli =
             agentId === undefined &&
             !tool.sent &&
-            qualified &&
-            this.toolNames.includes(tool.name) &&
-            this.suppressedToolNames.includes(tool.name)
+            this.suppressedToolNames.includes('plan_update') &&
+            (tool.name === 'Bash' || update.kind === 'execute' || !update.kind) &&
+            isSingleClowdyPlanCommand(shellCommandText(tool.input) ?? '');
+        const suppressBarePlan =
+            agentId === undefined &&
+            !tool.sent &&
+            tool.name === 'plan_update' &&
+            this.toolNames.includes('plan_update') &&
+            this.suppressedToolNames.includes('plan_update');
+        if (
+            suppressPlanCli ||
+            suppressBarePlan ||
+            (agentId === undefined &&
+                !tool.sent &&
+                qualified &&
+                this.toolNames.includes(tool.name) &&
+                this.suppressedToolNames.includes(tool.name))
         )
             this.suppressed.add(id);
+
+        const planEvents =
+            agentId === undefined && this.workPlans
+                ? (() => {
+                      if (tool.name === 'plan_update' && tool.state === 'done' && isRecord(tool.input)) {
+                          const raw = tool.input;
+                          const payload =
+                              server !== undefined && mcpTool === 'plan_update' && isRecord(raw.arguments)
+                                  ? raw.arguments
+                                  : raw;
+                          if (Array.isArray(payload.steps)) {
+                              const explanation =
+                                  typeof payload.explanation === 'string' ? payload.explanation : undefined;
+                              this.workPlans.sync(
+                                  normalizeWorkPlan(payload.steps as RawWorkPlanStep[], { explanation })
+                              );
+                          }
+                          return [];
+                      }
+                      if (
+                          tool.state === 'done' &&
+                          this.getWorkPlan &&
+                          (tool.name === 'Bash' || update.kind === 'execute' || !update.kind) &&
+                          isSingleClowdyPlanCommand(shellCommandText(tool.input) ?? '')
+                      ) {
+                          this.workPlans.sync(this.getWorkPlan() ?? { steps: [] });
+                          return [];
+                      }
+                      const observed = this.workPlans.observe({
+                          toolCallId: id,
+                          toolName: tool.name,
+                          rawNames: candidates,
+                          input: tool.input,
+                          output: tool.output,
+                          state: tool.state,
+                          runtimeTools: this.toolNames,
+                      });
+                      if (observed.intercepted && !tool.sent) this.suppressed.add(id);
+                      return observed.events;
+                  })()
+                : [];
+
         // Keep failed and cancelled provider calls: they may have failed before the daemon created its row.
         // A dispatched failure can therefore appear twice, but an early failure remains visible.
         if (this.suppressed.has(id) && tool.state !== 'error') {
             tool.images = undefined;
-            return undefined;
+            return planEvents;
         }
 
         const event: ToolEvent = {
@@ -403,7 +473,7 @@ export class ToolLedger {
         const signature = createHash('sha256').update(JSON.stringify(event)).digest('hex');
 
         if (signature === tool.sent) {
-            return undefined;
+            return planEvents;
         }
 
         tool.sent = signature;
@@ -420,8 +490,18 @@ export class ToolLedger {
             this.evictImages(oldest);
         }
 
-        return event;
+        return [...planEvents, event];
     }
+}
+
+function shellCommandText(input: unknown): string | undefined {
+    if (typeof input === 'string') return input;
+    if (!isRecord(input)) return undefined;
+    for (const key of ['command', 'cmd', 'CommandLine']) {
+        const value = input[key];
+        if (typeof value === 'string' && value.trim()) return value;
+    }
+    return undefined;
 }
 
 /**
@@ -893,29 +973,11 @@ export class Gauges {
 
 /** Keep provider checklist snapshots compact in the run and event feed. */
 export function workPlanOf(
-    entries: readonly { content: string; status: string }[],
+    entries: readonly RawWorkPlanStep[],
     id?: string
 ): Extract<EngineEvent, { type: 'work_plan' }> {
-    const key =
-        id !== undefined && (id.length > 256 || id.startsWith('sha256:'))
-            ? `sha256:${createHash('sha256').update(id).digest('hex')}`
-            : id;
     return {
         type: 'work_plan',
-        plan: {
-            ...(key !== undefined && { id: key }),
-            steps: entries.slice(0, 32).flatMap<WorkPlanStep>(({ content, status }) => {
-                const title = content.trim().slice(0, 500);
-                if (!title) return [];
-                switch (status) {
-                    case 'completed':
-                    case 'in_progress':
-                    case 'cancelled':
-                        return [{ title, status }];
-                    default:
-                        return [{ title, status: 'pending' }];
-                }
-            }),
-        },
+        plan: normalizeWorkPlan(entries, { id }),
     };
 }

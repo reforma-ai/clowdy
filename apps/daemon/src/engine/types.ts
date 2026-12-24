@@ -155,6 +155,10 @@ export interface EngineStartOptions {
     promptSuggestions?: boolean;
     /** Tools the runtime executes itself. The engine exposes them to the model and calls `execute`. */
     tools: ToolDefinition[];
+    /** Existing run checklist when continuing or resuming across turns. */
+    initialWorkPlan?: WorkPlan;
+    /** Reads the live run checklist after a `clowdy plan update` CLI command completes. */
+    getWorkPlan?: () => WorkPlan | undefined;
     /** Clowdy-configured MCP servers passed into the session alongside the internal bridge. */
     mcpServers?: McpServerConfig[];
     /** Tools of the agent's own that this session may not have (a delegated role's denial); absent or empty denies none. */

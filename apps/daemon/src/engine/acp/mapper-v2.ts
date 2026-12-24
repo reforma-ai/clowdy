@@ -23,6 +23,7 @@ import {
     workPlanOf,
 } from './mapper-core';
 import { TIMED_TOOLS, timingOf } from './timed';
+import { NativeWorkPlanTracker } from './work-plan';
 
 import type {
     CompactionUpdate,
@@ -138,9 +139,17 @@ export class UpdateMapperV2 {
     /** The start of a message that may be that repeat, held back (Claude's adapter says it as one chunk) until it is clear whether it is. */
     private held?: { id: string; text: string };
     private quota = new QuotaBannerFilter();
+    private workPlans?: NativeWorkPlanTracker;
 
     constructor(options: MapperOptions) {
-        this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
+        const suppressPlan = options.suppressPlanRows !== false;
+        this.workPlans = suppressPlan ? new NativeWorkPlanTracker(options.initialWorkPlan) : undefined;
+        this.tools = new ToolLedger(
+            options.toolNames,
+            [...(options.suppressBrowserRows === false ? [] : ['browser']), ...(suppressPlan ? ['plan_update'] : [])],
+            this.workPlans,
+            suppressPlan ? options.getWorkPlan : undefined
+        );
         this.gauges = new Gauges(options.log, options.compactWindow, options.model);
         this.costBefore = options.costBefore;
     }
@@ -223,11 +232,15 @@ export class UpdateMapperV2 {
 
         if (SessionUpdate.isPlanUpdate(update)) {
             const { plan } = update;
-            return [workPlanOf(PlanUpdateContent.isItems(plan) ? plan.entries : [], plan.planId)];
+            const event = workPlanOf(PlanUpdateContent.isItems(plan) ? plan.entries : [], plan.planId);
+            this.workPlans?.sync(event.plan);
+            return [event];
         }
 
         if (SessionUpdate.isPlanRemoved(update)) {
-            return [workPlanOf([], update.planId)];
+            const event = workPlanOf([], update.planId);
+            this.workPlans?.sync(event.plan);
+            return [event];
         }
 
         if (SessionUpdate.isTerminalUpdate(update)) {
@@ -643,7 +656,7 @@ export class UpdateMapperV2 {
 
     private show(toolCallId: string, call: Call, agentId?: string, clearEvicted = false): EngineEvent[] {
         const images = boundImageContent(call.content);
-        const event = this.tools.apply(
+        return this.tools.applyEvents(
             {
                 toolCallId,
                 name: call.name,
@@ -666,8 +679,6 @@ export class UpdateMapperV2 {
             },
             agentId
         );
-
-        return event ? [event] : [];
     }
 
     /** Evict the least recently updated image snapshots after their event was handed to the writer. */
