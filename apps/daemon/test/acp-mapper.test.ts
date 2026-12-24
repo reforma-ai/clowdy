@@ -70,100 +70,49 @@ test('ACP v1 publishes its execution checklist and an empty replacement', () => 
     ]);
 });
 
-test('optional browser row suppression retains ledger identity and unrelated tools', () => {
-    const ledger = new ToolLedger(['browser', 'task_create'], ['browser']);
-    expect(ledger.apply({ toolCallId: 'one', name: 'mcp__clowdy__browser', status: 'pending' })).toBeUndefined();
-    expect(
-        ledger.apply({ toolCallId: 'one', name: 'Other name', status: 'completed', rawOutput: 'result' })
-    ).toBeUndefined();
-    expect(ledger.get('one')).toMatchObject({ name: 'browser', state: 'done' });
-    expect(
-        ledger.apply({
-            toolCallId: 'codex-item-id',
-            title: 'mcp.clowdy.browser',
-            rawInput: { server: 'clowdy', tool: 'browser', arguments: { title: 'Inspect' } },
-            status: 'pending',
-        })
-    ).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'two', name: 'mcp__clowdy__task_create', status: 'pending' })).toMatchObject({
-        name: 'task_create',
-        state: 'running',
-    });
-    const ordinary = new ToolLedger(['browser']);
-    expect(ordinary.apply({ toolCallId: 'three', name: 'mcp__clowdy__browser', status: 'pending' })).toMatchObject({
-        name: 'browser',
-        state: 'running',
-    });
-    const ambiguous = new ToolLedger(['browser'], ['browser']);
-    expect(ambiguous.apply({ toolCallId: 'unknown', name: 'browser', status: 'pending' })).toMatchObject({
-        name: 'browser',
-        state: 'running',
-    });
-    const late = new ToolLedger(['browser'], ['browser']);
-    expect(late.apply({ toolCallId: 'four', title: 'Using a tool', status: 'pending' })).toMatchObject({
-        state: 'running',
-    });
-    expect(late.apply({ toolCallId: 'four', name: 'mcp__clowdy__browser', status: 'completed' })).toMatchObject({
-        name: 'browser',
-        state: 'done',
-    });
-});
-
 test("a shell command that mentions clowdy and a runtime tool's word stays the shell's call", () => {
     const command =
         'cd /Users/me/Clowdy/workspaces/clowdy && grep -n "favicon" apps/desktop/src/renderer/features/browser/*.css; ls task_create';
+    const ledger = new ToolLedger(['browser', 'task_create']);
 
-    for (const suppressed of [[], ['browser']]) {
-        const ledger = new ToolLedger(['browser', 'task_create'], suppressed);
-
-        expect(
-            ledger.apply({
-                toolCallId: 'shell',
-                title: command,
-                _meta: { claudeCode: { toolName: 'Bash' } },
-                rawInput: { command },
-                status: 'completed',
-                rawOutput: 'a.css',
-            })
-        ).toMatchObject({ name: 'Bash', state: 'done', output: 'a.css' });
-        // An agent that shows only the command, and no name of its own.
-        expect(ledger.apply({ toolCallId: 'bare', title: command, kind: 'execute', status: 'pending' })).toMatchObject({
-            name: 'Bash',
-        });
-    }
+    expect(
+        ledger.apply({
+            toolCallId: 'shell',
+            title: command,
+            _meta: { claudeCode: { toolName: 'Bash' } },
+            rawInput: { command },
+            status: 'completed',
+            rawOutput: 'a.css',
+        })
+    ).toMatchObject({ name: 'Bash', state: 'done', output: 'a.css' });
+    // An agent that shows only the command, and no name of its own.
+    expect(ledger.apply({ toolCallId: 'bare', title: command, kind: 'execute', status: 'pending' })).toMatchObject({
+        name: 'Bash',
+    });
 });
 
 test('the name of a runtime tool is recognized with its arguments after it, and only as a name', () => {
-    const ledger = new ToolLedger(['browser', 'task_create']);
+    const ledger = new ToolLedger(['task_create']);
     const name = (title: string) => ledger.apply({ toolCallId: title, title, status: 'pending' })?.name;
 
     expect([
-        name('mcp.clowdy.browser (Inspect the page)'),
+        name('mcp.clowdy.task_create (Create task)'),
         name('Tool: clowdy/task_create {"title":"x"}'),
-        name('clowdy/browser/notes.md'),
-        name('clowdy browser status'),
-    ]).toEqual(['browser', 'task_create', 'clowdy/browser/notes.md', 'clowdy browser status']);
+        name('clowdy/task_create/notes.md'),
+        name('clowdy task_create status'),
+    ]).toEqual(['task_create', 'task_create', 'clowdy/task_create/notes.md', 'clowdy task_create status']);
 });
 
-test('browser provider failures remain visible when success rows are suppressed', () => {
-    const ledger = new ToolLedger(['browser'], ['browser']);
-    const first = { server: 'clowdy', tool: 'browser', arguments: { title: 'Same' } };
-    expect(ledger.apply({ toolCallId: 'a', name: 'browser', rawInput: first, status: 'pending' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'b', name: 'browser', rawInput: first, status: 'pending' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'b', status: 'completed' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'a', status: 'failed', rawOutput: 'Permission denied' })).toMatchObject({
-        name: 'browser',
-        state: 'error',
-        error: 'Permission denied',
-    });
+test('foreign and qualified MCP tool calls resolve server and tool names', () => {
+    const ledger = new ToolLedger(['task_create']);
     expect(
         ledger.apply({
             toolCallId: 'foreign',
-            name: 'browser',
-            rawInput: { server: 'other', tool: 'browser' },
+            name: 'task_create',
+            rawInput: { server: 'other', tool: 'task_create' },
             status: 'pending',
         })
-    ).toMatchObject({ name: 'mcp__other__browser', state: 'running' });
+    ).toMatchObject({ name: 'mcp__other__task_create', state: 'running' });
     expect(
         ledger.apply({
             toolCallId: 'codex-mcp',
@@ -181,94 +130,6 @@ test('browser provider failures remain visible when success rows are suppressed'
             status: 'pending',
         })
     ).toMatchObject({ name: 'mcp__codegraph__codegraph_explore', state: 'running' });
-    expect(
-        ledger.apply({
-            toolCallId: 'conflicting',
-            title: 'mcp.clowdy.browser',
-            rawInput: { server: 'other', tool: 'browser' },
-            status: 'pending',
-        })
-    ).toMatchObject({ state: 'running' });
-    expect(
-        ledger.apply({
-            toolCallId: 'metadata-only',
-            kind: 'execute',
-            rawInput: { server: 'clowdy', tool: 'browser', arguments: {} },
-            status: 'pending',
-        })
-    ).toBeUndefined();
-    expect(
-        ledger.apply({ toolCallId: 'child', name: 'mcp__clowdy__browser', status: 'pending' }, 'child-agent')
-    ).toMatchObject({ state: 'running', agentId: 'child-agent' });
-    expect(ledger.apply({ toolCallId: 'c', name: 'mcp__clowdy__browser', status: 'pending' })).toBeUndefined();
-    expect(ledger.apply({ toolCallId: 'c', status: 'cancelled' })).toMatchObject({
-        state: 'error',
-        error: STOPPED_TOOL,
-    });
-});
-
-test('both ACP mappers suppress successful qualified browser rows while retaining failures', () => {
-    const mapper = new UpdateMapper({ toolNames: ['browser'] });
-    const first = mapper.update({
-        sessionUpdate: 'tool_call',
-        toolCallId: 'a',
-        title: 'mcp.clowdy.browser',
-        kind: 'execute',
-        status: 'pending',
-    });
-    expect(mapper.toolInput('a')).toEqual({ title: 'mcp.clowdy.browser' });
-    const done = mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
-    expect(tools([...first, ...done])).toEqual([]);
-    const errorStart = mapper.update({
-        sessionUpdate: 'tool_call',
-        toolCallId: 'b',
-        title: 'mcp__clowdy__browser',
-        kind: 'execute',
-        status: 'pending',
-    });
-    const error = mapper.update({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'failed' });
-    expect(tools([...errorStart, ...error])).toHaveLength(1);
-    const modern = new UpdateMapperV2({ toolNames: ['browser'] });
-    const start2 = modern.update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'c',
-        title: 'mcp.clowdy.browser',
-        kind: 'execute',
-        status: 'pending',
-    } as SessionUpdateV2);
-    const done2 = modern.update({
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'c',
-        status: 'completed',
-    } as SessionUpdateV2);
-    expect(tools([...start2, ...done2])).toEqual([]);
-});
-
-test('subagent browser calls remain visible in the child stream', () => {
-    const options = { toolNames: ['browser'] };
-    const parent = new UpdateMapper(options);
-    const children = new V1Subagents(parent, options);
-    children.update(
-        'root',
-        {
-            sessionUpdate: 'subagent_update',
-            sessionId: 'child',
-            _meta: { clowdyV1Subagent: { id: 'child', state: 'running' } },
-        } as unknown as SessionUpdate,
-        'root'
-    );
-    const events = children.update(
-        'child',
-        {
-            sessionUpdate: 'tool_call',
-            toolCallId: 'child-call',
-            title: 'mcp.clowdy.browser',
-            rawInput: { server: 'clowdy', tool: 'browser', arguments: { title: 'Open' } },
-            status: 'pending',
-        },
-        'root'
-    );
-    expect(tools(events)).toMatchObject([{ name: 'browser', state: 'running', agentId: 'child' }]);
 });
 
 describe('messages', () => {

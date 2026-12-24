@@ -545,7 +545,7 @@ Use nodeRepl.write(value) for text and await nodeRepl.emitImage(bytes) to emit a
                         browserOn
                             ? `
 
-The embedded browser facade is available as await cua.getTab() and uses the same site approvals as the browser tool.
+The embedded browser facade is available as await cua.getTab() and uses Clowdy site approvals.
 
 ${MANUAL.replace(
     'Each call runs in a fresh sandbox: variables do not persist.',

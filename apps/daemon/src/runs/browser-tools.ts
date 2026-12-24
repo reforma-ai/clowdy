@@ -41,71 +41,55 @@ export function browserTools(
         title: z.string().trim().min(1).max(120),
         code: z.string().refine(value => Buffer.byteLength(value, 'utf8') <= 32 * 1024, 'Script exceeds 32 KiB'),
     });
-    const execute =
-        (cli: boolean) =>
-        async ({ code, title }: z.infer<typeof schema>, signal: AbortSignal) => {
-            if (!cli && !browserEnabled()) throw new Error(BROWSER_DISABLED_MESSAGE);
-            const started =
-                store && beginBrowserCall(store, run.id, title, cli ? code : undefined, cli ? 'computer' : undefined);
-            try {
-                const result = await repl.execute(code, signal, title, cli, computerSkillAvailable);
-                if (signal.aborted) throw new Error('Browser call was cancelled');
-                const outgoing = result.images?.length
-                    ? withResultImages(new String(result.text), result.images)
-                    : result.text;
-                if (store && started) {
-                    const navigationUrl = openedSiteUrl(result.navigation?.url);
-                    const screenshot = result.uiImage ?? result.images?.at(-1);
-                    finishBrowserCall(store, started, {
-                        state: 'done',
-                        ...(cli && { surface: result.usedBrowser ? 'browser' : 'computer' }),
-                        ...(cli && { output: result.display }),
-                        ...(screenshot && { screenshot }),
-                        ...(navigationUrl && {
-                            navigationUrl,
-                            pageTitle: result.navigation?.title,
-                            tabId: result.navigation?.tabId,
-                        }),
-                        operations: result.operations,
-                    });
-                }
-                return outgoing;
-            } catch (error) {
-                const message = error instanceof Error ? error.message : '';
-                const replError = error instanceof BrowserReplError ? error : undefined;
-                const reason = signal.aborted
-                    ? 'cancelled'
-                    : message.startsWith('Site access was denied')
-                      ? 'denied'
-                      : message === 'Browser call timed out'
-                        ? 'timed_out'
-                        : message === BROWSER_ERROR.paused
-                          ? 'paused'
-                          : 'failed';
-                if (store && started)
-                    finishBrowserCall(store, started, {
-                        state: 'error',
-                        reason,
-                        ...(cli && { surface: replError?.usedBrowser ? 'browser' : 'computer' }),
-                        ...(replError?.operations.length && { operations: replError.operations }),
-                    });
-                throw error;
+    const execute = async ({ code, title }: z.infer<typeof schema>, signal: AbortSignal) => {
+        const started = store && beginBrowserCall(store, run.id, title, code, 'computer');
+        try {
+            const result = await repl.execute(code, signal, title, true, computerSkillAvailable);
+            if (signal.aborted) throw new Error('Browser call was cancelled');
+            const outgoing = result.images?.length
+                ? withResultImages(new String(result.text), result.images)
+                : result.text;
+            if (store && started) {
+                const navigationUrl = openedSiteUrl(result.navigation?.url);
+                const screenshot = result.uiImage ?? result.images?.at(-1);
+                finishBrowserCall(store, started, {
+                    state: 'done',
+                    surface: result.usedBrowser ? 'browser' : 'computer',
+                    output: result.display,
+                    ...(screenshot && { screenshot }),
+                    ...(navigationUrl && {
+                        navigationUrl,
+                        pageTitle: result.navigation?.title,
+                        tabId: result.navigation?.tabId,
+                    }),
+                    operations: result.operations,
+                });
             }
-        };
+            return outgoing;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : '';
+            const replError = error instanceof BrowserReplError ? error : undefined;
+            const reason = signal.aborted
+                ? 'cancelled'
+                : message.startsWith('Site access was denied')
+                  ? 'denied'
+                  : message === 'Browser call timed out'
+                    ? 'timed_out'
+                    : message === BROWSER_ERROR.paused
+                      ? 'paused'
+                      : 'failed';
+            if (store && started)
+                finishBrowserCall(store, started, {
+                    state: 'error',
+                    reason,
+                    surface: replError?.usedBrowser ? 'browser' : 'computer',
+                    ...(replError?.operations.length && { operations: replError.operations }),
+                });
+            throw error;
+        }
+    };
     const browserOn = browserEnabled();
     return [
-        ...(browserOn
-            ? [
-                  defineTool(
-                      'browser',
-                      computerSkillAvailable
-                          ? 'Control the embedded browser with JavaScript. Read clowdy:computer-use for the browser guide. tab.setViewport({width, height, mobile?, deviceScaleFactor?}) draws the page at a device size, tab.resetViewport() ends it. Use a short title in the user’s language.'
-                          : 'Control the embedded browser with JavaScript. Start with await tab.attachSelected() for the selected browser tab or await tab.goto("https://example.com/") to open a URL. The first script run includes a guide. tab.setViewport({width, height, mobile?, deviceScaleFactor?}) draws the page at a device size, tab.resetViewport() ends it. Use a short title in the user’s language.',
-                      schema,
-                      execute(false)
-                  ),
-              ]
-            : []),
         defineTool(
             'computer_js',
             browserOn
@@ -118,7 +102,7 @@ export function browserTools(
                           : 'Bindings persist in this chat until 30 minutes idle; a failed call keeps them and a top-level let or const can be declared again. A final expression or a return at the end gives the result. Use cua.listApps(), let app = await cua.getApp("Finder"), then await app.getAXState() or app.getScreenshot(), app.click(index or [x,y]), app.typeText(text, index?), app.pressKey(key), and app.scroll(target, direction, distance?; 1 to 100, or {pixels: n} with coordinates). Coordinates refer to the latest screenshot of the selected window. Event-based input requires the target window to be frontmost; verify unconfirmed input. Open an installed app with cua.launchApp(name) and bring a running one forward with app.activate(); activating can switch the user’s desktop, and the user’s app policy can refuse either. Unsupported methods and options report an error. '
                   }Use a short title in the user’s language.`,
             schema,
-            execute(true),
+            execute,
             { cli: {} }
         ),
     ];

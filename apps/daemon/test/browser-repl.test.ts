@@ -1193,13 +1193,13 @@ test('the computer skill suppresses both manuals, preserving results and fallbac
     expect((await fallback.execute('return 7', signal())).text).toContain('Browser JavaScript:');
 });
 
-test('the browser MCP tool omits its guide when the computer skill is available', async () => {
+test('computer_js omits its guide when the computer skill is available', async () => {
     const broker = new BrowserBroker();
     brokers.push(broker);
     const tool = browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as never, undefined, undefined, true)[0]!;
     const result = await tool.execute({ title: 'Result', code: 'return 7' }, signal());
     expect(String(result)).toContain('7');
-    expect(String(result)).not.toContain('Browser JavaScript:');
+    expect(String(result)).not.toContain('Computer JavaScript on macOS:');
 });
 
 test('navigation and actions return useful outcomes when the desktop supplies only metadata', async () => {

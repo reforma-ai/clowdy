@@ -43,7 +43,7 @@ export class BrowserSettingsStore {
         makeAutoObservable<BrowserSettingsStore, 'transport' | 'storage'>(this, { transport: false, storage: false });
     }
 
-    /** The built-in browser is on: the Browser tab, its shortcuts and the ways to open a page in it show, and agents get the browser tool. */
+    /** The built-in browser is on: the Browser tab, its shortcuts and the ways to open a page in it show, and agents can control the embedded browser. */
     get enabled(): boolean {
         if (this.#forcedDisabled) return false;
         return this.settings?.enabled ?? this.#kept ?? true;

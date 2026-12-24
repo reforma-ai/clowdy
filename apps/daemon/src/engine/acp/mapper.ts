@@ -89,8 +89,6 @@ export interface MapperOptions {
     model?: string;
     /** The tool names the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     toolNames: readonly string[];
-    /** Child sessions retain provider rows because their daemon-owned row belongs to the parent run. */
-    suppressBrowserRows?: boolean;
     /** The session's cost in USD before this prompt, or `undefined` when unknown (a resumed session this daemon never measured). */
     costBefore?: number;
     /** Emit the agent's `messageId` on closed messages so fork/edit rewind points can be recorded. */
@@ -122,7 +120,7 @@ export class UpdateMapper {
 
     constructor(private options: MapperOptions) {
         this.message = new Message(Boolean(options.fork));
-        this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
+        this.tools = new ToolLedger(options.toolNames);
         this.gauges = new Gauges(options.log, options.compactWindow, options.model);
     }
 

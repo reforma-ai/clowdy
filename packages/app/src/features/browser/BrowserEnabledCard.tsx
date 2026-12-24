@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { useRootStore } from '../../stores';
 
 /**
- * The card at the top of Settings > Browser: the switch that turns the built-in browser off, which removes the Browser tab and every way to it and stops agents from getting the browser tool.
+ * The card at the top of Settings > Browser: the switch that turns the built-in browser off, which removes the Browser tab and every way to it and blocks agent access to the embedded browser.
  * The switch is the daemon's setting (`BrowserSettingsStore`), so it waits for the daemon's answer before it can be moved, and says when it could not read or confirm it.
  */
 export const BrowserEnabledCard = observer(function BrowserEnabledCard() {

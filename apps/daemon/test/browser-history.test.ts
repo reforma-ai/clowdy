@@ -57,50 +57,44 @@ async function setupActive() {
     return { h, runId, otherRunId };
 }
 
-test('a browser call rejected by input validation remains visible before dispatch', async () => {
+test('a computer_js call rejected by input validation leaves no row before dispatch', async () => {
     const { h, runId } = await setupActive();
     const tool = browserTools(new BrowserBroker(), h.run(runId), h.daemon.services.runs, h.store)[0]!;
-    const ledger = new ToolLedger(['browser'], ['browser']);
-    expect(
-        ledger.apply({ toolCallId: 'provider-call', title: 'mcp.clowdy.browser', status: 'pending' })
-    ).toBeUndefined();
     const error = await tool.execute({ code: 'return 1' }, new AbortController().signal).then(
         () => '',
         reason => (reason instanceof Error ? reason.message : '')
     );
-    expect(error).toContain('Invalid input for browser');
+    expect(error).toContain('Invalid input for computer_js');
     expect(
         listItems(h.store.db, runId, 0).filter(row => row.body.kind === 'tool' && row.body.name === 'browser')
     ).toHaveLength(0);
-    expect(ledger.apply({ toolCallId: 'provider-call', status: 'failed', rawOutput: error })).toMatchObject({
-        name: 'browser',
-        state: 'error',
-        error,
-    });
 });
 
-test('a browser script that needs no page settles its one call row', async () => {
+test('a computer_js script that needs no page settles its one call row', async () => {
     const { h, runId } = await setupActive();
     const run = h.run(runId);
     const tool = browserTools(new BrowserBroker(), run, h.daemon.services.runs, h.store)[0]!;
-    expect(tool.description).toContain('tab.goto(');
-    expect(tool.description).toContain('tab.attachSelected()');
+    expect(tool.description).toContain('cua.getTab(');
+    expect(tool.description).toContain('cua.listApps()');
     const result = await tool.execute({ title: 'Check', code: 'return "finished"' }, new AbortController().signal);
     const next = await tool.execute({ title: 'Check again', code: 'return "again"' }, new AbortController().signal);
     const rows = (await (await h.fetch(ROUTES.runItems(runId))).json()) as StreamItem[];
     const browser = rows.filter(row => row.body.kind === 'tool' && row.body.name === 'browser');
     expect(browser).toHaveLength(2);
     expect(result).toContain('finished');
-    expect(result).toContain('Browser JavaScript:');
+    expect(result).toContain('Computer JavaScript on macOS:');
     expect(next).toBe('again');
-    expect(browser[0]!.body).toMatchObject({ state: 'done', input: { title: 'Check' } });
-    expect(browser[0]!.body).not.toHaveProperty('output');
+    expect(browser[0]!.body).toMatchObject({
+        state: 'done',
+        input: { title: 'Check', code: 'return "finished"', surface: 'computer' },
+        output: expect.stringContaining('finished'),
+    });
 });
 
 test('a computer call records its title, code and result', async () => {
     const { h, runId } = await setupActive();
     const broker = new BrowserBroker();
-    const tool = browserTools(broker, h.run(runId), h.daemon.services.runs, h.store)[1]!;
+    const tool = browserTools(broker, h.run(runId), h.daemon.services.runs, h.store)[0]!;
     await tool.execute({ title: 'Compute', code: '6 * 7' }, new AbortController().signal);
     const row = listItems(h.store.db, runId, 0).find(item => item.body.kind === 'tool' && item.body.name === 'browser');
     expect(row?.body).toMatchObject({
@@ -265,7 +259,7 @@ test('a thumbnail from a newly reached site is withheld when approval is denied'
 });
 
 test.each(['refused', 'cancelled'] as const)(
-    'a browser tool call settles its single row without page content when %s',
+    'a computer_js browser call settles its single row without page content when %s',
     async outcome => {
         const { h, runId } = await setupActive();
         const run = h.run(runId);

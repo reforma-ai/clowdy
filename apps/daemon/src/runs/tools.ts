@@ -174,7 +174,7 @@ function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskCha
                   deps.store,
                   computerSkillAvailable(deps.config.systemSkillsDir),
                   () => readBrowserEnabled(deps.store.db)
-              ).filter(tool => tool.name !== 'browser' || deps.browser?.connected)
+              )
             : []),
         ...(taskChannel === 'mcp' ? tasks.map(asMcp) : tasks),
         ...(taskChannel === 'mcp' ? memory.map(asMcp) : memory),

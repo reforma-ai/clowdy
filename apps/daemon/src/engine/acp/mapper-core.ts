@@ -223,15 +223,11 @@ export interface Tool {
 /** The tool calls of one prompt, by id. */
 export class ToolLedger {
     private tools = new Map<string, Tool>();
-    private suppressed = new Set<string>();
     private imageCache = new Map<string, number>();
     private imageCacheSize = 0;
 
     /** `toolNames`: the tools the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
-    constructor(
-        private toolNames: readonly string[],
-        private suppressedToolNames: readonly string[] = []
-    ) {}
+    constructor(private toolNames: readonly string[]) {}
 
     get(id: string): Tool | undefined {
         return this.tools.get(id);
@@ -316,7 +312,7 @@ export class ToolLedger {
             ...(agentId !== undefined && { agentId }),
         };
 
-        if (!this.suppressed.has(id)) tool.name = this.nameOf(update, known?.name);
+        tool.name = this.nameOf(update, known?.name);
 
         if (update.rawInput !== undefined && update.rawInput !== null) {
             tool.input = update.rawInput;
@@ -351,42 +347,6 @@ export class ToolLedger {
         }
 
         this.tools.set(id, tool);
-
-        // The outer tool owns its own row only when its lifecycle is wired. Keep the ledger entry for updates and approvals.
-        const claude = (update._meta?.claudeCode as { toolName?: unknown } | undefined)?.toolName;
-        const candidates = [update.name, update.title, typeof claude === 'string' ? claude : undefined];
-        const input = isRecord(update.rawInput) ? update.rawInput : undefined;
-        const server =
-            typeof input?.server === 'string'
-                ? input.server
-                : typeof input?.ServerName === 'string'
-                  ? input.ServerName
-                  : undefined;
-        const mcpTool =
-            typeof input?.tool === 'string'
-                ? input.tool
-                : typeof input?.ToolName === 'string'
-                  ? input.ToolName
-                  : undefined;
-        // When a provider identifies the server explicitly, do not trust an inconsistent title to override it.
-        const qualified =
-            server !== undefined
-                ? server === 'clowdy' && mcpTool === tool.name
-                : candidates.some(value => typeof value === 'string' && namesRuntimeTool(value, tool.name));
-        if (
-            agentId === undefined &&
-            !tool.sent &&
-            qualified &&
-            this.toolNames.includes(tool.name) &&
-            this.suppressedToolNames.includes(tool.name)
-        )
-            this.suppressed.add(id);
-        // Keep failed and cancelled provider calls: they may have failed before the daemon created its row.
-        // A dispatched failure can therefore appear twice, but an early failure remains visible.
-        if (this.suppressed.has(id) && tool.state !== 'error') {
-            tool.images = undefined;
-            return undefined;
-        }
 
         const event: ToolEvent = {
             type: 'tool',

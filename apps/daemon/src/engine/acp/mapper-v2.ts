@@ -140,7 +140,7 @@ export class UpdateMapperV2 {
     private quota = new QuotaBannerFilter();
 
     constructor(options: MapperOptions) {
-        this.tools = new ToolLedger(options.toolNames, options.suppressBrowserRows === false ? [] : ['browser']);
+        this.tools = new ToolLedger(options.toolNames);
         this.gauges = new Gauges(options.log, options.compactWindow, options.model);
         this.costBefore = options.costBefore;
     }
