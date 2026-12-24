@@ -687,7 +687,7 @@ describe('pull requests in Source Control', () => {
             await press(syncMenu());
             await settle();
         }
-        const create = menuItems().find(item => item.dataset.key === 'create-pull-request');
+        const create = menuItems().find(item => ['github', 'create-pull-request'].includes(item.dataset.key ?? ''));
         if (create && create.getAttribute('aria-expanded') !== 'true') {
             await key(create, 'ArrowRight');
             await settle();

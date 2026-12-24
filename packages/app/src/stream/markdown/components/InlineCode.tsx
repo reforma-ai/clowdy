@@ -1,8 +1,9 @@
 import { Chip } from '@clowdy/components/Chip';
 import { observer } from 'mobx-react-lite';
-import { isValidElement, use, useEffect, useState } from 'react';
+import { Fragment, isValidElement, use, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../../daemon/usePlaceTransport';
+import { ATTACHMENT_REFERENCE, CHAT_REFERENCE, COMMENT_REFERENCE } from '../../../features/chats/attachmentReferences';
 import { SkillChip } from '../../../features/chats/MentionChip';
 import { currentPlace } from '../../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../../stores';
@@ -54,12 +55,63 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const text = plainText(children);
     const lines = typeof dataLines === 'string' && dataLines ? dataLines : undefined;
     const relativeFileLink = dataFileLink === 'relative';
+    const renderReferenceToken = (token: string) => {
+        if (annotations && COMMENT_REFERENCE.test(token)) {
+            const index = annotations.findIndex(item => item.id === token.slice('browser-comment:'.length));
+            if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;
+        }
+        if (attachments && ATTACHMENT_REFERENCE.test(token)) return <AttachmentReference text={token} />;
+        const target = chatOfId?.(token.trim());
+        if (target) {
+            return (
+                <ClipboardChip
+                    mention={{
+                        id: `chat:${target.id}`,
+                        label: target.title,
+                        kind: 'chat',
+                        trigger: '@',
+                        data: { chatId: target.id, title: target.title },
+                    }}
+                >
+                    <ChatReferenceChip chat={target} />
+                </ClipboardChip>
+            );
+        }
+        return undefined;
+    };
+
+    if (!dataChatLink && !dataFileLink && text.includes('``')) {
+        const tokens = text.split('``');
+        if (
+            tokens.every(
+                token => COMMENT_REFERENCE.test(token) || ATTACHMENT_REFERENCE.test(token) || CHAT_REFERENCE.test(token)
+            )
+        ) {
+            const rendered = tokens.map(renderReferenceToken);
+            if (rendered.some(node => node !== undefined)) {
+                return (
+                    <>
+                        {rendered.map((node, index) => (
+                            <Fragment key={index}>
+                                {index > 0 && ' '}
+                                {node ?? (
+                                    <code data-streamdown="inline-code" {...rest}>
+                                        {tokens[index]}
+                                    </code>
+                                )}
+                            </Fragment>
+                        ))}
+                    </>
+                );
+            }
+        }
+    }
+
     if (annotations && text.startsWith('browser-comment:')) {
         const index = annotations.findIndex(item => item.id === text.slice('browser-comment:'.length));
         if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;
     }
-    if (attachments && /^attachment:[a-zA-Z0-9_-]+:(?:Image|Attachment) [1-9][0-9]*$/.test(text))
-        return <AttachmentReference text={text} />;
+    if (attachments && ATTACHMENT_REFERENCE.test(text)) return <AttachmentReference text={text} />;
     const chatLinkId = typeof dataChatLink === 'string' ? dataChatLink.trim() : '';
     const chat = chatOfId?.(chatLinkId || text.trim());
 

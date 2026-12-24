@@ -266,6 +266,37 @@ describe('Markdown', () => {
         expect(html(text)).toContain('data-streamdown="inline-code"');
     });
 
+    it('splits adjacent attachment references inside a single inline code span', () => {
+        const files = [
+            { id: 'att_1', name: 'one.png', mediaType: 'image/png', size: 1 },
+            { id: 'att_2', name: 'two.png', mediaType: 'image/png', size: 1 },
+        ];
+        const out = renderToStaticMarkup(
+            <RootStoreProvider value={store}>
+                <StreamLinksContext value={{}}>
+                    <AttachmentReferences value={files}>
+                        <Markdown text={'Two `attachment:att_1:Image 1``attachment:att_2:Image 2`'} fromPerson />
+                    </AttachmentReferences>
+                </StreamLinksContext>
+            </RootStoreProvider>
+        );
+        expect(out).toContain('title="one.png"');
+        expect(out).toContain('title="two.png"');
+        expect(out).not.toContain('attachment:att_1');
+
+        const partial = renderToStaticMarkup(
+            <RootStoreProvider value={store}>
+                <StreamLinksContext value={{}}>
+                    <AttachmentReferences value={[files[0]!]}>
+                        <Markdown text={'Mixed `attachment:att_1:Image 1``cht_missing`'} fromPerson />
+                    </AttachmentReferences>
+                </StreamLinksContext>
+            </RootStoreProvider>
+        );
+        expect(partial).toContain('title="one.png"');
+        expect(partial).toContain('<code data-streamdown="inline-code">cht_missing</code>');
+    });
+
     describe('chips', () => {
         const links: StreamLinks = {
             taskOfKey: key => (key === 'CAR-24' ? { id: 't-24', key, title: 'Rebuild the form' } : undefined),

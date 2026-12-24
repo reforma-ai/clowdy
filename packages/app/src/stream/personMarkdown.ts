@@ -1,6 +1,11 @@
 import { codeBlockFromText, docToPlainText, singleBacktickCode } from '@clowdy/components/RichInput';
 import { isKnownFileExtension } from '@clowdy/lib';
 
+import {
+    ADJACENT_REFERENCE_RUN,
+    ADJACENT_REFERENCE_RUN_SOURCE,
+    CHAT_REFERENCE_SOURCE,
+} from '../features/chats/attachmentReferences';
 import { chipLabelFromPath, isDirectoryPath } from './markdown/chipPath';
 import { isFilePathLike, normalizeFileReferencePath } from './markdown/codeCitation';
 
@@ -10,16 +15,17 @@ import type { StreamLinks } from './StreamLinks';
 export const AT_WORD_START = '(?<![^\\s(\\[{"\'])';
 export const INLINE_CODE_SPAN = `(?<![\\\\\`])(\`{2,})(?!\`).+?(?<!\`)\\1(?!\`)|${singleBacktickCode.source}|(?<![\\\\\`])\`+`;
 export const FILE_MENTION = `${AT_WORD_START}@"([^"\\n]+)"|${AT_WORD_START}@(\\S+)`;
-export const CHAT_ID_MENTION = `${AT_WORD_START}(cht_[0-9A-Za-z]+)(?![\\w-])`;
+export const CHAT_ID_MENTION = `${AT_WORD_START}(${CHAT_REFERENCE_SOURCE})(?![\\w-])`;
 
 /**
  * What changes in a line, or what is left as written, in the order the pattern tries them:
- * an inline code span (left alone), a quoted file mention (`@"my notes.md"`), a file mention (`@src/a.ts`),
+ * adjacent backticked references (separated so Markdown parses each chip), an inline code span (left alone),
+ * a quoted file mention (`@"my notes.md"`), a file mention (`@src/a.ts`),
  * something shaped like a task key (`CAR-24`, not the start of `CAR-24-form`), a chat ID (`cht_...`) and a skill as an agent is asked for it (`/review`, or
  * `$review` for Codex; not the start of `/review.md` or `/review/a`, and the dot that ends a sentence is not its own).
  */
 const TOKEN = new RegExp(
-    `${INLINE_CODE_SPAN}|${FILE_MENTION}|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${CHAT_ID_MENTION}|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
+    `${ADJACENT_REFERENCE_RUN_SOURCE}|${INLINE_CODE_SPAN}|${FILE_MENTION}|${AT_WORD_START}([A-Z][A-Z0-9]*-\\d+)(?![\\w-])|${CHAT_ID_MENTION}|${AT_WORD_START}[/$]([A-Za-z][\\w-]*(?::[\\w-]+)?)(?![\\w/:-]|\\.\\w)`,
     'g'
 );
 
@@ -135,7 +141,16 @@ function chipText(
     { taskOfKey, skillOfName, chatOfId }: Lookups
 ): string {
     if (multiBacktickSpan !== undefined || singleBacktickSpan !== undefined) return match;
-    if (match.startsWith('`')) return '\\`'.repeat(match.length);
+    if (match.startsWith('`')) {
+        if (ADJACENT_REFERENCE_RUN.test(match)) {
+            const tokens = match.slice(1, -1).split('``');
+            return tokens.some(token => !token.startsWith('cht_') || chatOfId?.(token))
+                ? tokens.map(token => `\`${token}\``).join(' ')
+                : match;
+        }
+
+        return '\\`'.repeat(match.length);
+    }
 
     if (key !== undefined) {
         return taskOfKey?.(key) ? `\`${key}\`` : match;

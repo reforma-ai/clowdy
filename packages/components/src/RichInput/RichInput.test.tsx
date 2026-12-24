@@ -311,5 +311,31 @@ describe('RichInput', () => {
             expect(chip()?.tagName).toBe('B');
             expect(chip()?.textContent).toBe('two hero.tsx');
         });
+
+        it('should insert a space before a mention placed immediately after another mention', async () => {
+            const ref = await draw();
+            const editor = (host.querySelector('[contenteditable="true"]') as HTMLElement & { editor: Editor }).editor;
+            const second: ComposerMentionAttrs = { id: 'b', label: 'utils.ts', kind: 'file', trigger: '@' };
+
+            await act(async () => ref.current!.insertMentions([mention]));
+            // Place cursor immediately after the first mention (before its trailing space).
+            await act(async () => {
+                editor.commands.setTextSelection(2);
+            });
+            await act(async () => ref.current!.insertMentions([second]));
+
+            expect(ref.current!.getDoc().content?.[0]?.content).toEqual([
+                expect.objectContaining({
+                    type: 'composerMention',
+                    attrs: expect.objectContaining({ id: 'file:hero.tsx', label: 'hero.tsx' }),
+                }),
+                { type: 'text', text: ' ' },
+                expect.objectContaining({
+                    type: 'composerMention',
+                    attrs: expect.objectContaining({ id: 'b', label: 'utils.ts' }),
+                }),
+                { type: 'text', text: '  ' },
+            ]);
+        });
     });
 });

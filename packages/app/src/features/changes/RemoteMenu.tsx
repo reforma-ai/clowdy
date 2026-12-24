@@ -1,9 +1,11 @@
-import { Menu, MenuItem, MenuSeparator } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSeparator, SubmenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, Refresh } from '@clowdy/icons/14';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, Refresh } from '@clowdy/icons/14';
+import { Github } from '@clowdy/icons/logo';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -116,6 +118,7 @@ export function RemoteMenu({
     const now = useNow();
     const mergeRequest = useRef<AbortController | undefined>(undefined);
     const detailId = useId();
+    const githubPopoverId = useId();
     const status = facts.status.value;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     const switching = facts.switching;
@@ -287,13 +290,6 @@ export function RemoteMenu({
                         size="sm"
                         onAction={key => run(String(key))}
                     >
-                        {githubAccess && (
-                            <>
-                                <GitHubModeMenu controller={githubAccess} disabled={remote.busy || creating} />
-                                {pullRequest}
-                                <MenuSeparator />
-                            </>
-                        )}
                         {actions.map(action => (
                             <MenuItem
                                 key={action.id}
@@ -316,7 +312,40 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
-                        {!githubAccess && pullRequest}
+                        {githubAccess ? (
+                            <SubmenuTrigger>
+                                <MenuItem
+                                    id="github"
+                                    icon={<Github size={14} aria-hidden="true" />}
+                                    text="GitHub"
+                                    endAffix={<ChevronRight aria-hidden="true" />}
+                                    render={props =>
+                                        'href' in props ? (
+                                            <a {...props} />
+                                        ) : (
+                                            <div
+                                                {...props}
+                                                aria-haspopup="dialog"
+                                                aria-controls={
+                                                    props['aria-expanded'] === 'true' ? githubPopoverId : undefined
+                                                }
+                                            />
+                                        )
+                                    }
+                                />
+                                <Popover
+                                    aria-label="GitHub"
+                                    spacing="xs"
+                                    width={260}
+                                    render={props => <div {...props} id={githubPopoverId} />}
+                                >
+                                    <GitHubModeMenu controller={githubAccess} disabled={remote.busy || creating} />
+                                    {pullRequest}
+                                </Popover>
+                            </SubmenuTrigger>
+                        ) : (
+                            pullRequest
+                        )}
                         <MenuSeparator />
                         <MenuItem
                             id="merge-from"
