@@ -1349,7 +1349,8 @@ export function Composer({
                     )
                 )
                     throw new Error('Could not save the pending message');
-                const create = () => (daemonId ? root.command(command, daemonId) : root.command(command));
+                const targetDaemonId = daemonId && daemonId !== root.daemons?.primaryId ? daemonId : undefined;
+                const create = () => (targetDaemonId ? root.command(command, targetDaemonId) : root.command(command));
                 const created = await (start.around ? start.around(create) : create());
                 const fresh = (created.ok ? created.data : {}) as { chat?: Chat; workspaceOrderPath?: string };
 

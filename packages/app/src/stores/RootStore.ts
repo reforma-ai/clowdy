@@ -362,21 +362,21 @@ export class RootStore {
     remoteDevicesPaused: boolean;
     #remoteDevicesRevision = 0;
     /** `unreachable` when the first snapshot could not be fetched. */
-    #webPhase: RootPhase = 'loading';
-    #webLoadErrorData: unknown = '';
+    private webPhase: RootPhase = 'loading';
+    private webLoadErrorData: unknown = '';
     get phase(): RootPhase {
-        return this.primarySession?.phase ?? this.#webPhase;
+        return this.primarySession?.phase ?? this.webPhase;
     }
     set phase(value: RootPhase) {
         if (this.primarySession) this.primarySession.phase = value;
-        else this.#webPhase = value;
+        else this.webPhase = value;
     }
     get loadErrorData(): unknown {
-        return this.primarySession?.loadError ?? this.#webLoadErrorData;
+        return this.primarySession?.loadError ?? this.webLoadErrorData;
     }
     set loadErrorData(value: unknown) {
         if (this.primarySession) this.primarySession.loadError = displayError(value);
-        else this.#webLoadErrorData = value;
+        else this.webLoadErrorData = value;
     }
     get loadError(): string {
         return displayError(this.loadErrorData);
@@ -384,13 +384,13 @@ export class RootStore {
     set loadError(value: unknown) {
         this.loadErrorData = value;
     }
-    #webProjects: Project[] = [];
+    private webProjects: Project[] = [];
     get projects(): Project[] {
-        return this.primarySession?.projects ?? this.#webProjects;
+        return this.primarySession?.projects ?? this.webProjects;
     }
     set projects(value: Project[]) {
         if (this.primarySession) this.primarySession.projects = value;
-        else this.#webProjects = value;
+        else this.webProjects = value;
     }
     worktreeStart: WorktreeStart = 'checkout';
     worktreeStartRevision = 0;
@@ -906,30 +906,30 @@ export class RootStore {
     /** Counts `mcp.changed` events; the MCP settings refetch the catalog when it changes. */
     mcpRevision = 0;
     /** The agents the daemon knows, with who is signed in to each, their usage and settings. Loaded at start, and again on every `agents.changed`. */
-    #webAgents: AgentInfo[] = [];
+    private webAgents: AgentInfo[] = [];
     get agents(): AgentInfo[] {
-        return this.primarySession?.agents ?? this.#webAgents;
+        return this.primarySession?.agents ?? this.webAgents;
     }
     set agents(value: AgentInfo[]) {
         if (this.primarySession) this.primarySession.agents = value;
-        else this.#webAgents = value;
+        else this.webAgents = value;
     }
     /** `loading` until the first answer; `failed` when the last fetch failed (`agents` then keeps what was known). */
-    #webAgentsStatus: 'loading' | 'ready' | 'failed' = 'loading';
-    #webAgentsErrorData: unknown = '';
+    private webAgentsStatus: 'loading' | 'ready' | 'failed' = 'loading';
+    private webAgentsErrorData: unknown = '';
     get agentsStatus(): 'loading' | 'ready' | 'failed' {
-        return this.primarySession?.agentsStatus ?? this.#webAgentsStatus;
+        return this.primarySession?.agentsStatus ?? this.webAgentsStatus;
     }
     set agentsStatus(value: 'loading' | 'ready' | 'failed') {
         if (this.primarySession) this.primarySession.agentsStatus = value;
-        else this.#webAgentsStatus = value;
+        else this.webAgentsStatus = value;
     }
     get agentsErrorData(): unknown {
-        return this.primarySession?.agentsError ?? this.#webAgentsErrorData;
+        return this.primarySession?.agentsError ?? this.webAgentsErrorData;
     }
     set agentsErrorData(value: unknown) {
         if (this.primarySession) this.primarySession.agentsError = displayError(value);
-        else this.#webAgentsErrorData = value;
+        else this.webAgentsErrorData = value;
     }
     get agentsError(): string {
         return displayError(this.agentsErrorData);

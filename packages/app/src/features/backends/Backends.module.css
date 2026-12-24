@@ -63,9 +63,10 @@
 
 .cloudAccountHeader {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-md) var(--spacing-lg);
     min-width: 0;
 }
 
@@ -73,7 +74,7 @@
     display: flex;
     align-items: center;
     gap: var(--spacing-md);
-    flex: 1;
+    flex: 1 1 12rem;
     min-width: 0;
 }
 
