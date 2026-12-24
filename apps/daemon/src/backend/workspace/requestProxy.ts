@@ -68,6 +68,7 @@ interface PendingRequest {
  */
 export class TunnelRequestProxy {
     private requests = new Map<string, PendingRequest>();
+    private validationEpoch = 0;
 
     constructor(private readonly host: TunnelHost) {}
 
@@ -191,6 +192,7 @@ export class TunnelRequestProxy {
                 }
                 const pending = this.requests.get(requestId);
                 if (!pending) return;
+                const validationEpoch = this.validationEpoch;
                 const spaceIds = await this.host.store.db.write(async tx => {
                     await validateTunnelContext(
                         tx,
@@ -206,7 +208,7 @@ export class TunnelRequestProxy {
                         .filter(space => !space.archivedAt)
                         .map(space => space.id);
                 });
-                pending.lastValidatedAt = Date.now();
+                if (this.validationEpoch === validationEpoch) pending.lastValidatedAt = Date.now();
                 if (
                     this.requests.get(requestId) !== pending ||
                     this.host.getPeer(machineId) !== peer ||
@@ -323,8 +325,12 @@ export class TunnelRequestProxy {
 
     /** Clears cached context validation timestamps so the next chunk or control frame re-validates immediately. */
     invalidateValidationCache(machineId?: string): void {
+        this.validationEpoch++;
         for (const p of this.requests.values()) {
-            if (machineId === undefined || p.machineId === machineId) p.lastValidatedAt = 0;
+            if (machineId === undefined || p.machineId === machineId) {
+                p.lastValidatedAt = 0;
+                p.validating = undefined;
+            }
         }
     }
 
@@ -335,6 +341,7 @@ export class TunnelRequestProxy {
     async sweep(now: number): Promise<void> {
         for (const [id, p] of this.requests) {
             if (this.host.isStopped()) return;
+            const validationEpoch = this.validationEpoch;
             try {
                 if (now >= p.expiresAt) throw new Error('Stream expired');
                 await this.host.store.db.write(tx =>
@@ -349,7 +356,7 @@ export class TunnelRequestProxy {
                         p.policy
                     )
                 );
-                p.lastValidatedAt = Date.now();
+                if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
             } catch {
                 p.lastValidatedAt = 0;
                 if (this.requests.get(id) === p) this.cancel(id);
@@ -367,30 +374,43 @@ export class TunnelRequestProxy {
      * still run unconditional write-serialized checks.
      */
     private async ensureContextFresh(p: PendingRequest, peer: TunnelPeer): Promise<void> {
-        if (this.host.isStopped() || this.host.getPeer(p.machineId) !== peer || !peer.data.ready) {
-            throw new BackendError('conflict');
+        for (;;) {
+            if (this.host.isStopped() || this.host.getPeer(p.machineId) !== peer || !peer.data.ready) {
+                throw new BackendError('conflict');
+            }
+            if (Date.now() - p.lastValidatedAt < TUNNEL_VALIDATION_CACHE_MS) {
+                return;
+            }
+            const validationEpoch = this.validationEpoch;
+            if (!p.validating) {
+                const run = this.host.store.db
+                    .read(tx =>
+                        validateTunnelContext(
+                            tx,
+                            this.host,
+                            p.token,
+                            p.machineId,
+                            p.ownerUserId,
+                            p.epochs,
+                            peer,
+                            p.policy
+                        )
+                    )
+                    .then(() => {
+                        if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
+                    })
+                    .catch(error => {
+                        p.lastValidatedAt = 0;
+                        throw error;
+                    })
+                    .finally(() => {
+                        if (p.validating === run) p.validating = undefined;
+                    });
+                p.validating = run;
+            }
+            await p.validating;
+            if (this.validationEpoch === validationEpoch) return;
         }
-        if (Date.now() - p.lastValidatedAt < TUNNEL_VALIDATION_CACHE_MS) {
-            return;
-        }
-        if (!p.validating) {
-            const run = this.host.store.db
-                .read(tx =>
-                    validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
-                )
-                .then(() => {
-                    p.lastValidatedAt = Date.now();
-                })
-                .catch(error => {
-                    p.lastValidatedAt = 0;
-                    throw error;
-                })
-                .finally(() => {
-                    if (p.validating === run) p.validating = undefined;
-                });
-            p.validating = run;
-        }
-        await p.validating;
     }
 
     private async upload(requestId: string, body: ReadableStream<Uint8Array> | null, limit: number): Promise<void> {
@@ -443,11 +463,12 @@ export class TunnelRequestProxy {
         status: number,
         headers: Record<string, string>
     ): Promise<void> {
+        const validationEpoch = this.validationEpoch;
         try {
             await this.host.store.db.write(tx =>
                 validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
             );
-            p.lastValidatedAt = Date.now();
+            if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
         } catch {
             p.lastValidatedAt = 0;
             this.cancel(requestId);
@@ -483,8 +504,10 @@ export class TunnelRequestProxy {
                                 this.finish(requestId);
                             } else controller.enqueue(result.value);
                         } catch (error) {
-                            if (this.requests.has(requestId)) {
-                                this.finish(requestId);
+                            if (this.requests.get(requestId) === p) {
+                                p.output = undefined;
+                                this.cancel(requestId);
+                                void reader.cancel().catch(() => {});
                                 try {
                                     controller.error(error);
                                 } catch {

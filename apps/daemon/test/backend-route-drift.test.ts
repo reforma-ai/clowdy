@@ -312,6 +312,26 @@ describe('daemon route <-> protocol Operation Registry 1:1 drift check', () => {
             expect(BACKEND_WORKSPACE_LIVE_OPERATIONS).toContain(classified!.operation);
         }
 
+        // Every non-binary HTTP operation in BACKEND_WORKSPACE_OPERATIONS that interactiveRoutes.ts
+        // routes to `/v1/interactive` must be admitted by the daemon's interactive allowlist on that lane.
+        const missingFromInteractive: string[] = [];
+        for (const spec of BACKEND_WORKSPACE_OPERATIONS) {
+            if (spec.transport !== 'http' || spec.body === 'bytes') continue;
+            for (const pathRegex of spec.paths) {
+                for (const samplePath of expandPatternSamples(pathRegex)) {
+                    const lane = interactiveLane(spec.method, samplePath);
+                    if (lane === undefined) continue;
+                    const admittedLanes = admitInteractive(spec.method, samplePath);
+                    if (!admittedLanes || !admittedLanes.includes(lane)) {
+                        missingFromInteractive.push(
+                            `${spec.operation}: ${spec.method} ${samplePath} (lane=${lane}, admitted=${admittedLanes?.join(',') ?? 'none'})`
+                        );
+                    }
+                }
+            }
+        }
+        expect(missingFromInteractive).toEqual([]);
+
         // Every non-local-only route admitted on `/v1/interactive` must map to a non-binary HTTP operation in the registry.
         const localInteractivePaths = new Set([
             '/v1/power',

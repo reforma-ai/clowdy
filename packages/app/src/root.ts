@@ -216,6 +216,7 @@ export function createWebRoot({
                 token: binding.token,
                 isLocal: false,
                 ...(binding.backendTunnel && { backendTunnel: true }),
+                ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
             }),
         cloudOnly: true,
         webAuth,

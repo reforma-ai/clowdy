@@ -1273,6 +1273,48 @@ describe('HttpTransport over backend tunnel', () => {
         }
     });
 
+    it('skips redundant refreshToken when a late 401 belongs to an already-rotated bearer token', async () => {
+        let releaseLate!: (response: Response) => void;
+        const lateGate = new Promise<Response>(resolve => {
+            releaseLate = resolve;
+        });
+        let firstCall = true;
+        const refreshToken = vi.fn(async () => 'fresh-token');
+        const fetchImpl: typeof fetch = vi.fn(async (_input, init) => {
+            const auth = new Headers(init?.headers).get('authorization');
+            if (auth === 'Bearer expired-token') {
+                if (firstCall) {
+                    firstCall = false;
+                    return new Response(null, { status: 401 });
+                }
+                return lateGate;
+            }
+            return json({ ok: true, protocol: 2 });
+        });
+        const transport = new TestHttpTransport({
+            url: 'https://cloud.clowdy.app/v1/machines/m_1/daemon',
+            token: 'expired-token',
+            isLocal: false,
+            backendTunnel: true,
+            refreshToken,
+            fetch: fetchImpl,
+        });
+
+        try {
+            const first = transport.getHealth();
+            const late = transport.getHealth();
+            await expect(first).resolves.toMatchObject({ ok: true });
+            expect(refreshToken).toHaveBeenCalledTimes(1);
+
+            // Second request started with expired-token and returns 401 after token already rotated to fresh-token.
+            releaseLate(new Response(null, { status: 401 }));
+            await expect(late).resolves.toMatchObject({ ok: true });
+            expect(refreshToken).toHaveBeenCalledTimes(1);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('falls back to plain project snapshot when omitTasks=1 is rejected as unsupported by an older server', async () => {
         const snapshot = {
             cursor: 5,

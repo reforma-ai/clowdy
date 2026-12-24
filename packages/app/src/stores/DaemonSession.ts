@@ -44,6 +44,7 @@ export class DaemonSession {
     #agentsSeq = 0;
     #agentsInflight: Promise<void> | undefined;
     #agentsScheduled = false;
+    #disposed = false;
 
     constructor(
         readonly daemonId: string,
@@ -81,6 +82,7 @@ export class DaemonSession {
     }
 
     follow(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: (status: FeedStatus) => void): void {
+        if (this.#disposed) return;
         this.unsubscribe?.();
         this.cursor = cursor;
         this.unsubscribe = this.gatedTransport.subscribe(cursor, onEvent, onStatus);
@@ -88,6 +90,7 @@ export class DaemonSession {
 
     /** Applies the feed updates shared by local and enrolled daemons. */
     applyEvent(event: ClowdyEvent, isActive: () => boolean): void {
+        if (this.#disposed) return;
         const { data } = event;
         if (data.type === 'stream.item') {
             this.streams.applyItem(data.item, event.cursor);
@@ -113,18 +116,19 @@ export class DaemonSession {
         beforeReload: (snapshot: RootSnapshot) => void,
         includeState: (state: ProjectState) => boolean = () => true
     ): Promise<RootSnapshot | undefined> {
+        const isActive = () => !this.#disposed && active();
         this.unsubscribe?.();
         this.unsubscribe = undefined;
         clearTimeout(this.resyncTimer);
-        if (!active()) return undefined;
+        if (!isActive()) return undefined;
         const snapshot = await this.gatedTransport.getRootSnapshot();
-        if (!active()) return undefined;
+        if (!isActive()) return undefined;
         beforeReload(snapshot);
         const loaded = await Promise.all([...this.states.values()].filter(includeState).map(state => state.load()));
-        if (!active()) return undefined;
+        if (!isActive()) return undefined;
         if (loaded.includes(false)) throw new Error('A space did not reload');
         await this.streams.reloadAll().catch(() => undefined);
-        return active() ? snapshot : undefined;
+        return isActive() ? snapshot : undefined;
     }
 
     async command(input: CommandInput, onSuccess?: (data: unknown) => void): Promise<CommandResult> {
@@ -145,12 +149,13 @@ export class DaemonSession {
     }
 
     async refreshAgents(isActive: () => boolean = () => true): Promise<void> {
+        if (this.#disposed) return;
         const request = ++this.#agentsSeq;
         const fetched = this.#fetchAgents(request, isActive);
         let waited = fetched;
         this.#agentsInflight = fetched;
         await fetched;
-        while (this.#agentsInflight !== waited) {
+        while (!this.#disposed && this.#agentsInflight !== waited) {
             const current = this.#agentsInflight;
             if (!current) break;
             waited = current;
@@ -161,7 +166,7 @@ export class DaemonSession {
     async #fetchAgents(request: number, isActive: () => boolean): Promise<void> {
         try {
             const agents = await this.gatedTransport.getAgents();
-            if (!isActive() || request !== this.#agentsSeq) return;
+            if (this.#disposed || !isActive() || request !== this.#agentsSeq) return;
             runInAction(() => {
                 const kept = keepEqual(this.agents, agents);
                 if (kept !== this.agents) this.agents = kept;
@@ -169,7 +174,7 @@ export class DaemonSession {
                 this.agentsError = '';
             });
         } catch (error) {
-            if (!isActive() || request !== this.#agentsSeq) return;
+            if (this.#disposed || !isActive() || request !== this.#agentsSeq) return;
             runInAction(() => {
                 this.agentsStatus = 'failed';
                 this.agentsError = error instanceof Error ? error.message : String(error);
@@ -178,20 +183,26 @@ export class DaemonSession {
     }
 
     scheduleAgents(isActive: () => boolean = () => true): void {
-        if (this.#agentsScheduled) return;
+        if (this.#disposed || this.#agentsScheduled) return;
         this.#agentsScheduled = true;
         queueMicrotask(() => {
             this.#agentsScheduled = false;
-            if (!isActive()) return;
+            if (this.#disposed || !isActive()) return;
             void this.refreshAgents(isActive);
             void this.models.reloadOpened();
         });
     }
 
     dispose(): void {
+        if (this.#disposed) return;
+        this.#disposed = true;
+        this.#agentsSeq++;
         this.unsubscribe?.();
+        this.unsubscribe = undefined;
         clearTimeout(this.resyncTimer);
+        this.resyncTimer = undefined;
         clearTimeout(this.offlineStaleTimer);
+        this.offlineStaleTimer = undefined;
         this.streams.dispose();
     }
 }

@@ -1,7 +1,7 @@
 import { FileSystemError } from '@clowdy/file-manager/provider';
 
 import { resolveChannelConfig } from './channelConfig';
-import { HttpTransport } from './httpTransport';
+import { ASYNC_TRANSPORT_METHODS, HttpTransport } from './httpTransport';
 import { type ProjectFileSystem, type Transport, TransportError } from './transport';
 
 import type { DesktopBridge } from '../bridge/bridge';
@@ -70,17 +70,9 @@ export function createUnavailableTransport(message = 'No daemon is configured', 
         },
         {
             get(target, key, receiver) {
-                // Prevent promise assimilation and incidental object inspection from becoming RPCs.
-                if (
-                    key === 'then' ||
-                    key === 'close' ||
-                    key === 'wake' ||
-                    key === 'setToken' ||
-                    key === 'setAddress' ||
-                    typeof key === 'symbol'
-                )
-                    return undefined;
-                return Reflect.has(target, key) ? Reflect.get(target, key, receiver) : fail;
+                if (typeof key === 'symbol' || Reflect.has(target, key)) return Reflect.get(target, key, receiver);
+                // Only reject known async `Transport` RPC methods so reflection (`then`, `toJSON`, `$$typeof`, `asymmetricMatch`, `nodeType`) stays inert.
+                return ASYNC_TRANSPORT_METHODS.has(key) ? fail : undefined;
             },
         }
     ) satisfies Transport;

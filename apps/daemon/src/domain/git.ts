@@ -15,6 +15,11 @@ export function withGitReadSignal<T>(signal: AbortSignal, read: () => T): T {
     return readSignal.run(signal, read);
 }
 
+/** The active request's abort signal inside `withGitReadSignal`, if any. */
+export function gitReadSignal(): AbortSignal | undefined {
+    return readSignal.getStore();
+}
+
 /** Shares git loads with a lifetime independent of any one request. */
 export async function cachedGitRead<V>(cache: TtlCache<V>, key: string, load: () => Promise<Loaded<V>>): Promise<V> {
     const signal = readSignal.getStore();

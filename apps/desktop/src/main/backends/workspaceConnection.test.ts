@@ -11,8 +11,7 @@ import { WorkspaceConnection } from './workspaceConnection';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
-    for (const close of cleanup.reverse()) await close();
-    cleanup.length = 0;
+    for (const close of cleanup.splice(0).reverse()) await close();
 });
 
 async function fixture(
@@ -1038,4 +1037,318 @@ it('separates relay persistent stream limits from HTTP calls, uses pooled probeB
     expect(httpOk.status).toBe(200);
 
     for (const c of controllers) c.abort();
+});
+
+it('keeps direct reference stable across revalidation during an in-flight WebSocket upgrade', async () => {
+    let authProbes = 0;
+    let upgradeEntered!: () => void;
+    const upgradeStarted = new Promise<void>(resolve => {
+        upgradeEntered = resolve;
+    });
+    let releaseUpgrade!: () => void;
+    const upgradeReleased = new Promise<void>(resolve => {
+        releaseUpgrade = resolve;
+    });
+
+    const directWs = new WebSocketServer({ noServer: true });
+    const directServer: Server = createServer((req, res) => {
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
+        if (req.url === '/v1/backend-worker') {
+            authProbes++;
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ memberships: [{ backendId: 'b_cloud', machineId: 'm_ssh' }], links: [] })
+            );
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct"}');
+    });
+    directServer.on('upgrade', (req, socket, head) => {
+        upgradeEntered();
+        void upgradeReleased.then(() => {
+            if (socket.destroyed) return;
+            directWs.handleUpgrade(req, socket, head, client => {
+                client.send(JSON.stringify({ via: 'direct-ws' }));
+            });
+        });
+    });
+
+    await new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve));
+    cleanup.push(async () => {
+        for (const client of directWs.clients) client.terminate();
+        directWs.close();
+        directServer.closeAllConnections();
+        await new Promise<void>(resolve => directServer.close(() => resolve()));
+    });
+
+    const directPort = (directServer.address() as { port: number }).port;
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => {
+            throw new Error('offline');
+        },
+        resolveDirect: () => ({ url: `http://127.0.0.1:${directPort}`, token: 'ssh-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+    const probesBefore = authProbes;
+
+    const ws = new WebSocket(`${local.url.replace('http', 'ws')}/v1/interactive`, ['clowdy.interactive.v1'], {
+        origin: 'app://clowdy',
+        headers: { authorization: `Bearer ${local.token}` },
+    });
+    cleanup.push(async () => {
+        ws.terminate();
+    });
+    const firstFrame = new Promise<string>((resolve, reject) => {
+        ws.once('message', data => resolve(Buffer.from(data as Buffer).toString('utf8')));
+        ws.once('error', reject);
+        ws.once('close', () => reject(new Error('WebSocket closed before message')));
+    });
+
+    await upgradeStarted;
+    connection.refreshDirect();
+    await vi.waitFor(() => expect(authProbes).toBeGreaterThan(probesBefore));
+    releaseUpgrade();
+
+    expect(JSON.parse(await firstFrame)).toEqual({ via: 'direct-ws' });
+});
+
+it('rejects direct SSH when open /v1/health succeeds but authenticated probe returns 401 or wrong membership', async () => {
+    let activeToken = 'ssh-tok';
+    let memberships = [{ backendId: 'b_cloud', machineId: 'm_ssh' }];
+
+    const relayServer: Server = createServer((req, res) => {
+        if (req.url?.endsWith('/health')) {
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"relay"}');
+    });
+    const directServer: Server = createServer((req, res) => {
+        // Real daemon `/v1/health` is open (no bearer check, no machineId/backendId).
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
+        if (req.headers.authorization !== `Bearer ${activeToken}`) {
+            res.writeHead(401, { 'content-type': 'application/json' }).end(
+                '{"ok":false,"error":{"code":"unauthorized"}}'
+            );
+            return;
+        }
+        if (req.url === '/v1/backend-worker') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ memberships, links: [] }));
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct"}');
+    });
+    await Promise.all([
+        new Promise<void>(resolve => relayServer.listen(0, '127.0.0.1', resolve)),
+        new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    cleanup.push(async () => {
+        relayServer.closeAllConnections();
+        directServer.closeAllConnections();
+        await Promise.all([
+            new Promise<void>(resolve => relayServer.close(() => resolve())),
+            new Promise<void>(resolve => directServer.close(() => resolve())),
+        ]);
+    });
+
+    const relayPort = (relayServer.address() as { port: number }).port;
+    const directPort = (directServer.address() as { port: number }).port;
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => ({ url: `http://127.0.0.1:${relayPort}`, token: 'cloud-tok' }),
+        resolveDirect: () => ({ url: `http://127.0.0.1:${directPort}`, token: 'ssh-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+    const snapshot = () =>
+        fetch(`${local.url}/v1/snapshot`, {
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        }).then(r => r.json());
+
+    expect(await snapshot()).toEqual({ via: 'direct' });
+
+    // Daemon restarts with a rotated bearer token: open /v1/health still returns 200, but /v1/backend-worker returns 401.
+    activeToken = 'rotated-tok';
+    connection.refreshDirect();
+    await vi.waitFor(async () => expect(await snapshot()).toEqual({ via: 'relay' }));
+
+    // Another daemon with a mismatched machineId membership is also rejected.
+    activeToken = 'ssh-tok';
+    memberships = [{ backendId: 'b_cloud', machineId: 'other-machine' }];
+    connection.refreshDirect();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(await snapshot()).toEqual({ via: 'relay' });
+
+    // Matching membership restores direct SSH routing.
+    memberships = [{ backendId: 'b_cloud', machineId: 'm_ssh' }];
+    connection.refreshDirect();
+    await vi.waitFor(async () => expect(await snapshot()).toEqual({ via: 'direct' }));
+});
+
+it('does not clear healthy direct SSH when a local WebSocket aborts before handshake completes', async () => {
+    const relaySnapshots: string[] = [];
+    let upgradeEntered!: () => void;
+    const upgradeStarted = new Promise<void>(resolve => {
+        upgradeEntered = resolve;
+    });
+
+    const relayServer: Server = createServer((req, res) => {
+        if (req.url?.endsWith('/health')) {
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+            return;
+        }
+        relaySnapshots.push(req.url ?? '');
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"relay"}');
+    });
+    const directServer: Server = createServer((req, res) => {
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct"}');
+    });
+    const upgradeSockets = new Set<{ destroy(): void }>();
+    directServer.on('upgrade', (_req, socket) => {
+        upgradeSockets.add(socket);
+        socket.once('close', () => upgradeSockets.delete(socket));
+        socket.on('end', () => socket.destroy());
+        socket.on('error', () => socket.destroy());
+        // Hold handshake open until the local caller aborts.
+        upgradeEntered();
+    });
+    await Promise.all([
+        new Promise<void>(resolve => relayServer.listen(0, '127.0.0.1', resolve)),
+        new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    cleanup.push(async () => {
+        for (const socket of upgradeSockets) socket.destroy();
+        relayServer.closeAllConnections();
+        directServer.closeAllConnections();
+        await Promise.all([
+            new Promise<void>(resolve => relayServer.close(() => resolve())),
+            new Promise<void>(resolve => directServer.close(() => resolve())),
+        ]);
+    });
+
+    const relayPort = (relayServer.address() as { port: number }).port;
+    const directPort = (directServer.address() as { port: number }).port;
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => ({ url: `http://127.0.0.1:${relayPort}`, token: 'cloud-tok' }),
+        resolveDirect: () => ({ url: `http://127.0.0.1:${directPort}`, token: 'ssh-tok' }),
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+
+    const ws = new WebSocket(`${local.url.replace('http', 'ws')}/v1/interactive`, ['clowdy.interactive.v1'], {
+        origin: 'app://clowdy',
+        headers: { authorization: `Bearer ${local.token}` },
+    });
+    ws.on('error', () => undefined);
+    await upgradeStarted;
+    ws.terminate();
+    await new Promise(resolve => setTimeout(resolve, 40));
+
+    const snap = await fetch(`${local.url}/v1/snapshot`, {
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+    });
+    expect(await snap.json()).toEqual({ via: 'direct' });
+    expect(relaySnapshots).toEqual([]);
+});
+
+it('queues a follow-up direct probe when refreshDirect() runs while revalidation is in flight', async () => {
+    let healthCount = 0;
+    let secondHealthEntered!: () => void;
+    const secondHealthStarted = new Promise<void>(resolve => {
+        secondHealthEntered = resolve;
+    });
+    let releaseSecondHealth!: () => void;
+    const secondHealthReleased = new Promise<void>(resolve => {
+        releaseSecondHealth = resolve;
+    });
+
+    const relayServer: Server = createServer((req, res) => {
+        if (req.url?.endsWith('/health')) {
+            healthCount++;
+            if (healthCount === 2) {
+                secondHealthEntered();
+                void secondHealthReleased.then(() => {
+                    if (!res.destroyed) res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+                });
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"relay"}');
+    });
+    const directServer: Server = createServer((req, res) => {
+        if (req.url === '/v1/health') {
+            res.writeHead(200, { 'content-type': 'application/json' }).end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION })
+            );
+            return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"direct"}');
+    });
+    await Promise.all([
+        new Promise<void>(resolve => relayServer.listen(0, '127.0.0.1', resolve)),
+        new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve)),
+    ]);
+    cleanup.push(async () => {
+        relayServer.closeAllConnections();
+        directServer.closeAllConnections();
+        await Promise.all([
+            new Promise<void>(resolve => relayServer.close(() => resolve())),
+            new Promise<void>(resolve => directServer.close(() => resolve())),
+        ]);
+    });
+
+    const relayPort = (relayServer.address() as { port: number }).port;
+    const directPort = (directServer.address() as { port: number }).port;
+    let directAddress: { url: string; token: string } | undefined;
+
+    const connection = new WorkspaceConnection({
+        selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_ssh' },
+        resolve: async () => ({ url: `http://127.0.0.1:${relayPort}`, token: 'cloud-tok' }),
+        resolveDirect: () => directAddress,
+    });
+    cleanup.push(() => connection.stop());
+    await connection.start();
+    const local = connection.address!;
+
+    // Start first maintenance probe while directAddress is still undefined.
+    connection.refreshDirect();
+    await secondHealthStarted;
+
+    // Direct SSH comes online while maintenance is in flight; refreshDirect() must queue a follow-up probe.
+    directAddress = { url: `http://127.0.0.1:${directPort}`, token: 'ssh-tok' };
+    connection.refreshDirect();
+    releaseSecondHealth();
+
+    await vi.waitFor(
+        async () => {
+            const res = await fetch(`${local.url}/v1/snapshot`, {
+                headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+            });
+            expect(await res.json()).toEqual({ via: 'direct' });
+        },
+        { timeout: 2000 }
+    );
 });

@@ -38,8 +38,15 @@ function setup(trusted: boolean) {
 describe('backends IPC', () => {
     test('registers every request channel, and each one refuses an untrusted sender', () => {
         const { handlers, service } = setup(false);
+        // Exclude main-to-renderer push channels and remote-device pause channels owned by `registerIpc` in `src/main/ipc.ts`.
         const channels = Object.entries(BACKEND_CHANNELS).filter(
-            ([name]) => name !== 'changed' && name !== 'signInChanged' && name !== 'workspaceStatus'
+            ([name]) =>
+                name !== 'changed' &&
+                name !== 'signInChanged' &&
+                name !== 'workspaceStatus' &&
+                name !== 'remoteDevicesPausedChanged' &&
+                name !== 'remoteDevicesPaused' &&
+                name !== 'setRemoteDevicesPaused'
         );
 
         expect([...handlers.keys()].sort()).toEqual(channels.map(([, channel]) => channel).sort());

@@ -238,9 +238,12 @@ export class DaemonRegistry {
         const key = payload.daemonId ?? this.primaryId;
         const entry = this.entries.get(key);
         if (!entry) return;
-        const raw = entry.transport;
-        if (raw instanceof HttpTransport) {
+        const raw = entry.transport as Transport & { setUrl?: (url: string) => void };
+        if (typeof raw.setAddress === 'function') {
             raw.setAddress({ url: payload.url, token: payload.token });
+        } else {
+            if (typeof raw.setUrl === 'function') raw.setUrl(payload.url);
+            if (typeof raw.setToken === 'function') raw.setToken(payload.token);
         }
         if (entry.status !== 'connected') {
             runInAction(() => {
@@ -254,7 +257,7 @@ export class DaemonRegistry {
         if (!token) return;
         for (const entry of this.entries.values()) {
             if (entry.kind !== 'enrolled' || entry.connectionId !== connectionId) continue;
-            if (entry.transport instanceof HttpTransport) entry.transport.setToken(token);
+            if (typeof entry.transport.setToken === 'function') entry.transport.setToken(token);
         }
     }
 

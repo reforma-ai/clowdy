@@ -1327,8 +1327,11 @@ export type BackendWorkspaceJsonBodyValidation =
     | { ok: true; canonical: string }
     | { ok: false; reason: 'invalid' | 'owner_only' };
 
+const utf8Encoder = new TextEncoder();
+
 function parseJsonBodyValue(spec: BackendWorkspaceOperationSpec, raw: string): { ok: true; data: unknown } | null {
-    if (!spec.bodySchema || raw.length > spec.maxBodyBytes) return null;
+    if (!spec.bodySchema || raw.length > spec.maxBodyBytes || utf8Encoder.encode(raw).byteLength > spec.maxBodyBytes)
+        return null;
     let value: unknown;
     try {
         value = JSON.parse(raw);

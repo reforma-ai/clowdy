@@ -6,6 +6,7 @@ import {
     backendWorkspaceDeadlineMs,
     backendWorkspaceMaxBodyBytes,
     classifyBackendWorkspaceRoute,
+    daemonFailureEnvelope,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
     WORKSPACE_CONTRACT_REVISION,
@@ -124,17 +125,22 @@ export function connectWorkspace(
             const deadline = setTimeout(() => entry.abort.abort(), backendWorkspaceDeadlineMs(route.operation));
             try {
                 if (route.ownerOnly && !actor.owner) {
+                    const denied = Response.json(
+                        daemonFailureEnvelope('unauthorized', 'Only the machine owner can access this endpoint'),
+                        { status: 403 }
+                    );
                     send(
                         JSON.stringify({
                             type: 'response',
                             id,
                             backendId: m.backendId,
                             machineId: m.machineId,
-                            status: 403,
-                            headers: { 'content-type': 'application/json' },
+                            status: denied.status,
+                            headers: pickHeaders(denied.headers, RESPONSE_HEADERS),
                         })
                     );
-                    finish(id, 'end');
+                    const sent = denied.body ? await pump(denied.body, entry.credit, frame => send(frame), id) : 'done';
+                    if (!entry.abort.signal.aborted) finish(id, sent === 'done' ? 'end' : 'error');
                     return;
                 }
                 let body: ReadableStream<Uint8Array> | string | undefined = entry.upload?.stream;

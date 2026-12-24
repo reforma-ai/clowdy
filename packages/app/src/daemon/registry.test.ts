@@ -63,6 +63,29 @@ describe('DaemonRegistry', () => {
         registry.applyWorkspaceStatus({ daemonId: 'enrolled:conn_1:mach_1', status: 'connected' });
         expect(registry.transportOf('enrolled:conn_1:mach_1')).toBe(remote);
     });
+
+    it('forwards applyDaemonChange and applyEnrolledToken to wrapped transports without instanceof HttpTransport', async () => {
+        const primarySetAddress = vi.fn();
+        const enrolledSetToken = vi.fn();
+        const primary = Object.assign(new FixtureTransport(), { setAddress: primarySetAddress });
+        const wrappedRemote = Object.assign(new FixtureTransport(), { isLocal: false, setToken: enrolledSetToken });
+        const registry = new DaemonRegistry(primary, {
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4445',
+                token: 'tok-1',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => wrappedRemote,
+        });
+
+        await registry.openEnrolled({ connectionId: 'conn_1', machineId: 'mach_wrap' });
+        registry.applyDaemonChange({ url: 'http://127.0.0.1:4999', token: 'tok-new' });
+        expect(primarySetAddress).toHaveBeenCalledWith({ url: 'http://127.0.0.1:4999', token: 'tok-new' });
+
+        registry.applyEnrolledToken('conn_1', 'tok-rotated');
+        expect(enrolledSetToken).toHaveBeenCalledWith('tok-rotated');
+    });
 });
 
 describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
@@ -755,5 +778,152 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
         expect(root.activity.status).toBe('unavailable');
         root.dispose();
+    });
+
+    it('resolves backendOnly shared spaces as UNRESOLVED_DAEMON_ID and matches shared space workspaceBindingFor to ready peers', async () => {
+        const local = new FixtureTransport();
+        const remoteData = createFixtureData();
+        remoteData.projects = [
+            {
+                id: 'prj_shared_native',
+                name: 'Shared Space',
+                folders: [{ id: 'fld_s', path: '/srv/shared' }],
+                taskPrefix: 'SH',
+                settings: {},
+                createdAt: 1,
+                position: 0,
+            },
+        ];
+        remoteData.chats = [];
+        remoteData.runs = [];
+        const remote = Object.assign(new FixtureTransport({ data: remoteData }), {
+            isLocal: false as const,
+            async getRootSnapshot() {
+                const snap = await FixtureTransport.prototype.getRootSnapshot.call(this);
+                return {
+                    ...snap,
+                    spaceLinks: [{ projectId: 'prj_shared_native', backendId: 'bk_1', spaceId: 'spc_shared' }],
+                };
+            },
+        });
+        const mockBackends = {
+            loaded: true,
+            readFailed: false,
+            linkOf: () => undefined,
+            connectionOf: () => ({ id: 'conn_1', backendId: 'bk_1', status: 'connected' }),
+            connectionOfBackend: () => ({ id: 'conn_1', backendId: 'bk_1', status: 'connected' }),
+            connected: [],
+            connections: [],
+            worker: { memberships: [], links: [] },
+            directories: new Map(),
+        } as unknown as import('../features/backends/backendsStore').Backends;
+        const root = new RootStore(local, {
+            backends: mockBackends,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: enrolledDaemonId(connectionId, machineId),
+                url: 'http://127.0.0.1:4718',
+                token: 'tok-shared',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remote,
+        });
+        await root.load();
+        const choice = {
+            connection: {
+                id: 'conn_1',
+                backendId: 'bk_1',
+                name: 'Cloud',
+                url: 'https://cloud.clowdy.app',
+                status: 'connected',
+                user: { id: 'u1', name: 'Ada' },
+            },
+            space: { id: 'spc_shared', name: 'Shared Space', role: 'member' },
+        } as unknown as (typeof root.sharedSpaces)[number];
+        runInAction(() => {
+            root.sharedSpaces = [choice];
+        });
+        const sharedKey = keyOf(choice);
+        // Materialize backendOnly state into #states (happens when opening a shared Space).
+        const backendState = root.prepareProject(sharedKey);
+        expect(backendState?.backendOnly).toBe(true);
+        // Must NEVER resolve a backendOnly shared Space to the local primary daemon.
+        expect(root.resolveDaemonId({ projectId: sharedKey })).toBe(UNRESOLVED_DAEMON_ID);
+
+        // Once an enrolled peer provides the Space, workspaceBindingFor(sharedKey) resolves that peer & native projectId.
+        const peer = await root.openEnrolledDaemon({ connectionId: 'conn_1', machineId: 'mach_shared' });
+        await root.prepareProject('prj_shared_native')?.load();
+        const resolved = root.workspaceBindingFor(sharedKey);
+        expect(resolved.daemonId).toBe(peer.daemonId);
+        expect(resolved.nativeProjectId).toBe('prj_shared_native');
+        expect(resolved.isLocal).toBe(false);
+        root.dispose();
+    });
+
+    it('returns UNRESOLVED_DAEMON_ID for empty targets in cloudOnly mode and preserves queued shared refreshes during backends.refresh()', async () => {
+        let resolveRefresh!: () => void;
+        let refreshCalls = 0;
+        const mockBackends = {
+            loaded: true,
+            readFailed: false,
+            linkOf: () => undefined,
+            connectionOf: () => undefined,
+            connectionOfBackend: () => undefined,
+            connected: [],
+            connections: [],
+            worker: { memberships: [], links: [] },
+            directories: new Map(),
+            refresh: vi.fn(async () => {
+                refreshCalls++;
+                if (refreshCalls === 1) {
+                    await new Promise<void>(resolve => {
+                        resolveRefresh = resolve;
+                    });
+                }
+            }),
+        } as unknown as import('../features/backends/backendsStore').Backends;
+
+        const root = new RootStore(undefined, { cloudOnly: true, backends: mockBackends });
+        await root.load();
+        expect(root.resolveDaemonId()).toBe(UNRESOLVED_DAEMON_ID);
+        expect(root.resolveDaemonId({})).toBe(UNRESOLVED_DAEMON_ID);
+
+        vi.useFakeTimers();
+        try {
+            const sharedSpy = vi.spyOn(root, 'refreshSharedSpaces');
+            root.scheduleSharedRefresh({ directory: true });
+            await vi.advanceTimersByTimeAsync(100);
+            expect(refreshCalls).toBe(1);
+
+            // Queue another shared refresh while backends.refresh() is still awaiting.
+            root.scheduleSharedRefresh({ directory: true });
+            resolveRefresh();
+            await vi.advanceTimersByTimeAsync(150);
+            expect(refreshCalls).toBe(2);
+            expect(sharedSpy).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+            root.dispose();
+        }
+    });
+
+    it('suppresses async DaemonSession.refreshAgents follow-up writes after RootStore.dispose()', async () => {
+        let resolveAgents!: (agents: import('@clowdy/protocol').AgentInfo[]) => void;
+        const local = Object.assign(new FixtureTransport(), {
+            getAgents: () =>
+                new Promise<import('@clowdy/protocol').AgentInfo[]>(resolve => {
+                    resolveAgents = resolve;
+                }),
+        });
+        const root = new RootStore(local);
+        const session = root.primarySession!;
+        const pending = session.refreshAgents();
+        root.dispose();
+
+        resolveAgents([
+            { id: 'claude', name: 'Claude', custom: false, enabled: true, status: 'ready', launch: 'claude' },
+        ]);
+        await pending;
+        expect(session.agents).toEqual([]);
+        expect(session.agentsStatus).toBe('loading');
     });
 });

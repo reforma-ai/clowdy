@@ -204,6 +204,10 @@ export interface Transport {
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
     wake?: () => void;
+    /** Updates the in-memory bearer token without dropping open sockets. */
+    setToken?: (token: string) => void;
+    /** Updates the target daemon address and bearer token after a move or restart. */
+    setAddress?: (address: { url: string; token: string; isLocal?: boolean; backendTunnel?: boolean }) => void;
     /** Closes underlying sockets and releases global wake listeners. */
     close?: () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;

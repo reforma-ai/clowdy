@@ -411,12 +411,15 @@ export class HttpTransport implements Transport {
         // A daemon can redirect to another loopback listener. Never forward its bearer there,
         // including for uploads, event streams and the file system transport.
         const http: FetchRequest = async (input, init) => {
+            const headers = new Headers(init?.headers);
+            const sentAuth = headers.get('authorization');
+            const usedToken = /^Bearer (.*)$/i.exec(sentAuth ?? '')?.[1] ?? this.#token;
             const response = await fetchImpl(input, { ...init, redirect: 'error' });
             if (response.status !== 401 || !this.#refreshToken) return response;
-            const nextToken = await this.#refreshBearer();
-            if (!nextToken) return response;
+            const nextToken =
+                this.#token && this.#token !== usedToken ? this.#token : await this.#refreshBearer(usedToken);
+            if (!nextToken || nextToken === usedToken) return response;
             void response.body?.cancel().catch(() => undefined);
-            const headers = new Headers(init?.headers);
             headers.set('authorization', `Bearer ${nextToken}`);
             return fetchImpl(input, { ...init, headers, redirect: 'error' });
         };
@@ -744,8 +747,9 @@ export class HttpTransport implements Transport {
         this.#visitSockets('setToken');
     }
 
-    async #refreshBearer(): Promise<string | null> {
+    async #refreshBearer(staleToken?: string): Promise<string | null> {
         if (!this.#refreshToken) return null;
+        if (staleToken !== undefined && this.#token && this.#token !== staleToken) return this.#token;
         if (this.#inflightRefresh) return this.#inflightRefresh;
         const run = this.#refreshToken()
             .then(next => {
@@ -784,6 +788,8 @@ export class HttpTransport implements Transport {
         this.#visitSockets('close');
         this.#files.clear();
         this.#terminals.clear();
+        for (const timer of this.#watchTimers.values()) clearTimeout(timer);
+        this.#watchTimers.clear();
     }
 
     getRootSnapshot: Transport['getRootSnapshot'] = this.#endpoint('getRootSnapshot');
@@ -1880,3 +1886,27 @@ export class HttpTransport implements Transport {
         return this.#rpc('GET', route, { headers, ...(signal && { signal }) });
     }
 }
+
+const NON_ASYNC_TRANSPORT_MEMBERS = new Set([
+    'constructor',
+    'isLocal',
+    'capabilities',
+    'subscribe',
+    'subscribeCommunication',
+    'fileSystem',
+    'openTerminal',
+    'close',
+    'wake',
+    'setToken',
+    'setAddress',
+]);
+
+/** Known async `Transport` RPC methods, derived from `HttpTransport` so proxy stubs ignore meta/reflection lookups. */
+export const ASYNC_TRANSPORT_METHODS: ReadonlySet<string> = new Set([
+    ...Object.keys(ENDPOINTS),
+    ...Object.getOwnPropertyNames(HttpTransport.prototype).filter(
+        name =>
+            !NON_ASYNC_TRANSPORT_MEMBERS.has(name) &&
+            typeof Object.getOwnPropertyDescriptor(HttpTransport.prototype, name)?.value === 'function'
+    ),
+]);

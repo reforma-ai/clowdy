@@ -100,7 +100,10 @@ function openInteractiveTunnel(
                     session?.drain();
                 }
             },
-            cancel: closeAll,
+            cancel: () => {
+                session?.closedBySocket();
+                closeAll();
+            },
         },
         { highWaterMark: INTERACTIVE_STREAM_HIGH_WATER, size: chunk => chunk?.length ?? 0 }
     );

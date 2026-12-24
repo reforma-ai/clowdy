@@ -27,7 +27,6 @@ import {
     useState,
 } from 'react';
 
-import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
 import { TransportError } from '../../daemon/transport';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
@@ -588,7 +587,11 @@ export function Composer({
                 : undefined;
     const setupOnSend = !editMode && !discarding && !unresolved && providerSetupLabel !== undefined;
     const openProviderSettings = () => {
-        if (daemonId && daemonId !== LOCAL_DAEMON_ID) {
+        const isLocalDaemon =
+            binding && (!daemonId || binding.daemonId === daemonId)
+                ? binding.isLocal
+                : daemonId === root.daemons?.primaryId;
+        if (daemonId && !isLocalDaemon) {
             const devices = root.availableCreateMachines({ ownerOnly: true });
             if (!devices.some(device => device.daemonId === daemonId)) {
                 toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });

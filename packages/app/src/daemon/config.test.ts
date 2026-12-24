@@ -255,5 +255,14 @@ describe('unavailable transport', () => {
         expect(gone).toBe(true);
         expect(stream.write('input')).toBe(false);
         expect(await Promise.resolve(transport)).toBe(transport);
+        const inspect = transport as unknown as Record<string, unknown>;
+        expect(inspect.toJSON).toBeUndefined();
+        expect(inspect.$$typeof).toBeUndefined();
+        expect(inspect.asymmetricMatch).toBeUndefined();
+        expect(inspect.nodeType).toBeUndefined();
+        expect(inspect.setToken).toBeUndefined();
+        expect(inspect.setAddress).toBeUndefined();
+        expect(inspect.setUrl).toBeUndefined();
+        expect(() => JSON.stringify(transport)).not.toThrow();
     });
 });

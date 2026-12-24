@@ -208,6 +208,7 @@ export class InteractiveSocket {
     #wakePending = false;
     #hasConnected = false;
     #authRefreshedThisFailure = false;
+    #refreshingAuth = false;
     #confirming = false;
     /** Bumped by `reset`: what an attempt at a previous address learns later (its `diagnose`) says nothing of the current one. */
     #generation = 0;
@@ -300,6 +301,7 @@ export class InteractiveSocket {
                         504
                     ),
                 });
+                this.#idleCheck();
             }, timeoutMs);
             const signal = init.signal;
             if (signal) {
@@ -344,14 +346,17 @@ export class InteractiveSocket {
         if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
     }
 
-    /** Revives a session stopped for an expired 401 token without disturbing an already-open socket. */
+    /** Revives a session stopped for an expired 401 token or invalidates stale auth probes without disturbing an open socket. */
     reviveAuth(): void {
-        if (this.#closed || this.#fatal?.status !== 401) return;
+        if (this.#closed || (this.#fatal && this.#fatal.status !== 401)) return;
+        if (this.#refreshingAuth) return;
         this.#generation += 1;
-        this.#fatal = undefined;
         this.#authRefreshedThisFailure = false;
-        this.#backoff = SOCKET_RECONNECT_MIN_MS;
-        if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
+        this.#fatal = undefined;
+        if (!this.#socket && (this.#queue.length > 0 || this.#subscriptions.size > 0)) {
+            this.#backoff = SOCKET_RECONNECT_MIN_MS;
+            this.#connect(true);
+        }
     }
 
     /** Reconnects at once when disconnected, or probes an open socket right after wake or a network change. */
@@ -382,6 +387,8 @@ export class InteractiveSocket {
         this.#closed = true;
         this.#wakePending = false;
         this.#hasConnected = false;
+        clearTimeout(this.#reconnect);
+        this.#reconnect = undefined;
         for (const subscription of this.#subscriptions.values()) clearTimeout(subscription.retry);
         this.#subscriptions.clear();
         this.#rejectQueue(failure('The connection to the daemon is closed', closedFailure));
@@ -425,6 +432,7 @@ export class InteractiveSocket {
             this.#send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'cancel', id: pending.id }));
         }
         this.#settle(pending, { error: reason });
+        if (!pending.sent) this.#idleCheck();
     }
 
     #connect(now: boolean): void {
@@ -703,15 +711,21 @@ export class InteractiveSocket {
 
     #failedOpen(cause: unknown): void {
         this.#detach();
-        // Keep waiting requests queued across reconnect blips once this session has connected; reject immediately on cold-open failure.
-        if (!this.#hasConnected) {
-            this.#rejectQueue(
-                failure("Couldn't reach the daemon", { code: 'unreachable', outcome: 'not_started' }, 503, { cause })
-            );
-        }
         for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
+        const unreachable = () => {
+            if (!this.#hasConnected) {
+                this.#rejectQueue(
+                    failure("Couldn't reach the daemon", { code: 'unreachable', outcome: 'not_started' }, 503, {
+                        cause,
+                    })
+                );
+            }
+        };
         const diagnose = this.#options.diagnose;
-        if (!diagnose) return this.#scheduleReconnect();
+        if (!diagnose) {
+            unreachable();
+            return this.#scheduleReconnect();
+        }
         const generation = this.#generation;
         void diagnose()
             .catch(() => undefined)
@@ -721,7 +735,9 @@ export class InteractiveSocket {
                 // A reachable daemon answers this probe 400 (it is no WebSocket upgrade) once the bearer and origin pass, so only those two are told apart.
                 if (status === 401 && this.#options.refreshToken && !this.#authRefreshedThisFailure) {
                     this.#authRefreshedThisFailure = true;
+                    this.#refreshingAuth = true;
                     const refreshed = await this.#options.refreshToken().catch(() => false);
+                    this.#refreshingAuth = false;
                     if (this.#closed || this.#socket || generation !== this.#generation) return;
                     if (refreshed) {
                         this.#backoff = SOCKET_RECONNECT_MIN_MS;
@@ -739,6 +755,7 @@ export class InteractiveSocket {
                     );
                     return;
                 }
+                unreachable();
                 this.#scheduleReconnect();
             });
     }

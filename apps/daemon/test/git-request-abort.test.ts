@@ -2,9 +2,20 @@ import { afterAll, expect, test } from 'bun:test';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { getChat } from '../src/db/chats';
 import { cachedGitRead, gitRead, withGitReadSignal } from '../src/domain/git';
 import { TtlCache } from '../src/lib/cache';
-import { cleanTempDirs, latch, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    latch,
+    makeRepo,
+    REAL_GIT,
+    ScriptEngine,
+    scriptEngines,
+    startHarness,
+    tempDir,
+    waitFor,
+} from './helpers';
 
 afterAll(cleanTempDirs);
 
@@ -134,6 +145,11 @@ test.each([
             `/v1/projects/${projectId}/git/viewed?folderId=${folderId}&scope=branch`,
         '--verify',
     ],
+    [
+        'projects/:id/files',
+        (projectId: string, _folderId: string) => `/v1/projects/${projectId}/files?query=README`,
+        'ls-files',
+    ],
 ] as const)('aborting %s route kills its git child process immediately', async (_label, buildPath, stallSubcommand) => {
     const repo = makeRepo(tempDir('git-route-abort'));
     const h = await startHarness();
@@ -219,6 +235,82 @@ test('aborting POST /v1/projects/:id/fs/search kills its ripgrep child process i
             }
         }, 'ripgrep child exits after abort');
     } finally {
+        await h.stop();
+    }
+});
+
+test('aborting chat workspace and task detail routes kills their git child processes immediately', async () => {
+    const repo = makeRepo(tempDir('git-detail-abort'));
+    const engine = new ScriptEngine(async function* ({ number }) {
+        yield { type: 'session', sessionId: `s${number}` };
+        yield { type: 'text', delta: 'Done', done: false };
+        yield { type: 'text', delta: '', done: true, messageId: `m${number}` };
+        yield { type: 'done', result: 'Done' };
+    });
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    const originalPath = process.env.PATH ?? '';
+    try {
+        const { project } = h.ok('project.add', { name: 'DetailAbortRepo', folders: [repo] });
+        const { chat } = await h.okAsync('chat.create', {
+            projectId: project.id,
+            title: 'Worktree chat',
+            workspace: { mode: 'new' },
+        });
+        h.ok('chat.send', { chatId: chat.id, text: 'Prepare worktree' });
+        await waitFor(() => {
+            const updated = getChat(h.store.db, chat.id);
+            const run = updated?.orchestratorRunId ? h.run(updated.orchestratorRunId) : undefined;
+            return run?.status === 'succeeded';
+        }, 'worktree turn succeeds');
+
+        const { task } = h.ok('task.create', {
+            projectId: project.id,
+            title: 'Task with location',
+        });
+        h.ok('task.location.add', { taskId: task.id, chatId: chat.id, path: repo });
+
+        const routes = [
+            `/v1/chats/${chat.id}/workspace`,
+            `/v1/tasks/${task.id}/detail`,
+            `/v1/projects/${project.id}/tasks/${encodeURIComponent(task.key)}/detail`,
+        ];
+
+        for (const [index, routePath] of routes.entries()) {
+            const binDir = tempDir(`git-detail-abort-bin-${index}`);
+            const pidPath = join(binDir, 'pid');
+            const wrapper = join(binDir, 'git');
+            writeFileSync(
+                wrapper,
+                `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "worktree" ]; then
+    echo $$ > '${pidPath}'
+    while :; do sleep 1; done
+  fi
+done
+exec '${REAL_GIT}' "$@"
+`
+            );
+            chmodSync(wrapper, 0o755);
+            process.env.PATH = `${binDir}:${originalPath}`;
+
+            const controller = new AbortController();
+            const pending = h.fetch(routePath, { signal: controller.signal });
+            await waitFor(() => existsSync(pidPath), `worktree git child starts for ${routePath}`);
+            const pid = Number(readFileSync(pidPath, 'utf8'));
+            controller.abort();
+            await pending.catch(() => undefined);
+            await waitFor(() => {
+                try {
+                    process.kill(pid, 0);
+                    return false;
+                } catch {
+                    return true;
+                }
+            }, `worktree git child exits after abort for ${routePath}`);
+        }
+    } finally {
+        process.env.PATH = originalPath;
         await h.stop();
     }
 });

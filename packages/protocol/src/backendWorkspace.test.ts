@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { daemonFailureEnvelope, MAX_ATTACHMENT_BYTES } from './api';
+import { daemonFailureEnvelope, MAX_ATTACHMENT_BYTES, PROTOCOL_VERSION } from './api';
 import {
     BACKEND_WORKSPACE_BASE_OPERATIONS,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
@@ -22,6 +22,7 @@ import {
     parseBackendWorkspaceBody,
     validateBackendWorkspaceJsonBody,
 } from './backendWorkspace';
+import { supportsWorkspace, WORKSPACE_CONTRACT_REVISION } from './workspaceCapabilities';
 
 describe('workspace route boundary', () => {
     test.each([
@@ -938,5 +939,80 @@ describe('declarative operation registry and failure envelope', () => {
                 details: { field: 'name' },
             },
         });
+    });
+
+    test('enforces UTF-8 byte length rather than UTF-16 code-unit length on JSON bodies', () => {
+        // 350,000 CJK characters = 350,000 UTF-16 units (< 1 MiB) but 1,050,000 UTF-8 bytes (> 1 MiB).
+        const oversizedMultiByte = JSON.stringify({ note: '漢'.repeat(350_000) });
+        expect(oversizedMultiByte.length).toBeLessThan(MAX_BACKEND_WORKSPACE_JSON_BYTES);
+        expect(new TextEncoder().encode(oversizedMultiByte).byteLength).toBeGreaterThan(
+            MAX_BACKEND_WORKSPACE_JSON_BYTES
+        );
+        expect(parseBackendWorkspaceBody('annotation-draft-state-put', oversizedMultiByte)).toBeNull();
+        expect(validateBackendWorkspaceJsonBody('annotation-draft-state-put', oversizedMultiByte, true)).toEqual({
+            ok: false,
+            reason: 'invalid',
+        });
+
+        const fittingMultiByte = JSON.stringify({ note: '漢'.repeat(100_000) });
+        expect(new TextEncoder().encode(fittingMultiByte).byteLength).toBeLessThan(MAX_BACKEND_WORKSPACE_JSON_BYTES);
+        expect(parseBackendWorkspaceBody('annotation-draft-state-put', fittingMultiByte)).toBe(fittingMultiByte);
+    });
+});
+
+describe('supportsWorkspace', () => {
+    const coreOps = ['health', 'snapshot', 'interactive', 'workspace-command'];
+
+    test.each([
+        undefined,
+        null,
+        false,
+        true,
+        42,
+        'ok',
+        [],
+        {},
+        { ok: false },
+        { ok: false, protocol: PROTOCOL_VERSION },
+        { ok: true, protocol: PROTOCOL_VERSION + 1 },
+        { protocol: PROTOCOL_VERSION + 1 },
+        { workspace: { operations: coreOps, revision: WORKSPACE_CONTRACT_REVISION } },
+        { ok: true, workspace: null },
+        { ok: true, workspace: { operations: coreOps, revision: 0 } },
+        { ok: true, protocol: PROTOCOL_VERSION, workspace: { operations: ['health', 'snapshot'], revision: 1 } },
+    ])('fails closed for invalid or incompatible health payload %j', health => {
+        expect(supportsWorkspace(health)).toBe(false);
+    });
+
+    test.each([
+        { ok: true },
+        { protocol: PROTOCOL_VERSION },
+        { ok: true, protocol: PROTOCOL_VERSION },
+        {
+            ok: true,
+            protocol: PROTOCOL_VERSION,
+            workspace: { operations: coreOps, revision: WORKSPACE_CONTRACT_REVISION },
+        },
+        { ok: true, workspace: { operations: [...coreOps, 'path-resolve'], revision: WORKSPACE_CONTRACT_REVISION } },
+    ])('accepts valid health payload %j', health => {
+        expect(supportsWorkspace(health)).toBe(true);
+    });
+
+    test('checks extra required operations against advertised workspace capabilities', () => {
+        const health = {
+            ok: true,
+            protocol: PROTOCOL_VERSION,
+            workspace: { operations: coreOps, revision: WORKSPACE_CONTRACT_REVISION },
+        };
+        expect(supportsWorkspace(health, ['path-resolve'])).toBe(false);
+        expect(
+            supportsWorkspace(
+                {
+                    ...health,
+                    workspace: { operations: [...coreOps, 'path-resolve'], revision: WORKSPACE_CONTRACT_REVISION },
+                },
+                ['path-resolve']
+            )
+        ).toBe(true);
     });
 });

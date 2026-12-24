@@ -92,6 +92,7 @@ const OFFLINE_RETRY_MAX_MS = 30_000;
 const MAX_TARGET_PERSISTENT_STREAMS = 16;
 const DIRECT_PROBE_TIMEOUT_MS = 4_000;
 const DIRECT_PROBE_MAX_BYTES = 16 * 1024;
+const DIRECT_AUTH_PROBE_MAX_BYTES = 128 * 1024;
 
 const isLoopbackHost = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
 const sameDirect = (a: DaemonAddress | undefined, b: DaemonAddress | undefined): boolean =>
@@ -163,6 +164,7 @@ export class WorkspaceConnection {
     #timer?: ReturnType<typeof setTimeout>;
     #offlineAttempts = 0;
     #stopped = false;
+    #directRefreshQueued = false;
     #opening?: Promise<void>;
     #starting?: Promise<void>;
     #status: WorkspaceConnectionStatus = 'idle';
@@ -257,8 +259,16 @@ export class WorkspaceConnection {
     /** Re-evaluates direct SSH tunnel preference when a tunnel opens, changes port, or closes. */
     refreshDirect(): void {
         if (this.#stopped || this.#status === 'revoked') return;
+        if (this.#opening || this.#maintenance) {
+            this.#directRefreshQueued = true;
+            return;
+        }
         if (this.#hasRoute) void this.#revalidate();
         else void this.reconnect();
+    }
+
+    #clearDirect(direct: DaemonAddress | undefined): void {
+        if (sameDirect(this.#direct, direct)) this.#direct = undefined;
     }
 
     async #probeDirect(direct: DaemonAddress | undefined): Promise<DaemonAddress | undefined> {
@@ -267,14 +277,16 @@ export class WorkspaceConnection {
         if (!url || url.protocol !== 'http:' || !isLoopbackHost(url.hostname)) return undefined;
         const port = Number(url.port || 80);
         if (!Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
+        const host = url.hostname.replace(/^\[|\]$/g, '');
+        const headers = {
+            authorization: `Bearer ${direct.token}`,
+            [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
+        };
         const health = await probeLoopbackJson({
-            host: url.hostname.replace(/^\[|\]$/g, ''),
+            host,
             port,
             path: '/v1/health',
-            headers: {
-                authorization: `Bearer ${direct.token}`,
-                [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
-            },
+            headers,
             timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
             signal: this.#abort.signal,
             maxBytes: DIRECT_PROBE_MAX_BYTES,
@@ -284,6 +296,29 @@ export class WorkspaceConnection {
         if (health.protocol !== undefined && health.protocol !== PROTOCOL_VERSION) return undefined;
         if (typeof health.machineId === 'string' && health.machineId !== this.#selection.machineId) return undefined;
         if (typeof health.backendId === 'string' && health.backendId !== this.#selection.backendId) return undefined;
+
+        // `/v1/health` is open on the daemon and skips bearer auth; verify the bearer token (and worker membership when returned).
+        const auth = await probeLoopbackJson({
+            host,
+            port,
+            path: '/v1/backend-worker',
+            headers,
+            timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
+            signal: this.#abort.signal,
+            maxBytes: DIRECT_AUTH_PROBE_MAX_BYTES,
+            acceptStatus: status => status >= 200 && status < 300,
+        });
+        if (!auth) return undefined;
+        if (Array.isArray(auth.memberships)) {
+            const matched = auth.memberships.some(
+                (item: unknown) =>
+                    typeof item === 'object' &&
+                    item !== null &&
+                    (item as { backendId?: unknown }).backendId === this.#selection.backendId &&
+                    (item as { machineId?: unknown }).machineId === this.#selection.machineId
+            );
+            if (!matched) return undefined;
+        }
         return { url: direct.url, token: direct.token };
     }
 
@@ -414,7 +449,7 @@ export class WorkspaceConnection {
             this.#capabilities = targetOutcome.reason === 'incompatible' ? targetOutcome.capabilities : undefined;
             this.#operations = new Set();
         }
-        this.#direct = nextDirect;
+        this.#direct = sameDirect(this.#direct, nextDirect) ? this.#direct : nextDirect;
         this.#offlineAttempts = 0;
         if (this.#status !== 'connected') this.#set('connected');
         this.#schedule();
@@ -422,18 +457,21 @@ export class WorkspaceConnection {
 
     async #open(): Promise<void> {
         if (this.#status !== 'incompatible') this.#set('connecting');
-        const prevTarget = this.#target;
-        const prevDirect = this.#direct;
-        try {
-            const [targetOutcome, nextDirect] = await Promise.all([
-                this.#probeTarget(),
-                this.#probeDirect(this.options.resolveDirect?.(this.#selection)),
-            ]);
-            if (this.#stopped) return;
-            this.#applyProbeOutcomes(prevTarget, prevDirect, targetOutcome, nextDirect);
-        } catch {
-            if (!this.#stopped) this.#lose('offline');
-        }
+        do {
+            this.#directRefreshQueued = false;
+            const prevTarget = this.#target;
+            const prevDirect = this.#direct;
+            try {
+                const [targetOutcome, nextDirect] = await Promise.all([
+                    this.#probeTarget(prevTarget),
+                    this.#probeDirect(this.options.resolveDirect?.(this.#selection)),
+                ]);
+                if (this.#stopped) return;
+                this.#applyProbeOutcomes(prevTarget, prevDirect, targetOutcome, nextDirect);
+            } catch {
+                if (!this.#stopped) this.#lose('offline');
+            }
+        } while (!this.#stopped && this.#status !== 'revoked' && this.#directRefreshQueued);
     }
 
     #revalidate(): Promise<void> {
@@ -458,22 +496,25 @@ export class WorkspaceConnection {
     }
 
     async #maintain(): Promise<void> {
-        if (!this.#hasRoute) {
-            await this.#openOnce();
-            return;
-        }
-        const prevTarget = this.#target;
-        const prevDirect = this.#direct;
-        try {
-            const [targetOutcome, nextDirect] = await Promise.all([
-                this.#probeTarget(prevTarget),
-                this.#probeDirect(this.options.resolveDirect?.(this.#selection)),
-            ]);
-            if (this.#stopped) return;
-            this.#applyProbeOutcomes(prevTarget, prevDirect, targetOutcome, nextDirect);
-        } catch {
-            if (!this.#stopped) this.#lose('offline');
-        }
+        do {
+            this.#directRefreshQueued = false;
+            if (!this.#hasRoute) {
+                await this.#openOnce();
+                continue;
+            }
+            const prevTarget = this.#target;
+            const prevDirect = this.#direct;
+            try {
+                const [targetOutcome, nextDirect] = await Promise.all([
+                    this.#probeTarget(prevTarget),
+                    this.#probeDirect(this.options.resolveDirect?.(this.#selection)),
+                ]);
+                if (this.#stopped) return;
+                this.#applyProbeOutcomes(prevTarget, prevDirect, targetOutcome, nextDirect);
+            } catch {
+                if (!this.#stopped) this.#lose('offline');
+            }
+        } while (!this.#stopped && this.#status !== 'revoked' && this.#directRefreshQueued);
     }
 
     #lose(status: 'offline' | 'revoked' | 'incompatible'): void {
@@ -652,10 +693,9 @@ export class WorkspaceConnection {
                     ) {
                         if (
                             useDirect &&
-                            this.#direct === direct &&
                             (answer.statusCode === 401 || (route.operation === 'health' && answer.statusCode === 404))
                         ) {
-                            this.#direct = undefined;
+                            this.#clearDirect(direct);
                         }
                         void this.#revalidate();
                     }
@@ -672,7 +712,7 @@ export class WorkspaceConnection {
                 const abortedByLocal = controller.signal.aborted || error?.name === 'AbortError';
                 if (!this.#stopped && !abortedByLocal) {
                     if (useDirect) {
-                        if (this.#direct === direct) this.#direct = undefined;
+                        this.#clearDirect(direct);
                         void this.#revalidate();
                         const fallback = this.#target;
                         const canFallback =
@@ -818,7 +858,7 @@ export class WorkspaceConnection {
 
             const tryFallbackFromDirect = (): boolean => {
                 if (!useDirect || opened || fallenBack || ended || socket.destroyed) return false;
-                if (this.#direct === direct) this.#direct = undefined;
+                this.#clearDirect(direct);
                 void this.#revalidate();
                 const fallback = this.#target;
                 if (
@@ -836,10 +876,11 @@ export class WorkspaceConnection {
 
             upstream.on('error', (error: NodeJS.ErrnoException) => {
                 if (fallenBack) return;
-                if (!this.#stopped) {
+                const abortedByLocal = ended || abort.signal.aborted || socket.destroyed;
+                if (!this.#stopped && !abortedByLocal) {
                     if (useDirect) {
                         if (tryFallbackFromDirect()) return;
-                        if (this.#direct === direct) this.#direct = undefined;
+                        this.#clearDirect(direct);
                         void this.#revalidate();
                     } else if (this.#target === target && error?.code === 'ECONNREFUSED') {
                         void this.#revalidate();
@@ -853,10 +894,13 @@ export class WorkspaceConnection {
             upstream.on('unexpected-response', (_request, response) => {
                 response.destroy();
                 if (fallenBack) return;
-                if (useDirect && tryFallbackFromDirect()) return;
-                if (useDirect && this.#direct === direct) this.#direct = undefined;
+                const abortedByLocal = ended || abort.signal.aborted || socket.destroyed;
+                if (!this.#stopped && !abortedByLocal) {
+                    if (useDirect && tryFallbackFromDirect()) return;
+                    if (useDirect) this.#clearDirect(direct);
+                    void this.#revalidate();
+                }
                 close();
-                void this.#revalidate();
             });
             upstream.once('open', () => {
                 if (fallenBack) {
@@ -865,7 +909,7 @@ export class WorkspaceConnection {
                 }
                 opened = true;
                 const stillValid = useDirect
-                    ? this.#direct === direct
+                    ? sameDirect(this.#direct, direct)
                     : this.#target === target && this.#operations.has(route.operation);
                 if (ended || !stillValid) {
                     close();
@@ -942,6 +986,7 @@ export class WorkspaceConnection {
     async stop(): Promise<void> {
         if (this.#stopped) return;
         this.#stopped = true;
+        this.#directRefreshQueued = false;
         this.#abort.abort();
         clearTimeout(this.#timer);
         this.#abortStreams();

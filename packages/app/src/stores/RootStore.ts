@@ -664,13 +664,14 @@ export class RootStore {
         const work = (async () => {
             if (directory) {
                 await backends.refresh();
-                this.#refreshNeedShared = false;
                 if (this.cloudOnly) this.retryOfflineEnrolledDaemons(false);
             }
             await this.refreshSharedSpaces();
         })().finally(() => {
             if (this.#refreshInFlight === work) this.#refreshInFlight = undefined;
-            if (this.#refreshNeedShared && !this.disposed) this.scheduleSharedRefresh();
+            if ((this.#refreshNeedShared || this.#refreshNeedDirectory) && !this.disposed) {
+                this.scheduleSharedRefresh({ directory: this.#refreshNeedDirectory });
+            }
         });
         this.#refreshInFlight = work;
         await work;
@@ -1206,7 +1207,7 @@ export class RootStore {
             projectId => this.transportFor({ projectId }),
             projectId => this.#externalProjectIcon(projectId)
         );
-        makeAutoObservable<RootStore, 'transport'>(this, {
+        makeAutoObservable<RootStore, 'transport' | 'webProjects' | 'webAgents'>(this, {
             transport: false,
             ui: false,
             activity: false,
@@ -1216,6 +1217,8 @@ export class RootStore {
             browserSettings: false,
             memory: false,
             history: false,
+            webProjects: observableRef,
+            webAgents: observableRef,
         });
         this.#disposeCallbacks.add(
             composerDraftSync.registerAdapter({
@@ -1471,7 +1474,7 @@ export class RootStore {
                 }
             }
             for (const state of this.#states.values()) {
-                if (state.chats.has(target.chatId)) return this.daemons.primaryId;
+                if (!state.backendOnly && state.chats.has(target.chatId)) return this.daemons.primaryId;
             }
         }
         if (target?.runId) {
@@ -1486,7 +1489,7 @@ export class RootStore {
                 }
             }
             for (const state of this.#states.values()) {
-                if (state.runs.has(target.runId)) return this.daemons.primaryId;
+                if (!state.backendOnly && state.runs.has(target.runId)) return this.daemons.primaryId;
             }
         }
         if (target?.workspaceId) {
@@ -1503,6 +1506,7 @@ export class RootStore {
                 }
             }
             for (const state of this.#states.values()) {
+                if (state.backendOnly) continue;
                 for (const chat of state.chats.values()) {
                     if (chat.workspace?.id === target.workspaceId) return this.daemons.primaryId;
                 }
@@ -1515,7 +1519,13 @@ export class RootStore {
             if (this.#pendingSelection?.projectId === projectId) return this.#pendingSelection.daemonId;
             const projectDaemon = this.#projectDaemons.get(projectId);
             if (projectDaemon) return projectDaemon;
-            if (this.projects.some(local => local.id === projectId) || this.#states.has(projectId)) {
+            const state = this.#states.get(projectId);
+            const isBackendOnly = projectId.startsWith('[') || state?.backendOnly === true;
+            if (
+                !isBackendOnly &&
+                !this.cloudOnly &&
+                (this.projects.some(local => local.id === projectId) || state !== undefined)
+            ) {
                 return this.daemons.primaryId;
             }
             for (const peer of this.enrolled.values()) {
@@ -1524,12 +1534,12 @@ export class RootStore {
                     return peer.daemonId;
                 }
             }
-            if (this.phase === 'ready' || this.cloudOnly || projectId.startsWith('[')) {
+            if (this.phase === 'ready' || this.cloudOnly || isBackendOnly) {
                 return UNRESOLVED_DAEMON_ID;
             }
             return this.daemons.primaryId;
         }
-        if ((target?.chatId || target?.runId || target?.workspaceId) && (this.phase === 'ready' || this.cloudOnly)) {
+        if (this.cloudOnly || ((target?.chatId || target?.runId || target?.workspaceId) && this.phase === 'ready')) {
             return UNRESOLVED_DAEMON_ID;
         }
         return this.daemons.primaryId;
@@ -1578,13 +1588,23 @@ export class RootStore {
     /** Resolves one daemon project for settings and actions that start from a project rather than an open place. */
     workspaceBindingFor(projectId: ProjectId): WorkspaceBinding {
         const uiProjectId = this.uiProjectIdFor(projectId);
-        const binding = this.projectBindings(uiProjectId).find(candidate => candidate.project.id === projectId);
+        const bindings = this.projectBindings(uiProjectId);
+        const exact = bindings.find(candidate => candidate.project.id === projectId);
+        const binding =
+            exact ??
+            (uiProjectId === projectId
+                ? (bindings.find(
+                      candidate => candidate.status === 'connected' && candidate.state?.status === 'ready'
+                  ) ??
+                  bindings.find(candidate => candidate.status === 'connected') ??
+                  bindings[0])
+                : undefined);
         return workspaceBinding(
             this,
             uiProjectId,
             binding,
             binding?.daemonId ?? this.resolveDaemonId({ projectId }),
-            projectId
+            binding?.project.id ?? projectId
         );
     }
 
@@ -4451,16 +4471,19 @@ export class RootStore {
             peer.dispose?.();
             peer.states.forEach(state => state.source?.dispose());
         }
+        this.primarySession?.dispose();
         this.daemons.dispose();
         this.transport.close?.();
         this.history.dispose();
-        this.streams.dispose();
+        if (!this.primarySession) this.streams.dispose();
         this.#unsubscribe?.();
         this.#unsubscribeCommunication?.();
         clearTimeout(this.#communicationTimer);
         clearTimeout(this.#bannerTimer);
         clearTimeout(this.#resyncTimer);
         clearTimeout(this.#feedRecoveryTimer);
+        clearTimeout(this.#refreshTimer);
+        this.#refreshTimer = undefined;
         clearTimeout(this.#wakeTimer);
         this.#wakeTimer = undefined;
     }

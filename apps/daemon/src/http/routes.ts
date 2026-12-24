@@ -2366,7 +2366,9 @@ export function createRoutes(context: RouteContext): Route[] {
             const abortableGitRead =
                 request.method === 'GET' &&
                 (/^\/v1\/projects\/info$/.test(url.pathname) ||
-                    /^\/v1\/projects\/[^/]+\/(?:worktrees|worktree-removal-options|files|git(?:\/(?:head|status|changes|history|file|branches|viewed|pull-requests?|github-access))?|chats\/[^/]+\/pull-requests)$/.test(
+                    /^\/v1\/chats\/[^/]+\/workspace$/.test(url.pathname) ||
+                    /^\/v1\/tasks\/[^/]+\/detail$/.test(url.pathname) ||
+                    /^\/v1\/projects\/[^/]+\/(?:tasks\/[^/]+\/detail|worktrees|worktree-removal-options|files|git(?:\/(?:head|status|changes|history|file|branches|viewed|pull-requests?|github-access))?|chats\/[^/]+\/pull-requests)$/.test(
                         url.pathname
                     ));
             return abortableGitRead

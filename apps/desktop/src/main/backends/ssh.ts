@@ -1,7 +1,7 @@
 import { SSH_FINGERPRINT_PROMPT } from '../../shared/backends';
 import { isValidRemoteHost, isValidRemotePort, isValidRemoteUser } from '../../shared/remote';
 import { freeLoopbackPort, getLoopback } from '../remote/probe';
-import { classifySsh, nodeSshRunner, sshControlDir, sshPaths } from '../remote/ssh';
+import { classifySsh, nodeSshRunner, sshControlDir, sshControlSocket, sshPaths } from '../remote/ssh';
 import { ensureSshHostTrusted, ManagedSshTunnel, resolveHost } from '../remote/tunnel';
 
 import type { BackendSsh } from '../../shared/backends';
@@ -31,7 +31,10 @@ export function checkBackendSsh(value: BackendSsh): BackendSsh {
 /** Backend-only tunnels. No daemon discovery, credential storage, shell commands or window switching. */
 export class BackendTunnels {
     readonly #active = new Map<string, ManagedSshTunnel>();
+    readonly #activeSockets = new Map<string, string>();
     readonly #pending = new Map<string, Promise<string>>();
+    readonly #closing = new Map<string, Promise<void>>();
+    readonly #closingSockets = new Map<string, Promise<void>>();
     readonly #versions = new Map<string, number>();
     readonly #controlDir = sshControlDir();
     #closed = false;
@@ -89,6 +92,13 @@ export class BackendTunnels {
             throw new Error(`${SSH_FINGERPRINT_PROMPT}: ${trust.best.fingerprint}`);
         }
         if (this.#closed) throw new Error('Backend connections are shutting down');
+        const socketKey = sshControlSocket(target, paths);
+        const pendingClose = this.#closing.get(id);
+        const pendingSocketClose = socketKey ? this.#closingSockets.get(socketKey) : undefined;
+        if (pendingClose || pendingSocketClose) {
+            await Promise.all([pendingClose, pendingSocketClose]);
+        }
+        if (this.#closed || (this.#versions.get(id) ?? 0) !== version) throw new Error('SSH connection cancelled');
         const localPort = await freeLoopbackPort();
         if (this.#closed || (this.#versions.get(id) ?? 0) !== version) throw new Error('SSH connection cancelled');
         const tunnel = new ManagedSshTunnel({
@@ -99,6 +109,7 @@ export class BackendTunnels {
             remotePort: port,
         });
         this.#active.set(id, tunnel);
+        if (socketKey) this.#activeSockets.set(id, socketKey);
         try {
             for (let attempt = 0; attempt < 40; attempt++) {
                 if (!tunnel.alive || this.#closed) {
@@ -113,7 +124,7 @@ export class BackendTunnels {
             }
             throw new Error('The backend did not answer through SSH');
         } catch (error) {
-            if (this.#active.get(id) === tunnel) this.close(id);
+            if (this.#active.get(id) === tunnel) await this.close(id);
             throw error;
         }
     }
@@ -124,19 +135,45 @@ export class BackendTunnels {
         return tunnel.signal;
     }
 
-    close(id: string): void {
+    close(id: string): Promise<void> {
         this.#versions.set(id, (this.#versions.get(id) ?? 0) + 1);
         this.#pending.delete(id);
         const tunnel = this.#active.get(id);
-        if (tunnel) {
-            tunnel.kill();
-            void tunnel.closeControlMaster();
-            this.#active.delete(id);
-        }
+        const socketKey = this.#activeSockets.get(id);
+        this.#activeSockets.delete(id);
+        if (!tunnel) return this.#closing.get(id) ?? Promise.resolve();
+        this.#active.delete(id);
+        const prior = this.#closing.get(id);
+        const priorSocket = socketKey ? this.#closingSockets.get(socketKey) : undefined;
+        const priorAll =
+            prior && priorSocket && prior !== priorSocket
+                ? Promise.all([prior.catch(() => undefined), priorSocket.catch(() => undefined)])
+                : (prior ?? priorSocket);
+        const runTeardown = async () => {
+            if (priorAll) {
+                tunnel.kill();
+                await priorAll.catch(() => undefined);
+                await tunnel.process.exited;
+                await tunnel.closeControlMaster();
+            } else {
+                await tunnel.teardown('close-master');
+            }
+        };
+        const closing = runTeardown()
+            .catch(() => undefined)
+            .finally(() => {
+                if (this.#closing.get(id) === closing) this.#closing.delete(id);
+                if (socketKey && this.#closingSockets.get(socketKey) === closing) {
+                    this.#closingSockets.delete(socketKey);
+                }
+            });
+        this.#closing.set(id, closing);
+        if (socketKey) this.#closingSockets.set(socketKey, closing);
+        return closing;
     }
 
     dispose(): void {
         this.#closed = true;
-        for (const id of this.#active.keys()) this.close(id);
+        for (const id of [...this.#active.keys()]) void this.close(id);
     }
 }
