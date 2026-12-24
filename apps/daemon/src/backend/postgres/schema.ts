@@ -13,6 +13,21 @@ const POSTGRES_CLIENT_TRUST_SCHEMA = CLIENT_TRUST_SCHEMA.replace(/\bINTEGER\b/g,
     .replaceAll("json_extract(c.principal,'$.machineId')", "(c.principal::jsonb->>'machineId')");
 const POSTGRES_CLIENT_NUMBER_MATCH_SCHEMA = CLIENT_NUMBER_MATCH_SCHEMA.replace(/\bINTEGER\b/g, 'BIGINT');
 
+const POSTGRES_IDEMPOTENCY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "idempotency_keys" (
+    "scope" TEXT COLLATE "C" NOT NULL,
+    "principalKey" TEXT COLLATE "C" NOT NULL,
+    "key" TEXT COLLATE "C" NOT NULL,
+    "route" TEXT COLLATE "C" NOT NULL,
+    "requestHash" TEXT COLLATE "C" NOT NULL,
+    "response" TEXT COLLATE "C" NOT NULL,
+    "createdAt" BIGINT NOT NULL,
+    "expiresAt" BIGINT NOT NULL,
+    PRIMARY KEY("scope", "principalKey", "key")
+);
+CREATE INDEX IF NOT EXISTS "idempotency_keys_expiry" ON "idempotency_keys"("expiresAt");
+`;
+
 const ATTACHMENT_DELETION_SCHEMA = `
 CREATE TABLE "task_attachment_deletions" (
     "id" TEXT COLLATE "C" PRIMARY KEY,
@@ -781,11 +796,12 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_CLIENT_TRUST_SCHEMA);
     await sql.unsafe(POSTGRES_CLIENT_NUMBER_MATCH_SCHEMA);
     await sql.unsafe(CLIENT_CODE_REVISION_SCHEMA);
+    await sql.unsafe(POSTGRES_IDEMPOTENCY_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (36)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (37)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -896,7 +912,14 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=36;`);
                 current = '36';
             }
-            if (current !== '36') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '36') {
+                await tx.unsafe(POSTGRES_IDEMPOTENCY_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37));
+                    UPDATE "clowdy_postgres_schema" SET "version"=37;`);
+                current = '37';
+            }
+            if (current !== '37') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

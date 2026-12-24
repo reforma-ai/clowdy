@@ -8,6 +8,7 @@ import { BackendClientTrust } from '../src/backend/clientTrust';
 import { digest } from '../src/backend/crypto';
 import { MACHINE_SCHEMA } from '../src/backend/machineSchema';
 import { BackendMachines } from '../src/backend/machines';
+import { SQLITE_SCHEMA } from '../src/backend/postgres/sqliteSchema';
 import { SCHEMA_VERSION } from '../src/backend/sqlite';
 import { BackendStore } from '../src/backend/store';
 import { TASK_SCHEMA } from '../src/backend/taskSchema';
@@ -300,6 +301,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             actor: { kind: 'system' },
             detail: { from: 35, to: 36, backup: expect.stringMatching(/^backend\.v35-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 36, to: 37, backup: expect.stringMatching(/^backend\.v36-/) },
         }),
     ]);
 
@@ -753,4 +759,35 @@ test('v22 migration failure leaves v21 intact', async () => {
     expect(unchanged.query('PRAGMA user_version').get()).toEqual({ user_version: 21 });
     expect(unchanged.query("SELECT name FROM sqlite_master WHERE name='workspace_grant_epochs'").get()).toBeNull();
     unchanged.close();
+});
+
+test('v36 upgrades cleanly to v37 with persistent idempotency_keys table and matches SQLITE_SCHEMA', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-v37-upgrade-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    withSqlite(initial, db => db.exec('DROP TABLE idempotency_keys; PRAGMA user_version=36;'));
+    await initial.close();
+
+    const upgraded = await BackendStore.openSqlite(directory);
+    cleanup.push(() => upgraded.close());
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
+    expect(versionOf(upgraded.upgradeBackup!)).toBe(36);
+    expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(
+        withSqlite(upgraded, db =>
+            db.query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1").get()
+        )
+    ).toMatchObject({ detail: expect.stringContaining('"from":36,"to":37') });
+
+    const actual = withSqlite(
+        upgraded,
+        db =>
+            db
+                .query("SELECT type,name,tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name")
+                .all() as { type: string; name: string; tbl_name: string }[]
+    );
+    const expected = [...SQLITE_SCHEMA]
+        .map(({ type, name, tbl_name }) => ({ type, name, tbl_name }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    expect(actual).toEqual(expected);
 });

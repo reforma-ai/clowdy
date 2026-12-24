@@ -18,7 +18,7 @@ import { readBackendAttachmentQuota } from './attachmentQuota';
 import { PostgresBackendDatabase } from './database';
 import { configuredGitHubIssuer } from './githubExecution';
 import { createBackendMailer } from './mail';
-import { readBackendTLS, readLocalBackendNetwork } from './network';
+import { readBackendTLS } from './network';
 import { migratePostgres } from './postgres/schema';
 import { readBackendPublicAuth } from './publicAuthConfig';
 import { startBackend } from './server';
@@ -64,8 +64,7 @@ async function openPostgresStore(
 const configuredDirectory = process.env.CLOWDY_BACKEND_DATA_DIR;
 if (!configuredDirectory) throw new Error('CLOWDY_BACKEND_DATA_DIR is required');
 const directory = resolve(configuredDirectory);
-const local = process.env.CLOWDY_BACKEND_LOCAL === '1';
-const postgresUrl = local ? undefined : process.env.CLOWDY_BACKEND_POSTGRES_URL;
+const postgresUrl = process.env.CLOWDY_BACKEND_POSTGRES_URL;
 // New SQLite sidecars and credentials must be private from creation.
 process.umask(0o077);
 mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -85,20 +84,17 @@ let store: BackendStore | undefined;
 let server: ReturnType<typeof startBackend> | undefined;
 const endpoint = join(directory, 'endpoint.json');
 try {
-    const network = local ? readLocalBackendNetwork(directory) : undefined;
     const webDirectory = process.env.CLOWDY_BACKEND_WEB_DIR?.trim();
     const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
     if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
-    const publicAuth = readBackendPublicAuth(process.env, { local, web: !!web });
-    const attachmentQuota = local
-        ? undefined
-        : readBackendAttachmentQuota(
-              process.env,
-              publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL
-          );
+    const publicAuth = readBackendPublicAuth(process.env, { web: !!web });
+    const attachmentQuota = readBackendAttachmentQuota(
+        process.env,
+        publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL
+    );
     const opened =
         postgresUrl === undefined
-            ? await BackendStore.openSqlite(directory, { journalActivity: local, attachmentQuota })
+            ? await BackendStore.openSqlite(directory, { attachmentQuota })
             : await openPostgresStore(postgresUrl, directory, attachmentQuota);
     store = opened;
     await opened.db.write(tx =>
@@ -124,9 +120,9 @@ try {
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid backend port');
     // Beyond loopback only with TLS: CLOWDY_BACKEND_HOST, CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY (PEM files), and
     // CLOWDY_BACKEND_ALLOWED_HOSTS (comma-separated names the backend is reached by, such as a Tailscale name).
-    const hostname = local ? '127.0.0.1' : process.env.CLOWDY_BACKEND_HOST?.trim() || '127.0.0.1';
-    const cert = local ? undefined : process.env.CLOWDY_BACKEND_TLS_CERT;
-    const key = local ? undefined : process.env.CLOWDY_BACKEND_TLS_KEY;
+    const hostname = process.env.CLOWDY_BACKEND_HOST?.trim() || '127.0.0.1';
+    const cert = process.env.CLOWDY_BACKEND_TLS_CERT;
+    const key = process.env.CLOWDY_BACKEND_TLS_KEY;
     if (!cert !== !key) throw new Error('CLOWDY_BACKEND_TLS_CERT and CLOWDY_BACKEND_TLS_KEY go together');
     const allowedHosts = (process.env.CLOWDY_BACKEND_ALLOWED_HOSTS ?? '')
         .split(',')
@@ -136,7 +132,7 @@ try {
     if (trustProxyRaw && !['0', '1', 'false', 'true'].includes(trustProxyRaw)) {
         throw new Error('CLOWDY_BACKEND_TRUST_PROXY must be 1 or 0');
     }
-    const trustProxy = !local && (trustProxyRaw === '1' || trustProxyRaw === 'true');
+    const trustProxy = trustProxyRaw === '1' || trustProxyRaw === 'true';
     if (trustProxy && !['127.0.0.1', 'localhost', '::1'].includes(hostname)) {
         throw new Error('CLOWDY_BACKEND_TRUST_PROXY requires a loopback CLOWDY_BACKEND_HOST');
     }
@@ -169,7 +165,6 @@ try {
             )
         );
     server = startBackend(store, {
-        local,
         port,
         hostname,
         ...(cert && key && { tls: readBackendTLS(cert, key) }),
@@ -178,7 +173,6 @@ try {
         githubIssuer: configuredGitHubIssuer(store),
         web,
         publicAuth: { config: publicAuth, ...(mailer && { mailer }) },
-        ...(network && { network: network.listener }),
     });
     const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
     const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;
@@ -190,7 +184,6 @@ try {
             port: server.port,
             url,
             pid: process.pid,
-            ...(network && { networkUrl: network.url }),
             ...(bundleVersion && { version: bundleVersion }),
         }),
         { mode: 0o600 }

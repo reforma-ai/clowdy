@@ -1,4 +1,4 @@
-/** Schema 36 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 37 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -59,6 +59,12 @@ export const SQLITE_SCHEMA = [
         name: 'email_links_expiry',
         tbl_name: 'email_links',
         sql: 'CREATE INDEX email_links_expiry ON email_links(expiresAt)',
+    },
+    {
+        type: 'index',
+        name: 'idempotency_keys_expiry',
+        tbl_name: 'idempotency_keys',
+        sql: 'CREATE INDEX idempotency_keys_expiry ON idempotency_keys("expiresAt")',
     },
     {
         type: 'index',
@@ -269,6 +275,12 @@ export const SQLITE_SCHEMA = [
         name: 'github_installations',
         tbl_name: 'github_installations',
         sql: 'CREATE TABLE github_installations (\n            installationId INTEGER PRIMARY KEY, teamId TEXT NOT NULL REFERENCES teams(id))',
+    },
+    {
+        type: 'table',
+        name: 'idempotency_keys',
+        tbl_name: 'idempotency_keys',
+        sql: 'CREATE TABLE idempotency_keys (\n    scope TEXT NOT NULL,\n    "principalKey" TEXT NOT NULL,\n    key TEXT NOT NULL,\n    route TEXT NOT NULL,\n    "requestHash" TEXT NOT NULL,\n    response TEXT NOT NULL,\n    "createdAt" INTEGER NOT NULL,\n    "expiresAt" INTEGER NOT NULL,\n    PRIMARY KEY(scope, "principalKey", key)\n)',
     },
     {
         type: 'table',
@@ -2628,6 +2640,51 @@ export const TABLES: {
             },
             {
                 name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'idempotency_keys',
+        columns: [
+            {
+                name: 'scope',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'principalKey',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'key',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'route',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'requestHash',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'response',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'expiresAt',
                 type: 'INTEGER',
                 pk: 0,
             },

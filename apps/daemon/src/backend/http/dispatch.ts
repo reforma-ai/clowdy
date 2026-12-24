@@ -2,6 +2,7 @@ import { BACKEND_PROTOCOL_VERSION, INTERACTIVE_SUBPROTOCOL, MAX_ATTACHMENT_BYTES
 
 import { InteractiveSession } from '../../http/interactive-session';
 import { BackendError } from '../errors';
+import { parseIdempotencyHeader } from '../idempotency';
 import { MAX_SPACE_ICON_BYTES } from '../store/spaceIcons';
 import { BackendTaskFileEffects, NeedsSpaceInitError } from '../tasks';
 import { isSpaceImportRoute, jsonResponse, STATUS } from './guards';
@@ -71,6 +72,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
 
     const dispatch = async (request: Request, token: string, activeMachines: BackendMachines): Promise<Response> => {
         const url = new URL(request.url);
+        const idempotencyKey = parseIdempotencyHeader(request);
         const githubMatch = GITHUB_EXECUTE_ROUTE.exec(url.pathname);
         if (request.method === 'POST' && githubMatch) {
             const body = await readJson(request);
@@ -81,9 +83,22 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
             const spaceId = decodeSegment(taskMatch[1]!);
             const taskRef = decodeSegment(taskMatch[2]!);
             return Response.json(
-                await withTaskFileEffects(async (tx, files) =>
-                    tasks.remove(tx, files, await store.authenticate(tx, token), spaceId, taskRef)
-                )
+                await withTaskFileEffects(async (tx, files) => {
+                    const actor = await store.authenticate(tx, token);
+                    if (!idempotencyKey) return tasks.remove(tx, files, actor, spaceId, taskRef);
+                    const { machine } = await store.spaceFor(tx, actor, spaceId);
+                    if (machine || actor.kind !== 'client')
+                        throw new BackendError('forbidden', 'Only a member can do this');
+                    await store.assertSpaceWritable(tx, spaceId);
+                    return services.idempotency.run(tx, {
+                        scope: `space:${spaceId}`,
+                        actor,
+                        key: idempotencyKey,
+                        route: `DELETE /v1/spaces/${spaceId}/tasks/${taskRef}`,
+                        payload: null,
+                        work: () => tasks.remove(tx, files, actor, spaceId, taskRef),
+                    });
+                })
             );
         }
         const uploadAttachmentMatch = UPLOAD_ATTACHMENT_ROUTE.exec(url.pathname);
@@ -192,6 +207,7 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                         body,
                         query: url.searchParams,
                         execution,
+                        idempotencyKey,
                     })
                 );
             let result: unknown;

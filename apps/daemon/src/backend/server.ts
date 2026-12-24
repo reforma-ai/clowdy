@@ -38,6 +38,7 @@ import { type BackendRouteServices, type RouteEntry } from './http/routes/types'
 import { usersAndAuthRoutes } from './http/routes/usersAndAuth';
 import { decodeSegment, MAX_IMPORT_JSON_BODY, parseJson, readJson } from './http/validation';
 import { WorkerHub, type WorkerSocketData } from './http/workerHub';
+import { BackendIdempotency } from './idempotency';
 import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
 import { BackendMemory } from './memory';
@@ -66,8 +67,6 @@ const clientTrustRecoverySchema = z.strictObject({
 });
 
 export interface BackendServeOptions {
-    /** Internal embedded deployment mode from CLOWDY_BACKEND_LOCAL, never inferred from request or bind address. */
-    local?: boolean;
     port?: number;
     githubIssuer?: TeamGitHubIssuer;
     /** `127.0.0.1` unless set. Any other address needs `tls`. */
@@ -78,19 +77,10 @@ export interface BackendServeOptions {
     allowedHosts?: string[];
     /** Trust `X-Forwarded-Proto` and `X-Forwarded-For` from loopback reverse proxies; requires a loopback `hostname`. */
     trustProxy?: boolean;
-    /** An opt-in TLS listener for the local backend, sharing the same authorization and worker connections. */
-    network?: BackendNetworkListener;
     /** The web pages to serve (`web.ts`); none without it. */
     web?: BackendWeb;
     /** Public accounts (`publicAuthConfig.ts`); registration, email flows and social sign-in stay off without it. */
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer; social?: BackendSocialOptions };
-}
-
-export interface BackendNetworkListener {
-    hostname: string;
-    port: number;
-    tls: { cert: string; key: string };
-    allowedHosts: string[];
 }
 
 /**
@@ -100,14 +90,12 @@ export interface BackendNetworkListener {
 export function startBackend(store: BackendStore, options: BackendServeOptions | number = {}) {
     const {
         port = 0,
-        local = false,
         hostname = '127.0.0.1',
         tls,
         allowedHosts = [],
         trustProxy = false,
         githubIssuer,
         web,
-        network,
         publicAuth,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
@@ -124,10 +112,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
     );
     const github = new BackendGitHub(store);
+    const idempotency = new BackendIdempotency();
     const invitations = new BackendInvitations(store);
     const profiles = new BackendProfiles(store);
-    const machines = new BackendMachines(store, local);
-    const hostedMachines = new BackendMachines(store);
+    const machines = new BackendMachines(store);
     const clientTrust = new BackendClientTrust(store);
     const tasks = new BackendTasks(store, machines);
     const retention = new BackendTaskRetention(store, tasks);
@@ -156,6 +144,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         publicAuth,
         github,
         githubIssuer,
+        idempotency,
         invitations,
         profiles,
         clientTrust,
@@ -430,28 +419,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     };
 
     const server = listen(hostname, port, tls, allowedHosts, machines);
-    try {
-        if (network && (!LOOPBACK.has(hostname) || tls || !network.tls))
-            throw new Error('An additional network listener requires a plain loopback primary listener');
-        const networkServer =
-            network && listen(network.hostname, network.port, network.tls, network.allowedHosts, hostedMachines);
-        const stop = server.stop.bind(server);
-        retention.start(withTaskFileEffects, sweepAttachmentDeletions);
-        return Object.assign(server, {
-            workers: hub,
-            network: networkServer,
-            stop: async (closeActiveConnections?: boolean) => {
-                tunnel.stop();
-                stopInteractive();
-                await Promise.all([
-                    stop(closeActiveConnections),
-                    networkServer?.stop(closeActiveConnections),
-                    retention.stop(),
-                ]);
-            },
-        });
-    } catch (error) {
-        server.stop(true);
-        throw error;
-    }
+    const stop = server.stop.bind(server);
+    retention.start(withTaskFileEffects, sweepAttachmentDeletions);
+    return Object.assign(server, {
+        workers: hub,
+        stop: async (closeActiveConnections?: boolean) => {
+            tunnel.stop();
+            stopInteractive();
+            await Promise.all([stop(closeActiveConnections), retention.stop()]);
+        },
+    });
 }
