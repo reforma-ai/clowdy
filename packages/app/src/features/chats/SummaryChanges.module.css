@@ -1,5 +1,5 @@
 .sourceControl {
-    padding: var(--spacing-xs) var(--source-control-inset) var(--spacing-xxs);
+    padding-inline: var(--source-control-inset);
 }
 
 .note {
