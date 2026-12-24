@@ -162,6 +162,36 @@ function writeSelectedProject(storage: KeyValueStorage | undefined, projectId: P
     writeStored(storage, SELECTED_PROJECT_KEY, daemonId === LOCAL_DAEMON_ID ? projectId : { projectId, daemonId });
 }
 
+/** Fields of an agent that determine which models it offers; usage and release checks are excluded so polls do not reload models. */
+function modelIdentity(agent: AgentInfo): string {
+    return JSON.stringify([
+        agent.enabled,
+        agent.status,
+        agent.path,
+        agent.version,
+        agent.customCommand,
+        agent.overrides,
+        agent.settings,
+        agent.signIn?.status,
+        agent.signIn?.account,
+        agent.signInSession?.step === 'done' ? agent.signInSession.startedAt : undefined,
+    ]);
+}
+
+function changedModelAgentIds(previous: readonly AgentInfo[], next: readonly AgentInfo[]): string[] {
+    const prevById = new Map(previous.map(agent => [agent.id, modelIdentity(agent)]));
+    const changed: string[] = [];
+
+    for (const agent of next) {
+        const prev = prevById.get(agent.id);
+        if (prev === undefined || prev !== modelIdentity(agent)) {
+            changed.push(agent.id);
+        }
+    }
+
+    return changed;
+}
+
 function isConnectivityMessage(message: string): boolean {
     return (
         message === "Couldn't reach the daemon" ||
@@ -822,6 +852,10 @@ export class RootStore {
     readonly #peerAgentsSeq = new Map<string, number>();
     readonly #peerAgentsInflight = new Map<string, Promise<void>>();
     readonly #peerAgentsScheduled = new Set<string>();
+    readonly #pendingModelChanges = new Set<string>();
+    #modelChangesScheduled = false;
+    readonly #peerPendingModelChanges = new Map<string, Set<string>>();
+    readonly #peerModelChangesScheduled = new Set<string>();
     readonly #peerResyncSeq = new Map<string, number>();
     /** The resync running for each device, joined by any other reason to resync it while it runs. */
     readonly #peerResyncing = new Map<string, { peer: EnrolledDaemonSession; seq: number; promise: Promise<void> }>();
@@ -1038,7 +1072,7 @@ export class RootStore {
             },
         });
         this.streams = new StreamStore(transport);
-        this.models = new ModelsStore(transport);
+        this.models = new ModelsStore(transport, { storage: this.#storage, scopeKey: this.daemons.primaryId });
         this.projectIcons = new ProjectIconsStore(
             projectId => this.transportFor({ projectId }),
             projectId => this.#externalProjectIcon(projectId)
@@ -1470,7 +1504,7 @@ export class RootStore {
             if (peer) return peer.models;
             let store = this.#transportModels.get(target.transport);
             if (!store) {
-                store = new ModelsStore(target.transport);
+                store = new ModelsStore(target.transport, { storage: this.#storage });
                 this.#transportModels.set(target.transport, store);
             }
             return store;
@@ -1482,7 +1516,7 @@ export class RootStore {
         if (peer && (peer.transport === transport || peer.gatedTransport === transport)) return peer.models;
         let store = this.#transportModels.get(transport);
         if (!store) {
-            store = new ModelsStore(transport);
+            store = new ModelsStore(transport, { storage: this.#storage, scopeKey: daemonId });
             this.#transportModels.set(transport, store);
         }
         return store;
@@ -2792,6 +2826,8 @@ export class RootStore {
 
             if (request !== this.#agentsSeq) return;
 
+            const changedModels = this.agents.length > 0 ? changedModelAgentIds(this.agents, agents) : [];
+
             runInAction(() => {
                 // The daemon answers with the same agents in new objects, as JSON does, on every focus and `agents.changed`: what did not change stays the object it was, so the
                 // badges, the model pickers and the settings that read it are not drawn again for a read that found nothing.
@@ -2802,6 +2838,8 @@ export class RootStore {
                 this.agentsStatus = 'ready';
                 this.agentsError = '';
             });
+
+            if (changedModels.length > 0) void this.models.reloadOpened(changedModels);
         } catch (error) {
             if (request !== this.#agentsSeq) return;
 
@@ -3543,7 +3581,7 @@ export class RootStore {
                     transport: entry.transport,
                     gatedTransport,
                     streams: new StreamStore(gatedTransport),
-                    models: new ModelsStore(gatedTransport),
+                    models: new ModelsStore(gatedTransport, { storage: this.#storage, scopeKey: entry.daemonId }),
                     github: new GitHubStore(gatedTransport),
                     gitlab: new GitLabStore(gatedTransport),
                     states: observable.map<ProjectId, ProjectState>({}, { deep: false }),
@@ -3680,12 +3718,14 @@ export class RootStore {
         try {
             const agents = await peer.gatedTransport.getAgents();
             if (this.disposed || request !== this.#peerAgentsSeq.get(peer.daemonId)) return;
+            const changedModels = peer.agents.length > 0 ? changedModelAgentIds(peer.agents, agents) : [];
             runInAction(() => {
                 const kept = keepEqual(peer.agents, agents);
                 if (kept !== peer.agents) peer.agents = kept;
                 peer.agentsStatus = 'ready';
                 peer.agentsError = '';
             });
+            if (changedModels.length > 0) void peer.models.reloadOpened(changedModels);
         } catch (error) {
             if (this.disposed || request !== this.#peerAgentsSeq.get(peer.daemonId)) return;
             runInAction(() => {
@@ -3702,7 +3742,6 @@ export class RootStore {
             this.#peerAgentsScheduled.delete(peer.daemonId);
             if (this.disposed || this.enrolled.get(peer.daemonId) !== peer) return;
             void this.refreshPeerAgents(peer);
-            void peer.models.reloadOpened();
         });
     }
 
@@ -3918,6 +3957,8 @@ export class RootStore {
                 this.#runDaemons.set(data.run.id, peer.daemonId);
             } else if (data.type === 'agents.changed') {
                 this.#schedulePeerAgents(peer);
+            } else if (data.type === 'models.changed') {
+                this.#schedulePeerModelChange(peer, data.agentId);
             } else if (data.type === 'skills.changed') {
                 this.skillsRevision++;
             } else if (data.type === 'mcp.changed') {
@@ -4032,7 +4073,7 @@ export class RootStore {
             this.#syncLoadedPeerProjects(peer, false);
             this.#followPeer(peer, snapshot.cursor);
             void this.refreshPeerAgents(peer);
-            void peer.models.reloadOpened();
+            void peer.models.reloadOpened(undefined, { background: true });
             peer.github.changed();
             peer.gitlab.changed();
             void this.#flushPendingSpaceEnsure(peer).catch(() => undefined);
@@ -4495,6 +4536,8 @@ export class RootStore {
         } else if (data.type === 'agents.changed') {
             // The daemon announces it once per project: one fetch answers them all.
             this.#scheduleAgents();
+        } else if (data.type === 'models.changed') {
+            this.#scheduleModelChange(data.agentId);
         } else if (data.type === 'github.changed') {
             // Once per project too: the store reads once for all of them.
             this.github.changed();
@@ -4518,8 +4561,37 @@ export class RootStore {
         queueMicrotask(() => {
             this.#agentsScheduled = false;
             void this.refreshAgents();
-            // The model lists the UI opened follow the agents: a sign-in or a switch changes what an agent offers.
-            void this.models.reloadOpened();
+        });
+    }
+
+    #scheduleModelChange(agentId: string): void {
+        this.#pendingModelChanges.add(agentId);
+        if (this.#modelChangesScheduled) return;
+        this.#modelChangesScheduled = true;
+        queueMicrotask(() => {
+            this.#modelChangesScheduled = false;
+            const ids = [...this.#pendingModelChanges];
+            this.#pendingModelChanges.clear();
+            if (this.disposed || ids.length === 0) return;
+            void this.models.reloadChanged(ids);
+        });
+    }
+
+    #schedulePeerModelChange(peer: EnrolledDaemonSession, agentId: string): void {
+        let pending = this.#peerPendingModelChanges.get(peer.daemonId);
+        if (!pending) {
+            pending = new Set();
+            this.#peerPendingModelChanges.set(peer.daemonId, pending);
+        }
+        pending.add(agentId);
+        if (this.#peerModelChangesScheduled.has(peer.daemonId)) return;
+        this.#peerModelChangesScheduled.add(peer.daemonId);
+        queueMicrotask(() => {
+            this.#peerModelChangesScheduled.delete(peer.daemonId);
+            const ids = [...(this.#peerPendingModelChanges.get(peer.daemonId) ?? [])];
+            this.#peerPendingModelChanges.delete(peer.daemonId);
+            if (this.disposed || this.enrolled.get(peer.daemonId) !== peer || ids.length === 0) return;
+            void peer.models.reloadChanged(ids);
         });
     }
 
@@ -4633,8 +4705,8 @@ export class RootStore {
             connectionLog(`Resynced at cursor ${snapshot.cursor}; following the change feed`);
             this.#follow(snapshot.cursor);
             void this.refreshAgents();
-            // An `agents.changed` may have been lost in the gap, and the lists that were opened follow it.
-            void this.models.reloadOpened();
+            // A `models.changed` or `agents.changed` may have been lost in the gap, and the lists that were opened follow it.
+            void this.models.reloadOpened(undefined, { background: true });
             // So may a `github.changed` and a `gitlab.changed`.
             this.github.changed();
             this.gitlab.changed();

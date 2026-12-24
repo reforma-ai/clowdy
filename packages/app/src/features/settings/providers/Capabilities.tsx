@@ -1,7 +1,7 @@
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useRootStore } from '../../../stores';
 import { daemonModels, useTargetTransport } from '../../../stores/daemonScope';
@@ -23,12 +23,18 @@ export function Capabilities({ agent, canRead }: { agent: AgentInfo; canRead: bo
         agent.signIn?.account,
         agent.signInSession?.step === 'done' ? agent.signInSession.startedAt : undefined,
     ]);
+    const prevIdentity = useRef(identity);
 
     useEffect(() => {
-        if (canRead) void list.checkCapabilities(agent.custom);
+        if (!canRead) return;
+        const identityChanged = prevIdentity.current !== identity;
+        prevIdentity.current = identity;
+        void list.checkCapabilities(agent.custom, {
+            background: !identityChanged && list.models?.state === 'ok',
+        });
     }, [list, agent.custom, canRead, identity]);
 
-    const result = canRead && list.status === 'ready' ? list.models : undefined;
+    const result = canRead && (list.status === 'ready' || list.models?.state === 'ok') ? list.models : undefined;
     const capabilities: string[] = [];
     if (result?.state === 'ok') {
         capabilities.push(m.desktop_settings_provider_model_count({ count: result.models.length }));
