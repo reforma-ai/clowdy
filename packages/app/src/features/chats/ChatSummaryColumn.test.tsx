@@ -50,7 +50,6 @@ vi.mock('./SummaryBlocks', async importOriginal => {
     return {
         ...actual,
         SummaryContext: observer(actual.SummaryContext),
-        SummaryPullRequests: observer(actual.SummaryPullRequests),
     };
 });
 

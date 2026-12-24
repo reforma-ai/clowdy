@@ -2950,6 +2950,15 @@ describe('Pull request actions in Sync', () => {
         });
         expect(buttonOf('Set up GitHub')).toBeDefined();
         expect(buttonOf('Recheck GitHub')).toBeDefined();
+
+        act(() =>
+            runInAction(() => {
+                model.facts.status.value = undefined;
+            })
+        );
+        expect(syncButton()).toBeNull();
+        expect(buttonOf('Set up GitHub')).toBeDefined();
+        expect(buttonOf('Recheck GitHub')).toBeDefined();
     });
 
     it('opens Settings > Source control for the setup, and leaves an unfinished new-chat draft and the chats alone', async () => {

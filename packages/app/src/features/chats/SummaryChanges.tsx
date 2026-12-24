@@ -1,14 +1,14 @@
 import * as m from '@clowdy/i18n/messages';
 
 import { useProjectState, useRootStore } from '../../stores';
-import { SourceControlStatus, useSourceControlRepository } from '../changes/SourceControlStatus';
+import { SourceControl } from '../changes/SourceControl';
 import { useFolderGit } from '../openWith';
 import styles from './SummaryChanges.module.css';
 import { useCloseSummary } from './summaryContext';
 import { type SummaryWords, stateNote } from './summaryNotes';
-import { type SummaryGit, summaryGitState } from './useSummaryGit';
 
-import type { PlaceFacts } from '../changes/gitFacts';
+import type { ChatId } from '@clowdy/protocol';
+import type { SummaryGit } from './useSummaryGit';
 
 const WORDS: SummaryWords = {
     get pending() {
@@ -20,56 +20,29 @@ const WORDS: SummaryWords = {
     unreadable: "Couldn't read the changes",
 };
 
-function WorkspaceSourceControl({
-    facts,
-    place,
-    branch,
-    pickerKey,
-}: {
-    facts: PlaceFacts;
-    place: SummaryGit['place'];
-    branch?: string;
-    pickerKey: string;
-}) {
+export function SummaryChanges({ git, chatId, pickerKey }: { git: SummaryGit; chatId?: ChatId; pickerKey: string }) {
     const root = useRootStore();
     const project = useProjectState();
     const close = useCloseSummary();
-    const git = useFolderGit(project.id, place.folder.id, place.workspace);
-    const controls = useSourceControlRepository(facts, git, facts.provider);
+    const { facts, place } = git;
+    const folderGit = useFolderGit(project.id, place.folder.id, place.workspace, facts !== undefined);
+    const note = stateNote(git, WORDS);
 
     return (
-        <SourceControlStatus
+        <SourceControl
             facts={facts}
             place={place}
-            git={git}
-            controls={controls}
-            archivedBranch={branch}
+            git={folderGit}
+            projectId={project.id}
+            chatId={chatId}
+            className={styles.sourceControl}
+            fallback={note && <div className={styles.note}>{note}</div>}
             pickerKey={pickerKey}
+            onPullRequestOpen={close}
             onProblemPress={() => {
                 root.ui.forProject(project.id).openSidePanelTab('changes');
                 close();
             }}
         />
-    );
-}
-
-export function SummaryChanges({ git, pickerKey }: { git: SummaryGit; pickerKey: string }) {
-    const state = summaryGitState(git);
-
-    return (
-        <div role="group" aria-label={m.desktop_workspace_source_control()}>
-            {state.kind === 'repository' && git.facts ? (
-                <div className={styles.sourceControl}>
-                    <WorkspaceSourceControl
-                        facts={git.facts}
-                        place={git.place}
-                        branch={git.branch}
-                        pickerKey={pickerKey}
-                    />
-                </div>
-            ) : (
-                stateNote(git, WORDS)
-            )}
-        </div>
     );
 }

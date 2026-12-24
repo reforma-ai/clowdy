@@ -1,5 +1,18 @@
 @reference '@clowdy/styles/rulesets';
 
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-8);
+    min-width: 0;
+}
+
+.section > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
 .status {
     @ruleset typography-text-sm;
 

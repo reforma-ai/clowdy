@@ -1,6 +1,4 @@
-import { Button } from '@clowdy/components/Button';
-import { GridList, GridListItem, MenuItem, MenuSeparator, RowActionButton, RowControls } from '@clowdy/components/List';
-import { Spinner } from '@clowdy/components/Spinner';
+import { MenuItem, MenuSeparator } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -12,7 +10,6 @@ import { observable, runInAction } from 'mobx';
 import { TransportError } from '../../daemon/transport';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { openEffects } from '../openWith';
-import styles from './CreatePullRequest.module.css';
 import {
     canCreatePullRequest,
     commitsWords,
@@ -23,7 +20,6 @@ import {
 import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { gitFactsOf, placeRef } from './gitFacts';
-import cardStyles from './PullRequestChip.module.css';
 import { currentPullRequestAttribution } from './sourceControlPreferences';
 import { useRemoteActions } from './useRemoteActions';
 
@@ -80,13 +76,12 @@ function creationOf(facts: PlaceFacts): Creation {
 }
 
 /** Keep the action visible while generation is in progress so it can still be stopped. */
-export function canGeneratePullRequest(facts: PlaceFacts, hasBranchPullRequest = false): boolean {
+function canGeneratePullRequest(facts: PlaceFacts): boolean {
     const status = facts.status.value;
 
     return (
         !!creationOf(facts).request ||
-        (!hasBranchPullRequest &&
-            status?.isRepository === true &&
+        (status?.isRepository === true &&
             status.base.state === 'ready' &&
             facts.pullRequest.settled &&
             facts.access === 'ready' &&
@@ -98,7 +93,7 @@ export function canGeneratePullRequest(facts: PlaceFacts, hasBranchPullRequest =
  * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
  * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
  */
-export function CreatePullRequest({ facts, inMenu = false }: { facts: PlaceFacts; inMenu?: boolean }) {
+export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
@@ -143,15 +138,12 @@ export function CreatePullRequest({ facts, inMenu = false }: { facts: PlaceFacts
             : kind === 'gitlab'
               ? m.desktop_workspace_opening_gitlab()
               : openingSite;
-        const progress =
-            request || inMenu
-                ? toast.progress({
-                      title: progressLabel,
-                      total: 1,
-                      initialValue: null,
-                      format: () => progressLabel,
-                  })
-                : undefined;
+        const progress = toast.progress({
+            title: progressLabel,
+            total: 1,
+            initialValue: null,
+            format: () => progressLabel,
+        });
         runInAction(() => {
             facts.creatingPullRequest = true;
             creation.request = request;
@@ -263,7 +255,7 @@ export function CreatePullRequest({ facts, inMenu = false }: { facts: PlaceFacts
                     );
                 });
         } finally {
-            progress?.close();
+            progress.close();
             runInAction(() => {
                 creation.phase = undefined;
                 creation.request = undefined;
@@ -310,17 +302,13 @@ export function CreatePullRequest({ facts, inMenu = false }: { facts: PlaceFacts
         status?.isRepository && status.base.state === 'ready' ? commitsWords(status.base.ahead) : undefined;
     const detail = disabledReason ?? commitCount;
     const actionLabel = [generating ? stopLabel : generateLabel, detail].filter(Boolean).join(', ');
-    const label = facts.creatingPullRequest
-        ? creation.stopping
-            ? m.desktop_workspace_stopping()
-            : phase === 'check' && generating
-              ? m.desktop_git_request_checking_branch()
-              : phase === 'push'
-                ? m.desktop_workspace_pushing_origin()
-                : generating
-                  ? m.desktop_git_request_creating({ request: words.short })
-                  : `Opening ${words.site}`
-        : generateLabel;
+    const generationProgress = creation.stopping
+        ? m.desktop_workspace_stopping()
+        : phase === 'check'
+          ? m.desktop_git_request_checking_branch()
+          : phase === 'push'
+            ? m.desktop_workspace_pushing_origin()
+            : m.desktop_git_request_creating({ request: words.short });
     const ProviderIcon = gitlab ? Gitlab : Github;
     const generateOrStop = () => {
         if (creation.request) {
@@ -331,134 +319,38 @@ export function CreatePullRequest({ facts, inMenu = false }: { facts: PlaceFacts
         } else void execute('generated');
     };
 
-    if (inMenu) {
-        return (
-            <>
-                {canGenerate && (
-                    <MenuItem
-                        id="generate-pull-request"
-                        text={generating ? stopLabel : generateLabel}
-                        aria-label={actionLabel}
-                        icon={<ProviderIcon size={14} aria-hidden="true" />}
-                        description={generating ? label : disabledReason}
-                        endAffix={
-                            !facts.creatingPullRequest && !disabledReason && commitCount ? (
-                                <Text variant="xs" color="secondary">
-                                    {commitCount}
-                                </Text>
-                            ) : undefined
-                        }
-                        isDisabled={disabled}
-                        onAction={generateOrStop}
-                    />
-                )}
-                {browserAvailable && (
-                    <MenuItem
-                        id="open-pull-request-form"
-                        text={browserLabel}
-                        aria-label={browserLabel}
-                        icon={<ArrowUpRight aria-hidden="true" />}
-                        description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
-                        isDisabled={browserDisabled}
-                        onAction={openBrowser}
-                    />
-                )}
-                <MenuSeparator />
-            </>
-        );
-    }
-
-    if (!canGenerate) {
-        return (
-            <Button
-                variant="bordered"
-                color="secondary"
-                size="sm"
-                className={styles.button}
-                aria-label={browserLabel}
-                tooltip={
-                    gitlabFallback
-                        ? m.desktop_workspace_open_gitlab_to_create_a_merge_request()
-                        : m.desktop_git_request_open_to_create({ request: words.request, site: words.site })
-                }
-                tooltipPlacement="bottom"
-                isDisabled={browserDisabled}
-                isPending={gitlabFallback && facts.creatingPullRequest}
-                onPress={openBrowser}
-            >
-                <Text truncate>
-                    {facts.creatingPullRequest
-                        ? browserProgress
-                        : gitlabFallback
-                          ? browserLabel
-                          : m.desktop_git_request_create_at({ request: words.short, site: words.site })}
-                </Text>
-                {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
-            </Button>
-        );
-    }
-
     return (
-        <GridList
-            size="sm"
-            keyboardNavigationBehavior="tab"
-            aria-label={m.desktop_git_request_actions({ request: words.Request })}
-        >
-            <GridListItem
-                id="generate"
-                className={cardStyles.row}
-                textValue={label}
-                aria-label={actionLabel}
-                isDisabled={disabled}
-                onAction={generateOrStop}
-                icon={
-                    facts.creatingPullRequest ? (
-                        <Spinner className={styles.generateProgress} aria-hidden="true" />
-                    ) : (
-                        <ProviderIcon size={14} aria-hidden="true" />
-                    )
-                }
-                endAffix={
-                    browserAvailable && (
-                        <RowControls>
-                            <RowActionButton
-                                icon={<ArrowUpRight aria-hidden="true" />}
-                                label={browserLabel}
-                                tooltip={m.desktop_git_request_open_to_create({
-                                    request: words.request,
-                                    site: words.site,
-                                })}
-                                variant="ghost"
-                                isDisabled={browserDisabled}
-                                onPress={openBrowser}
-                            />
-                        </RowControls>
-                    )
-                }
-            >
-                <Text
-                    slot="label"
-                    className={cardStyles.copy}
-                    title={
-                        disabledReason ??
-                        (generating ? stopLabel : m.desktop_git_request_ai_help({ request: words.request }))
+        <>
+            {canGenerate && (
+                <MenuItem
+                    id="generate-pull-request"
+                    text={generating ? stopLabel : generateLabel}
+                    aria-label={actionLabel}
+                    icon={<ProviderIcon size={14} aria-hidden="true" />}
+                    description={generating ? generationProgress : disabledReason}
+                    endAffix={
+                        !facts.creatingPullRequest && !disabledReason && commitCount ? (
+                            <Text variant="xs" color="secondary">
+                                {commitCount}
+                            </Text>
+                        ) : undefined
                     }
-                >
-                    <Text variant="sm" weight="medium" truncate>
-                        {label}
-                    </Text>
-                    {detail && (
-                        <Text
-                            variant="xs"
-                            color="secondary"
-                            truncate={!disabledReason}
-                            whitespace={disabledReason ? 'normal' : undefined}
-                        >
-                            {detail}
-                        </Text>
-                    )}
-                </Text>
-            </GridListItem>
-        </GridList>
+                    isDisabled={disabled}
+                    onAction={generateOrStop}
+                />
+            )}
+            {browserAvailable && (
+                <MenuItem
+                    id="open-pull-request-form"
+                    text={browserLabel}
+                    aria-label={browserLabel}
+                    icon={<ArrowUpRight aria-hidden="true" />}
+                    description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
+                    isDisabled={browserDisabled}
+                    onAction={openBrowser}
+                />
+            )}
+            <MenuSeparator />
+        </>
     );
 }

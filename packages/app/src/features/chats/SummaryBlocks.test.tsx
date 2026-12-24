@@ -29,6 +29,7 @@ import { branchPullRequestsOf } from '../changes/branchPullRequests';
 import { changesSummary } from '../changes/changesStage';
 import { gitFactsOf } from '../changes/gitFacts';
 import { placeChangesOf } from '../changes/PlaceChanges';
+import { hasOwnCommits } from '../changes/SourceControl';
 import { openEffects } from '../openWith';
 import { serversOf } from '../servers/serversStore';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
@@ -37,7 +38,6 @@ import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { SidePanel } from '../sidePanel/SidePanel';
 import { SidePanelRail } from '../sidePanel/SidePanelRail';
 import { useChangesSummary } from '../sidePanel/useChangesSummary';
-import { hasOwnCommits } from './SummaryBlocks';
 
 import type { GitBase, GitHead } from '@clowdy/protocol';
 import type { KeyValueStorage } from '../../stores/storage';
@@ -57,7 +57,6 @@ vi.mock('./SummaryBlocks', async importOriginal => {
     return {
         ...actual,
         SummaryContext: observer(actual.SummaryContext),
-        SummaryPullRequests: observer(actual.SummaryPullRequests),
     };
 });
 
@@ -66,6 +65,9 @@ vi.mock('../changes/BranchPicker', async importOriginal => ({
 }));
 vi.mock('../changes/BranchList', async importOriginal => ({
     BranchList: observer((await importOriginal<typeof import('../changes/BranchList')>()).BranchList),
+}));
+vi.mock('../changes/RemoteMenu', async importOriginal => ({
+    RemoteMenu: observer((await importOriginal<typeof import('../changes/RemoteMenu')>()).RemoteMenu),
 }));
 vi.mock('../changes/CreatePullRequest', async importOriginal => {
     const actual = await importOriginal<typeof import('../changes/CreatePullRequest')>();
@@ -677,13 +679,19 @@ describe('the changes block', () => {
     });
 });
 
-describe('the pull requests block', () => {
-    const generate = (request: 'PR' | 'MR') =>
-        infoPanel()?.querySelector<HTMLElement>(
-            `[role="row"][aria-label^="${m.desktop_git_request_generate({ request })}"]`
-        );
+describe('pull requests in Source Control', () => {
+    const syncMenu = () =>
+        block('Source control').querySelector<HTMLButtonElement>('button[aria-label="More source control actions"]')!;
+    const requestAction = async (label: string) => {
+        if (syncMenu().getAttribute('aria-expanded') !== 'true') {
+            await press(syncMenu());
+            await settle();
+        }
+        return menuItems().find(item => item.getAttribute('aria-label')?.startsWith(label));
+    };
+    const generate = (request: 'PR' | 'MR') => requestAction(m.desktop_git_request_generate({ request }));
     const rows = () => [
-        ...(block('PRs')?.querySelectorAll<HTMLButtonElement>('[role="row"][aria-label^="Open PR"]') ?? []),
+        ...(block('Source control')?.querySelectorAll<HTMLElement>('[role="row"][aria-label^="Open PR"]') ?? []),
     ];
     const noPullRequest = (worktree: 'none' | 'no_gh' | 'not_signed_in' | 'unavailable') => (data: FixtureData) => {
         data.pullRequests[CAR_RENTAL] = { checkout: 'none', worktree };
@@ -700,7 +708,9 @@ describe('the pull requests block', () => {
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="failed"]')).not.toBeNull();
         expect(rows()[0]!.querySelector('[data-check="passed"]')).not.toBeNull();
-        expect(generate('PR')).toBeNull();
+        expect(block('PRs')).toBeNull();
+        expect(await generate('PR')).toBeUndefined();
+        await press(syncMenu());
 
         await press(rows()[0]!);
         expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
@@ -729,8 +739,10 @@ describe('the pull requests block', () => {
         });
         await open();
         expect(rows()).toHaveLength(1);
-        expect(block('Source control')?.querySelector('[aria-label^="Open PR"]')).toBeNull();
-        const archive = block('PRs').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+        expect(block('PRs')).toBeNull();
+        const archive = [...block('Source control').querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(
+            button => button.textContent === m.desktop_git_archived_requests({ type: 'PR' })
+        )!;
         expect(archive.getAttribute('aria-expanded')).toBe('false');
         await press(archive);
         await settle();
@@ -771,7 +783,9 @@ describe('the pull requests block', () => {
             },
         });
         await open();
-        const requests = block('Merge requests');
+        expect(block('Merge requests')).toBeNull();
+        const requests = block('Source control');
+        expect(requests.textContent).not.toContain('Generate MR');
         const archive = [...requests.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(
             button => button.textContent === m.desktop_git_archived_requests({ type: 'MR' })
         )!;
@@ -789,19 +803,17 @@ describe('the pull requests block', () => {
                     signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
                 )
         );
-        await press(generate('MR')!);
+        await press((await generate('MR'))!);
         await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
         const signal = create.mock.calls[0]![3]!;
-        const stop = infoPanel()!.querySelector<HTMLElement>(
-            `[role="row"][aria-label^="${m.desktop_git_request_stop_generation({ request: 'merge request' })}"]`
-        )!;
-        await press(stop);
+        const stop = await requestAction(m.desktop_git_request_stop_generation({ request: 'merge request' }));
+        await press(stop!);
         await settle();
         expect(signal.aborted).toBe(true);
         expect(archiveRows()).toHaveLength(1);
         create.mockClear();
 
-        await press(generate('MR')!);
+        await press((await generate('MR'))!);
         await settle();
         const workspace = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         expect(create).toHaveBeenCalledExactlyOnceWith(
@@ -813,7 +825,7 @@ describe('the pull requests block', () => {
             }),
             expect.any(AbortSignal)
         );
-        expect(generate('MR')).toBeNull();
+        expect(await generate('MR')).toBeUndefined();
         expect(requests.querySelectorAll('[role="row"]')).toHaveLength(2);
     });
 
@@ -864,7 +876,15 @@ describe('the pull requests block', () => {
         await open();
 
         expect(rows()).toHaveLength(0);
-        expect(generate('PR')).not.toBeNull();
+        expect(text('Source control')).not.toContain('Generate PR');
+        expect(await generate('PR')).toBeDefined();
+    });
+
+    it('offers Create repository in Info for a checkout without Git', async () => {
+        await start({ chat: CHECKOUT_CHAT_ID, tweak: noRepository });
+        await open();
+
+        expect(rowIn('Source control', 'Create repository')).toBeTruthy();
     });
 
     it('reports a failed pull request history read when there is no current pull request', async () => {
@@ -878,7 +898,7 @@ describe('the pull requests block', () => {
                 }),
         });
         await open();
-        expect(text('PRs')).toContain("Couldn't read PRs");
+        expect(text('Source control')).toContain("Couldn't read PRs");
     });
 
     it('is not there for a place on a detached HEAD', async () => {
@@ -903,16 +923,15 @@ describe('the pull requests block', () => {
         expect(rows()).toHaveLength(0);
     });
 
-    it('says what the Changes tab says when gh is missing or signed out, for a branch with commits only', async () => {
+    it('shows the same GitHub setup card as Changes', async () => {
         await start({ tweak: noPullRequest('not_signed_in') });
         await open();
-        expect(text('PRs')).toContain('Sign in with gh');
+        expect(text('Source control')).toContain(m.desktop_workspace_github_cli_is_not_signed_in());
 
         await start({ tweak: noPullRequest('no_gh') });
         await open();
-        expect(text('PRs')).toContain('Install gh to see PRs');
+        expect(text('Source control')).toContain(m.desktop_workspace_github_cli_is_not_installed());
 
-        // The folder's own checkout on its default branch has nothing to make a pull request of: its group is not there, hint or not.
         await start({
             chat: CHECKOUT_CHAT_ID,
             tweak: data => {
@@ -923,29 +942,28 @@ describe('the pull requests block', () => {
         expect(rows()).toHaveLength(0);
     });
 
-    it.each([
-        ['no_gh', 'Opens Settings to install GitHub CLI'],
-        ['not_signed_in', 'Opens Settings to sign in to GitHub'],
-    ] as const)('opens Settings > Source control from the hint when gh is %s', async (access, title) => {
-        await start({ tweak: noPullRequest(access) });
-        await open();
+    it.each(['no_gh', 'not_signed_in'] as const)(
+        'opens Settings > Source control from setup when gh is %s',
+        async access => {
+            await start({ tweak: noPullRequest(access) });
+            await open();
 
-        const row = block('PRs').querySelector<HTMLElement>('[role="row"]')!;
+            const setup = [...block('Source control').querySelectorAll('button')].find(
+                button => button.textContent === m.desktop_github_setup()
+            );
+            await press(setup!);
 
-        expect(row.getAttribute('aria-label')).toBe(title);
-
-        await press(row);
-
-        expect(store.ui.settingsOpen).toBe(true);
-        expect(store.ui.settingsPage).toBe('source-control');
-    });
+            expect(store.ui.settingsOpen).toBe(true);
+            expect(store.ui.settingsPage).toBe('source-control');
+        }
+    );
 
     it('says when nothing could be read, and has no group where the place has no repository or no worktree yet', async () => {
         await start({ tweak: noPullRequest('unavailable') });
         await open();
 
         expect(rows()).toHaveLength(0);
-        expect(text('PRs')).toContain("Couldn't read PRs");
+        expect(text('Source control')).toContain("Couldn't read PRs");
 
         await start({ tweak: noRepository });
         await open();
@@ -1012,22 +1030,11 @@ describe('the pull requests block', () => {
 });
 
 describe('the commits of a branch of its own', () => {
-    /** The part of the summary's git that the rule reads: the status of a repository with its head and its base, and the branch it names. */
     const git = (
         branch: string | undefined,
         base: GitBase,
         head: GitHead = { kind: 'branch', name: branch ?? 'x', commit: 'c' }
-    ) =>
-        ({
-            place: { folder: { id: 'f', path: '/p' } },
-            branch,
-            facts: {
-                status: {
-                    settled: true,
-                    value: { isRepository: true, head, base, entries: [], origin: true },
-                },
-            },
-        }) as unknown as Parameters<typeof hasOwnCommits>[0];
+    ): Parameters<typeof hasOwnCommits>[0] => ({ isRepository: true, head, base, entries: [], origin: true });
     const ready = (name: string, ahead: number): GitBase => ({
         state: 'ready',
         name,
@@ -1052,13 +1059,7 @@ describe('the commits of a branch of its own', () => {
     it('has none with no base to count from, on a detached HEAD, or in a place that is no repository', () => {
         expect(hasOwnCommits(git('feature/export', { state: 'no_base' }))).toBe(false);
         expect(hasOwnCommits(git(undefined, ready('origin/main', 2), { kind: 'detached', commit: 'c' }))).toBe(false);
-        expect(
-            hasOwnCommits({
-                place: { folder: { id: 'f', path: '/p' } },
-                branch: undefined,
-                facts: { status: { settled: true, value: { isRepository: false } } },
-            } as unknown as Parameters<typeof hasOwnCommits>[0])
-        ).toBe(false);
+        expect(hasOwnCommits({ isRepository: false })).toBe(false);
     });
 });
 
@@ -1618,7 +1619,7 @@ describe('the rows of the changes group', () => {
         expect(summary.stage).toBe('pullRequest');
         expect(railLines()).toEqual([summary.stageLine, '3 uncommitted files']);
         expect(uncommittedRow()).not.toBeNull();
-        expect(text('PRs')).toContain('#54');
+        expect(text('Source control')).toContain('#54');
 
         // A clean checkout has no uncommitted row.
         await start({ chat: CHECKOUT_CHAT_ID, undrawn: true });

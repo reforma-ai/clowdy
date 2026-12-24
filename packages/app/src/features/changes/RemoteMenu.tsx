@@ -279,7 +279,7 @@ export function RemoteMenu({
                         size="sm"
                         onAction={key => run(String(key))}
                     >
-                        {showPullRequestActions && <CreatePullRequest facts={facts} inMenu />}
+                        {showPullRequestActions && <CreatePullRequest facts={facts} />}
                         {actions.map(action => (
                             <MenuItem
                                 key={action.id}
