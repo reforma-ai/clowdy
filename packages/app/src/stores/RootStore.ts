@@ -28,16 +28,20 @@ import {
     TransportError,
 } from '../daemon/transport';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
-import { prepareLocalSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
-import { BackendRequestError } from '../features/backends/backendsStore';
+import { prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
+import { onProvisionalRenamed, watchOutboxes } from '../features/backends/backendOutbox';
+import { accountOf, BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected, localPlatform } from '../features/backends/backendsView';
 import { createCloudWebAuth } from '../features/backends/cloudWebAuth';
 import { deviceOrder } from '../features/backends/deviceOrder';
+import { watchPersonalSpace } from '../features/backends/personalSpace';
 import {
     flattenSharedReads,
     keyOf,
     readSharedSpaces,
     retainSharedReads,
+    type SavedSharedRead,
+    SHARED_PART,
     type SharedConnectionRead,
     type SharedSpace,
     sharedConnectionGone,
@@ -49,6 +53,7 @@ import { branchPrefix } from '../features/chats/branchPrefix';
 import { readAutopilotProfiles } from '../features/chats/chatModeMemory';
 import { composerDraftSync } from '../features/chats/draftSync';
 import { MemorySettingsStore } from '../features/memory/memoryDelivery';
+import { reasonOf } from '../features/remote/remoteActions';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { thisComputerName } from '../features/remote/remoteView';
 import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
@@ -434,10 +439,9 @@ export class RootStore {
             return [...this.projects, ...shared];
         }
         const activeOrg = this.activeOrganization;
-        const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
         const scopedLocal = this.projects.filter(project => {
             const link = this.#backends?.linkOf(project.id);
-            if (link && link.backendId !== localBackendId) {
+            if (link) {
                 const space = this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
                 if (space) return space.teamId === this.activeOrganizationId;
             }
@@ -608,7 +612,7 @@ export class RootStore {
             this.#sharedRead++;
             this.#applySharedSpaces(flattenSharedReads(backends, retained));
         }
-        if (!backends.connected.some(c => c.kind !== 'local')) {
+        if (backends.connected.length === 0) {
             if (retained.size === 0 && this.#hasSharedData()) {
                 this.#applySharedSpaces(flattenSharedReads(backends, retained));
             }
@@ -619,6 +623,13 @@ export class RootStore {
             .then(({ reads, spaces, allSpaces, organizations, pendingInvitations, invitationConnections }) => {
                 if (read === this.#sharedRead && !this.disposed) {
                     this.#sharedReads = reads;
+                    for (const [id, { connection, ...lists }] of reads) {
+                        const account = accountOf(connection);
+                        const { connection: _, ...before } = retained.get(id) ?? {};
+
+                        if (account && !sameJson(before, lists))
+                            backends.cache.save(account, SHARED_PART, lists satisfies SavedSharedRead);
+                    }
                     runInAction(() =>
                         this.#applySharedSpaces({
                             spaces,
@@ -680,13 +691,15 @@ export class RootStore {
 
     /** Starts the single automatic refresh clock for a window. */
     startSharedRefresh(): () => void {
+        const stopSaved = this.#showSavedSpaces();
         const stopConnections = reaction(
             () =>
                 this.#backends?.connected.map(c => [
                     c.id,
                     c.backendId,
                     c.user?.id,
-                    this.#backends?.directories.has(c.id),
+                    this.#backends?.directories.get(c.id)?.cached === undefined &&
+                        this.#backends?.directories.has(c.id),
                 ]),
             connections => {
                 if (connections?.some(connection => !connection[3])) this.scheduleSharedRefresh({ directory: true });
@@ -701,12 +714,44 @@ export class RootStore {
         const timer = setInterval(refresh, 15_000);
         if (typeof window !== 'undefined') window.addEventListener('focus', refresh);
         return () => {
+            stopSaved();
             stopConnections();
             clearInterval(timer);
             if (typeof window !== 'undefined') window.removeEventListener('focus', refresh);
             clearTimeout(this.#refreshTimer);
             this.#refreshTimer = undefined;
         };
+    }
+
+    /** Lists the Spaces and organizations read last for every account the window has not read yet: a backend that is away shows them all the same. */
+    #showSavedSpaces(): () => void {
+        const backends = this.#backends;
+
+        if (!backends) return () => undefined;
+
+        return reaction(
+            () => backends.connections.filter(connection => !sharedConnectionGone(backends, connection)),
+            connections => {
+                for (const connection of connections) {
+                    const account = accountOf(connection);
+
+                    if (account && !this.#sharedReads.has(connection.id))
+                        void backends.cache.read<SavedSharedRead>(account, SHARED_PART).then(saved => {
+                            if (
+                                !saved ||
+                                this.disposed ||
+                                this.#sharedReads.has(connection.id) ||
+                                sharedConnectionGone(backends, connection)
+                            )
+                                return;
+
+                            this.#sharedReads = new Map(this.#sharedReads).set(connection.id, { connection, ...saved });
+                            runInAction(() => this.#applySharedSpaces(flattenSharedReads(backends, this.#sharedReads)));
+                        });
+                }
+            },
+            { fireImmediately: true, equals: (a, b) => sameJson(a.map(accountOf), b.map(accountOf)) }
+        );
     }
 
     #hasSharedData(): boolean {
@@ -860,7 +905,7 @@ export class RootStore {
         const connId = this.invitationConnections.get(invitationId);
         if (connId && this.#backends) {
             const conn = this.#backends.connectionOf(connId);
-            if (conn && conn.kind !== 'local' && isConnected(conn) && conn.backendId && conn.user?.id) {
+            if (conn && isConnected(conn) && conn.backendId && conn.user?.id) {
                 if (this.webAuth && this.webAuth.session.backendId === conn.backendId) return this.webAuth;
                 return createCloudWebAuth(this.#backends, conn);
             }
@@ -1370,7 +1415,7 @@ export class RootStore {
         if (!this.#backends.loaded) return true;
         const space = this.spaceForUiProject(uiProjectId);
         const conn = space ? this.#backends.connectionOfBackend(space.backendId) : this.#backends.activeRemote;
-        if (!conn || conn.kind === 'local') return false;
+        if (!conn) return false;
         if (conn.status === 'starting') return true;
         if (!isConnected(conn)) return false;
         const dir = this.#backends.directories.get(conn.id);
@@ -2521,11 +2566,7 @@ export class RootStore {
             : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
         if (!this.#backends || this.remoteDevicesPaused) return localChoices;
         const byKey = new Map<string, CreateMachineChoice>();
-        const ordered = [
-            ...this.#backends.connected.filter(c => c.kind !== 'local'),
-            ...this.#backends.connected.filter(c => c.kind === 'local'),
-        ];
-        for (const conn of ordered) {
+        for (const conn of this.#backends.connected) {
             const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
             const machines = this.#backends.directories.get(conn.id)?.machines ?? [];
             for (const machine of machines) {
@@ -2573,20 +2614,8 @@ export class RootStore {
             });
         }
         if (this.remoteDevicesPaused) return localChoices;
-        const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
-        const isRemoteSpace = Boolean(space && (!localBackendId || space.backendId !== localBackendId));
-        const spaceConn = space && isRemoteSpace ? this.#backends?.connectionOfBackend(space.backendId) : undefined;
-        const machineConnections =
-            space && isRemoteSpace
-                ? spaceConn
-                    ? [spaceConn]
-                    : []
-                : this.#backends
-                  ? [
-                        ...this.#backends.connected.filter(c => c.kind !== 'local'),
-                        ...this.#backends.connected.filter(c => c.kind === 'local'),
-                    ]
-                  : [];
+        const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
+        const machineConnections = space ? (spaceConn ? [spaceConn] : []) : (this.#backends?.connected ?? []);
         const seenDeviceKeys = new Set<string>(
             localChoices.flatMap(choice => {
                 const key = this.deviceIdentityKey(choice.backendId, choice.machineId);
@@ -2789,10 +2818,7 @@ export class RootStore {
                     await when(() => backends.loaded || backends.readFailed || this.disposed);
                     if (this.disposed) return;
                 }
-                if (
-                    backends.connected.some(c => c.kind !== 'local') &&
-                    (this.#sharedRead === 0 || this.#sharedReading)
-                ) {
+                if (backends.connected.length > 0 && (this.#sharedRead === 0 || this.#sharedReading)) {
                     await this.refreshSharedSpaces().catch(() => undefined);
                     if (this.disposed) return;
                 }
@@ -3001,11 +3027,7 @@ export class RootStore {
                 const targetLocal = this.projects.find(project => project.id === projectId);
                 if (targetLocal) {
                     const link = this.#backends?.linkOf(targetLocal.id);
-                    const localBackendId = this.#backends?.connections.find(c => c.kind === 'local')?.backendId;
-                    const linkedSpace =
-                        link && link.backendId !== localBackendId
-                            ? this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`)
-                            : undefined;
+                    const linkedSpace = link && this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
                     if (linkedSpace) {
                         this.activeOrganizationId = linkedSpace.teamId;
                     } else {
@@ -3106,6 +3128,46 @@ export class RootStore {
                 : undefined,
             { deferInitialRefresh: true }
         );
+    }
+
+    /** Sends the changes that wait, and lets what the window remembers follow the ids the backend gives. */
+    watchOutboxes(): () => void {
+        const backends = this.#backends;
+
+        if (!backends) return () => undefined;
+
+        const stopSending = watchOutboxes(backends);
+        const stopRenames = onProvisionalRenamed((from, to) =>
+            runInAction(() => {
+                // The history first: the window is then where its entry says, and makes no new one.
+                this.history.renameTask(from, to);
+                this.ui.renameTask(from, to);
+            })
+        );
+
+        return () => {
+            stopSending();
+            stopRenames();
+        };
+    }
+
+    /** Keeps this computer's personal project on the Personal Space of the account that is signed in. */
+    watchPersonalSpace(): () => void {
+        const backends = this.#backends;
+
+        if (!backends || this.cloudOnly) return () => undefined;
+
+        return watchPersonalSpace(backends, () => this.projects.find(project => project.personal), {
+            onLinked: project => {
+                void this.syncProjectFolders(project);
+                this.scheduleSharedRefresh();
+            },
+            onFailure: error =>
+                this.#notify?.({
+                    level: 'error',
+                    text: `${m.desktop_connections_personal_setup_failed()}: ${reasonOf(error)}`,
+                }),
+        });
     }
 
     /** Follows the links of the projects to backend Spaces: they arrive after the window starts, and change when the person links or unlinks a Space. */
@@ -3300,7 +3362,7 @@ export class RootStore {
      */
     async addProject(
         input: { name?: string; folders: string[] },
-        { select = true, daemonId, syncToCloud }: { select?: boolean; daemonId?: string; syncToCloud?: boolean } = {}
+        { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
     ): Promise<CommandResult<AddedProject>> {
         const enrolled = daemonId && daemonId !== LOCAL_DAEMON_ID ? parseEnrolledDaemonId(daemonId) : undefined;
         if (enrolled) {
@@ -3385,19 +3447,16 @@ export class RootStore {
             try {
                 const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                 if (!name) throw new Error('Enter a Space name');
-                const remoteTarget = this.#backends.activeRemote;
-                backend =
-                    syncToCloud && remoteTarget && isConnected(remoteTarget)
-                        ? await prepareRemoteSpace(this.#backends, remoteTarget, name)
-                        : await prepareLocalSpace(this.#backends, name);
+                const remote = this.#backends.activeRemote;
+                if (!remote || !isConnected(remote)) throw new Error(m.desktop_connections_backend_unavailable());
+                backend = await prepareRemoteSpace(this.#backends, remote, name);
             } catch (error) {
                 return {
                     ok: false,
                     requestId: 'unsent',
                     error: {
                         code: 'unavailable',
-                        message:
-                            error instanceof Error ? error.message : m.desktop_connections_local_backend_unavailable(),
+                        message: error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
                     },
                 };
             }
@@ -3458,7 +3517,7 @@ export class RootStore {
     async #syncLinkedSpaceIcon(backends: Backends, project: Project, link: WorkerBackendLink): Promise<void> {
         if (this.cloudOnly || project.personal || project.settings?.icon === NO_PROJECT_ICON) return;
         const conn = backends.connectionOfBackend(link.backendId);
-        if (!conn || conn.kind === 'local' || !isConnected(conn)) return;
+        if (!conn || !isConnected(conn)) return;
         const syncKey = `${conn.id}:${link.backendId}:${link.spaceId}:${project.settings?.icon ?? 'auto'}`;
         if (this.#syncedSpaceIcons.has(syncKey)) return;
         this.#syncedSpaceIcons.add(syncKey);

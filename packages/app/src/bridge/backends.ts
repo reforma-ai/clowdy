@@ -2,23 +2,22 @@
  * Collaboration backends the desktop is connected to, all at once (Stage 7 of `.briefback/distributed-backend/plan.md`).
  *
  * Main owns the list and every credential: the page names a connection only by its `id`, and main adds the bearer and the
- * protocol header to each request it forwards (`BackendsBridge.request`). The local backend is started by main on this
- * computer, with its own lifecycle: it keeps running when the app quits, like the daemon. A self-hosted backend is added
- * with its URL and a member credential, which main keeps encrypted with the system keychain. Removing a connection forgets
+ * protocol header to each request it forwards (`BackendsBridge.request`). Clowdy Cloud is always listed; a self-hosted backend
+ * is added with its URL, and main keeps the credential encrypted with the system keychain. Removing a connection forgets
  * it on this computer only: data on the backend stays where it is. Leaving revokes this computer's machine on the backend
  * first (`leave`); Remove does that too when this computer is enrolled there.
  */
 import type { BackendId, BackendUser, WorkspaceCapabilities } from '@clowdy/protocol';
 
-/** `local` is the backend this app starts on this computer; there is exactly one, and it cannot be removed. */
-export type BackendConnectionKind = 'local' | 'remote';
+/** Every backend is a remote one: Clowdy Cloud or a self-hosted server. */
+export type BackendConnectionKind = 'remote';
 
 /**
- * - `starting`: the local backend is being started, or a connection is being checked
+ * - `starting`: the connection is being checked
  * - `connected`: the last request succeeded with a client credential
  * - `unreachable`: no answer, a TLS failure or a refused connection; `detail` says which
  * - `unauthorized`: the backend refused the credential, or it is not a member (client) credential
- * - `unavailable`: the local backend cannot run in this build (`detail` says why); nothing was started
+ * - `unavailable`: this build cannot use the connection (`detail` says why)
  * - `signedOut`: a remote connection with no saved credential, after Sign out; Sign in brings one back
  */
 export type BackendConnectionStatus =
@@ -37,15 +36,15 @@ export interface BackendSsh {
 }
 
 export interface BackendConnection {
-    /** Desktop-local id of the connection (`local` for the local one, `cloud` for Clowdy Cloud). Never a backend's own id. */
+    /** Desktop-local id of the connection (`cloud` for Clowdy Cloud). Never a backend's own id. */
     id: string;
     kind: BackendConnectionKind;
-    /** Built-in connections (`This computer`, `Clowdy Cloud`) are always listed, cannot be removed or renamed, and hide their address. */
+    /** The built-in connection (`Clowdy Cloud`) is always listed, cannot be removed or renamed, and hides its address. */
     builtin?: boolean;
     ssh?: BackendSsh;
-    /** What the person called it; `This computer` for the local one. */
+    /** What the person called it. */
     name: string;
-    /** Base URL without a trailing slash: `http://127.0.0.1:<port>` for the local one, `https://…` for a remote one. */
+    /** Base URL without a trailing slash. */
     url: string;
     /** The backend's own id, once it answered `GET /v1/identity`; null before. */
     backendId: BackendId | null;
@@ -164,17 +163,16 @@ export interface BackendsBridge {
      * Revokes this computer's machine on that backend (`DELETE /v1/machines/:id` with the member credential) and drops this
      * computer's worker membership, so it stops connecting. Resolves with the connection: when the backend could not confirm
      * (offline, refused), the membership is dropped anyway and `revocationPending` is set, to be retried on the next start or
-     * `retry`. Rejects for the local connection (this computer is always paired with its own backend), or when the daemon
-     * cannot say whether this computer is enrolled.
+     * `retry`. Rejects when the daemon cannot say whether this computer is enrolled.
      */
     leave: (id: string) => Promise<BackendConnection>;
     /**
-     * Forgets a remote connection and its credential on this computer. The local one cannot be removed. When this computer is
+     * Forgets a remote connection and its credential on this computer. When this computer is
      * enrolled on that backend (or a revocation is pending) it leaves first, and the connection is forgotten only once the
      * revocation succeeded: otherwise it stays listed with `revocationPending` and this rejects, so Remove can be tried again.
      */
     remove: (id: string) => Promise<void>;
-    /** Checks the connection again; for the local one, starts the backend when it is not running. */
+    /** Checks the connection again. */
     retry: (id: string) => Promise<BackendConnection>;
     request: <T = unknown>(request: BackendRequest) => Promise<BackendResponse<T>>;
     readBinary?: (request: Omit<BackendRequest, 'body' | 'binary'>) => Promise<BackendBinaryResponse>;
@@ -198,8 +196,7 @@ export interface BackendsBridge {
      * credential), then forgets it on this computer, and the connection stays listed as `signedOut`. A backend that answers
      * 401 no longer knows the credential, which counts as revoked. A backend that cannot be reached, or refuses otherwise,
      * rejects the call and keeps the credential, so Sign out can be tried again. A credential that can no longer be unlocked
-     * here cannot be sent, so it is only forgotten. This computer's machine enrollment is not touched. Rejects for the local
-     * connection.
+     * here cannot be sent, so it is only forgotten. This computer's machine enrollment is not touched.
      */
     signOut: (id: string) => Promise<BackendConnection>;
     /** Ensures a local loopback proxy for an enrolled machine's daemon exists and returns its random loopback credential. */
@@ -242,15 +239,12 @@ export const BACKEND_CHANNELS = {
     changed: 'desktop:backends-changed',
 } as const;
 
-/** The local connection's fixed id. */
-export const LOCAL_BACKEND_CONNECTION_ID = 'local';
-
 /** The built-in Clowdy Cloud connection's fixed id. */
 export const CLOUD_BACKEND_CONNECTION_ID = 'cloud';
 
 /** Display name for the built-in Clowdy Cloud connection. */
 export const CLOUD_BACKEND_NAME = 'Clowdy Cloud';
 
-/** Built-in connections (`This computer` and `Clowdy Cloud`) cannot be removed or renamed and hide their address in the UI. */
-export const isBuiltinConnection = (connection: Pick<BackendConnection, 'id' | 'kind' | 'builtin'>): boolean =>
-    Boolean(connection.builtin) || connection.kind === 'local' || connection.id === CLOUD_BACKEND_CONNECTION_ID;
+/** The built-in connection (Clowdy Cloud) cannot be removed or renamed and hides its address in the UI. */
+export const isBuiltinConnection = (connection: Pick<BackendConnection, 'id' | 'builtin'>): boolean =>
+    Boolean(connection.builtin) || connection.id === CLOUD_BACKEND_CONNECTION_ID;

@@ -332,28 +332,3 @@
     min-width: 0;
     overflow-wrap: anywhere;
 }
-
-.syncSpacesList {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.syncSpaceRow {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
-    padding: var(--spacing-md) var(--spacing-lg);
-}
-
-.syncSpaceIcon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.syncSpaceName {
-    flex: 1;
-    min-width: 0;
-}

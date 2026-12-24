@@ -24,6 +24,7 @@ import styles from './Screen.module.css';
 import { TaskCrumbs } from './TaskCrumbs';
 import { TaskList, type TaskListHandle } from './TaskList';
 import { TasksHeader } from './TasksHeader';
+import { TasksSyncStatus } from './TasksSyncStatus';
 import { TasksUnavailable } from './TasksUnavailable';
 import { focusZoneOf, TASK_CONTROL, TASKS_SCOPE, taskCommands } from './taskCommands';
 import { DEPTH_LIMIT_HINT } from './taskTree';
@@ -340,7 +341,7 @@ export function Screen() {
                 source
                     ? null
                     : newestDocPath(
-                          (await root.transportFor({ projectId: project.id }).getTaskDetail(taskId)).artifacts
+                          (await root.transportFor({ projectId: project.id }).getTaskDetail?.(taskId))?.artifacts ?? []
                       ),
             copy: copyWithToast,
             notify: (message, tone = 'info') =>
@@ -476,6 +477,7 @@ export function Screen() {
                     onArchiveChange={showArchive}
                     canArchive={source?.supports('archive') ?? true}
                     canClose={!project.backendOnly}
+                    sync={source && <TasksSyncStatus source={source} />}
                 />
 
                 <div className={styles.canvas}>

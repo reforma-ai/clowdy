@@ -4,6 +4,7 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
 import { displayError } from '../../shared/i18nDaemon';
+import { isProvisionalId } from '../backends/backendOutbox';
 import { resolveBackendFolderId } from '../backends/spaceSync';
 
 import type { CommandResult, Task, TaskId } from '@clowdy/protocol';
@@ -81,6 +82,11 @@ export function startTask(
     if (project.source) {
         if (!project.source.supports('start')) {
             toast.error({ message: project.source.whyNot('start') ?? m.desktop_space_chat_unavailable() });
+            return false;
+        }
+        // The agent asks the backend for the task, which has to be there.
+        if (isProvisionalId(taskId)) {
+            toast.error({ message: m.desktop_connections_waits_for_sync() });
             return false;
         }
         const backendId = project.source.target?.backendId;

@@ -15,18 +15,6 @@ import type { Transport } from '../../daemon/transport';
 
 export const ME = { id: 'user_max', name: 'Max', email: 'max@example.com' };
 
-export const LOCAL: BackendConnection = {
-    id: 'local',
-    kind: 'local',
-    builtin: true,
-    name: 'This computer',
-    url: 'http://127.0.0.1:4777',
-    backendId: 'backend_local',
-    user: ME,
-    ca: null,
-    status: 'connected',
-};
-
 export const CLOUD_OUT: BackendConnection = {
     id: 'cloud',
     kind: 'remote',
@@ -103,7 +91,14 @@ export interface MockBackends extends BackendsBridge {
 export function mockBackends(connections: BackendConnection[], routes: Record<string, Answer> = {}): MockBackends {
     const listeners = new Set<(connections: BackendConnection[]) => void>();
     const signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
+    const saved = new Map<string, string>();
     const bridge = {
+        // Each bridge keeps its own cache, so no test reads what another one left.
+        readCache: async (key: string) => saved.get(key) ?? null,
+        writeCache: vi.fn(async (key: string, value: string | null) => {
+            if (value === null) saved.delete(key);
+            else saved.set(key, value);
+        }),
         list: vi.fn(async () => connections),
         openAdministration: vi.fn(async () => undefined),
         addRemote: vi.fn(async (input: { name: string; url: string }) => ({ ...TEAM_BACKEND, ...input })),

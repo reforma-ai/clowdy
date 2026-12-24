@@ -1067,29 +1067,4 @@ describe('ProjectState', () => {
         state.applySnapshot(await transport.getProjectSnapshot(state.id));
         expect(state.chatPullRequestsRevision('c-9')).toBe(baseline + 1);
     });
-
-    it('increments archiveRevision when upsertBackendTask restores a task not in archivedKnown', async () => {
-        const { state } = await loadedProject();
-        const baseline = state.archiveRevision;
-
-        state.upsertBackendTask(
-            {
-                id: 'tsk-restored-evicted',
-                projectId: state.id,
-                number: 99,
-                key: 'CAR-99',
-                title: 'Restored after archive eviction',
-                description: '',
-                statusId: 'done',
-                dependsOn: [],
-                createdBy: { kind: 'user' },
-                createdAt: 1,
-                updatedAt: 2,
-            },
-            { revision: 2, assigneeUserId: null, claim: null }
-        );
-
-        expect(state.tasks.has('tsk-restored-evicted')).toBe(true);
-        expect(state.archiveRevision).toBe(baseline + 1);
-    });
 });

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
     cloudMachineDescription,
-    connectionName,
     connectionNextStep,
     connectionStatus,
     expiryLabel,
@@ -10,7 +9,7 @@ import {
     pairCommand,
     remotePairCommand,
 } from './backendsView';
-import { DOWN, LOCAL, TEAM_BACKEND } from './testing';
+import { CLOUD_IN, DOWN, TEAM_BACKEND } from './testing';
 
 describe('next step for a connection', () => {
     const ssh = { ...TEAM_BACKEND, ssh: { host: 'build-host' } };
@@ -37,8 +36,8 @@ describe('next step for a connection', () => {
 
 describe('connection status', () => {
     it('says each state in words, with the main process detail when there is one', () => {
-        expect(connectionStatus(LOCAL)).toEqual({ label: 'Connected', tone: 'success' });
-        expect(connectionStatus({ ...LOCAL, status: 'starting' })).toMatchObject({ label: 'Starting' });
+        expect(connectionStatus(CLOUD_IN)).toEqual({ label: 'Connected', tone: 'success' });
+        expect(connectionStatus({ ...CLOUD_IN, status: 'starting' })).toMatchObject({ label: 'Starting' });
         expect(connectionStatus(DOWN)).toEqual({
             label: "Can't reach it",
             tone: 'danger',
@@ -47,16 +46,11 @@ describe('connection status', () => {
         expect(connectionStatus({ ...DOWN, status: 'unauthorized', detail: undefined })).toMatchObject({
             label: 'Credential refused',
         });
-        expect(connectionStatus({ ...LOCAL, status: 'unavailable', detail: 'No backend in this build' })).toEqual({
+        expect(connectionStatus({ ...CLOUD_IN, status: 'unavailable', detail: 'No backend in this build' })).toEqual({
             label: 'Not available in this build',
             tone: 'neutral',
             detail: 'No backend in this build',
         });
-    });
-
-    it('calls the local connection This computer whatever its name', () => {
-        expect(connectionName({ ...LOCAL, name: 'local' })).toBe('This computer');
-        expect(connectionName(TEAM_BACKEND)).toBe('Design team');
     });
 });
 
@@ -65,7 +59,7 @@ describe('this computer', () => {
 
     it('is the machine whose id the daemon holds for that backend, and only on that backend', () => {
         expect(isThisComputer({ id: 'm1' }, 'backend_team', memberships)).toBe(true);
-        expect(isThisComputer({ id: 'm1' }, 'backend_local', memberships)).toBe(false);
+        expect(isThisComputer({ id: 'm1' }, 'backend_other', memberships)).toBe(false);
         expect(isThisComputer({ id: 'm2' }, 'backend_team', memberships)).toBe(false);
         expect(isThisComputer({ id: 'm1' }, null, memberships)).toBe(false);
     });

@@ -18,7 +18,6 @@ import {
     type Answer,
     CLOUD_IN,
     CLOUD_OUT,
-    LOCAL,
     type MockBackends,
     type MockDaemon,
     machine,
@@ -102,10 +101,10 @@ let bridge: MockBackends;
 let daemon: MockDaemon;
 
 async function draw(
-    connections = [LOCAL, CLOUD_OUT],
+    connections = [CLOUD_OUT],
     machines: BackendMachineView[] = [MINE, OTHER],
     memberships: WorkerBackendMembership[] = [
-        { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+        { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
     ],
     extraRoutes: Record<string, Answer> = {}
 ) {
@@ -245,7 +244,11 @@ describe('Machines page', () => {
                 })),
             },
         });
-        await draw([LOCAL, CLOUD_IN]);
+        await draw(
+            [CLOUD_IN],
+            [MINE, OTHER],
+            [{ backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: MINE.id, pinnedCa: false }]
+        );
 
         expect(text(container)).toContain('Studio Mac');
         expect(text(container)).toContain('This device');
@@ -277,7 +280,7 @@ describe('Machines page', () => {
                 })),
             },
         });
-        await draw([LOCAL, CLOUD_OUT], [], []);
+        await draw([CLOUD_OUT], [], []);
 
         const card = container.querySelector('section[aria-label="MacBook Pro"]');
         expect(card).not.toBeNull();
@@ -298,7 +301,7 @@ describe('Machines page', () => {
             root.unmount();
             root = createRoot(container);
         });
-        await draw([LOCAL, CLOUD_OUT], [], []);
+        await draw([CLOUD_OUT], [], []);
 
         const fallbackCard = container.querySelector('section[aria-label="This Mac"]');
         expect(fallbackCard).not.toBeNull();
@@ -306,32 +309,32 @@ describe('Machines page', () => {
     });
 
     it('renames This device inline via the edit button and syncs other connected backends best-effort', async () => {
+        const teamMine = machine({ id: 'machine_team', name: 'Studio Mac', arch: 'arm64' });
         const cloudMine = machine({ id: 'machine_cloud', name: 'Studio Mac', arch: 'arm64' });
-        const localMine = machine({ id: 'machine_local', name: 'Studio Mac', arch: 'arm64' });
-        let localSyncFails = false;
+        let cloudSyncFails = false;
 
         await draw(
-            [LOCAL, CLOUD_IN],
+            [TEAM_BACKEND, CLOUD_IN],
             [],
             [
-                { backendId: LOCAL.backendId!, url: LOCAL.url, machineId: localMine.id, pinnedCa: false },
                 { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: cloudMine.id, pinnedCa: false },
+                { backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: teamMine.id, pinnedCa: false },
             ],
             {
                 'GET /v1/machines': req =>
-                    req.connectionId === LOCAL.id ? ok([{ ...localMine }]) : ok([{ ...cloudMine }]),
+                    req.connectionId === CLOUD_IN.id ? ok([{ ...cloudMine }]) : ok([{ ...teamMine }]),
+                [`PATCH /v1/machines/${teamMine.id}`]: req => {
+                    const nextName = String((req.body as { name?: unknown }).name ?? '');
+                    teamMine.name = nextName;
+                    return ok({ ...teamMine });
+                },
                 [`PATCH /v1/machines/${cloudMine.id}`]: req => {
+                    if (cloudSyncFails) {
+                        return { ok: false, status: 503, error: 'unavailable', message: 'Cloud unavailable' };
+                    }
                     const nextName = String((req.body as { name?: unknown }).name ?? '');
                     cloudMine.name = nextName;
                     return ok({ ...cloudMine });
-                },
-                [`PATCH /v1/machines/${localMine.id}`]: req => {
-                    if (localSyncFails) {
-                        return { ok: false, status: 503, error: 'unavailable', message: 'Local unavailable' };
-                    }
-                    const nextName = String((req.body as { name?: unknown }).name ?? '');
-                    localMine.name = nextName;
-                    return ok({ ...localMine });
                 },
             }
         );
@@ -348,12 +351,12 @@ describe('Machines page', () => {
         await settle();
 
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+        expect(teamMine.name).toBe('Work Mac');
         expect(cloudMine.name).toBe('Work Mac');
-        expect(localMine.name).toBe('Work Mac');
         expect(container.querySelector('section[aria-label="Work Mac"]')).not.toBeNull();
 
         // A failing secondary backend sync still completes the primary rename cleanly.
-        localSyncFails = true;
+        cloudSyncFails = true;
         const renamedCard = container.querySelector<HTMLElement>('section[aria-label="Work Mac"]')!;
         await press(buttonNamed(renamedCard, m.common_rename()));
         await settle();
@@ -365,23 +368,23 @@ describe('Machines page', () => {
         await settle();
 
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-        expect(cloudMine.name).toBe('Travel Mac');
-        expect(localMine.name).toBe('Work Mac');
+        expect(teamMine.name).toBe('Travel Mac');
+        expect(cloudMine.name).toBe('Work Mac');
         expect(container.querySelector('section[aria-label="Travel Mac"]')).not.toBeNull();
     });
 
-    it('renames the local fallback machine inline when Cloud is signed out', async () => {
-        const localMine = machine({ id: 'machine_local', name: 'Studio Mac', arch: 'arm64' });
+    it('renames this computer on another backend while Cloud is signed out', async () => {
+        const teamMine = machine({ id: 'machine_team', name: 'Studio Mac', arch: 'arm64' });
         await draw(
-            [LOCAL, CLOUD_OUT],
-            [localMine],
-            [{ backendId: LOCAL.backendId!, url: LOCAL.url, machineId: localMine.id, pinnedCa: false }],
+            [CLOUD_OUT, TEAM_BACKEND],
+            [teamMine],
+            [{ backendId: TEAM_BACKEND.backendId!, url: TEAM_BACKEND.url, machineId: teamMine.id, pinnedCa: false }],
             {
-                'GET /v1/machines': () => ok([{ ...localMine }]),
-                [`PATCH /v1/machines/${localMine.id}`]: req => {
+                'GET /v1/machines': () => ok([{ ...teamMine }]),
+                [`PATCH /v1/machines/${teamMine.id}`]: req => {
                     const nextName = String((req.body as { name?: unknown }).name ?? '');
-                    localMine.name = nextName;
-                    return ok({ ...localMine });
+                    teamMine.name = nextName;
+                    return ok({ ...teamMine });
                 },
             }
         );
@@ -397,14 +400,14 @@ describe('Machines page', () => {
         await settle();
 
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-        expect(localMine.name).toBe('Desk Mac');
+        expect(teamMine.name).toBe('Desk Mac');
         expect(container.querySelector('section[aria-label="Desk Mac"]')).not.toBeNull();
     });
 
     it('enables remote access after cloud sign-in without opening a pairing dialog', async () => {
-        await draw([LOCAL, CLOUD_OUT]);
+        await draw([CLOUD_OUT]);
         bridge.signIn.mockImplementation(async () => {
-            bridge.send([LOCAL, CLOUD_IN]);
+            bridge.send([CLOUD_IN]);
             return CLOUD_IN;
         });
 
@@ -426,7 +429,7 @@ describe('Machines page', () => {
             controllerRequired: true,
         });
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [enrolledMine, OTHER],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
@@ -449,7 +452,7 @@ describe('Machines page', () => {
             name: 'MacBook Pro',
             controllerRequired: true,
         });
-        await draw([LOCAL, CLOUD_IN], [MINE, mac], [], {
+        await draw([CLOUD_IN], [MINE, mac], [], {
             'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }),
         });
 
@@ -470,7 +473,7 @@ describe('Machines page', () => {
         const existing = machine({ id: 'already-enrolled', name: 'Already enrolled', controllerRequired: true });
         const newDevice = machine({ id: 'new-device', name: 'New device', controllerRequired: false });
         const machines = [existing];
-        await draw([LOCAL, CLOUD_IN], [], [], {
+        await draw([CLOUD_IN], [], [], {
             'GET /v1/machines': () => ok([...machines]),
             'GET /v1/client-trust': ok({ id: 'browser:current', trusted: false, requests: [], clients: [] }),
         });
@@ -496,10 +499,10 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_OUT], [MINE]);
+        await draw([CLOUD_OUT], [MINE]);
 
         bridge.signIn.mockImplementation(async () => {
-            bridge.send([LOCAL, CLOUD_IN]);
+            bridge.send([CLOUD_IN]);
             return CLOUD_IN;
         });
 
@@ -542,10 +545,10 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_OUT], [MINE]);
+        await draw([CLOUD_OUT], [MINE]);
 
         bridge.signIn.mockImplementation(async () => {
-            bridge.send([LOCAL, CLOUD_IN]);
+            bridge.send([CLOUD_IN]);
             return CLOUD_IN;
         });
 
@@ -570,10 +573,10 @@ describe('Machines page', () => {
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
             ]
         );
@@ -625,10 +628,10 @@ describe('Machines page', () => {
         const machines = [MINE];
         const customCloud = { ...CLOUD_IN, url: 'https://self.example' };
         await draw(
-            [LOCAL, customCloud],
+            [customCloud],
             [MINE],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: customCloud.url, machineId: 'machine_me', pinnedCa: false },
             ],
             {
@@ -671,7 +674,7 @@ describe('Machines page', () => {
 
     it('closes the Linux guide when an owned machine enrolls before the client can connect', async () => {
         const machines = [MINE, { ...OTHER, controllerRequired: false }];
-        await draw([LOCAL, CLOUD_IN], [], [], {
+        await draw([CLOUD_IN], [], [], {
             'GET /v1/machines': () => ok([...machines]),
             'GET /v1/client-trust': ok({ id: 'browser:current', trusted: false, requests: [], clients: [] }),
         });
@@ -689,7 +692,7 @@ describe('Machines page', () => {
     });
 
     it('shows matching empty-state copy when only Cloud or only SSH is available', async () => {
-        await draw([LOCAL, CLOUD_OUT], [MINE]);
+        await draw([CLOUD_OUT], [MINE]);
         expect(text(container)).toContain('Run agents on another Mac, Windows, or Linux machine via Cloud');
         expect(buttonNamed(container, 'Connect device')).toBeDefined();
 
@@ -723,10 +726,10 @@ describe('Machines page', () => {
             workspace: { access: 'none' },
         });
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, locked],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
             ]
         );
@@ -881,7 +884,7 @@ describe('Machines page', () => {
             workspace: { access: 'owner' },
         });
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, offlinePaired],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
@@ -912,7 +915,7 @@ describe('Machines page', () => {
             workspace: { access: 'owner' },
         });
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, sharedController],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
@@ -934,7 +937,7 @@ describe('Machines page', () => {
         let mode: 'reject' | 'defer' = 'reject';
         let resolvePatch: (() => void) | undefined;
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, remote],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
             {
@@ -1031,7 +1034,7 @@ describe('Machines page', () => {
     });
 
     it('pauses and resumes outgoing connections through the remote devices switch', async () => {
-        await draw([LOCAL, CLOUD_IN], [machine({ id: 'machine_remote', name: 'Build Mac' })]);
+        await draw([CLOUD_IN], [machine({ id: 'machine_remote', name: 'Build Mac' })]);
         daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
         const rootStore = new RootStore(daemon.transport);
         const setRemoteDevicesPaused = vi.fn(async (paused: boolean) => rootStore.applyRemoteDevicesPaused(paused));
@@ -1078,7 +1081,7 @@ describe('Machines page', () => {
             controllers: [],
         });
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [enrolledMine],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
@@ -1120,7 +1123,7 @@ describe('Machines page', () => {
 
     it('shows and copies a code when a request reaches the enrolled machine', async () => {
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
@@ -1189,7 +1192,7 @@ describe('Machines page', () => {
             { id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt },
         ];
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
             {
@@ -1228,7 +1231,7 @@ describe('Machines page', () => {
             { id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt },
         ];
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
             {
@@ -1272,7 +1275,7 @@ describe('Machines page', () => {
         const requests: BackendClientTrustRequest[] = [];
         const issueCode = vi.fn(() => ok({ code: 'ABCD-EFGH', expiresAt }));
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
             {
@@ -1317,7 +1320,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_IN], [MINE]);
+        await draw([CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(text(sshRow)).toContain(
@@ -1360,7 +1363,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_IN], [MINE]);
+        await draw([CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(text(sshRow)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
@@ -1379,7 +1382,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_IN], [MINE]);
+        await draw([CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(text(sshRow)).toContain('Version mismatch');
@@ -1397,7 +1400,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_IN], [MINE]);
+        await draw([CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
@@ -1434,7 +1437,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_IN], [MINE]);
+        await draw([CLOUD_IN], [MINE]);
         expect(ssh.checkInstall).toHaveBeenCalledTimes(1);
         expect(text(container.querySelector('[role="listitem"] [aria-label="Build server"]'))).toContain(
             'Check failed'
@@ -1484,7 +1487,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_IN], [MINE]);
+        await draw([CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
         expect(ssh.checkUpdate).toHaveBeenCalledTimes(1);
@@ -1716,7 +1719,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_OUT], [MINE]);
+        await draw([CLOUD_OUT], [MINE]);
 
         await press(buttonNamed(container, `${BUILD.name} actions`));
         const loading = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
@@ -1751,7 +1754,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_OUT], [MINE]);
+        await draw([CLOUD_OUT], [MINE]);
 
         expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
 
@@ -1785,7 +1788,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_OUT], [MINE]);
+        await draw([CLOUD_OUT], [MINE]);
 
         await press(buttonNamed(container, `${BUILD.name} actions`));
         await settle();
@@ -1837,7 +1840,7 @@ describe('Machines page', () => {
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
-        await draw([LOCAL, CLOUD_IN], [MINE]);
+        await draw([CLOUD_IN], [MINE]);
 
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Build server"]')!;
         expect(text(row)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
@@ -1876,10 +1879,10 @@ describe('Machines page', () => {
         await startedRemote.loaded;
 
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, pairedRemote],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
             ],
             {
@@ -1958,10 +1961,10 @@ describe('Machines page', () => {
         await startedRemote.loaded;
 
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, needsCodeRemote],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
             ],
             {
@@ -2027,10 +2030,10 @@ describe('Machines page', () => {
         await startedRemote.loaded;
 
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, pairedRemote],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
             ],
             {
@@ -2100,10 +2103,10 @@ describe('Machines page', () => {
         await startedRemote.loaded;
 
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [localLinux, ubuntuBox, unknownLinuxBox],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
             ]
         );
@@ -2163,9 +2166,9 @@ describe('Machines page', () => {
         let resolveTrust: ((value: ReturnType<typeof ok>) => void) | undefined;
 
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE, docker1],
-            [{ backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+            [{ backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false }],
             {
                 'GET /v1/client-trust': ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }),
             }
@@ -2213,10 +2216,10 @@ describe('Machines page', () => {
         deviceOrder.setOrder([{ primaryKey: 'ssh:env_2' }, { primaryKey: 'machine_docker_1' }]);
 
         await draw(
-            [LOCAL, CLOUD_IN],
+            [CLOUD_IN],
             [MINE],
             [
-                { backendId: 'backend_local', url: 'u', machineId: 'machine_me', pinnedCa: false },
+                { backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false },
                 { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
             ],
             {

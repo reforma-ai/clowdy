@@ -15,7 +15,6 @@ import {
     type GitCloneProgress,
     type GitHubRepositoryAccessMode,
     type GitStashDiff,
-    type PageQuery,
     type PlaceRef,
     type ProjectFileSystem,
     type ProjectSnapshotQuery,
@@ -129,10 +128,6 @@ import type {
     SyncedComposerDraftInput,
     SyncedNewChatDraft,
     SyncedNewChatDraftInput,
-    TaskArchivePage,
-    TaskCommentsPage,
-    TaskDetail,
-    TaskId,
     TerminalCreate,
     TerminalId,
     TerminalInfo,
@@ -194,17 +189,6 @@ function basePathOf(base: string): string {
 
 function isCommandResult(value: unknown): value is CommandResult {
     return typeof value === 'object' && value !== null && 'ok' in value && 'requestId' in value;
-}
-
-/** The query string of a paged read, empty for the first page with the daemon's own size. */
-function pageQuery({ limit, cursor }: PageQuery = {}): string {
-    const params = new URLSearchParams();
-
-    if (limit !== undefined) params.set('limit', String(limit));
-
-    if (cursor !== undefined) params.set('cursor', cursor);
-
-    return params.size > 0 ? `?${params}` : '';
 }
 
 /** The query a read of a place's git is asked with: the folder, the worktree when there is one, and what else the read takes (`undefined` values are left out). */
@@ -1330,22 +1314,6 @@ export class HttpTransport implements Transport {
         return this.#get(`${route}?after=${afterSeq}`, this.#headers, signal);
     }
 
-    getTaskDetail(taskId: TaskId): Promise<TaskDetail> {
-        return this.#get(ROUTES.taskDetail(taskId));
-    }
-
-    getTaskDetailByKey(projectId: ProjectId, key: string): Promise<TaskDetail> {
-        return this.#get(ROUTES.projectTaskDetail(projectId, key));
-    }
-
-    getTaskComments(taskId: TaskId, page?: PageQuery): Promise<TaskCommentsPage> {
-        return this.#get(`${ROUTES.taskComments(taskId)}${pageQuery(page)}`);
-    }
-
-    getArchivedTasks(projectId: ProjectId, page?: PageQuery): Promise<TaskArchivePage> {
-        return this.#get(`${ROUTES.projectArchivedTasks(projectId)}${pageQuery(page)}`);
-    }
-
     getDocsTree(projectId: ProjectId, workspaceId?: WorkspaceId): Promise<DocsTree> {
         return this.#get(
             workspaceId === undefined
@@ -1393,24 +1361,6 @@ export class HttpTransport implements Transport {
         });
         this.#files.add(new WeakRef(files));
         return files;
-    }
-
-    async uploadTaskAttachment(taskId: TaskId, file: File): Promise<import('@clowdy/protocol').TaskAttachment> {
-        const route = `${ROUTES.taskAttachments(taskId)}?name=${encodeURIComponent(file.name)}`;
-        const response = await this.#fetch(this.#base + route, {
-            method: 'POST',
-            headers: { ...this.#headers, 'content-type': file.type || 'application/octet-stream' },
-            body: file,
-        });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return await this.#body(response).json();
-    }
-
-    async getTaskAttachment(taskId: TaskId, attachmentId: string, signal?: AbortSignal): Promise<Blob> {
-        const route = ROUTES.taskAttachment(taskId, attachmentId);
-        const response = await this.#fetch(this.#base + route, { headers: this.#headers, signal });
-        if (!response.ok) throw await refusal(this.#body(response), route);
-        return await this.#body(response).blob();
     }
 
     async uploadAttachment(projectId: ProjectId, file: File): Promise<Attachment> {

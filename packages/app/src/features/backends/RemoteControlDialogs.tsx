@@ -324,7 +324,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
         setDirectFailure('');
         setCheckNotice(undefined);
         try {
-            if (!store.directories.has(cloud.id)) {
+            if (store.directories.get(cloud.id)?.cached !== undefined || !store.directories.has(cloud.id)) {
                 await store.refreshDirectory(cloud);
             }
             const loaded = store.directories.get(cloud.id);

@@ -12,7 +12,7 @@ import type { OpenSocket, SocketLike } from './interactiveSocket';
 import type { Transport } from './transport';
 
 /** For tests: a transport that behaves like `base` except for the methods in `overrides`. */
-export function overrideTransport(base: Transport, overrides: Partial<Transport>): Transport {
+export function overrideTransport<T extends Transport>(base: T, overrides: Partial<Transport>): T {
     return new Proxy(base, {
         get: (target, key: keyof Transport) => {
             if (key in overrides) return overrides[key];

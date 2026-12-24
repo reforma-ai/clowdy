@@ -14,7 +14,7 @@ import styles from './TasksHeader.module.css';
 import { TasksMoreMenu } from './TasksMoreMenu';
 
 import type { TaskId, TaskStatus } from '@clowdy/protocol';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { TasksView } from '../../stores';
 import type { TaskFilter } from './taskView';
 
@@ -52,6 +52,8 @@ export interface TasksHeaderProps {
     /** The project has an archive to show: a Space whose backend cannot archive has none. On when absent. */
     canArchive?: boolean;
     canClose?: boolean;
+    /** Whether the changes are saved, beside the tools. */
+    sync?: ReactNode;
 }
 
 export function TasksHeader(props: TasksHeaderProps) {
@@ -78,6 +80,7 @@ export function TasksHeader(props: TasksHeaderProps) {
         onArchiveChange,
         canArchive = true,
         canClose = true,
+        sync,
     } = props;
     const [searching, setSearching] = useState(false);
     return (
@@ -96,6 +99,7 @@ export function TasksHeader(props: TasksHeaderProps) {
                 )}
             </div>
             <div className={styles.toolbar}>
+                {sync}
                 {!isArchive && (
                     <DisplayPopover {...{ view, onViewChange, showSubtasks, onSubtasksChange, canShowSubtasks }} />
                 )}

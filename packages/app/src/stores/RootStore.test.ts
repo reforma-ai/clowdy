@@ -15,7 +15,7 @@ import { TransportError } from '../daemon/transport';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource } from '../features/backends/taskSource';
-import { LOCAL, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { BUILD, mockBridge } from '../features/remote/testing';
 import { ProjectState } from './ProjectState';
@@ -248,11 +248,11 @@ describe('RootStore', () => {
         root.dispose();
     });
 
-    it('uses the local backend for a new local Space, without falling back when unavailable', async () => {
+    it('makes a new Space on the account that is signed in, and adds nothing while it cannot be reached', async () => {
         const base = new FixtureTransport();
         const command = vi.fn(base.command.bind(base));
         const backends = new Backends();
-        const bridge = mockBackends([LOCAL], {
+        const bridge = mockBackends([TEAM_BACKEND], {
             'GET /v1/teams': ok([{ id: 'personal', name: 'Personal' }]),
             'POST /v1/spaces': ok({ id: 'new', teamId: 'personal', name: 'Garden' }),
             'POST /v1/machines/local_machine/spaces': ok({}),
@@ -261,7 +261,7 @@ describe('RootStore', () => {
             command,
             getBackendWorker: async () => ({
                 memberships: [
-                    { backendId: 'backend_local', url: LOCAL.url, machineId: 'local_machine', pinnedCa: false },
+                    { backendId: 'backend_team', url: TEAM_BACKEND.url, machineId: 'local_machine', pinnedCa: false },
                 ],
                 links: [],
             }),
@@ -273,7 +273,7 @@ describe('RootStore', () => {
         expect(command).toHaveBeenCalledWith(
             expect.objectContaining({
                 type: 'project.add',
-                backend: { backendId: 'backend_local', spaceId: 'new' },
+                backend: { backendId: 'backend_team', spaceId: 'new' },
             })
         );
         command.mockClear();
@@ -1395,22 +1395,22 @@ describe('RootStore resync', () => {
         backends.connections = [
             {
                 ...connection,
-                id: 'local',
-                kind: 'local',
-                name: 'Local',
-                backendId: 'backend_local',
-                url: 'http://127.0.0.1',
-            },
-            {
-                ...connection,
                 id: 'cloud',
                 kind: 'remote',
                 name: 'Cloud',
                 backendId: 'backend_cloud',
                 url: 'https://cloud.example',
             },
+            {
+                ...connection,
+                id: 'home',
+                kind: 'remote',
+                name: 'Home server',
+                backendId: 'backend_home',
+                url: 'https://home.example',
+            },
         ];
-        backends.directories.set('local', { machines: [sshMachine], teams: [] });
+        backends.directories.set('home', { machines: [sshMachine], teams: [] });
         backends.directories.set('cloud', { machines: [cloudMachine, otherMachine], teams: [] });
 
         const remote = remoteEnvironments.start(
@@ -1419,7 +1419,7 @@ describe('RootStore resync', () => {
                     {
                         ...BUILD,
                         name: 'Docker 2',
-                        remoteMachineIds: { backend_local: 'machine_ssh', backend_cloud: 'machine_cloud' },
+                        remoteMachineIds: { backend_home: 'machine_ssh', backend_cloud: 'machine_cloud' },
                     },
                 ],
                 statuses: {},
@@ -1437,8 +1437,8 @@ describe('RootStore resync', () => {
                 'enrolled:cloud:machine_other',
             ]);
             expect(
-                root.availableCreateMachines({ preferredDaemonId: 'enrolled:local:machine_ssh' }).map(m => m.daemonId)
-            ).toEqual(['local', 'enrolled:local:machine_ssh', 'enrolled:cloud:machine_other']);
+                root.availableCreateMachines({ preferredDaemonId: 'enrolled:home:machine_ssh' }).map(m => m.daemonId)
+            ).toEqual(['local', 'enrolled:home:machine_ssh', 'enrolled:cloud:machine_other']);
 
             expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
                 'local',
@@ -1446,7 +1446,7 @@ describe('RootStore resync', () => {
                 'enrolled:cloud:machine_other',
             ]);
 
-            // Removing the local connection keeps the saved machineId resolvable to the paired SSH environment.
+            // Removing the other connection keeps the saved machineId resolvable to the paired SSH environment.
             expect(root.deviceIdentityKey(undefined, 'machine_ssh')).toBe(`ssh:${BUILD.id}`);
 
             // When the Cloud route is offline and unlinked, spaceMachineChoices falls back to the online SSH route.
@@ -1456,13 +1456,13 @@ describe('RootStore resync', () => {
             });
             expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
                 'local',
-                'enrolled:local:machine_ssh',
+                'enrolled:home:machine_ssh',
                 'enrolled:cloud:machine_other',
             ]);
 
             // Online routes always beat offline linked routes, regardless of which side is offline.
             const spaceId = 'space_local_1';
-            const localLink = { projectId: FIXTURE_PROJECT_ID, backendId: 'backend_local', spaceId };
+            const localLink = { projectId: FIXTURE_PROJECT_ID, backendId: 'backend_home', spaceId };
             const spyLinks = vi
                 .spyOn(backends, 'linkOf')
                 .mockImplementation(id => (id === FIXTURE_PROJECT_ID ? localLink : undefined));
@@ -1475,14 +1475,14 @@ describe('RootStore resync', () => {
                             kind: 'enrolled',
                             connectionId,
                             machineId,
-                            backendId: 'backend_local',
+                            backendId: 'backend_home',
                             transport: peerTransport,
                             status: online ? 'connected' : 'offline',
                         });
                         root.enrolled.set(daemonId, {
                             daemonId,
                             machineId,
-                            spaceLinks: [{ projectId: 'remote_prj', backendId: 'backend_local', spaceId }],
+                            spaceLinks: [{ projectId: 'remote_prj', backendId: 'backend_home', spaceId }],
                             projects: [
                                 {
                                     id: 'remote_prj',
@@ -1500,37 +1500,37 @@ describe('RootStore resync', () => {
                     });
                 };
 
-                // Cloud online & unlinked vs SSH offline & linked -> keeps online Cloud route.
+                // The Space is on the home server: a machine reached through another account cannot run it, also while its own one is offline.
                 runInAction(() => {
                     backends.directories.set('cloud', { machines: [cloudMachine], teams: [] });
-                    backends.directories.set('local', { machines: [{ ...sshMachine, online: false }], teams: [] });
+                    backends.directories.set('home', { machines: [{ ...sshMachine, online: false }], teams: [] });
                 });
-                setPeer('enrolled:local:machine_ssh', 'local', 'machine_ssh', false);
+                setPeer('enrolled:home:machine_ssh', 'home', 'machine_ssh', false);
                 expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
                     'local',
-                    'enrolled:cloud:machine_cloud',
+                    'enrolled:home:machine_ssh',
                 ]);
 
                 // Cloud offline & linked vs SSH online & unlinked -> picks online SSH route.
                 runInAction(() => {
                     root.enrolled.clear();
-                    root.daemons.entries.delete('enrolled:local:machine_ssh');
+                    root.daemons.entries.delete('enrolled:home:machine_ssh');
                 });
                 setPeer('enrolled:cloud:machine_cloud', 'cloud', 'machine_cloud', false);
                 runInAction(() => {
                     backends.directories.set('cloud', { machines: [{ ...cloudMachine, online: false }], teams: [] });
-                    backends.directories.set('local', { machines: [sshMachine], teams: [] });
+                    backends.directories.set('home', { machines: [sshMachine], teams: [] });
                 });
                 expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
                     'local',
-                    'enrolled:local:machine_ssh',
+                    'enrolled:home:machine_ssh',
                 ]);
 
                 // Cloud offline & linked vs SSH online & linked -> picks online SSH route.
-                setPeer('enrolled:local:machine_ssh', 'local', 'machine_ssh', true);
+                setPeer('enrolled:home:machine_ssh', 'home', 'machine_ssh', true);
                 expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual([
                     'local',
-                    'enrolled:local:machine_ssh',
+                    'enrolled:home:machine_ssh',
                 ]);
             } finally {
                 spyLinks.mockRestore();

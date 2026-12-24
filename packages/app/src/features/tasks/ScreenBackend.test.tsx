@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { overrideTransport } from '../../daemon/testing';
+import { onOutboxFailure } from '../backends/backendOutbox';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { keyOf } from '../backends/sharedSpaceDirectory';
@@ -213,10 +214,16 @@ describe('Tasks screen of a linked Space', () => {
 
         expect((await page.store.command({ type: 'task.delete', taskId: 'task_2' })).ok).toBe(true);
         expect(project().tasks.has('task_2')).toBe(false);
-        expect(await page.store.command({ type: 'task.delete', taskId: 'task_3' })).toMatchObject({
-            ok: false,
-            error: { code: 'conflict' },
-        });
+
+        const refusals: string[] = [];
+        const stop = onOutboxFailure(failure => refusals.push(failure.op.taskId ?? ''));
+
+        // The task leaves the board at once, and comes back when the backend refuses.
+        expect((await page.store.command({ type: 'task.delete', taskId: 'task_3' })).ok).toBe(true);
+        expect(project().tasks.has('task_3')).toBe(false);
+        await vi.waitFor(() => expect(refusals).toEqual(['task_3']));
+        await vi.waitFor(() => expect(project().tasks.has('task_3')).toBe(true));
+        stop();
         expect(sent).toEqual([]);
     });
 

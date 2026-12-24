@@ -139,6 +139,24 @@ export class NavHistory {
         if (snapshot) this.entries[this.index] = snapshot;
     }
 
+    /** A task this window made got its id from the backend. */
+    renameTask(from: TaskId, to: TaskId): void {
+        const renamed = (id: TaskId | null) => (id === from ? to : id);
+
+        this.entries = this.entries.map(entry =>
+            entry.tasks && (entry.tasks.scope === from || entry.tasks.taskId === from)
+                ? {
+                      ...entry,
+                      tasks: {
+                          ...entry.tasks,
+                          scope: renamed(entry.tasks.scope),
+                          taskId: renamed(entry.tasks.taskId),
+                      },
+                  }
+                : entry
+        );
+    }
+
     dispose(): void {
         this.#disposers.forEach(dispose => dispose());
         this.#disposers = [];

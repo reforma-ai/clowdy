@@ -28,6 +28,7 @@ import {
     type TaskDraft,
 } from './taskDraft';
 import { createdTaskId } from './taskView';
+import { uploadTaskFile } from './uploadTaskFile';
 
 import type { TaskId } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
@@ -222,7 +223,7 @@ function CreateTaskForm({ root, project, ui, parentId, session }: CreateTaskDial
         if (taskId)
             for (const file of files) {
                 try {
-                    await root.transportFor({ projectId: project.id }).uploadTaskAttachment(taskId, file);
+                    await uploadTaskFile(root, project, taskId, file);
                 } catch (cause) {
                     unattached.push(`${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
                 }

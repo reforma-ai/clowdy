@@ -171,14 +171,12 @@ export function Screen() {
         }
     }
     const space = root.spaceForUiProject(spaceProject.id);
-    const localBackendId = root.backends?.connections.find(c => c.kind === 'local')?.backendId;
-    const isLocalSpace = !space || (Boolean(localBackendId) && space.backendId === localBackendId);
     const remoteTarget = root.backends?.activeRemote;
     const remoteBackendName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
     const disableRemoteReason =
         spaceProject.project.personal && !(root.cloudOnly && spaceProject.backendOnly)
             ? m.desktop_conversation_personal_space_local_only()
-            : isLocalSpace
+            : !space
               ? m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName })
               : hasLocal && localProjectInfo !== undefined && !hasAnyGit
                 ? m.desktop_conversation_remote_requires_git_folder()

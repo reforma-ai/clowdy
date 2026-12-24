@@ -11,8 +11,7 @@ export const LinkedPreferences = observer(function LinkedPreferences({ projectId
     const link = backends.linkOf(projectId);
     if (!link || !backends.bridge) return null;
     const connection = backends.connectionOfBackend(link.backendId);
-    if (!connection || !backends.connected.includes(connection) || connection.kind === 'local' || connection.ssh)
-        return null;
+    if (!connection || !backends.connected.includes(connection) || connection.ssh) return null;
     return (
         <LinkedSpace
             key={JSON.stringify([connection.id, connection.backendId, connection.user?.id, link.spaceId])}

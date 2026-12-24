@@ -24,7 +24,7 @@ export function useTaskArtifacts(taskId: TaskId): { state: TaskArtifacts; retry:
     const root = useRootStore();
     const project = useProjectState();
     const transport = useOptionalPlaceTransport({ projectId: project.id }) ?? root.transport;
-    const { artifactsRevision } = project;
+    const { artifactsRevision, isBackendSpace } = project;
     const [state, setState] = useState<TaskArtifacts>({ status: 'loading' });
     const [attempt, setAttempt] = useState(0);
 
@@ -32,8 +32,10 @@ export function useTaskArtifacts(taskId: TaskId): { state: TaskArtifacts; retry:
         let isCurrent = true;
 
         const timer = setTimeout(() => {
-            transport.getTaskDetail(taskId).then(
-                detail => isCurrent && setState({ status: 'ready', artifacts: detail.artifacts }),
+            // A backend keeps no artifacts with its tasks.
+            const read = async () => (isBackendSpace ? undefined : await transport.getTaskDetail?.(taskId));
+            read().then(
+                detail => isCurrent && setState({ status: 'ready', artifacts: detail?.artifacts ?? [] }),
                 error =>
                     isCurrent &&
                     setState({ status: 'failed', message: error instanceof Error ? error.message : String(error) })
@@ -44,7 +46,7 @@ export function useTaskArtifacts(taskId: TaskId): { state: TaskArtifacts; retry:
             isCurrent = false;
             clearTimeout(timer);
         };
-    }, [transport, taskId, artifactsRevision, attempt]);
+    }, [transport, taskId, artifactsRevision, isBackendSpace, attempt]);
 
     return {
         state,

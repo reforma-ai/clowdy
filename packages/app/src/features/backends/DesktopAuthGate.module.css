@@ -1,0 +1,31 @@
+@reference '@clowdy/styles/rulesets';
+
+.page {
+    --auth-logo: url('../../../../../assets/icon-light.svg');
+
+    min-height: 100dvh;
+}
+
+:global(html.dark) .page {
+    --auth-logo: url('../../../../../assets/icon-dark.svg');
+    --auth-figure: var(--color-secondary-800);
+}
+
+.actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+}
+
+/* Over the pattern, which takes no pointer; in a window too narrow for it, over the page's own corner. */
+.server {
+    position: fixed;
+    right: var(--spacing-20);
+    bottom: var(--spacing-20);
+}
+
+.serverForm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}

@@ -504,16 +504,6 @@ const OPERATION_SPECS = [
     }),
     defineOp({ operation: 'project-attachment-read', method: 'GET', path: `${P}/attachments/${ID_TEXT}` }),
     defineOp({ operation: 'project-attachment-delete', method: 'DELETE', path: `${P}/attachments/${ID_TEXT}` }),
-    defineOp({
-        operation: 'task-attachments-upload',
-        method: 'POST',
-        path: `/v1/tasks/${ID_TEXT}/attachments`,
-        query: { name: text(255) },
-        body: 'bytes',
-        maxBodyBytes: MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
-        deadlineMs: SLOW_DEADLINE_MS,
-    }),
-    defineOp({ operation: 'task-attachment-read', method: 'GET', path: `/v1/tasks/${ID_TEXT}/attachments/${ID_TEXT}` }),
 
     annotationOp('annotation-draft-state-get', 'GET', 'annotation-draft-state'),
     annotationOp('annotation-draft-state-put', 'PUT', 'annotation-draft-state', { bodySchema: jsonRecord$ }),
@@ -573,25 +563,6 @@ const OPERATION_SPECS = [
         method: 'PUT',
         path: `${P}/ui-order`,
         bodySchema: projectUiOrderInputSchema,
-    }),
-
-    // --- Tasks ---
-    defineOp({
-        operation: 'task-detail',
-        method: 'GET',
-        path: [`/v1/tasks/${ID_TEXT}/detail`, `${P}/tasks/${ID_TEXT}/detail`],
-    }),
-    defineOp({
-        operation: 'task-comments',
-        method: 'GET',
-        path: `/v1/tasks/${ID_TEXT}/comments`,
-        query: { limit: digits(3), cursor: token },
-    }),
-    defineOp({
-        operation: 'archived-tasks',
-        method: 'GET',
-        path: `${P}/archived-tasks`,
-        query: { limit: digits(3), cursor: token },
     }),
 
     // --- Local Git operations (accessible to both machine owner and granted member) ---

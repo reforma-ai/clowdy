@@ -4494,5 +4494,51 @@
     "desktop_settings_release_channel": "Канал обновлений",
     "desktop_settings_release_channel_description": "Обновления применяются после перезапуска Clowdy. Stable может ждать, пока догонит Dev",
     "desktop_connections_server_versions": "Установлена {current}, доступна {available}",
-    "desktop_connections_server_operation": "Обновление {version}: {status}"
+    "desktop_connections_server_operation": "Обновление {version}: {status}",
+    "desktop_connections_waits_for_sync": "Изменение ещё сохраняется. Повторите, когда появится связь",
+    "desktop_connections_offline_title": "Нет связи",
+    "desktop_connections_offline_hint": "Показаны последние загруженные данные. Изменения сохраняются здесь и отправятся, когда связь появится",
+    "desktop_connections_syncing": "Синхронизация",
+    "desktop_connections_change_not_saved": "Изменение не сохранено: {name}",
+    "desktop_connections_copy_text": "Скопировать текст",
+    "desktop_connections_gate_title": "Войдите в Clowdy",
+    "desktop_connections_gate_caption": "Задачи, Space и компьютеры вместе на всех устройствах",
+    "desktop_connections_gate_hint": "Вход откроется в браузере",
+    "desktop_connections_gate_server": "Другой сервер",
+    "desktop_connections_gate_server_hint": "Адрес сервера Clowdy, который размещаете вы или ваша команда",
+    "desktop_connections_gate_reading_failed": "Не удалось прочитать подключения",
+    "desktop_connections_personal_setup_failed": "Не удалось подключить этот компьютер к личному Space",
+    "desktop_connections_changes_waiting": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} изменение ждёт отправки",
+                "category=few": "{count} изменения ждут отправки",
+                "category=*": "{count} изменений ждут отправки"
+            }
+        }
+    ],
+    "desktop_connections_sync_tasks": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} задача",
+                "category=few": "{count} задачи",
+                "category=*": "{count} задач"
+            }
+        }
+    ],
+    "desktop_connections_changes_not_saved": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} изменение не сохранено",
+                "category=few": "{count} изменения не сохранены",
+                "category=*": "{count} изменений не сохранено"
+            }
+        }
+    ]
 }

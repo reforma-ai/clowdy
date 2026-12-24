@@ -4,8 +4,12 @@ import { expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
-import { CLOUD_IN, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { type Answer, CLOUD_IN, type MockBackends, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
 import { RootStore } from './RootStore';
+
+/** Every key the windows wrote to the cache of the bridge. */
+const cacheKeys = (bridge: MockBackends): Set<string> =>
+    new Set(vi.mocked(bridge.writeCache!).mock.calls.map(([key]) => key));
 
 it('selects same-named backend Spaces without local writes and refuses a revoked captured selection', async () => {
     const backends = new Backends();
@@ -166,3 +170,138 @@ it('resolves a remembered offline enrolled selection back to the cloud Space in 
         started.stop();
     }
 });
+
+it('starts offline with the Spaces and boards of the last time, takes a new task, and sends it once the backend answers', async () => {
+    const space = { id: 'space_site', teamId: 'team', name: 'Website', archivedAt: null };
+    const saved = {
+        id: 'task_1',
+        backendId: 'backend_team',
+        spaceId: 'space_site',
+        number: 1,
+        key: 'WEB-1',
+        title: 'Known before',
+        description: '',
+        statusId: 'st_todo',
+        parentId: null,
+        dependsOn: [],
+        labelIds: [],
+        references: [],
+        assigneeUserId: null,
+        createdBy: { kind: 'user', userId: 'user_max' },
+        createdAt: 1,
+        updatedAt: 1,
+        closedAt: null,
+        archivedAt: null,
+        revision: 1,
+        claim: null,
+        locations: [],
+    };
+    const tasks = [saved];
+    let isUp = true;
+    const up =
+        (answer: Answer): Answer =>
+        request =>
+            !isUp
+                ? { ok: false, status: 0, error: 'unreachable' }
+                : typeof answer === 'function'
+                  ? answer(request)
+                  : answer;
+    const bridge = mockBackends([TEAM_BACKEND], {
+        'GET /v1/spaces': up(ok([space])),
+        'GET /v1/spaces/space_site/tasks': up(() =>
+            ok({
+                space,
+                prefix: 'WEB',
+                revision: tasks.length,
+                statuses: [{ id: 'st_todo', name: 'Todo', category: 'todo' }],
+                labels: [],
+                tasks,
+            })
+        ),
+        'POST /v1/spaces/space_site/tasks': up(request => {
+            const made = { ...saved, ...(request.body as object), id: 'task_2', number: 2, key: 'WEB-2' };
+
+            tasks.push(made);
+
+            return ok(made);
+        }),
+        'GET /v1/spaces/space_site/revision': up(() => ok({ revision: tasks.length })),
+        'GET /v1/spaces/space_site/folders': up(ok([])),
+        'GET /v1/spaces/space_site/assignees': up(ok([])),
+        'GET /v1/machines': up(ok([])),
+        'GET /v1/teams': up(ok([])),
+    });
+    const open = async () => {
+        const backends = new Backends();
+        const started = backends.start(bridge);
+        const root = new RootStore(new FixtureTransport(), { backends, cloudOnly: true });
+        const stops = [root.watchOutboxes(), root.startSharedRefresh()];
+
+        await started.loaded;
+
+        return {
+            root,
+            close: () => {
+                stops.forEach(stop => stop());
+                started.stop();
+                root.dispose();
+            },
+        };
+    };
+    const boardOf = async (root: RootStore) => {
+        await vi.waitFor(() => expect(root.sharedSpaces).toHaveLength(1));
+        root.selectProject(keyOf(root.sharedSpaces[0]!), { instant: true });
+
+        const project = root.selectedProject!;
+
+        await vi.waitFor(() => expect(project.taskList.map(task => task.title)).toContain('Known before'));
+
+        return project;
+    };
+
+    const first = await open();
+
+    await boardOf(first.root);
+    // The cache is written a moment after the read.
+    await vi.waitFor(async () => {
+        const kept = await Promise.all([...cacheKeys(bridge)].map(key => bridge.readCache!(key)));
+
+        expect(kept.some(value => value?.includes('Known before'))).toBe(true);
+        expect(kept.some(value => value?.includes('"Website"'))).toBe(true);
+    }, 5000);
+    first.close();
+
+    isUp = false;
+    bridge.list.mockResolvedValue([{ ...TEAM_BACKEND, status: 'unreachable' }]);
+
+    const second = await open();
+
+    try {
+        const project = await boardOf(second.root);
+        const made = await second.root.commandForProject(project, {
+            type: 'task.create',
+            projectId: project.id,
+            title: 'Made offline',
+        });
+
+        expect(made.ok).toBe(true);
+        expect(project.taskList.map(task => task.title)).toEqual(
+            expect.arrayContaining(['Known before', 'Made offline'])
+        );
+        expect(tasks).toHaveLength(1);
+
+        const provisional = project.taskList.find(task => task.title === 'Made offline')!.id;
+
+        second.root.ui.forProject(project.id).openTask(provisional);
+        isUp = true;
+        bridge.send([TEAM_BACKEND]);
+
+        await vi.waitFor(() => expect(project.tasks.has('task_2')).toBe(true), 5000);
+        expect(tasks).toHaveLength(2);
+        expect(project.tasks.has(provisional)).toBe(false);
+        // What was open under the provisional id stays open under the real one.
+        await vi.waitFor(() => expect(second.root.ui.forProject(project.id).taskId).toBe('task_2'));
+    } finally {
+        second.close();
+    }
+}, 20_000);

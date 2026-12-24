@@ -36,10 +36,8 @@ export function PairMachine({ store, connection }: { store: Backends; connection
     const [running, setRunning] = useState<'code' | 'self'>();
     const [failure, setFailure] = useState<string | Error>('');
     const paired = membershipOn(store.worker.memberships, connection.backendId) !== undefined;
-    const local = connection.kind === 'local';
-
     const pinnedCa = connection.ca !== null;
-    const enrollmentUrl = connection.ssh ? undefined : local ? connection.networkUrl : connection.url;
+    const enrollmentUrl = connection.ssh ? undefined : connection.url;
 
     const run = async (kind: 'code' | 'self', action: () => Promise<void>) => {
         setRunning(kind);
@@ -111,48 +109,10 @@ export function PairMachine({ store, connection }: { store: Backends; connection
                     </Text>
                 </SettingsLayout.Block>
             )}
-            {local && (
-                <SettingsLayout.Block className={styles.stack}>
-                    <Text variant="sm" color="secondary">
-                        {enrollmentUrl
-                            ? m.desktop_connections_network_enrollment_is_enabled_at_v0({ v0: enrollmentUrl })
-                            : m.desktop_connections_network_enrollment_is_off()}
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        {m.desktop_connections_network_enrollment_setup()}
-                    </Text>
-                    <CopyField
-                        label={m.desktop_connections_example_network_json()}
-                        value={JSON.stringify(
-                            {
-                                enabled: true,
-                                hostname: '0.0.0.0',
-                                port: 8443,
-                                url: 'https://my-machine.example:8443',
-                                certFile: '/absolute/private/cert-chain.pem',
-                                keyFile: '/absolute/private/key.pem',
-                            },
-                            null,
-                            4
-                        )}
-                    />
-                    <Text variant="sm" color="secondary">
-                        {m.desktop_connections_replace_the_example_address_and_file_paths_with_your_own_the_certificate_must_match_the_address_and_be_current_keep_the_private_key_on_this_computer()}
-                    </Text>
-                    <Text variant="sm" color="secondary">
-                        {m.desktop_connections_to_recover_private_access_stop_the_backend_remove_network_json_or_set_enabled_to_false_then_start_it_again_existing_data_and_enrollment_stay_in_place()}
-                    </Text>
-                </SettingsLayout.Block>
-            )}
             {pairing && (
                 <SettingsLayout.Block className={styles.stack}>
                     <CopyField label={m.desktop_connections_pairing_code()} value={pairing.code} />
                     <Expiry expiresAt={pairing.expiresAt} />
-                    {local && (
-                        <Text variant="sm" color="secondary">
-                            {m.desktop_connections_if_this_backend_uses_a_private_certificate_authority_copy_its_public_ca_certificate_to_the_other_computer_as_ca_pem_and_add_ca_ca_pem_to_the_command()}
-                        </Text>
-                    )}
                     <CopyField
                         label={m.desktop_connections_pair_command_for_a_linux_server()}
                         value={pairCommand(enrollmentUrl ?? connection.url, pairing.code, { pinnedCa })}

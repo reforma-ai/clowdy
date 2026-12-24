@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { Checkbox } from '@clowdy/components/Checkbox';
 import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem } from '@clowdy/components/List';
@@ -12,11 +11,8 @@ import { Laptop, Server } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
-import { CLOUD_BACKEND_NAME } from '../bridge/backends';
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { backends } from '../features/backends';
-import { connectionName, isConnected } from '../features/backends/backendsView';
-import { openCloudSignInDialog } from '../features/backends/RemoteControlDialogs';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { useOrganizationDirectory } from '../features/settings/organization/useDirectory';
 import { addFolders } from '../features/settings/projects/projectActions';
@@ -208,14 +204,6 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
             ? initialDaemonId
             : (machines[0]?.daemonId ?? LOCAL_DAEMON_ID);
     const [selectedDaemonId, setSelectedDaemonId] = useState<string>(initialMachine);
-    const remoteTarget = backends.activeRemote;
-    const targetName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
-    const remoteReady = Boolean(remoteTarget && isConnected(remoteTarget));
-    const [syncTouched, setSyncTouched] = useState(false);
-    const [syncChoice, setSyncChoice] = useState(remoteReady);
-    const syncToCloud = syncTouched ? syncChoice : remoteReady;
-    const syncToCloudRef = useRef(syncToCloud);
-    syncToCloudRef.current = syncToCloud;
     const [targetTransport, setTargetTransport] = useState<Transport>(root.transport);
     const [loadingMachine, setLoadingMachine] = useState(initialMachine !== LOCAL_DAEMON_ID);
     const selectedDaemonRef = useRef(initialMachine);
@@ -243,7 +231,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
             // The window stays where it is: the person is likely in the middle of something else by the time a clone ends.
             const result = await root.addProject(
                 { ...(latestName.current && { name: latestName.current }), folders: [folder] },
-                { select: false, daemonId: selectedDaemonRef.current, syncToCloud: syncToCloudRef.current }
+                { select: false, daemonId: selectedDaemonRef.current }
             );
 
             if (!result.ok) {
@@ -297,7 +285,7 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
         const result = await inOrder(async () => {
             const added = await root.addProject(
                 { ...(name && { name }), folders: ready },
-                { daemonId: selectedDaemonRef.current, syncToCloud: syncToCloudRef.current }
+                { daemonId: selectedDaemonRef.current }
             );
 
             if (added.ok) space.current.project = added.data.project;
@@ -375,14 +363,8 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
             });
     }, []);
 
-    const isRemoteDevice = selectedDaemonId !== LOCAL_DAEMON_ID;
     const selectedMachine = machines.find(machine => machine.daemonId === selectedDaemonId) ?? machines[0];
     const SelectedMachineIcon = selectedMachine?.isLocal !== false ? Laptop : Server;
-    const selectedConnection = selectedMachine?.backendId
-        ? backends.connectionOfBackend(selectedMachine.backendId)
-        : undefined;
-    const syncTargetName = selectedConnection ? connectionName(selectedConnection) : targetName;
-
     return (
         <form className={styles.form} onSubmit={event => void submit(event)}>
             <Text variant="heading-3">{m.desktop_settings_copy_add_space()}</Text>
@@ -446,43 +428,6 @@ const MachineAddProjectForm = observer(function MachineAddProjectForm({
                     empty={m.desktop_settings_space_folder_auto()}
                 />
             </div>
-
-            {backends.available && (
-                <div className={styles.syncOption}>
-                    <Checkbox
-                        size="sm"
-                        isSelected={isRemoteDevice ? true : syncToCloud}
-                        isDisabled={isRemoteDevice}
-                        onChange={next => {
-                            if (isRemoteDevice) return;
-                            if (remoteReady) {
-                                setSyncTouched(true);
-                                setSyncChoice(next);
-                                return;
-                            }
-                            if (next) {
-                                openCloudSignInDialog({
-                                    store: backends,
-                                    description: m.desktop_settings_space_sync_sign_in_desc({ v0: targetName }),
-                                    onSignedIn: () => {
-                                        setSyncTouched(true);
-                                        setSyncChoice(true);
-                                    },
-                                });
-                            }
-                        }}
-                    >
-                        {m.desktop_connections_sync_with_v0({ v0: syncTargetName })}
-                    </Checkbox>
-                    <Text variant="xs" color="secondary" className={styles.syncHint}>
-                        {isRemoteDevice
-                            ? m.desktop_settings_space_sync_remote_desc({ v0: syncTargetName })
-                            : remoteReady
-                              ? m.desktop_settings_space_sync_new_desc({ v0: targetName })
-                              : m.desktop_settings_space_sync_sign_in_desc({ v0: targetName })}
-                    </Text>
-                </div>
-            )}
 
             {error && (
                 <Text color="danger" role="alert">

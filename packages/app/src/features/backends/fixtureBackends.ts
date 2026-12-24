@@ -18,7 +18,7 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge } from '../../bridge/backends';
 
-/** A development page (`?fixtures`) has backends in memory: this computer's, and a team's with machines in each state. */
+/** A development page (`?fixtures`) has backends in memory: Clowdy Cloud signed out, and a team's with machines in each state. With `&signedOut` nobody is signed in anywhere. */
 
 const NOW = Date.now();
 const TEAM: BackendTeam = { id: 'team_design', name: 'Design team' };
@@ -47,17 +47,6 @@ const MACHINES: BackendMachineView[] = [
 ];
 
 const CONNECTIONS: BackendConnection[] = [
-    {
-        id: 'local',
-        kind: 'local',
-        builtin: true,
-        name: 'This computer',
-        url: 'http://127.0.0.1:4777',
-        backendId: 'backend_local',
-        user: { id: 'user_max', name: 'Max' },
-        ca: null,
-        status: 'connected',
-    },
     {
         id: 'cloud',
         kind: 'remote',
@@ -359,7 +348,7 @@ function fixtureBoard() {
 }
 
 const MEMORY_SEEDS: Record<string, Record<string, Array<MemoryNoteInput & { author?: BackendActor }>>> = {
-    local: {
+    team: {
         personal: [
             {
                 name: 'prefers-short-replies',
@@ -374,8 +363,6 @@ const MEMORY_SEEDS: Record<string, Record<string, Array<MemoryNoteInput & { auth
                 body: 'Works mostly on the design system and the desktop app.',
             },
         ],
-    },
-    team: {
         'space:space_site': [
             {
                 name: 'deploy-target',
@@ -521,13 +508,17 @@ function fixtureMemory(connectionId: string) {
     };
 }
 
-export function fixtureBackends(): BackendsBridge {
+const ME: BackendConnection['user'] = { id: 'user_max', name: 'Max' };
+
+export function fixtureBackends(search = ''): BackendsBridge {
     const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
     const boards = new Map<string, ReturnType<typeof fixtureBoard>>();
     const documents = new Map<string, BackendSettingsDocument>();
     const doc = (id: string, scope: BackendSettingsScope): BackendSettingsDocument =>
         documents.get(`${id}:${scope}`) ?? { values: {}, revision: 0 };
-    let connections = CONNECTIONS;
+    const isSignedOut = new URLSearchParams(search).has('signedOut');
+    let connections = isSignedOut ? CONNECTIONS.filter(connection => connection.id === 'cloud') : CONNECTIONS;
+    const saved = new Map<string, string>();
     const listeners = new Set<(connections: BackendConnection[]) => void>();
     const emit = () => listeners.forEach(listener => listener(connections));
     const request = async <T>({ connectionId, method, path, body }: BackendRequest): Promise<BackendResponse<T>> => {
@@ -541,7 +532,7 @@ export function fixtureBackends(): BackendsBridge {
                   : path === '/v1/spaces/space_site/settings'
                     ? 'space'
                     : undefined;
-        const canEditPolicy = connectionId === 'local';
+        const canEditPolicy = connectionId === 'team';
         if (method === 'GET' && path === '/v1/spaces/space_site') return answer(SPACES[0]);
         if (method === 'GET' && path === '/v1/spaces/space_site/settings/resolved') {
             const resolved: BackendResolvedSettings = {
@@ -634,6 +625,12 @@ export function fixtureBackends(): BackendsBridge {
     };
 
     return {
+        // Fixtures start the same each time: nothing outlives the page.
+        readCache: async key => saved.get(key) ?? null,
+        writeCache: async (key, value) => {
+            if (value === null) saved.delete(key);
+            else saved.set(key, value);
+        },
         list: async () => connections,
         openAdministration: async () => {
             throw new Error('Web administration is unavailable in fixtures');
@@ -671,7 +668,14 @@ export function fixtureBackends(): BackendsBridge {
         signIn: async input => {
             if ('connectionId' in input) {
                 connections = connections.map(connection =>
-                    connection.id === input.connectionId ? { ...connection, status: 'connected' } : connection
+                    connection.id === input.connectionId
+                        ? {
+                              ...connection,
+                              backendId: connection.backendId ?? `backend_${connection.id}`,
+                              user: ME,
+                              status: 'connected',
+                          }
+                        : connection
                 );
                 emit();
 
@@ -683,10 +687,10 @@ export function fixtureBackends(): BackendsBridge {
                 kind: 'remote',
                 name: input.name,
                 url: input.url,
-                backendId: null,
-                user: null,
+                backendId: `backend_${connections.length}`,
+                user: ME,
                 ca: input.ca ?? null,
-                status: 'starting',
+                status: 'connected',
             };
 
             connections = [...connections, added];

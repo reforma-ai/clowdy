@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { backends } from './backendsStore';
 import { SharedPreferences } from './SharedPreferences';
-import { CLOUD_IN, LOCAL, mockBackends, TEAM_BACKEND } from './testing';
+import { CLOUD_IN, mockBackends, TEAM_BACKEND } from './testing';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,7 +19,7 @@ describe('SharedPreferences web administration', () => {
 
     it('renders one Manage Space button with an external icon and opens the Space page', async () => {
         const space = { id: 'space_1', name: 'Website', teamId: 'team_1' };
-        const bridge = mockBackends([LOCAL, CLOUD_IN]);
+        const bridge = mockBackends([CLOUD_IN]);
         const started = backends.start(bridge);
         await started.loaded;
 
@@ -49,14 +49,14 @@ describe('SharedPreferences web administration', () => {
         });
     });
 
-    it('renders nothing for local or SSH backends', async () => {
+    it('renders nothing for SSH backends', async () => {
         const space = { id: 'space_1', name: 'Website', teamId: 'team_1' };
         const ssh = {
             ...TEAM_BACKEND,
             id: 'ssh_backend',
             ssh: { environmentId: 'env_1', host: 'example.com', user: 'max', port: 22 },
         };
-        const bridge = mockBackends([LOCAL, ssh]);
+        const bridge = mockBackends([ssh]);
         const started = backends.start(bridge);
         await started.loaded;
 
@@ -68,9 +68,6 @@ describe('SharedPreferences web administration', () => {
             container.remove();
             started.stop();
         };
-
-        await act(async () => root.render(<SharedPreferences choice={{ connection: LOCAL, space }} />));
-        expect(container.textContent).toBe('');
 
         await act(async () => root.render(<SharedPreferences choice={{ connection: ssh, space }} />));
         expect(container.textContent).toBe('');
