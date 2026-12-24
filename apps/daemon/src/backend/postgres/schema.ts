@@ -1,4 +1,4 @@
-import { CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from '../clientTrustSchema';
+import { CLIENT_CODE_REVISION_SCHEMA, CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from '../clientTrustSchema';
 import { TABLES } from './sqliteSchema';
 
 import type { SQL } from 'bun';
@@ -780,11 +780,12 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_BASELINE);
     await sql.unsafe(POSTGRES_CLIENT_TRUST_SCHEMA);
     await sql.unsafe(POSTGRES_CLIENT_NUMBER_MATCH_SCHEMA);
+    await sql.unsafe(CLIENT_CODE_REVISION_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (35)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (36)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -888,7 +889,14 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=35;`);
                 current = '35';
             }
-            if (current !== '35') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '35') {
+                await tx.unsafe(CLIENT_CODE_REVISION_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36));
+                    UPDATE "clowdy_postgres_schema" SET "version"=36;`);
+                current = '36';
+            }
+            if (current !== '36') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

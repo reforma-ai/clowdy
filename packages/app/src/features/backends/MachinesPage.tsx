@@ -1,6 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
-import { copyWithFeedback } from '@clowdy/components/CopyButton';
+import { CopyButton } from '@clowdy/components/CopyButton';
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
@@ -10,13 +10,14 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, EditPen, More, Mug, Plug, Plus, Refresh, Trash } from '@clowdy/icons/14';
+import { Desktop, EditPen, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
+import { TransportError } from '../../daemon/transport';
 import { useNow } from '../../shared/useNow';
 import { useOptionalRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
@@ -53,11 +54,10 @@ import { openRenameMachineDialog } from './RenameMachineDialog';
 import { cloudServerAutoUpdate, ServerAutoUpdateMenuSection } from './ServerAutoUpdateMenu';
 
 import type {
-    BackendClientTrustRequest,
     BackendClientTrustStatus,
     BackendMachineView,
     SleepMode,
-    WorkerPhysicalClientTrustRequests,
+    WorkerPhysicalClientTrustCode,
 } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
@@ -146,11 +146,8 @@ function splitModel(model: string | undefined): { title?: string; detail?: strin
     return { ...(title && { title }), ...(detail && { detail }) };
 }
 
-function firstPendingConfirmation(requests: BackendClientTrustRequest[] | undefined, now: number) {
-    return requests?.filter(item => item.expiresAt > now).sort((a, b) => a.expiresAt - b.expiresAt)[0];
-}
-
-type DeviceConfirmation = WorkerPhysicalClientTrustRequests & { source: 'trusted' | 'physical' };
+type DeviceConfirmation = WorkerPhysicalClientTrustCode | { expiresAt: number; requestNewCode?: () => void };
+const deviceCodes = new WeakMap<Transport, { key: string; value: WorkerPhysicalClientTrustCode }>();
 
 function DeviceClientConfirmation({
     backendId,
@@ -164,136 +161,145 @@ function DeviceClientConfirmation({
     onReviewRequest: () => void;
 }) {
     const [confirmation, setConfirmation] = useState<DeviceConfirmation>();
-    const [issued, setIssued] = useState<{
-        requestId: string;
-        code: string;
-        expiresAt: number;
-        source: DeviceConfirmation['source'];
-    }>();
-    const [opening, setOpening] = useState(false);
-    const read = useRef(0);
     const now = useNow(1000);
-
-    const readConfirmation = useCallback(async (): Promise<DeviceConfirmation> => {
-        const status = await backends
-            .request<BackendClientTrustStatus>(connectionId, 'GET', '/v1/client-trust')
-            .catch(error => {
-                if (error instanceof BackendRequestError && error.status === 404) return undefined;
-                throw error;
-            });
-        if (status?.trusted) {
-            return {
-                source: 'trusted',
-                available: true,
-                requests: status.requests.filter(item => item.clientId !== status.id),
-            };
-        }
-        const physical = await transport.listPhysicalClientTrustRequests(backendId);
-        return { ...physical, source: 'physical' };
-    }, [backendId, connectionId, transport]);
 
     useEffect(() => {
         let active = true;
+        let running = false;
         let timer: ReturnType<typeof setTimeout>;
+        let manualRequest: string | undefined;
+        let supportsAutomaticCode = true;
+        const alreadyIssued = new Set<string>();
+
         const poll = async () => {
-            if (document.visibilityState === 'visible') {
-                const attempt = ++read.current;
-                try {
-                    const result = await readConfirmation();
-                    if (active && attempt === read.current) setConfirmation(result);
-                } catch {
-                    if (active && attempt === read.current) setConfirmation(undefined);
+            if (running || !active) return;
+            running = true;
+            clearTimeout(timer);
+            const requestedByUser = manualRequest;
+            manualRequest = undefined;
+            let issuing: { id: string; automatic: boolean } | undefined;
+            let readAgain = false;
+            try {
+                if (document.visibilityState !== 'visible') return;
+                const status = await backends
+                    .request<BackendClientTrustStatus>(connectionId, 'GET', '/v1/client-trust')
+                    .catch(error => {
+                        if (error instanceof BackendRequestError && error.status === 404) return undefined;
+                        throw error;
+                    });
+                const requests = status?.trusted
+                    ? status.requests.filter(item => item.clientId !== status.id)
+                    : (await transport.listPhysicalClientTrustRequests(backendId)).requests;
+                if (!active || document.visibilityState !== 'visible') return;
+
+                const time = Date.now();
+                const pending = requests
+                    .filter(item => item.expiresAt > time)
+                    .sort((a, b) => a.expiresAt - b.expiresAt);
+                for (const id of alreadyIssued) {
+                    if (!pending.some(item => item.id === id)) alreadyIssued.delete(id);
                 }
+                const cached = deviceCodes.get(transport);
+                const keyFor = (requestId: string) =>
+                    JSON.stringify([backendId, connectionId, Boolean(status?.trusted), requestId]);
+                const request =
+                    pending.find(item => item.id === requestedByUser) ??
+                    pending.find(
+                        item =>
+                            item.numberMatch ||
+                            (cached?.key === keyFor(item.id) && cached.value.codeRevision === item.codeRevision) ||
+                            (supportsAutomaticCode && !item.codeRevision && !alreadyIssued.has(item.id))
+                    ) ??
+                    pending[0];
+                if (!request || request.numberMatch) {
+                    setConfirmation(request && { expiresAt: request.expiresAt });
+                    return;
+                }
+
+                const key = keyFor(request.id);
+                if (cached?.key === key && cached.value.codeRevision === request.codeRevision) {
+                    setConfirmation(cached.value);
+                    return;
+                }
+
+                const automatic = request.id !== requestedByUser;
+                if (automatic && (!supportsAutomaticCode || request.codeRevision || alreadyIssued.has(request.id))) {
+                    setConfirmation({
+                        expiresAt: request.expiresAt,
+                        requestNewCode: () => {
+                            manualRequest = request.id;
+                            void poll();
+                        },
+                    });
+                    return;
+                }
+
+                setConfirmation(undefined);
+                issuing = { id: request.id, automatic };
+                const value = status?.trusted
+                    ? await backends.request<WorkerPhysicalClientTrustCode>(
+                          connectionId,
+                          'POST',
+                          '/v1/client-trust/code',
+                          {
+                              requestId: request.id,
+                              ...(automatic && { ifUnissued: true }),
+                          }
+                      )
+                    : await transport.showPhysicalClientTrustCode(backendId, request.id, automatic || undefined);
+                const entry = { key, value };
+                deviceCodes.set(transport, entry);
+                setTimeout(
+                    () => {
+                        if (deviceCodes.get(transport) === entry) deviceCodes.delete(transport);
+                    },
+                    Math.max(0, value.expiresAt - Date.now())
+                );
+                if (active) setConfirmation(value);
+            } catch (error) {
+                if (issuing?.automatic && (error instanceof BackendRequestError || error instanceof TransportError)) {
+                    if (error.status === 400) {
+                        supportsAutomaticCode = false;
+                        readAgain = true;
+                    }
+                    if (error.status === 409) {
+                        alreadyIssued.add(issuing.id);
+                        readAgain = true;
+                    }
+                }
+                if (active) {
+                    setConfirmation(undefined);
+                    if (issuing && !issuing.automatic) toast.error({ message: reasonOf(error) });
+                }
+            } finally {
+                running = false;
+                if (active) timer = setTimeout(poll, manualRequest || readAgain ? 0 : POLL_MS);
             }
-            if (active) timer = setTimeout(poll, POLL_MS);
         };
+
         void poll();
         return () => {
             active = false;
             clearTimeout(timer);
         };
-    }, [readConfirmation]);
+    }, [backendId, connectionId, transport]);
 
-    const request = firstPendingConfirmation(confirmation?.requests, now);
-    if (!request && !confirmation?.available) return null;
-    if (confirmation?.source === 'trusted' && request?.numberMatch) {
-        return (
-            <div className={styles.localConfirmation}>
-                <Button variant="filled" size="sm" onPress={onReviewRequest}>
-                    {m.web_review_sign_in()}
-                </Button>
-            </div>
-        );
-    }
-    const code =
-        issued && issued.source === confirmation?.source && issued.requestId === request?.id && issued.expiresAt > now
-            ? issued
-            : undefined;
-
-    const showCode = async () => {
-        ++read.current;
-        setOpening(true);
-        try {
-            const status = await readConfirmation();
-            setConfirmation(status);
-            const pending = firstPendingConfirmation(status.requests, Date.now());
-            if (!pending) {
-                toast.info({ message: m.desktop_connections_request_code_on_the_device_you_want_to_confirm() });
-                return;
-            }
-            if (status.source === 'trusted' && pending.numberMatch) {
-                onReviewRequest();
-                return;
-            }
-            const result =
-                status.source === 'trusted'
-                    ? await backends.request<{ code: string; expiresAt: number }>(
-                          connectionId,
-                          'POST',
-                          '/v1/client-trust/code',
-                          { requestId: pending.id }
-                      )
-                    : await transport.showPhysicalClientTrustCode(backendId, pending.id);
-            setIssued({ ...result, requestId: pending.id, source: status.source });
-        } catch (error) {
-            toast.error({ message: reasonOf(error) });
-        } finally {
-            setOpening(false);
-        }
-    };
+    if (!confirmation || confirmation.expiresAt <= now) return null;
 
     return (
         <div className={styles.localConfirmation}>
-            {code && (
-                <Button
-                    variant="filling"
-                    size="sm"
-                    iconOnly
-                    aria-label={m.common_reload()}
-                    tooltip={m.desktop_connections_new_code()}
-                    isPending={opening}
-                    onPress={() => void showCode()}
-                >
-                    <Refresh aria-hidden />
+            {'code' in confirmation ? (
+                <>
+                    <Text as="code" variant="code" select="all">
+                        {confirmation.code}
+                    </Text>
+                    <CopyButton value={confirmation.code} aria-label={m.common_copy()} variant="filling" size="xs" />
+                </>
+            ) : (
+                <Button variant="filled" size="sm" onPress={confirmation.requestNewCode ?? onReviewRequest}>
+                    {confirmation.requestNewCode ? m.desktop_connections_new_code() : m.web_review_sign_in()}
                 </Button>
             )}
-            <Button
-                variant="filled"
-                size="sm"
-                isPending={opening && !code}
-                isDisabled={opening && Boolean(code)}
-                tooltip={m.common_copy()}
-                tooltipDisabled={!code}
-                onPress={() => {
-                    if (code && code.expiresAt > Date.now()) {
-                        copyWithFeedback(code.code, () => toast.success({ message: m.common_copied() }));
-                    } else {
-                        void showCode();
-                    }
-                }}
-            >
-                {code?.code ?? m.web_show_confirmation_code()}
-            </Button>
         </div>
     );
 }

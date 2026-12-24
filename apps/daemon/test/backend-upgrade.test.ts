@@ -138,6 +138,7 @@ test('v34 keeps an issued legacy confirmation code through the number matching u
     raw.exec(`
         ALTER TABLE client_trust_requests DROP COLUMN "matchNumber";
         ALTER TABLE client_trust_requests DROP COLUMN "matchAttempts";
+        ALTER TABLE client_trust_requests DROP COLUMN "codeRevision";
         PRAGMA user_version=34;
     `);
     raw.close();
@@ -294,6 +295,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             actor: { kind: 'system' },
             detail: { from: 34, to: 35, backup: expect.stringMatching(/^backend\.v34-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 35, to: 36, backup: expect.stringMatching(/^backend\.v35-/) },
         }),
     ]);
 

@@ -36,16 +36,21 @@ interface RequestRow {
     recoveryEmail: string | null;
     matchNumber: string | null;
     matchAttempts: number;
+    codeRevision: string | null;
 }
-type RequestViewRow = Pick<RequestRow, 'id' | 'clientId' | 'expiresAt' | 'matchNumber'> & { name: string };
+type RequestViewRow = Pick<RequestRow, 'id' | 'clientId' | 'expiresAt' | 'matchNumber'> & {
+    name: string;
+    codeRevision?: string | null;
+};
 
-function requestView(row: RequestViewRow, viewerId: string): BackendClientTrustRequest {
-    const { id, clientId, name, expiresAt, matchNumber } = row;
+function requestView(row: RequestViewRow, viewerId?: string): BackendClientTrustRequest {
+    const { id, clientId, name, expiresAt, matchNumber, codeRevision } = row;
     return {
         id,
         clientId,
         name,
         expiresAt: databaseNumber(expiresAt),
+        ...(codeRevision && { codeRevision }),
         ...(matchNumber !== null && { numberMatch: clientId === viewerId ? { number: matchNumber } : {} }),
     };
 }
@@ -132,7 +137,7 @@ export class BackendClientTrust {
         const current = await tx.one<TrustRow>(`SELECT * FROM client_trust WHERE id=$1 AND "userId"=$2`, [id, userId]);
         const trusted = current?.approvedAt != null;
         const requestRows = await tx.all<RequestViewRow>(
-            `SELECT r.id,r."clientId",c.name,r."expiresAt",r."matchNumber"
+            `SELECT r.id,r."clientId",c.name,r."expiresAt",r."matchNumber",r."codeRevision"
              FROM client_trust_requests r JOIN client_trust c ON c.id=r."clientId"
              WHERE c."userId"=$1 AND r."expiresAt">$2 AND ($3=1 OR c.id=$4)
              AND r."clientEpoch"=c.epoch AND c."approvedAt" IS NULL`,
@@ -212,21 +217,39 @@ export class BackendClientTrust {
         row: RequestRow,
         issuerId: string | null,
         issuerEpoch: number | null,
-        recovery = false
+        options: { recovery?: boolean; ifUnissued?: boolean } = {}
     ) {
         if (row.matchNumber !== null) throw new BackendError('conflict', 'The requesting client must switch to a code');
         const code = verificationCode();
-        await tx.execute(
-            `UPDATE client_trust_requests SET hash=$1,"issuerId"=$2,"issuerEpoch"=$3,recovery=$4 WHERE id=$5`,
-            [digest(normalizeVerificationCode(code)!), issuerId, issuerEpoch, recovery ? 1 : 0, row.id]
+        const codeRevision = crypto.randomUUID();
+        const updated = await tx.execute(
+            `UPDATE client_trust_requests SET hash=$1,"issuerId"=$2,"issuerEpoch"=$3,recovery=$4,"codeRevision"=$5
+             WHERE id=$6 AND ($7 = 0 OR hash IS NULL)`,
+            [
+                digest(normalizeVerificationCode(code)!),
+                issuerId,
+                issuerEpoch,
+                options.recovery ? 1 : 0,
+                codeRevision,
+                row.id,
+                options.ifUnissued ? 1 : 0,
+            ]
         );
-        return { code, expiresAt: databaseNumber(row.expiresAt) };
+        if (!updated)
+            throw new BackendError('conflict', 'The confirmation request already has a code or is no longer active');
+        return { code, expiresAt: databaseNumber(row.expiresAt), codeRevision };
     }
-    async code(tx: BackendTransaction, userId: string, credentialId: string | null, requestId: unknown) {
+    async code(
+        tx: BackendTransaction,
+        userId: string,
+        credentialId: string | null,
+        requestId: unknown,
+        ifUnissued?: boolean
+    ) {
         const issuerId = await this.current(tx, userId, credentialId),
             epoch = await clientTrustEpoch(tx, userId, credentialId);
         if (epoch < 0) return deny();
-        return await this.issue(tx, await this.pending(tx, userId, requestId), issuerId, epoch);
+        return await this.issue(tx, await this.pending(tx, userId, requestId), issuerId, epoch, { ifUnissued });
     }
     /** Called only with the actual bearer secret of an enrolled worker, never a member credential or client-supplied host ID. */
     async physicalRequests(tx: BackendTransaction, workerToken: string) {
@@ -247,15 +270,15 @@ export class BackendClientTrust {
             (await this.hasLiveTrusted(tx, machine.ownerUserId))
         )
             return { requests: [] };
-        const rows = await tx.all<{ id: string; clientId: string; name: string; expiresAt: number }>(
-            `SELECT r.id,r."clientId",c.name,r."expiresAt" FROM client_trust_requests r
+        const rows = await tx.all<RequestViewRow>(
+            `SELECT r.id,r."clientId",c.name,r."expiresAt",r."codeRevision",r."matchNumber" FROM client_trust_requests r
              JOIN client_trust c ON c.id=r."clientId" WHERE c."userId"=$1 AND r."expiresAt">$2
              AND r."clientEpoch"=c.epoch AND c."approvedAt" IS NULL AND r."matchNumber" IS NULL`,
             [machine.ownerUserId, Date.now()]
         );
-        return { available: true, requests: rows.map(row => ({ ...row, expiresAt: databaseNumber(row.expiresAt) })) };
+        return { available: true, requests: rows.map(row => requestView(row)) };
     }
-    async physicalCode(tx: BackendTransaction, workerToken: string, requestId: unknown) {
+    async physicalCode(tx: BackendTransaction, workerToken: string, requestId: unknown, ifUnissued?: boolean) {
         const actor = await this.store.authenticate(tx, workerToken);
         if (actor.kind !== 'worker') return deny();
         const machine = await tx.one<{ ownerUserId: string }>(
@@ -278,7 +301,8 @@ export class BackendClientTrust {
             tx,
             await this.pending(tx, machine.ownerUserId, requestId),
             `worker:${actor.machineId}:${digest(workerToken)}`,
-            null
+            null,
+            { ifUnissued }
         );
     }
     private async firstDesktopAnchor(tx: BackendTransaction, userId: string) {
@@ -344,7 +368,7 @@ export class BackendClientTrust {
         if (row.clientId !== id) return deny();
         const email = await tx.one<{ email: string }>(`SELECT email FROM account_emails WHERE "userId"=$1`, [userId]);
         if (!email) throw new BackendError('conflict', 'A verified email address is required');
-        const result = await this.issue(tx, row, null, null, true);
+        const result = await this.issue(tx, row, null, null, { recovery: true });
         await tx.execute(`UPDATE client_trust_requests SET "recoveryEmail"=$1 WHERE id=$2`, [email.email, row.id]);
         const locale = (await this.store.preferredLocale(tx, userId)) ?? 'en';
         const message = renderLetterMessage(

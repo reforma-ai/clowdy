@@ -223,10 +223,20 @@ async function backendFetch<T>(
 const physicalClientTrustRequests = z.object({
     available: z.boolean().optional(),
     requests: z.array(
-        z.object({ id: z.string(), clientId: z.string(), name: z.string(), expiresAt: z.number().int() })
+        z.object({
+            id: z.string(),
+            clientId: z.string(),
+            name: z.string(),
+            expiresAt: z.number().int(),
+            codeRevision: z.string().optional(),
+        })
     ),
 });
-const physicalClientTrustCode = z.object({ code: z.string().regex(/^[A-Za-z0-9-]+$/), expiresAt: z.number().int() });
+const physicalClientTrustCode = z.object({
+    code: z.string().regex(/^[A-Za-z0-9-]+$/),
+    expiresAt: z.number().int(),
+    codeRevision: z.string().optional(),
+});
 
 /** Shared by the native daemon and the command run on the enrolled host. */
 export class BackendPhysicalClientTrust {
@@ -239,8 +249,11 @@ export class BackendPhysicalClientTrust {
         return this.#send(physicalClientTrustRequests, '/v1/client-trust/physical-requests');
     }
 
-    showCode(requestId: string): Promise<WorkerPhysicalClientTrustCode> {
-        return this.#send(physicalClientTrustCode, '/v1/client-trust/physical-code', { requestId });
+    showCode(requestId: string, ifUnissued?: boolean): Promise<WorkerPhysicalClientTrustCode> {
+        return this.#send(physicalClientTrustCode, '/v1/client-trust/physical-code', {
+            requestId,
+            ...(ifUnissued && { ifUnissued }),
+        });
     }
 
     async confirmDesktop(input: {
@@ -270,7 +283,7 @@ export class BackendPhysicalClientTrust {
     async #send<S extends z.ZodType>(
         schema: S,
         path: string,
-        body?: Record<string, string>,
+        body?: Record<string, string | boolean>,
         membership: WorkerMembership | null = this.store.membership(this.backendId)
     ): Promise<z.output<S>> {
         if (!membership) throw new CommandError('invalid', 'This computer is not paired with that backend');
