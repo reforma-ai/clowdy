@@ -2,7 +2,6 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
 import { TransportError } from '../../daemon/transport';
-import { newChatDraftKey } from './composerDrafts';
 import { isDraftSending, setDraftSending } from './draftSending';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -15,19 +14,18 @@ export async function discardAnnotationDraft(
     transport: Pick<Transport, 'deleteAnnotationDraft' | 'getAnnotationDraft'>,
     projectId: ProjectId,
     id: string,
-    key: string
+    key: string,
+    draftId = key
 ): Promise<boolean> {
     if (isDraftSending(key) || !drafts.beginDiscard(id)) return false;
     setDraftSending(key, true);
-    // The composer is keyed by the sidebar Space, but the tombstone belongs to the device's project.
-    const remoteKey = `${newChatDraftKey(projectId)}:${id}`;
     try {
-        await transport.deleteAnnotationDraft(projectId, remoteKey);
+        await transport.deleteAnnotationDraft(projectId, draftId);
         return drafts.remove(id);
     } catch (error) {
         if (error instanceof TransportError && error.status === 409) {
             try {
-                const binding = await transport.getAnnotationDraft(projectId, remoteKey);
+                const binding = await transport.getAnnotationDraft(projectId, draftId);
                 if (binding.state === 'unbound') {
                     if (!drafts.cancelDiscard(id)) throw new Error('Could not save draft');
                     toast.warning({

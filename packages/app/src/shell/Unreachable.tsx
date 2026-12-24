@@ -8,7 +8,7 @@ import styles from './Message.module.css';
 export interface UnreachableProps {
     /** What went wrong, as the transport put it. */
     message: string;
-    onRetry: () => void;
+    onRetry?: () => void;
     /** Offered when an unavailable enrolled selection is held open fail-closed. */
     onUseLocal?: () => void;
 }
@@ -27,9 +27,11 @@ export function Unreachable({ message, onRetry, onUseLocal }: UnreachableProps) 
                 </Text>
             )}
             <div className={styles.actions}>
-                <Button color="contrast" onPress={onRetry}>
-                    {m.desktop_retry()}
-                </Button>
+                {onRetry && (
+                    <Button color="contrast" onPress={onRetry}>
+                        {m.desktop_retry()}
+                    </Button>
+                )}
                 {onUseLocal && (
                     <Button variant="bordered" onPress={onUseLocal}>
                         {m.desktop_use_computer({ name: thisComputerName() })}

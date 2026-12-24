@@ -33,7 +33,7 @@ import {
 import { OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { cn } from '@clowdy/lib';
-import { isTerminalRunStatus, mainFolder } from '@clowdy/protocol';
+import { isTerminalRunStatus, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { when } from 'mobx';
 import {
     type CSSProperties,
@@ -57,6 +57,7 @@ import { useFileDragHover } from '../../shared/useFileDragHover';
 import { useLasting } from '../../shared/useLasting';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { canDiscardNewChatDraft, type NewChatDraft } from '../../stores/NewChatDrafts';
 import { foldFinishedWork } from '../../stream/turns';
 import { deviceOrder } from '../backends/deviceOrder';
 import {
@@ -70,7 +71,7 @@ import { ChatMenu } from '../chats/ChatMenu';
 import { chatProvider, chatWritability } from '../chats/chatProvider';
 import { isRunActive } from '../chats/chatRun';
 import { perform } from '../chats/commands';
-import { draftOf, hasDraftWords, messageOf, useDraftRevision } from '../chats/composerDrafts';
+import { draftOf, hasDraftWords, messageOf, newChatDraftKey, useDraftRevision } from '../chats/composerDrafts';
 import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
 import { deleteChat } from '../chats/deleteChat';
@@ -129,7 +130,6 @@ import { chatWorktreeKey, type WorktreeCard, worktreeCards, worktreeKey, worktre
 import type { Chat, ChatId, FolderId, FolderWorktrees, ProjectInfo, Run } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState } from '../../stores';
-import type { NewChatDraft } from '../../stores/NewChatDrafts';
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
 
 const NO_RUNS: readonly Run[] = [];
@@ -493,24 +493,33 @@ export function AgentList({
     const draftItems = root.remoteDevicesPaused
         ? ui.newChatDrafts.drafts.filter(draft => !draft.daemonId || draft.daemonId === root.daemons.primaryId)
         : ui.newChatDrafts.drafts;
-    const latestBindingsRef = useRef({ loadedBindings, defaultBinding });
-    latestBindingsRef.current = { loadedBindings, defaultBinding };
-    const bindingKey = loadedBindings.map(b => b.daemonId).join(',');
+    const draftScopeProjectId = ui.projectId ?? project.id;
+    const draftKeyOf = (draft: NewChatDraft) => `${newChatDraftKey(draftScopeProjectId)}:${draft.id}`;
+    const draftAddress = (draft: NewChatDraft) => {
+        const binding = draft.daemonId
+            ? (bindings ?? [fallbackBinding]).find(item => item.daemonId === draft.daemonId)
+            : (loadedBindings.find(item => item.isLocal) ?? defaultBinding);
+        if (!binding) return undefined;
+        const projectId = binding.project.id;
+        const key = draftKeyOf(draft);
+        const draftId = rebindNewChatDraftKey(key, draftScopeProjectId, projectId);
+        if (draftId) return { transport: binding.transport, projectId, key, draftId };
+    };
+    const latestDraftAddress = useRef(draftAddress);
+    latestDraftAddress.current = draftAddress;
+    const bindingKey = loadedBindings.map(b => `${b.daemonId}:${b.project.id}`).join(',');
     useEffect(() => {
         const reconcile = () => {
-            const current = latestBindingsRef.current;
             for (const draft of ui.newChatDrafts.drafts) {
                 if (draft.annotationCaptures?.length && !draft.deleting) {
-                    const draftDaemonId = draft.daemonId ?? current.defaultBinding.daemonId;
-                    const draftState =
-                        current.loadedBindings.find(b => b.daemonId === draftDaemonId)?.state ??
-                        current.defaultBinding.state ??
-                        project;
-                    void reconcileAnnotationCaptures(
-                        root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId }),
-                        draftState.id,
-                        `@new-chat:${ui.projectId ?? project.id}:${draft.id}`
-                    ).catch(() => {});
+                    const address = latestDraftAddress.current(draft);
+                    if (address)
+                        void reconcileAnnotationCaptures(
+                            address.transport,
+                            address.projectId,
+                            address.key,
+                            address.draftId
+                        ).catch(() => {});
                 }
             }
         };
@@ -1447,12 +1456,8 @@ export function AgentList({
     };
 
     const renderDraft = (draft: NewChatDraft) => {
-        const draftKey = `@new-chat:${ui.projectId ?? project.id}:${draft.id}`;
-        const draftBinding = bindingOfDraft(draft);
-        const draftDaemonId = draft.daemonId ?? draftBinding?.daemonId ?? defaultBinding.daemonId;
-        const draftProjectId = draftBinding?.project.id ?? project.id;
-        const draftTransport =
-            draftBinding?.transport ?? root.transportFor({ projectId: draftProjectId, daemonId: draftDaemonId });
+        const draftKey = draftKeyOf(draft);
+        const address = draftAddress(draft);
         const hasContent =
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
@@ -1479,17 +1484,11 @@ export function AgentList({
                 data-depth={0}
                 endAffix={
                     <span className={styles.draftActions}>
-                        {!isDraftSending(draftKey) &&
+                        {address &&
+                        !isDraftSending(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
-                        !draft.operation &&
-                        !draft.firstMessage &&
-                        !draft.createdChat &&
+                        canDiscardNewChatDraft(draft) &&
                         isUntouched(draft) &&
-                        !draft.attachments?.length &&
-                        !draft.annotations?.length &&
-                        !draft.annotationEdit &&
-                        !draft.annotationCaptures?.length &&
-                        !draft.reply &&
                         filesOf(draftKey).length === 0 &&
                         ui.pendingFilesFor(draft.id).length === 0 ? (
                             <RowControls className={styles.draftAction}>
@@ -1502,10 +1501,11 @@ export function AgentList({
                                             if (
                                                 await discardAnnotationDraft(
                                                     ui.newChatDrafts,
-                                                    draftTransport,
-                                                    draftProjectId,
+                                                    address.transport,
+                                                    address.projectId,
                                                     draft.id,
-                                                    draftKey
+                                                    address.key,
+                                                    address.draftId
                                                 )
                                             ) {
                                                 if (ui.draftId === draft.id && !root.history.backInProject())
@@ -1522,7 +1522,8 @@ export function AgentList({
                                 />
                             </RowControls>
                         ) : null}
-                        {!isDraftSending(draftKey) &&
+                        {address &&
+                        !isDraftSending(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         !draft.deleting &&
                         draft.annotationCaptures?.length ? (
@@ -1535,7 +1536,13 @@ export function AgentList({
                                         try {
                                             const results = await Promise.allSettled(
                                                 draft.annotationCaptures!.map(pin =>
-                                                    abandonDraftCapture(draftTransport, draftProjectId, draftKey, pin)
+                                                    abandonDraftCapture(
+                                                        address.transport,
+                                                        address.projectId,
+                                                        address.key,
+                                                        pin,
+                                                        address.draftId
+                                                    )
                                                 )
                                             );
                                             if (results.some(result => result.status === 'rejected'))

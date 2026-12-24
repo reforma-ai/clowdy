@@ -28,7 +28,6 @@ import { swipeToReply } from './swipeReplyPreference';
 import type { Attachment, CommandResult, StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
 import type { ReactNode } from 'react';
-import type { CommandInput } from '../../daemon/transport';
 import type { KeyValueStorage } from '../../stores/storage';
 
 // `Modal` cannot load under the desktop's Vitest (decorators), and no confirmation is opened here.
@@ -161,7 +160,8 @@ describe('the composer overlay', () => {
                     lines: { kind: 'cursor', from: 2, to: 2 },
                     dirty: false,
                 },
-            })
+            }),
+            'local'
         );
         filesStoreOf(store).dispose();
     });
@@ -727,7 +727,8 @@ describe('a thread', () => {
         });
 
         expect(command).toHaveBeenCalledWith(
-            expect.objectContaining({ type: 'chat.send', chatId: 'c-6b', text: 'One more case' })
+            expect.objectContaining({ type: 'chat.send', chatId: 'c-6b', text: 'One more case' }),
+            'local'
         );
     });
 
@@ -869,7 +870,8 @@ describe('Reply in a chat', () => {
                 type: 'chat.send',
                 chatId: 'c-2',
                 text: '> The booking page, the fleet list and the price calculation are in.\n\nNow the invoices',
-            })
+            }),
+            'local'
         );
         expect(card()).toBeNull();
     });
@@ -1487,7 +1489,7 @@ describe('Edit in a chat', () => {
         ...(scope?.querySelectorAll('[data-slot="attachments"] > *') ?? []),
     ];
     const itemsOf = () => data.items['r-orch-2'];
-    const editsSent = (spy: { mock: { calls: Array<[CommandInput]> } }) =>
+    const editsSent = (spy: { mock: { calls: Array<Parameters<RootStore['command']>> } }) =>
         spy.mock.calls.filter(([input]) => input.type === 'chat.edit');
 
     /**
@@ -1854,7 +1856,8 @@ describe('Edit in a chat', () => {
             await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
 
             expect(command).toHaveBeenCalledWith(
-                expect.objectContaining({ type: 'chat.send', chatId: 'c-2', text: 'what I was typing below' })
+                expect.objectContaining({ type: 'chat.send', chatId: 'c-2', text: 'what I was typing below' }),
+                'local'
             );
             expect(editsSent(command)).toHaveLength(0);
             expect(frame()).not.toBeNull();

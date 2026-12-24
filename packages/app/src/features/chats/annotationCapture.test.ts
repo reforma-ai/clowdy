@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { TransportError } from '../../daemon/transport';
 import { NewChatDrafts } from '../../stores/NewChatDrafts';
 import {
     abandonDraftCapture,
@@ -10,7 +11,7 @@ import {
     reconcileAnnotationCaptures,
     uploadDraftCapture,
 } from './annotationCapture';
-import { annotationDraftOf } from './composerAnnotations';
+import { annotationDraftOf, refreshAnnotationDraft } from './composerAnnotations';
 
 const pinId = '12345678-1234-4123-8123-123456789abc';
 
@@ -21,15 +22,35 @@ describe('durable annotation captures', () => {
         const drafts = new NewChatDrafts('project');
         const id = drafts.createOrOpen(null, null).id;
         const key = `@new-chat:project:${id}`;
-        const acquire = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
+        const acquire = vi
+            .fn()
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockRejectedValueOnce(new TransportError('Draft unavailable', 404))
+            .mockResolvedValueOnce(undefined);
         const transport = { acquireAnnotationCapture: acquire, uploadAnnotationImage: vi.fn() };
+        await expect(acquireDraftCapture(transport, 'project', key, pinId)).rejects.toThrow();
+        expect(new NewChatDrafts('project').get(id)?.annotationCaptures).toEqual([pinId]);
         await expect(acquireDraftCapture(transport, 'project', key, pinId)).rejects.toThrow();
         expect(new NewChatDrafts('project').get(id)?.annotationCaptures).toEqual([pinId]);
         await acquireDraftCapture(transport, 'project', key, pinId);
         expect(acquire.mock.calls).toEqual([
             ['project', key, pinId],
             ['project', key, pinId],
+            ['project', key, pinId],
         ]);
+    });
+
+    it('leaves a blank draft closable after the device refuses its first capture', async () => {
+        const drafts = new NewChatDrafts('space');
+        const { id } = drafts.createOrOpen(null, null);
+        const key = `@new-chat:space:${id}`;
+        const wireId = `@new-chat:device:${id}`;
+        const acquire = vi.fn().mockRejectedValue(new TransportError('Draft unavailable', 404));
+        await expect(
+            acquireDraftCapture({ acquireAnnotationCapture: acquire }, 'device', key, pinId, wireId)
+        ).rejects.toThrow();
+        expect(acquire).toHaveBeenCalledWith('device', wireId, pinId);
+        expect(drafts.beginDiscard(id)).toBe(true);
     });
 
     it('reconciles only definitely inactive pins after reopening, including a capture registered while status is pending', async () => {
@@ -66,12 +87,7 @@ describe('durable annotation captures', () => {
         const drafts = new NewChatDrafts('expired');
         const id = drafts.createOrOpen(null, null).id;
         const key = `@new-chat:expired:${id}`;
-        await acquireDraftCapture(
-            { acquireAnnotationCapture: vi.fn(), uploadAnnotationImage: vi.fn() },
-            'expired',
-            key,
-            pinId
-        );
+        await acquireDraftCapture({ acquireAnnotationCapture: vi.fn() }, 'expired', key, pinId);
         const reopened = new NewChatDrafts('expired');
         expect(reopened.beginDiscard(id)).toBe(false);
         await reconcileAnnotationCaptures(
@@ -86,12 +102,7 @@ describe('durable annotation captures', () => {
         const drafts = new NewChatDrafts('abandon');
         const id = drafts.createOrOpen(null, null).id;
         const key = `@new-chat:abandon:${id}`;
-        await acquireDraftCapture(
-            { acquireAnnotationCapture: vi.fn(), uploadAnnotationImage: vi.fn() },
-            'abandon',
-            key,
-            pinId
-        );
+        await acquireDraftCapture({ acquireAnnotationCapture: vi.fn() }, 'abandon', key, pinId);
         const release = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
         await expect(
             abandonDraftCapture({ releaseAnnotationCapture: release }, 'abandon', key, pinId)
@@ -102,7 +113,7 @@ describe('durable annotation captures', () => {
         expect(drafts.beginDiscard(id)).toBe(true);
     });
 
-    it('requires a saved pin and releases it after associating the correct image', async () => {
+    it.each([false, true])('associates only the captured screenshot across binding: %s', async bindsDuringSave => {
         const drafts = new NewChatDrafts('project');
         const id = drafts.createOrOpen(null, null).id;
         const key = `@new-chat:project:${id}`;
@@ -111,7 +122,16 @@ describe('durable annotation captures', () => {
         const transport = {
             getAnnotationDraftState: vi.fn(async () => state),
             replaceAnnotationDraftState: vi.fn(
-                async (_project, _draft, next) => (state = { ...next, revision: next.revision + 1 })
+                async (_project, _draft, next: typeof state) =>
+                    (state = {
+                        revision: next.revision + 1,
+                        annotations: bindsDuringSave
+                            ? next.annotations.map(item => ({
+                                  ...item,
+                                  owner: { ...item.owner, draftId: 'bound-chat' },
+                              }))
+                            : next.annotations,
+                    })
             ),
             releaseAnnotationCapture: vi.fn().mockResolvedValue(undefined),
             acquireAnnotationCapture: vi.fn().mockResolvedValue(undefined),
@@ -149,7 +169,10 @@ describe('durable annotation captures', () => {
         ).toBe(false);
         expect(await associateDraftCapture(transport, 'project', key, pinId, uploaded, comment)).toBe(true);
         expect(await associateDraftCapture(transport, 'project', key, pinId, uploaded, comment)).toBe(true);
-        expect(annotationDraftOf(key)).toMatchObject({ annotations: [comment], annotationCaptures: [] });
+        expect(annotationDraftOf(key)).toMatchObject({
+            annotations: bindsDuringSave ? [] : [comment],
+            annotationCaptures: [],
+        });
     });
 
     it('retries an uncertain cancellation after reopening with the same pin', async () => {
@@ -174,12 +197,7 @@ describe('durable annotation captures', () => {
         const drafts = new NewChatDrafts('project');
         const id = drafts.createOrOpen(null, null).id;
         const key = `@new-chat:project:${id}`;
-        await acquireDraftCapture(
-            { acquireAnnotationCapture: vi.fn(), uploadAnnotationImage: vi.fn() },
-            'project',
-            key,
-            pinId
-        );
+        await acquireDraftCapture({ acquireAnnotationCapture: vi.fn() }, 'project', key, pinId);
         await expect(
             cancelDraftCapture(
                 { cancelAnnotationCapture: vi.fn().mockRejectedValue(new Error('image exists')) },
@@ -193,7 +211,7 @@ describe('durable annotation captures', () => {
 });
 
 it('does not overwrite a newer collection when an older refresh completes', async () => {
-    const { refreshAnnotationDraft, deleteDraftAnnotation } = await import('./composerAnnotations');
+    const { deleteDraftAnnotation } = await import('./composerAnnotations');
     const drafts = new NewChatDrafts('race-project');
     const id = drafts.createOrOpen(null, null).id;
     const key = `@new-chat:race-project:${id}`;
@@ -220,4 +238,16 @@ it('does not overwrite a newer collection when an older refresh completes', asyn
         'Draft changed'
     );
     expect(transport.replaceAnnotationDraftState).toHaveBeenCalledWith('race-project', key, old);
+});
+
+it('uses the new device revision when a draft changes device after its comments were removed', async () => {
+    const { id } = new NewChatDrafts('switch-space').createOrOpen(null, null);
+    const key = `@new-chat:switch-space:${id}`;
+    const local = { getAnnotationDraftState: vi.fn().mockResolvedValue({ revision: 2, annotations: [] }) };
+    const remote = { getAnnotationDraftState: vi.fn().mockResolvedValue({ revision: 0, annotations: [] }) };
+    await refreshAnnotationDraft(local, 'switch-space', key);
+    expect(await refreshAnnotationDraft(remote, 'switch-device', key, `@new-chat:switch-device:${id}`)).toEqual({
+        revision: 0,
+        annotations: [],
+    });
 });

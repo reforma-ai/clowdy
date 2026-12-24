@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { GridList } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
+import { plainTextToDoc } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
 import { classifyBackendWorkspaceRoute, ROUTES } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
@@ -1415,6 +1416,70 @@ describe('Enrolled machines in one Space', () => {
             expect(await remoteTransport.getAnnotationDraft('prj_remote', `@new-chat:prj_remote:${id}`)).toEqual({
                 state: 'discarded',
             });
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('retries the first message on the draft device even after another device is remembered for its chat', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const nativeCommand = remoteTransport.command.bind(remoteTransport);
+        let loseFirstReply = true;
+        const remoteCommand = vi.spyOn(remoteTransport, 'command').mockImplementation(async input => {
+            const result = await nativeCommand(input);
+            if (input.type === 'chat.send' && loseFirstReply) {
+                loseFirstReply = false;
+                throw new Error('Connection lost after accepting the send');
+            }
+            return result;
+        });
+        const localCommand = vi.spyOn(localTransport, 'command');
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(root.projectBindings(FIXTURE_PROJECT_ID).some(binding => binding.daemonId === daemonId)).toBe(
+                    true
+                )
+            );
+            await root
+                .projectBindings(FIXTURE_PROJECT_ID)
+                .find(binding => binding.daemonId === daemonId)
+                ?.state?.load();
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([], null, null, null, daemonId);
+            const id = ui.draftId!;
+            ui.newChatDrafts.updateDoc(id, plainTextToDoc('Retry on the build box'));
+            const render = () =>
+                act(async () => {
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <Screen />
+                        </RootStoreProvider>
+                    );
+                });
+            await render();
+            await press(container.querySelector(`button[aria-label="${m.desktop_conversation_send()}"]`));
+            const operation = ui.newChatDrafts.get(id)?.operation;
+            expect(operation).toMatchObject({ type: 'chat.send', text: 'Retry on the build box' });
+            if (operation?.type !== 'chat.send') throw new Error('Expected a pending send');
+            root.rememberChatDaemon(operation.chatId, root.daemons.primaryId);
+            await render();
+            await press(container.querySelector(`button[aria-label="${m.desktop_try_again()}"]`));
+            await vi.waitFor(() => expect(ui.newChatDrafts.get(id)).toBeUndefined());
+            expect(
+                remoteCommand.mock.calls.map(([input]) => input).filter(input => input.type === 'chat.send')
+            ).toEqual([operation, operation]);
+            expect(localCommand.mock.calls.map(([input]) => input.type)).not.toContain('chat.send');
         } finally {
             root.dispose();
         }

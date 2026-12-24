@@ -355,6 +355,7 @@
     "desktop_conversation_model": "Model",
     "desktop_conversation_model_and_reasoning_effort": "Model and reasoning effort",
     "desktop_conversation_more": "More",
+    "desktop_conversation_send_in_new_chat": "Send in new chat",
     "desktop_conversation_new_chat": "New chat",
     "desktop_conversation_new_or_reopen_chat": "New or reopen chat",
     "desktop_conversation_next": "Next",

@@ -228,6 +228,9 @@ export function Screen() {
     const handlePickMachine = useCallback(
         async (choice: DaemonMachineChoice, overrideFolderId?: FolderId, options?: { auto?: boolean }) => {
             if (!choice.isLocal && disableRemoteReason) return;
+            const canUsePickedFolder = () =>
+                (choice.isLocal ? null : choice.daemonId) === ui.draftDaemonId || !ui.draftDeviceHasContent;
+            if (!canUsePickedFolder()) return;
             const attempt = ++pickAttemptRef.current;
             setMachineError(null);
             const spaceFolders = spaceProject.project.folders;
@@ -274,7 +277,7 @@ export function Screen() {
                     spaceId: choice.spaceId,
                     ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
                 });
-                if (attempt !== pickAttemptRef.current) return;
+                if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
                 const ensuredNames = folderNames(ensured.project.folders);
                 const ensuredIndex = pickedName ? ensuredNames.indexOf(pickedName) : -1;
                 const peerFolderId = ensuredIndex > 0 ? (ensured.project.folders[ensuredIndex]?.id ?? null) : null;
@@ -388,24 +391,17 @@ export function Screen() {
         return `${ui.draftId}:${ui.navigationVersion}`;
     })();
 
-    const hasOnlineMachine = machineChoices.some(
-        choice =>
-            (choice.online || (Boolean(machineError) && choice.daemonId === activeDaemonId)) &&
-            choice.status !== 'revoked'
-    );
-    const retryMachine = useCallback(() => {
-        const target =
-            machineChoices.find(
-                choice =>
-                    choice.daemonId === activeDaemonId &&
-                    (choice.online || Boolean(machineError)) &&
-                    choice.status !== 'revoked'
-            ) ?? machineChoices.find(choice => choice.online && choice.status !== 'revoked');
-        if (target) {
+    const pinnedDaemonId = (ui.draft && ui.draftDaemonId) || requestedUnavailableDaemonId;
+    const retryTarget = pinnedDaemonId
+        ? machineChoices.find(choice => choice.daemonId === pinnedDaemonId && choice.status !== 'revoked')
+        : machineChoices.find(choice => choice.daemonId === activeDaemonId && choice.status !== 'revoked');
+    const retryMachine =
+        retryTarget &&
+        (() => {
             autoEnsureAttemptRef.current = null;
-            void handlePickMachine(target);
-        }
-    }, [machineChoices, activeDaemonId, machineError, handlePickMachine]);
+            if (pinnedDaemonId) void root.retryEnrolledDaemon(pinnedDaemonId, spaceProject.id);
+            else void handlePickMachine(retryTarget);
+        });
 
     const wrap = (content: React.ReactNode) => (
         <ProjectUiProvider value={ui}>
@@ -639,7 +635,7 @@ export function Screen() {
                             title={m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
                             description={machineError}
                             action={
-                                hasOnlineMachine && (
+                                retryMachine && (
                                     <Button
                                         variant="bordered"
                                         onPress={retryMachine}
@@ -658,12 +654,7 @@ export function Screen() {
                                     : (machineError ??
                                       m.desktop_conversation_no_machine_is_available_for_this_space_yet())
                             }
-                            onRetry={() => {
-                                const ready = machineChoices.find(
-                                    choice => choice.online && choice.status !== 'revoked'
-                                );
-                                if (ready) void handlePickMachine(ready);
-                            }}
+                            onRetry={retryMachine}
                         />
                     )
                 ) : (
@@ -679,9 +670,13 @@ export function Screen() {
                             disableRemoteReason={disableRemoteReason}
                             machineChoices={machineChoices}
                             selectedDaemonId={activeDaemonId}
+                            deviceReady={
+                                !activeDaemonId ||
+                                (activeBinding?.daemonId === activeDaemonId && Boolean(activeBinding.state))
+                            }
                             ensuringMachine={ensuringMachine}
                             machineStatusError={machineError}
-                            onRetryMachine={hasOnlineMachine ? retryMachine : undefined}
+                            onRetryMachine={retryMachine}
                             onPickMachine={choice => void handlePickMachine(choice)}
                             onEnsureFolder={folder => {
                                 const selectedChoice = machineChoices.find(

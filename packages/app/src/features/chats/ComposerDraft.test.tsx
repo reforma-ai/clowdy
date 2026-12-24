@@ -695,7 +695,7 @@ describe('identified new-chat drafts', () => {
         const draft = { key, doc: emptyComposerDoc(), change: (_doc: ComposerDoc) => {} };
         journals.set(key, { createdChat: made, firstMessage: { text: '', attachmentIds: ['a-1'], mode: 'steer' } });
         await mount(() => accepted(), undefined, 'p', undefined, undefined, draft);
-        const sendButton = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+        const sendButton = container.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!;
         await act(async () => sendButton.click());
         expect(sent).toHaveLength(1);
         expect(sent[0]).toMatchObject({ type: 'chat.send', chatId: 'c-new', text: '', attachmentIds: ['a-1'] });
@@ -721,7 +721,7 @@ describe('identified new-chat drafts', () => {
         await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
         expect(filesOf(key).map(file => file.attachment?.id)).toEqual(['cleanup-file']);
         const first = sent.find(input => input.type === 'chat.send');
-        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click());
         expect(sent.filter(input => input.type === 'chat.send')).toEqual([first, first]);
         expect(filesOf(key)).toEqual([]);
     });
@@ -753,7 +753,7 @@ describe('identified new-chat drafts', () => {
         );
         type('First');
         await pressEnter();
-        const sendButton = container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!;
+        const sendButton = container.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!;
         await act(async () => sendButton.click());
         const sends = sent.filter(input => input.type === 'chat.send');
         expect(sends).toHaveLength(2);
@@ -825,7 +825,7 @@ describe('identified new-chat drafts', () => {
             change: () => {},
         });
         expect(container.querySelector<HTMLButtonElement>('button[aria-label="Remove quote"]')?.disabled).toBe(true);
-        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click());
         expect(sent.find(input => input.type === 'chat.send')).toEqual(operation);
     });
 });
@@ -875,10 +875,10 @@ describe('the words of the new-chat page', () => {
         expect(text()).toBe('Build the thing');
     });
 
-    it('retries creating the chat without the draft key when another window already bound it', async () => {
+    it('requires a separate action before sending into a new chat when another window discarded the draft', async () => {
         const key = `@new-chat:p:${crypto.randomUUID()}`;
         const draft = { key, doc: emptyComposerDoc(), change: () => {} };
-        transport.getAnnotationDraft.mockResolvedValueOnce({ state: 'bound', chatId: 'other-chat' });
+        transport.getAnnotationDraft.mockResolvedValueOnce({ state: 'discarded' });
         let createAttempts = 0;
         await mount(
             input => {
@@ -903,6 +903,12 @@ describe('the words of the new-chat page', () => {
         );
         type('Send anyway');
         await pressEnter();
+        expect(sent.filter(input => input.type === 'chat.create')).toHaveLength(1);
+        expect(started).toEqual([]);
+        expect(text()).toBe('Send anyway');
+        await act(async () =>
+            container.querySelector<HTMLButtonElement>('button[aria-label="Send in new chat"]')!.click()
+        );
         const creates = sent.filter(
             (input): input is Extract<Command, { type: 'chat.create' }> => input.type === 'chat.create'
         );

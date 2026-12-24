@@ -2979,7 +2979,7 @@ export class RootStore {
         return this.#commandOn(transport, input, daemonId);
     }
 
-    async command(input: CommandInput): Promise<CommandResult> {
+    async command(input: CommandInput, boundDaemonId?: string): Promise<CommandResult> {
         if (
             isTaskCommand(input) &&
             'projectId' in input &&
@@ -2999,6 +2999,7 @@ export class RootStore {
 
         const fields = input as { projectId?: string; chatId?: string; runId?: string; workspaceId?: string };
         const daemonId = this.resolveDaemonId({
+            daemonId: boundDaemonId,
             projectId: fields.projectId,
             chatId: fields.chatId,
             runId: fields.runId,

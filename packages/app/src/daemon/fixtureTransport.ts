@@ -2686,11 +2686,9 @@ export class FixtureTransport implements Transport {
         draftId: string
     ): Promise<import('./transport').AnnotationDraftState> {
         this.#project(projectId);
-        return structuredClone(
-            this.#annotationDraftStates.get(
-                JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId])
-            ) ?? { revision: 0, annotations: [] }
-        );
+        const boundChatId = this.#annotationBindings.get(JSON.stringify([projectId, draftId]));
+        const state = this.#annotationDraftStates.get(JSON.stringify([projectId, boundChatId ?? draftId]));
+        return structuredClone({ ...(state ?? { revision: 0, annotations: [] }), ...(boundChatId && { boundChatId }) });
     }
 
     async replaceAnnotationDraftState(
@@ -2699,7 +2697,8 @@ export class FixtureTransport implements Transport {
         state: import('./transport').AnnotationDraftState
     ): Promise<import('./transport').AnnotationDraftState> {
         this.#project(projectId);
-        const key = JSON.stringify([projectId, this.#annotationBindings.get(draftId) ?? draftId]);
+        const boundChatId = this.#annotationBindings.get(JSON.stringify([projectId, draftId]));
+        const key = JSON.stringify([projectId, boundChatId ?? draftId]);
         const current = this.#annotationDraftStates.get(key);
         if ((current?.revision ?? 0) !== state.revision) throw new TransportError('Draft changed', 409);
         const next = structuredClone({ ...state, revision: state.revision + 1 });
@@ -2709,16 +2708,22 @@ export class FixtureTransport implements Transport {
 
     async deleteAnnotationDraft(projectId: ProjectId, draftId: string): Promise<void> {
         this.#project(projectId);
-        if ((await this.getAnnotationDraftState(projectId, draftId)).annotations.length)
-            throw new TransportError('This draft has browser comments', 409);
+        const state = await this.getAnnotationDraftState(projectId, draftId);
+        if (state.boundChatId) throw new TransportError('This draft belongs to a chat', 409);
+        if (state.annotations.length) throw new TransportError('This draft has browser comments', 409);
         const prefix = `${projectId}\0${draftId}\0`;
         if ([...this.#annotationPins].some(([key, state]) => key.startsWith(prefix) && state === 'active'))
             throw new TransportError('A capture is still in progress', 409);
         this.#discardedAnnotationDrafts.add(`${projectId}\0${draftId}`);
     }
 
-    async getAnnotationDraft(projectId: ProjectId, draftId: string): Promise<{ state: 'unbound' | 'discarded' }> {
+    async getAnnotationDraft(
+        projectId: ProjectId,
+        draftId: string
+    ): Promise<import('./transport').AnnotationDraftStatus> {
         this.#project(projectId);
+        const chatId = this.#annotationBindings.get(JSON.stringify([projectId, draftId]));
+        if (chatId) return { state: 'bound', chatId };
         return { state: this.#discardedAnnotationDrafts.has(`${projectId}\0${draftId}`) ? 'discarded' : 'unbound' };
     }
 
@@ -4058,7 +4063,7 @@ export class FixtureTransport implements Transport {
                     const draft = command.annotationDraft.draftId;
                     const key = JSON.stringify([chat.projectId, draft]);
                     const state = this.#annotationDraftStates.get(key);
-                    this.#annotationBindings.set(draft, id);
+                    this.#annotationBindings.set(key, id);
                     if (state)
                         this.#annotationDraftStates.set(JSON.stringify([chat.projectId, id]), {
                             revision: state.revision + 1,

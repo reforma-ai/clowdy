@@ -5,6 +5,7 @@ import { AddTab, Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Close, CursorClick, Refresh } from '@clowdy/icons/14';
+import { rebindNewChatDraftKey } from '@clowdy/protocol';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { browserAddress, canOpenExternally } from '../../bridge/browser';
@@ -112,20 +113,30 @@ export default function BrowserTab() {
               !!projectUi.checkout
           )
         : undefined;
-    const daemonProjectId = projectMatchesUi ? project.id : projectUi.projectId;
-    const owner = !selection?.run
-        ? annotationOwner(
-              projectUi.projectId,
-              selection?.chat?.id ?? (selection ? null : projectUi.chatId),
-              projectUi.draftId
-          )
-        : '';
+    const daemonProjectId = projectMatchesUi
+        ? project.id
+        : projectUi.draft && projectUi.draftDaemonId
+          ? undefined
+          : projectUi.projectId;
+    const chatId = selection?.chat?.id ?? (selection ? null : projectUi.chatId);
+    const owner = !selection?.run ? annotationOwner(projectUi.projectId, chatId, projectUi.draftId) : '';
+    const nativeDraftId =
+        daemonProjectId &&
+        (chatId || daemonProjectId === projectUi.projectId
+            ? owner
+            : rebindNewChatDraftKey(owner, projectUi.projectId, daemonProjectId));
 
     const comments = useBrowserAnnotations(
         bridge?.annotation,
         transport,
-        owner && current && shownUrl && !current.control && !current.error && !current.loading
-            ? { owner, projectId: daemonProjectId, tabId: current.id }
+        daemonProjectId &&
+            nativeDraftId &&
+            current &&
+            shownUrl &&
+            !current.control &&
+            !current.error &&
+            !current.loading
+            ? { owner, draftId: nativeDraftId, projectId: daemonProjectId, tabId: current.id }
             : undefined,
         !owner &&
             projectUi.projectId &&
