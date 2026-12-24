@@ -4342,6 +4342,7 @@
             }
         }
     ],
+    "desktop_connections_could_not_read_release_channel": "No se pudo leer el canal de actualización",
     "desktop_settings_release_channel": "Canal de versiones",
     "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Dev",
     "desktop_connections_server_versions": "Instalada {current}, disponible {available}",

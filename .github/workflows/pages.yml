@@ -1,6 +1,5 @@
 name: Publish install scripts
-# The install scripts, scripts/install.sh and scripts/install.ps1, are served from GitHub Pages, so the line people paste
-# is short: https://reforma-ai.github.io/clowdy/install.sh. A push to main that changes them publishes them again.
+# Stable installers and the Dev Linux entry point are served from GitHub Pages.
 # Rules: apps/desktop/RELEASING.md (step 7).
 
 on:
@@ -33,9 +32,18 @@ jobs:
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
             - name: Collect the scripts
+              env:
+                  DEV_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
               run: |
                   mkdir site
                   cp scripts/install.sh scripts/install.ps1 site/
+                  if [ -n "$DEV_PUBLIC_KEY" ]; then
+                      {
+                          head -n 1 scripts/install.sh
+                          printf 'export CLOWDY_INSTALL_CHANNEL=dev\nexport CLOWDY_DEV_OTA_PUBLIC_KEY=%q\n' "$DEV_PUBLIC_KEY"
+                          tail -n +2 scripts/install.sh
+                      } > site/install-dev.sh
+                  fi
             - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
               with:
                   path: site

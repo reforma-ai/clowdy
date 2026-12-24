@@ -564,7 +564,7 @@ describe('Machines page', () => {
         expect(buttonNamed(document.body, 'Connect')).not.toBeUndefined();
     });
 
-    it('shows Desktop and Linux pairing instructions with ready-to-run Linux commands inside Connect dialog', async () => {
+    it.each(['stable', 'dev'] as const)('shows Linux installation and pairing commands for %s', async channel => {
         const ssh = mockBridge({ environments: [], statuses: {} });
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
@@ -578,6 +578,10 @@ describe('Machines page', () => {
             ]
         );
 
+        Object.defineProperty(window, 'desktop', {
+            configurable: true,
+            value: { getUpdateStatus: async () => ({ channel }) },
+        });
         await press(buttonNamed(container, 'Connect device'));
         await settle();
         expect(text(document.body)).toContain('Settings > Cloud & Devices');
@@ -586,7 +590,8 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Linux server'));
         await settle();
-        expect(text(document.body)).toContain('curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash');
+        const script = channel === 'dev' ? 'install-dev.sh' : 'install.sh';
+        expect(text(document.body)).toContain(`curl -fsSL https://reforma-ai.github.io/clowdy/${script} | bash`);
         expect(text(document.body)).not.toContain('Skip if already installed');
         expect(text(document.body)).toContain('~/.local/bin/clowdy-server pair --code=K7QX-92MD');
         expect(text(document.body)).not.toContain('Waiting for connection…');
