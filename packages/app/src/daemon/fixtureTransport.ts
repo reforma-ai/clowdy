@@ -580,6 +580,7 @@ export class FixtureTransport implements Transport {
                             archivedAt,
                             completion,
                             intermediateReply,
+                            workPending,
                         }) => ({
                             id,
                             projectId,
@@ -591,6 +592,7 @@ export class FixtureTransport implements Transport {
                             archivedAt,
                             ...(completion && { completion }),
                             ...(intermediateReply && { intermediateReply }),
+                            ...(workPending && { workPending }),
                         })
                     ),
                 runs: this.#data.runs

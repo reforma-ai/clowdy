@@ -29,6 +29,7 @@ export function InfoTab() {
     const panel = useRef<HTMLDivElement>(null);
     const [lastReading, setLastReading] = useState<{ runId: string; finishedAt?: number }>();
     const hasContext = !!run?.context && run.context.size > 0;
+    const hasRunTiming = chat?.runTiming !== undefined;
 
     if (run && hasContext && (lastReading?.runId !== run.id || lastReading.finishedAt !== run.finishedAt)) {
         setLastReading({ runId: run.id, finishedAt: run.finishedAt });
@@ -78,9 +79,12 @@ export function InfoTab() {
                 <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />
             )}
             <ComposerBannerVariantContext value="popover">
-                <div className={styles.footer} data-has-context={hasContext || awaitingContext || undefined}>
+                <div
+                    className={styles.footer}
+                    data-has-context={hasContext || awaitingContext || hasRunTiming || undefined}
+                >
                     <div className={styles.previewDock} data-browser-preview-dock="" />
-                    {chat && (hasContext || awaitingContext) && (
+                    {chat && (hasContext || awaitingContext || hasRunTiming) && (
                         <SummaryContext chat={chat} run={run} awaitingReading={awaitingContext} />
                     )}
                 </div>

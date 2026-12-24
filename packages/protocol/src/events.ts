@@ -207,7 +207,7 @@ export type ActivityChat = Pick<
     | 'archivedAt'
     | 'completion'
     | 'intermediateReply'
-    | 'intermediateReply'
+    | 'workPending'
 >;
 export type ActivityRun = Pick<
     Run,

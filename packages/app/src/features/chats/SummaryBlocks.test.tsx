@@ -1807,6 +1807,76 @@ describe('the context row', () => {
         expect(rowIn('Context usage', 'Compact context')).toBeNull();
         expect(text('Context usage')).not.toContain("This agent can't summarize the context");
     });
+
+    it('shows live run duration in Context usage heading and ticks until finished', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            const now = new Date(2026, 10, 17, 14, 0, 0).getTime();
+            vi.setSystemTime(now);
+            await start({
+                tweak: data => {
+                    compacts(true)(data);
+                    placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).runTiming = { startedAt: now - 125_000 };
+                },
+            });
+            await store.refreshAgents();
+            await draw(FIXTURE_WORKSPACE_CHAT_ID);
+            await open();
+
+            const badge = () => block('Context usage').querySelector<HTMLElement>('[aria-label^="Current run:"]')!;
+            expect(badge().textContent).toBe('2m 05s');
+            expect(badge().getAttribute('aria-label')).toBe('Current run: 2m 05s');
+
+            await act(async () => {
+                vi.advanceTimersByTime(5_000);
+            });
+            expect(badge().textContent).toBe('2m 10s');
+
+            await act(async () => {
+                badge().focus();
+            });
+            await vi.waitFor(() =>
+                expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Running since /)
+            );
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('shows completed run duration in Context usage heading and falls back when context is absent', async () => {
+        const startedAt = new Date(2026, 10, 17, 14, 0, 0).getTime();
+        const endedAt = startedAt + 3_900_000;
+        await start({
+            tweak: data => {
+                compacts(true)(data);
+                placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).runTiming = { startedAt, endedAt };
+            },
+        });
+        await store.refreshAgents();
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+
+        const badge = block('Context usage').querySelector<HTMLElement>('[aria-label^="Last run:"]')!;
+        expect(badge.textContent).toBe('1h 05m');
+        await act(async () => badge.focus());
+        await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Ran from /));
+
+        // Without context (e.g. Cursor), the footer still shows the compact run duration row.
+        await start({
+            tweak: data => {
+                const run = data.runs.find(
+                    candidate => candidate.id === placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).orchestratorRunId
+                )!;
+                delete run.context;
+                placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).runTiming = { startedAt, endedAt };
+            },
+        });
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        await open();
+
+        expect(block('Context usage')).toBeNull();
+        expect(block('Last run').textContent).toContain('1h 05m');
+    });
 });
 
 describe('the git of a shut Info panel', () => {

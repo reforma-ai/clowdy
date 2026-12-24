@@ -43,7 +43,7 @@
 }
 
 /* Keep a heading action's focus ring visible. */
-.summary:has(button) {
+.summary:has(button, [tabindex]) {
     overflow: visible;
 }
 
@@ -140,6 +140,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.text[data-has-inline-action] {
+    flex: 0 1 auto;
+}
+
+.inlineAction {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    margin-inline-end: auto;
 }
 
 /* The numbers keep their room and the text gives way. */
