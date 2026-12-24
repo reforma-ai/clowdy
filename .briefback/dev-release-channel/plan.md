@@ -26,7 +26,7 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Verify** Run focused daemon/server tests for metadata-only discovery, candidate validation, local and Cloud authorization, idle admission and update results.
 
-**Commits** `c941817c2` implements the host API, Dev release-source contract and managed installer. [Evidence](stage-1-evidence.md) records the focused suites and the disposable systemd launcher check. Complete supported-host HTTP installation with a signed release remains for integration.
+**Commits** `c941817c2` implements the host API, Dev release-source contract and managed installer. [Evidence](stage-1-evidence.md) records the focused suites, disposable systemd launcher check and signed Dev installation over the daemon HTTP API. The integration below also covers the Cloud route.
 
 ## Stage 2 — Dev release publication
 
@@ -50,14 +50,14 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Depends on** Stage 2
 
-- [ ] Persist and expose a Stable or Dev choice in About. Verify bundles from the selected feed with its own key and retain the running version floor and existing rollback behavior on channel changes.
-- [ ] Use published Linux artifacts for initial SSH installation. Remove local source build from the desktop flow. Keep the existing standalone project build and install tooling.
+- [x] Persist and expose a Stable or Dev choice in About. Verify bundles from the selected feed with its own key and retain the running version floor and existing rollback behavior on channel changes.
+- [x] Use published Linux artifacts for initial SSH installation. Remove local source build from the desktop flow. Keep the existing standalone project build and install tooling.
 
 **Files** `apps/desktop/src/main/ota.ts`, `apps/desktop/src/main/releaseConfig.ts`, `apps/desktop/src/main/index.ts`, desktop main and preload update bridge, `apps/desktop/src/main/remote/packages.ts`, `apps/desktop/src/main/remote/install.ts`, `apps/desktop/src/main/remote/devPackage.ts`, `packages/app/src/features/settings/AboutPage.tsx` and focused tests.
 
 **Verify** Focused desktop OTA and About tests plus an isolated candidate build. Cover switching back to Stable, persisted preference, signing keys and no unsafe downgrade.
 
-**Commits** None yet.
+**Commits** `f07f2f1fd` adds the channel preference and signed Dev SSH bootstrap. [Evidence](stage-3-evidence.md) records the candidate build, focused tests and included launch compatibility decision. A live shell and published feed still need release validation.
 
 ## Stage 4 — Common SSH and Cloud controls
 
@@ -65,11 +65,15 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Depends on** Stage 1 for the shared controls and Stage 3 for desktop transport wiring.
 
-- [ ] Route check, update and preference controls through one UI to the host updater. Prefer the direct route for a connected SSH/Cloud device and retain Cloud as its other route. Pure SSH and pure Cloud use the same availability and progress states.
-- [ ] Report unsupported hosts with a reason, reconcile the result after reboot and document current availability. Preserve the running Dev checkout, existing Cloud permissions and connections.
+- [x] Route check, update and preference controls through one UI to the host updater. Prefer the direct route for a connected SSH/Cloud device and retain Cloud as its other route. Pure SSH and pure Cloud use the same availability and progress states.
+- [x] Report unsupported hosts with a reason, reconcile the result after reboot and document current availability. Preserve the running Dev checkout, existing Cloud permissions and connections.
 
 **Files** `packages/app/src/features/backends/ServerAutoUpdateMenu.tsx`, `packages/app/src/features/backends/MachinesPage.tsx`, `packages/app/src/features/backends/RemoteMachineSshRow.tsx`, desktop remote service and IPC, supported locales, `README.md` and `CHANGELOG.md`.
 
 **Verify** Focused device tests, authorized Cloud integration, signed Linux package checks and isolated desktop build. Record any behavior that requires a shell release, published Dev artifacts or live verification.
 
-**Commits** None yet.
+**Commits** `5eb6e065c` shares the update controls and connects both transports to the host updater. [Evidence](stage-4-renderer-evidence.md) records 170 Desktop and app tests, 11 daemon tests, the isolated macOS build and the successful Cloud update of a disposable Ubuntu arm64 host. The update installed signed Dev 5201 via systemd, and the client recovered its success after reconnecting.
+
+## Release handoff
+
+Implementation and focused verification are complete on the worktree branch. The scheduled workflow runs from the default branch and builds the current `next` revision. Production availability requires the [Dev signing settings](../../apps/desktop/RELEASING.md), integration into `next` and `main`, and a compatible regular shell release with the Dev public key and SSH bridge. GitHub publication and the running application remain unverified.

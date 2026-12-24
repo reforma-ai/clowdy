@@ -30,3 +30,7 @@ Independent read-only review found and verified fixes for stale pending activati
 ## Limits
 
 No full repository suite, Windows execution, real published Dev feed, installed app launch, or live daemon/database migration check. Visual review explicitly disabled. Scheduled publication and host updater/protocol are other stages. The candidate is a local build without production signing configuration; real channel availability requires a regular shell built with the release repository and trusted keys. No staging, commit, PR or publication performed.
+
+## Coordinator integration
+
+Commit `f07f2f1fd` includes a narrow guard that hides the channel control when the packaged shell has no configured Dev feed and key. Such builds use the Stable network configuration and retain compatible cache entries signed by a built-in key. Independent review passed. On the integrated files, focused OTA, configuration, preference and IPC tests passed (115), as did scoped Biome and diff checks. A concurrent `DraftChat.tsx` edit briefly blocked a rerun of desktop typechecking. [Stage 4 integration](stage-4-renderer-evidence.md) verified desktop typechecking and built the combined macOS candidate successfully.
