@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { upsertRun } from '../src/db/runs';
 import { getWorkflowRun } from '../src/db/workflowRuns';
@@ -24,9 +25,18 @@ async function setup() {
     harnesses.push(h);
 
     const project = h.openRepo();
+    const backend = await h.useTaskBackend(project.id);
+    h.ok('project.update', {
+        projectId: project.id,
+        settings: {
+            autopilotProfiles: {
+                safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+            },
+        },
+    });
     const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'autopilot' });
 
-    return { h, project, chat };
+    return { h, project, chat, backend };
 }
 
 const count = (h: Harness, sql: string, ...params: string[]) =>
@@ -97,7 +107,7 @@ describe('chat.delete', () => {
     });
 
     test('removes a finished chat with its runs, streams and links, and keeps the tasks', async () => {
-        const { h, project, chat } = await setup();
+        const { h, project, chat, backend } = await setup();
         const { runId } = h.ok('chat.send', {
             chatId: chat.id,
             text: 'Simplify the booking flow so users book in two steps',
@@ -105,22 +115,24 @@ describe('chat.delete', () => {
 
         await waitFor(() => h.run(runId).status === 'succeeded', 'the orchestrator to succeed', 8000);
 
-        const before = projectSnapshot(h.store, project.id);
+        const before = projectSnapshot(h.store, project.id, undefined, backend.worker);
+        const tasksBefore = (await backend.board()).tasks;
         const runIds = before.runs.map(run => run.id);
         const cursor = h.store.headCursor();
 
         expect(runIds.length).toBeGreaterThan(1);
-        expect(before.tasks.length).toBeGreaterThan(0);
+        expect(tasksBefore.length).toBeGreaterThan(0);
+        expect(before.chatTaskLinks.length).toBeGreaterThan(0);
 
         h.ok('chat.delete', { chatId: chat.id });
 
-        const after = projectSnapshot(h.store, project.id);
+        const after = projectSnapshot(h.store, project.id, undefined, backend.worker);
 
         expect(after.chats).toEqual([]);
         expect(after.runs).toEqual([]);
         expect(after.runTaskLinks).toEqual([]);
         expect(after.chatTaskLinks).toEqual([]);
-        expect(after.tasks.map(task => task.id)).toEqual(before.tasks.map(task => task.id));
+        expect((await backend.board()).tasks.map(task => task.id)).toEqual(tasksBefore.map(task => task.id));
         expect(count(h, 'SELECT COUNT(*) AS n FROM stream_items')).toBe(0);
 
         const [deleted] = h.events(cursor).map(event => event.data);

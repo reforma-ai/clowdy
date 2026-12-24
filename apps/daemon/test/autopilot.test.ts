@@ -4,8 +4,7 @@ import { defaultAutopilotPolicy, normalizeAutopilotPolicy, preferencesFromAutopi
 import { workerStoreFor } from '../src/backend/client';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
-import { getProject, listStatuses } from '../src/db/projects';
-import { listTasks } from '../src/db/tasks';
+import { getProject } from '../src/db/projects';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat, setChatAutopilot } from '../src/domain/chats';
 import { rootSnapshot } from '../src/domain/snapshots';
@@ -125,6 +124,7 @@ async function setup(script: (turn: Turn) => AsyncGenerator<EngineEvent>) {
     harnesses.push(h);
 
     const project = h.openRepo();
+    const backend = await h.useTaskBackend(project.id);
     const chat = (fields: Record<string, unknown> = {}) =>
         h.ok('chat.create', { projectId: project.id, mode: 'autopilot', ...fields }).chat as Chat;
     const send = (chatId: string, text: string) => h.ok('chat.send', { chatId, text }) as { runId: string };
@@ -135,7 +135,7 @@ async function setup(script: (turn: Turn) => AsyncGenerator<EngineEvent>) {
     /** Gives the daemon time to nudge, were it going to. */
     const settle = () => Bun.sleep(150);
 
-    return { h, engine, project, chat, send, nudges, settle };
+    return { h, engine, project, backend, chat, send, nudges, settle };
 }
 
 const FIRST = 'REP-1';
@@ -212,7 +212,7 @@ describe('a stopped Autopilot orchestrator', () => {
 
     test('holds a continuation when preparing its message fails', async () => {
         const gate = latch();
-        const { h, project, chat, send } = await setup(
+        const { h, project, backend, chat, send } = await setup(
             stopsWith([{ title: 'Build it' }], async function* (turn) {
                 await gate.wait(turn.signal);
                 yield* [];
@@ -220,7 +220,7 @@ describe('a stopped Autopilot orchestrator', () => {
         );
         const made = chat();
         const { runId } = send(made.id, 'Go');
-        await waitFor(() => listTasks(h.store.db, project.id).length > 0, 'the task to be created');
+        await waitFor(async () => (await backend.board()).tasks.length > 0, 'the task to be created');
         const attachments = h.daemon.services.attachments;
         const claim = attachments.claim;
         attachments.claim = () => {
@@ -292,7 +292,7 @@ describe('a stopped Autopilot orchestrator', () => {
 
     test('task progress before recovery resets the persisted continuation cap', async () => {
         const gate = latch();
-        const { h, engine, project, chat, send } = await setup(
+        const { h, engine, project, backend, chat, send } = await setup(
             stopsWith([{ title: 'Build it' }], async function* (turn) {
                 if (turn.number === 1 + MAX_CONTINUES) await gate.wait(turn.signal);
                 yield* [];
@@ -304,9 +304,9 @@ describe('a stopped Autopilot orchestrator', () => {
         h.daemon.services.runs.onOrchestratorStatus = () => undefined;
         gate.release();
         await waitFor(() => h.run(runId).status === 'succeeded', 'the capped turn to finish');
-        const task = listTasks(h.store.db, project.id)[0];
-        const active = listStatuses(h.store.db, project.id).find(status => status.category === 'active')!;
-        h.ok('task.update', { taskId: task.id, statusId: active.id });
+        const task = (await backend.board()).tasks[0];
+        const active = h.statuses(project.id).find(status => status.category === 'active')!;
+        await backend.request('PATCH', `/tasks/${task.id}`, { status: active.id });
         await h.stop();
         const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
         harnesses.push(restarted);
@@ -609,13 +609,15 @@ describe('a stopped Autopilot orchestrator', () => {
                     runId: completion.runId,
                     status: h.run(runId).status,
                     turns: engine.turns.length,
-                    taskReads: requests.filter(path => path === '/v1/spaces/test-space/tasks').length,
                 }).toEqual({
                     runId,
                     status: 'succeeded',
                     turns: 1,
-                    taskReads,
                 });
+                // A settings failure may have already marked this backend unavailable before the task read
+                expect(requests.filter(path => path === '/v1/spaces/test-space/tasks').length).toBeLessThanOrEqual(
+                    taskReads
+                );
             } finally {
                 backend.stop(true);
             }
@@ -1086,7 +1088,7 @@ describe('granular Autopilot policies', () => {
         ]);
     });
 
-    test('persists settings.setAutopilotProfiles in daemon snapshot and applies them to task.start runs', async () => {
+    test('persists settings.setAutopilotProfiles in daemon snapshot and applies them to new chat runs', async () => {
         const seen: Array<{ permissionPreset?: string; hasApprove: boolean }> = [];
         const { h, project } = await setup(
             stopsWith([], async function* (turn) {
@@ -1137,11 +1139,11 @@ describe('granular Autopilot policies', () => {
             safe: { permissions: 'full', grill: true, grillTimeoutMinutes: 12, delivery: { mode: 'pr' } },
         });
 
-        const { task: t } = h.ok('task.create', { projectId: project.id, title: 'Inherit safe profile' }) as {
+        const { task: t } = h.fixtureTask({ projectId: project.id, title: 'Inherit safe profile' }) as {
             task: { id: string };
         };
-        const started = h.ok('task.start', { taskId: t.id }) as { chatId: string; runId: string };
-        await waitFor(() => h.run(started.runId).status === 'succeeded', 'task.start run to succeed');
+        const started = h.startFixture({ taskId: t.id }) as { chatId: string; runId: string };
+        await waitFor(() => h.run(started.runId).status === 'succeeded', 'chat run to succeed');
 
         const createdChat = getChat(h.daemon.services.store.db, started.chatId);
         expect(createdChat?.autopilotPolicy).toMatchObject({

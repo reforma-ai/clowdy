@@ -35,7 +35,6 @@ import {
     getRun,
     getRunStatus,
     getRunWork,
-    linksOfTask,
     listActiveRuns,
     listEnginePauses,
     listRunsWithProcess,
@@ -47,7 +46,6 @@ import {
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
 import { registeredPlaceForPath } from '../domain/places';
-import { linkRunTask } from '../domain/tasks';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
@@ -72,7 +70,6 @@ import type {
     RunStatus,
     RunUsage,
     StreamItem,
-    Task,
 } from '@clowdy/protocol';
 import type { AgentFile } from '../attachments/message';
 import type { AttachmentsService } from '../attachments/service';
@@ -125,8 +122,6 @@ export interface NewRun {
     /** What the run's first turn is told. */
     nextPrompt?: string;
     nextAttachments?: string[];
-    /** Tasks the run executes. Their dependencies remain available as context. */
-    assigned?: Task[];
 }
 
 export interface StatusOptions {
@@ -261,7 +256,6 @@ export class RunService {
             const { project } = input;
             if (input.chatId) assertChatAvailable(this.store, input.chatId);
             if (input.cwd !== undefined) assertWorkspaceAvailable(this.store, input.cwd);
-            const assigned = input.assigned ?? [];
             const id = newId('run');
             const number = countRunsWithRole(this.store.db, project.id, input.role) + 1;
             const engine = this.resolveEngine(project, input.engine);
@@ -291,10 +285,6 @@ export class RunService {
             });
             this.recordCreation(run);
             this.store.emit(project.id, { type: 'run.upserted', run });
-
-            for (const task of assigned) {
-                linkRunTask(this.store, project.id, { runId: id, taskId: task.id, relation: 'assigned' });
-            }
 
             return run;
         });
@@ -640,14 +630,6 @@ export class RunService {
 
             return next;
         });
-    }
-
-    /** Active runs assigned to the task (a chat started from it), optionally leaving one out. */
-    activeRunsOfTask(taskId: string, exceptRunId?: string): Run[] {
-        return linksOfTask(this.store.db, taskId)
-            .filter(link => link.relation !== 'created' && link.runId !== exceptRunId)
-            .map(link => this.require(link.runId))
-            .filter(run => isActive(run.status));
     }
 
     /* ---------------------------- Slots and waiting ---------------------------- */

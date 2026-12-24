@@ -17,7 +17,6 @@ import { mcpRegisterTool } from './mcp-tools';
 import { memoryRoleOf, memoryTools } from './memory-tools';
 import { computerSkillAvailable } from './prompts';
 import { askUserTool } from './run-tools';
-import { orchestratorTaskTools } from './task-tools';
 import { threadTools } from './thread-tools';
 import { workerTools } from './worker-tools';
 import { workflowTools } from './workflow-tools';
@@ -122,7 +121,7 @@ function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolD
 function allTools(deps: ToolDeps, run: Run, mode: ChatMode, taskChannel: TaskChannel): ToolDefinition[] {
     // A project linked to a collaboration backend Space has its canonical tasks there: the same tool names call the backend.
     const link = backendLinkOf(deps.config.dataDir, run.projectId);
-    const tasks = link ? linkedTaskTools(deps, run, link) : orchestratorTaskTools(deps, run);
+    const tasks = link ? linkedTaskTools(deps, run, link) : [];
     const chat = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
     // Memory: a root chat reads and writes, a thread reads, a workflow worker gets none; off, or with no scope reachable, none at all.
     const role = memoryRoleOf(chat);

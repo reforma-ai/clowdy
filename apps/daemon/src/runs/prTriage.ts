@@ -7,17 +7,16 @@ import {
 } from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
+import { workerStoreFor } from '../backend/client';
 import {
     getChatPullRequestLink,
     listAllChatPullRequestLinks,
     resetChatPullRequestTriageCycles,
     updateChatPullRequestTriage,
 } from '../db/chatPullRequests';
-import { getChat, listChildChats, taskIdsOfChat } from '../db/chats';
+import { getChat, listChildChats } from '../db/chats';
 import { effectiveAutopilotProfiles, getProject } from '../db/projects';
 import { getRun } from '../db/runs';
-import { listLabels } from '../db/taskLabels';
-import { getTask } from '../db/tasks';
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { rootChatOf } from '../domain/chats';
 import { resolvePlace } from '../domain/places';
@@ -25,7 +24,14 @@ import { queueOf } from '../domain/queue';
 import { errorMessage } from '../errors';
 import { sendMessage } from './messages';
 
-import type { AutopilotLevelProfiles, AutopilotPolicy, Chat, ChatPullRequestLink, Run } from '@clowdy/protocol';
+import type {
+    AutopilotLevelProfiles,
+    AutopilotPolicy,
+    BackendTaskBoard,
+    Chat,
+    ChatPullRequestLink,
+    Run,
+} from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { PullRequestTriageComment, PullRequestTriageDetails } from '../git/pullRequestTriage';
 import type { MessageDeps } from './messages';
@@ -521,22 +527,17 @@ export class PrTriageService {
             }) || countWorkflowRuns(store.db, { originChatId: chat.id, states: ['queued', 'running'] }) > 0;
         if (threadsWorking) return true;
 
-        const owner = getChatOwner(store.db, chat.id);
-        if (owner) return false;
-        const blockedLabelIds = new Set(
-            listLabels(store.db, chat.projectId)
-                .filter(isBlockedLabel)
-                .map(l => l.id)
+        if (!this.deps.dataDir) return false;
+        const worker = workerStoreFor(this.deps.dataDir);
+        const link = worker.linkOf(chat.projectId);
+        if (!link) return false;
+        const actor = getChatOwner(store.db, chat.id)?.userId ?? '';
+        const board = worker.taskBoard(link.membership.backendId, link.spaceId, actor);
+        if (!board) return false;
+        const blockedLabelIds = new Set(board.labels.filter(isBlockedLabel).map(label => label.id));
+        const linked = new Set(worker.localTasks(link.membership.backendId, chat.id, link.spaceId));
+        return board.tasks.some(
+            task => linked.has(task.id) && task.archivedAt === null && task.labelIds.some(id => blockedLabelIds.has(id))
         );
-        if (blockedLabelIds.size === 0) return false;
-
-        return taskIdsOfChat(store.db, chat.id).some(taskId => {
-            const task = getTask(store.db, taskId);
-            return (
-                task !== undefined &&
-                task.archivedAt === undefined &&
-                (task.labelIds?.some(id => blockedLabelIds.has(id)) ?? false)
-            );
-        });
     }
 }

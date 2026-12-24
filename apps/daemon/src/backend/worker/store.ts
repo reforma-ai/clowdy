@@ -7,6 +7,8 @@ import type {
     BackendMachineId,
     BackendRequestEnvelope,
     BackendTask,
+    BackendTaskBoard,
+    BackendTaskDetail,
     BackendWorkerMessage,
     ChatTaskLink,
 } from '@clowdy/protocol';
@@ -38,6 +40,21 @@ export type CachedTask = Pick<BackendTask, 'id' | 'key' | 'title' | 'description
 };
 export type TaskCacheScope = [backendId: string, spaceId: string, actor: string];
 
+export interface WorkerWrite {
+    sequence: number;
+    idempotencyKey: string;
+    backendId: string;
+    scope: string;
+    actor: string;
+    method: 'POST' | 'PATCH' | 'DELETE';
+    path: string;
+    body: unknown;
+    execution: { chatId?: string; runId?: string; ownerUserId?: string };
+    optimistic: unknown;
+    state: 'pending' | 'failed';
+    error: string | null;
+}
+
 const FILE = 'backend-worker.sqlite';
 const LOOPBACK_URL = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/;
 const TLS_URL = /^https:\/\/[^/\s?#]+$/;
@@ -54,6 +71,11 @@ export function validBackendUrl(url: string): boolean {
  */
 export class WorkerStore {
     readonly db: Database;
+    private closed = false;
+
+    get isClosed(): boolean {
+        return this.closed;
+    }
     constructor(dataDir: string) {
         mkdirSync(dataDir, { recursive: true, mode: 0o700 });
         chmodSync(dataDir, 0o700);
@@ -77,6 +99,18 @@ export class WorkerStore {
                 spaceId TEXT NOT NULL, actor TEXT NOT NULL, id TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL,
                 description TEXT NOT NULL, archivedAt INTEGER, revision INTEGER NOT NULL, canceled INTEGER NOT NULL,
                 PRIMARY KEY(backendId, spaceId, actor, id));
+            CREATE TABLE IF NOT EXISTS task_board_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
+                scope TEXT NOT NULL, actor TEXT NOT NULL, path TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(backendId, scope, actor, path));
+            CREATE TABLE IF NOT EXISTS memory_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
+                scope TEXT NOT NULL, actor TEXT NOT NULL, path TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(backendId, scope, actor, path));
+            CREATE TABLE IF NOT EXISTS settings_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
+                scope TEXT NOT NULL, actor TEXT NOT NULL, path TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(backendId, scope, actor, path));
+            CREATE TABLE IF NOT EXISTS worker_id_aliases (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
+                oldId TEXT NOT NULL, newId TEXT NOT NULL, PRIMARY KEY(backendId, oldId));
+            CREATE TABLE IF NOT EXISTS worker_outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, idempotencyKey TEXT NOT NULL,
+                backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, scope TEXT NOT NULL, actor TEXT NOT NULL,
+                method TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, execution TEXT NOT NULL, optimistic TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending', error TEXT, UNIQUE(backendId, scope, actor, idempotencyKey));
         `);
         for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
         for (const table of ['transcript_outbox', 'pending_authors', 'chat_links']) {
@@ -84,6 +118,146 @@ export class WorkerStore {
         }
         // Made once, kept for good: the same worker pairing again is the same machine to a backend.
         this.db.run('INSERT OR IGNORE INTO machine VALUES (1, ?)', [crypto.randomUUID()]);
+    }
+
+    taskBoard(backendId: string, spaceId: string, actor = ''): BackendTaskBoard | undefined {
+        return this.cachedResponse(backendId, spaceId, actor, `/v1/spaces/${encodeURIComponent(spaceId)}/tasks`);
+    }
+
+    taskDetails(backendId: string, spaceId: string, actor = ''): BackendTaskDetail[] {
+        const rows = this.db
+            .query('SELECT value FROM task_board_cache WHERE backendId=? AND scope=? AND actor=? AND path LIKE ?')
+            .all(backendId, spaceId, actor, `/v1/spaces/${encodeURIComponent(spaceId)}/tasks/%`) as { value: string }[];
+        const details = rows
+            .map(row => JSON.parse(row.value) as BackendTaskDetail | null)
+            .filter(detail => detail?.task);
+        return [...new Map(details.map(detail => [detail!.task.id, detail!])).values()];
+    }
+
+    cachedResponse<T>(backendId: string, scope: string, actor: string, path: string): T | undefined {
+        const row = this.db
+            .query(`SELECT value FROM ${this.cacheTable(path)} WHERE backendId=? AND scope=? AND actor=? AND path=?`)
+            .get(backendId, scope, actor, path) as { value: string } | null;
+        return row ? (JSON.parse(row.value) as T) : undefined;
+    }
+
+    cacheResponse(backendId: string, scope: string, actor: string, path: string, value: unknown): void {
+        this.db.run(
+            `INSERT INTO ${this.cacheTable(path)} VALUES (?,?,?,?,?) ON CONFLICT(backendId, scope, actor, path) DO UPDATE SET value=excluded.value`,
+            [backendId, scope, actor, path, JSON.stringify(value)]
+        );
+    }
+
+    private cacheTable(path: string): string {
+        return path.includes('/memory')
+            ? 'memory_cache'
+            : path.includes('/settings')
+              ? 'settings_cache'
+              : 'task_board_cache';
+    }
+
+    clearResponses(backendId: string, scope: string, actor: string): void {
+        for (const table of ['task_board_cache', 'memory_cache', 'settings_cache'])
+            this.db.run(`DELETE FROM ${table} WHERE backendId=? AND scope=? AND actor=?`, [backendId, scope, actor]);
+    }
+
+    enqueueWrite(write: Omit<WorkerWrite, 'sequence' | 'state' | 'error'>): void {
+        this.db.run(
+            `INSERT INTO worker_outbox (idempotencyKey, backendId, scope, actor, method, path, body, execution, optimistic) VALUES (?,?,?,?,?,?,?,?,?)`,
+            [
+                write.idempotencyKey,
+                write.backendId,
+                write.scope,
+                write.actor,
+                write.method,
+                write.path,
+                JSON.stringify(write.body ?? null),
+                JSON.stringify(write.execution),
+                JSON.stringify(write.optimistic),
+            ]
+        );
+    }
+
+    queuedWrites(backendId?: string, includeFailed = false): WorkerWrite[] {
+        const rows = this.db
+            .query(
+                `SELECT * FROM worker_outbox WHERE (? IS NULL OR backendId=?) ${includeFailed ? '' : "AND state='pending'"} ORDER BY sequence`
+            )
+            .all(backendId ?? null, backendId ?? null) as (Omit<WorkerWrite, 'body' | 'execution' | 'optimistic'> & {
+            body: string;
+            execution: string;
+            optimistic: string;
+        })[];
+        return rows.map(row => ({
+            ...row,
+            body: JSON.parse(row.body),
+            execution: JSON.parse(row.execution),
+            optimistic: JSON.parse(row.optimistic),
+        }));
+    }
+
+    completeWrite(sequence: number): void {
+        this.db.run('DELETE FROM worker_outbox WHERE sequence=?', [sequence]);
+    }
+
+    failWrite(sequence: number, message: string): void {
+        this.db.run("UPDATE worker_outbox SET state='failed', error=? WHERE sequence=?", [message, sequence]);
+    }
+
+    resolveCachedId(backendId: string, id: string): string {
+        const row = this.db
+            .query('SELECT newId FROM worker_id_aliases WHERE backendId=? AND oldId=?')
+            .get(backendId, id) as { newId: string } | null;
+        return row?.newId ?? id;
+    }
+
+    /** Resolve provisional IDs throughout durable requests and cached responses before the next write is sent. */
+    remapCachedId(backendId: string, oldId: string, newId: string): void {
+        if (oldId.includes('pending_'))
+            this.db.run('INSERT OR REPLACE INTO worker_id_aliases VALUES (?,?,?)', [backendId, oldId, newId]);
+        this.db.run('UPDATE OR REPLACE local_task_chats SET taskId=? WHERE backendId=? AND taskId=?', [
+            newId,
+            backendId,
+            oldId,
+        ]);
+        this.db.run('UPDATE OR REPLACE task_cache SET id=? WHERE backendId=? AND id=?', [newId, backendId, oldId]);
+        this.db.run('UPDATE task_cache SET key=? WHERE backendId=? AND key=?', [newId, backendId, oldId]);
+        const replaceValue = (value: unknown): unknown => {
+            if (typeof value === 'string') return value === oldId ? newId : value;
+            if (Array.isArray(value)) return value.map(replaceValue);
+            if (value && typeof value === 'object')
+                return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replaceValue(item)]));
+            return value;
+        };
+        const replaceJson = (value: string) => JSON.stringify(replaceValue(JSON.parse(value)));
+        const replacePath = (value: string) =>
+            value
+                .split('/')
+                .map(part => (decodeURIComponent(part) === oldId ? encodeURIComponent(newId) : part))
+                .join('/');
+        for (const table of ['task_board_cache', 'memory_cache', 'settings_cache']) {
+            const rows = this.db.query(`SELECT rowid, path, value FROM ${table} WHERE backendId=?`).all(backendId) as {
+                rowid: number;
+                path: string;
+                value: string;
+            }[];
+            for (const row of rows)
+                this.db.run(`UPDATE OR REPLACE ${table} SET path=?, value=? WHERE rowid=?`, [
+                    replacePath(row.path),
+                    replaceJson(row.value),
+                    row.rowid,
+                ]);
+        }
+        const rows = this.db
+            .query('SELECT sequence, path, body, optimistic FROM worker_outbox WHERE backendId=?')
+            .all(backendId) as { sequence: number; path: string; body: string; optimistic: string }[];
+        for (const row of rows)
+            this.db.run('UPDATE worker_outbox SET path=?, body=?, optimistic=? WHERE sequence=?', [
+                replacePath(row.path),
+                replaceJson(row.body),
+                replaceJson(row.optimistic),
+                row.sequence,
+            ]);
     }
 
     static exists(dataDir: string): boolean {
@@ -114,6 +288,14 @@ export class WorkerStore {
                 existing.ca !== membership.ca)
         ) {
             this.db.run('DELETE FROM task_cache WHERE backendId=?', [membership.backendId]);
+            for (const table of [
+                'task_board_cache',
+                'memory_cache',
+                'settings_cache',
+                'worker_outbox',
+                'worker_id_aliases',
+            ])
+                this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
         }
         this.db.run(
             `INSERT INTO memberships VALUES (?,?,?,?,?,?) ON CONFLICT(backendId) DO UPDATE SET url=excluded.url,
@@ -355,6 +537,8 @@ export class WorkerStore {
     }
 
     close(): void {
+        if (this.closed) return;
+        this.closed = true;
         this.db.close();
     }
 }

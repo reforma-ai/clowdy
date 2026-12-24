@@ -13,7 +13,7 @@ import {
 } from '@clowdy/protocol';
 
 import { getChatOwner, sameChatOwner } from '../actor';
-import { backendLinkOf } from '../backend/client';
+import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
     type DelegationSnapshot,
@@ -42,14 +42,13 @@ import {
     requireChat,
     stoppedSubtree,
 } from '../domain/chats';
-import { linkChatTask, linkRunTask, requireNotArchived, requireStartableTask, resolveTask } from '../domain/tasks';
 import { assertChatAvailable, branchNameFor, readRepository } from '../domain/workspaces';
 import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
 import { prepareFork } from './fork';
 import { sendMessage } from './messages';
-import { FORKED_THREAD_ASSIGNMENT, PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from './prompts';
+import { FORKED_THREAD_ASSIGNMENT } from './prompts';
 import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
@@ -57,13 +56,13 @@ import type { Database } from 'bun:sqlite';
 import type {
     AgentModels,
     AgentUsage,
+    BackendTaskDetail,
     Chat,
     MessageSource,
     Project,
     QueuedMessageMode,
     Run,
     StreamItem,
-    Task,
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
 import type { Config } from '../config';
@@ -329,8 +328,7 @@ export class ThreadService {
     /**
      * Starts a thread below the caller's chat: a chat with the caller's chat as its parent, whose first message is `prompt`. It runs on the caller's
      * explicit agent, model and effort take precedence over the role's selection, then Default. With no selection or inherit selected it uses the caller's
-     * agent and, if it keeps that agent without naming a model, its model and effort. It always runs in autopilot: it has no tool to ask the person and reports to its parent. Tasks assign its run, which waits for their unfinished
-     * dependencies, and link its chat.
+     * agent and, if it keeps that agent without naming a model, its model and effort. It always runs in autopilot: it has no tool to ask the person and reports to its parent. Tasks are read from the backend and linked to its chat.
      *
      * Where it works: in its parent's worktree (the same row) when the parent has one, else in the folder its parent works in; `cwd` is a folder of its own,
      * which its run keeps; `worktree` is a new worktree for it alone (`createWorkspace` with the thread's own chat id, so its path and branch are its own), on
@@ -338,25 +336,34 @@ export class ThreadService {
      * refused: the row and the chat are written in one transaction, and the disk is touched by the first turn only. What `worktree` is checked against is read
      * from git before that transaction (`readStart`), which runs none.
      */
-    async startTask(caller: Run, input: Omit<SpawnInput, 'role' | 'tasks' | 'forkFrom'> & { task: string }) {
-        const result = await this.spawnChat(caller, input, input.task);
-        return {
-            chatId: result.threadId,
-            runId: result.runId,
-            worktree: result.worktree,
-            preparation: result.worktree ? 'pending' : 'not_requested',
-            note: result.worktree
-                ? 'Worktree location is planned; preparation runs on the first turn and failures remain visible and retryable'
-                : 'Independent root chat started',
-        };
-    }
-
     async spawn(caller: Run, input: SpawnInput, signal?: AbortSignal): Promise<Spawned> {
-        return this.spawnChat(caller, input, undefined, signal);
+        return this.spawnChat(caller, input, signal);
     }
 
-    private async spawnChat(caller: Run, input: SpawnInput, rootTask?: string, signal?: AbortSignal): Promise<Spawned> {
+    private async spawnChat(caller: Run, input: SpawnInput, signal?: AbortSignal): Promise<Spawned> {
         const { store, config, runs } = this.deps;
+        this.requireLive(caller);
+        const worker = workerStoreFor(config.dataDir);
+        const link = backendLinkOf(config.dataDir, caller.projectId);
+        if (input.tasks?.length && !link) throw invalid('Link this project to a backend Space before assigning tasks');
+        const owner = caller.chatId ? getChatOwner(store.db, caller.chatId) : undefined;
+        const client = link
+            ? new BackendTaskClient(link, { chatId: caller.chatId, runId: caller.id, ownerUserId: owner?.userId })
+            : undefined;
+        const tasks = client
+            ? await Promise.all(
+                  [...new Set(input.tasks ?? [])].map(async reference => {
+                      const detail = await client.request<BackendTaskDetail>(
+                          'GET',
+                          `/tasks/${encodeURIComponent(reference)}`
+                      );
+                      if (detail.task.archivedAt !== null || detail.statusCategory === 'canceled')
+                          throw invalid(`Task ${detail.task.key} is archived or canceled`);
+                      return detail.task;
+                  })
+              )
+            : [];
+
         const forkFrom = input.forkFrom;
         if (
             forkFrom !== undefined &&
@@ -381,7 +388,7 @@ export class ThreadService {
             const depth = chatDepth(store, parent);
             const { maxThreadDepth, maxThreads, maxActiveThreads } = readThreadLimits(store.db, config);
 
-            if (!rootTask && depth + 1 > maxThreadDepth) {
+            if (depth + 1 > maxThreadDepth) {
                 throw conflict(
                     `Threads nest ${maxThreadDepth} levels deep at most, counting the chat the user started, and this chat is level ${depth}: it cannot start threads. Do this work yourself or with your own sub-agents.`
                 );
@@ -390,7 +397,7 @@ export class ThreadService {
             // The workers of a workflow run are threads of the chat that started it, but not the agent's: the caps are on what the agent starts.
             const threads = listChildChats(store.db, parent.id).filter(thread => thread.workflowRunId === undefined);
 
-            if (!rootTask && threads.length >= maxThreads) {
+            if (threads.length >= maxThreads) {
                 throw conflict(
                     `This chat has started ${maxThreads} threads, the most one chat may start (finished ones count too). Give more work to the threads you have with thread_tell, or do it yourself.`
                 );
@@ -398,36 +405,13 @@ export class ThreadService {
 
             const working = threads.filter(thread => !this.isOver(thread)).length;
 
-            if (!rootTask && working >= maxActiveThreads) {
+            if (working >= maxActiveThreads) {
                 throw conflict(
                     `This chat has ${working} threads at work, the most it may have at once; a thread whose turn is over counts while its background work runs. Start the next when one is done (you are told each time one stops), or stop one with thread_stop.`
                 );
             }
 
-            if (rootTask) {
-                const denied = deniedToolNames(getDelegationSnapshot(store.db, parent.id)?.deny);
-                if (denied.has('task_start') || denied.has('thread_spawn')) {
-                    throw invalid('Task starts are denied by the caller delegation policy');
-                }
-                if (backendLinkOf(config.dataDir, project.id)) {
-                    throw invalid('Independent task starts are not supported for backend-linked spaces');
-                }
-            }
-            const selection = this.resolveSelection(
-                current,
-                project,
-                input,
-                rootTask !== undefined || forkFrom !== undefined
-            );
-            if (rootTask && input.model) {
-                const known = this.deps.modelsOf?.(selection.engine);
-                if (
-                    known?.state === 'ok' &&
-                    !known.models.some(model => model.id === input.model || model.resolvedId === input.model)
-                ) {
-                    throw invalid('The requested model is unavailable');
-                }
-            }
+            const selection = this.resolveSelection(current, project, input, forkFrom !== undefined);
 
             if (input.worktree && input.cwd !== undefined) {
                 throw invalid(
@@ -456,13 +440,21 @@ export class ThreadService {
                 );
             }
 
-            const tasks = rootTask
-                ? [
-                      requireStartableTask(store, runs, resolveTask(store, project.id, rootTask).id, {
-                          projectId: project.id,
-                      }),
-                  ]
-                : this.freeTasks(current, input.tasks ?? []);
+            for (const task of tasks) {
+                const busy = worker.projectTaskLinks(project.id, task.backendId).find(linked => {
+                    if (linked.taskId !== task.id || linked.chatId === parent.id) return false;
+                    const linkedChat = getChat(store.db, linked.chatId);
+                    const run = linkedChat?.orchestratorRunId
+                        ? getRun(store.db, linkedChat.orchestratorRunId)
+                        : undefined;
+                    return run !== undefined && !isTerminalRunStatus(run.status);
+                });
+                if (busy)
+                    throw new CommandError(
+                        'already_running',
+                        `Task ${task.key} already has an active run in chat ${busy.chatId}`
+                    );
+            }
             return { parent, project, selection, base, branch, tasks };
         };
 
@@ -475,9 +467,7 @@ export class ThreadService {
 
         const write = () => {
             const { parent, project, selection, base, branch, tasks } = plan();
-            const snapshot = rootTask
-                ? getDelegationSnapshot(store.db, parent.id)
-                : delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
+            const snapshot = delegatedSnapshot(store.db, parent.id, input.role, selection.profile);
             const chat = fork
                 ? fork.apply({
                       title: input.title?.trim() || firstWords({ text: input.prompt }),
@@ -487,11 +477,12 @@ export class ThreadService {
                 : this.createThreadChat(parent, project, input.worktree === true && { base, branch, start }, {
                       projectId: project.id,
                       title: input.title,
-                      mode: rootTask ? 'default' : 'autopilot',
+                      mode: 'autopilot',
                       engine: selection.engine,
                       model: selection.model,
                       effort: selection.effort,
-                      ...(!rootTask && { parentChatId: parent.id, delegationRole: selection.delegationRole }),
+                      parentChatId: parent.id,
+                      delegationRole: selection.delegationRole,
                       // The thread works where its parent does, unless the call names a folder of its own (`cwd`, which the run keeps): in its folder, and in
                       // its worktree (the same row, not a copy), or a worktree of its own (`worktree`, in the parent's folder).
                       folderId: parent.folderId,
@@ -500,30 +491,44 @@ export class ThreadService {
             if (snapshot && !fork) setDelegationSnapshot(store.db, chat.id, snapshot);
 
             for (const task of tasks) {
-                linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
-                if (chat.orchestratorRunId) {
-                    linkRunTask(store, project.id, {
-                        runId: chat.orchestratorRunId,
-                        taskId: task.id,
-                        relation: 'assigned',
+                const current = worker.linkOf(project.id);
+                if (
+                    !link ||
+                    !current ||
+                    current.membership.backendId !== task.backendId ||
+                    current.spaceId !== task.spaceId
+                )
+                    throw unavailable('The backend Space changed while assigning tasks');
+                if (worker.recordLocalTask(task.backendId, task.spaceId, chat.id, task.id)) {
+                    store.afterRollback(() => worker.removeLocalTask(task.backendId, task.spaceId, chat.id, task.id));
+                    store.emit(project.id, {
+                        type: 'link.chatTask',
+                        link: { chatId: chat.id, taskId: task.id },
+                        present: true,
                     });
                 }
             }
 
             const { runId } = sendMessage(this.deps, chat.id, {
-                text: rootTask
-                    ? [taskMessage(tasks[0]!, project.folders), input.prompt, PULL_REQUEST_ATTRIBUTION_TURN].join(
-                          '\n\n'
-                      )
-                    : input.prompt,
-                ...(!rootTask && { from: fromChat(parent) }),
-                ...(fork && {
-                    content: `${FORKED_THREAD_ASSIGNMENT}\n\n${input.prompt}`,
+                text: input.prompt,
+                ...(tasks.length && {
+                    content: [
+                        ...tasks.map(task => `Assigned task ${task.key}: ${task.title}\n${task.description ?? ''}`),
+                        input.prompt,
+                    ].join('\n\n'),
                 }),
-                start: { cwd: input.cwd, assigned: tasks },
+                from: fromChat(parent),
+                ...(fork && {
+                    content: [
+                        FORKED_THREAD_ASSIGNMENT,
+                        ...tasks.map(task => `Assigned task ${task.key}: ${task.title}\n${task.description ?? ''}`),
+                        input.prompt,
+                    ].join('\n\n'),
+                }),
+                start: { cwd: input.cwd },
             });
 
-            if (selection.strictModel || (rootTask && selection.model)) {
+            if (selection.strictModel) {
                 setRunWork(store.db, runId, { strictModel: true });
             }
 
@@ -531,7 +536,6 @@ export class ThreadService {
 
             return {
                 threadId: chat.id,
-                ...(rootTask && { runId }),
                 title: requireChat(store, chat.id).title,
                 state: threadState(runs.require(runId)),
                 ...(input.worktree &&
@@ -1099,34 +1103,6 @@ export class ThreadService {
         const run = this.runOf(chat);
 
         return run !== undefined && isTerminalRunStatus(run.status);
-    }
-
-    /**
-     * The tasks a new thread is assigned to, each once. A task that another run works on is refused: the caller's own run may hand its task on (a chat
-     * started from the task spawns a thread on it), but two threads on one task would do the work twice. So is an archived task, as for `task.start`.
-     */
-    private freeTasks(caller: Run, references: readonly string[]): Task[] {
-        const { store, runs } = this.deps;
-        const tasks = new Map(
-            references.map(reference => resolveTask(store, caller.projectId, reference)).map(task => [task.id, task])
-        );
-
-        for (const task of tasks.values()) {
-            requireNotArchived(task);
-
-            const [active] = runs.activeRunsOfTask(task.id, caller.id);
-
-            if (active) {
-                const chat = active.chatId ? getChat(store.db, active.chatId) : undefined;
-
-                throw new CommandError(
-                    'already_running',
-                    `Task ${task.key} already has an active run (${active.name}${chat ? ` of "${chat.title}"` : ''}). Leave the task to it, or stop that work first.`
-                );
-            }
-        }
-
-        return [...tasks.values()];
     }
 }
 

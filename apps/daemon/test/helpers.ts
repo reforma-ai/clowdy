@@ -4,12 +4,15 @@ import { join } from 'node:path';
 
 import { executeCommand, executeCommandAsync } from '../src/commands';
 import { startDaemon } from '../src/daemon';
-import { getPersonalProject, listStatuses } from '../src/db/projects';
+import { getPersonalProject, getProject } from '../src/db/projects';
+import { choiceOf, createChat, saveChat, titleFrom } from '../src/domain/chats';
+import { appendItem } from '../src/domain/items';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
-import { PULL_REQUEST_ATTRIBUTION_TURN } from '../src/runs/prompts';
+import { firstMessage, PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from '../src/runs/prompts';
+import { taskBackend } from './task-backend';
 
-import type { ClowdyEvent, Command, CommandResult, EngineId, Project, Run, TaskStatus } from '@clowdy/protocol';
+import type { ClowdyEvent, Command, CommandResult, EngineId, Project, Run, Task, TaskStatus } from '@clowdy/protocol';
 import type { Config } from '../src/config';
 import type { Daemon, DaemonOptions } from '../src/daemon';
 import type {
@@ -22,8 +25,10 @@ import type {
 } from '../src/engine/types';
 import type { Provider } from '../src/providers/types';
 import type { ToolDeps } from '../src/runs/tool-kit';
+import type { TaskBackend } from './task-backend';
 
 const roots: string[] = [];
+const backendCleanups: (() => Promise<void>)[] = [];
 
 const ATTRIBUTION_SUFFIX = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
 
@@ -49,8 +54,10 @@ export function tempDir(label = 'clowdy-test'): string {
     return dir;
 }
 
-export function cleanTempDirs(): void {
-    for (const dir of roots.splice(0)) {
+export async function cleanTempDirs(): Promise<void> {
+    const directories = roots.splice(0);
+    for (const close of backendCleanups.splice(0)) await close();
+    for (const dir of directories) {
         rmSync(dir, { recursive: true, force: true });
     }
 }
@@ -170,7 +177,62 @@ export class Harness {
     }
 
     statuses(projectId: string): TaskStatus[] {
-        return listStatuses(this.store.db, projectId);
+        return this.backendStatuses.get(projectId) ?? [];
+    }
+
+    private readonly backendStatuses = new Map<string, TaskStatus[]>();
+
+    async useTaskBackend(projectId: string): Promise<TaskBackend> {
+        const backend = await taskBackend(this.config.dataDir, getProject(this.store.db, projectId)?.name);
+        backend.link(projectId);
+        this.backendStatuses.set(projectId, (await backend.board()).statuses);
+        backendCleanups.push(() => backend.close());
+        return backend;
+    }
+
+    private readonly fixtures = new Map<string, Task>();
+
+    /** Prompt data for scheduler/runtime tests; this creates no task in either database. */
+    fixtureTask(input: { projectId: string; title: string; [key: string]: unknown }): { task: Task } {
+        const number = this.fixtures.size + 1;
+        const task = {
+            ...input,
+            id: `fixture_${number}`,
+            key: `${getProject(this.store.db, input.projectId)?.taskPrefix ?? 'FIX'}-${number}`,
+            number,
+            description: '',
+            references: [],
+            dependsOn: [],
+        } as unknown as Task;
+        this.fixtures.set(task.id, task);
+        return { task };
+    }
+
+    /** Starts an ordinary chat with a fixture prompt, so runtime tests need no task engine. */
+    startFixture(input: { taskId: string; engine?: EngineId; force?: boolean }): { runId: string; chatId: string } {
+        const fixture = this.fixtures.get(input.taskId);
+        if (!fixture) throw new Error(`Unknown prompt fixture ${input.taskId}`);
+        return this.store.tx(() => {
+            const project = getProject(this.store.db, fixture.projectId)!;
+            const chat = createChat(this.store, {
+                projectId: project.id,
+                title: titleFrom(fixture.title),
+                mode: 'autopilot',
+            });
+            const text = taskMessage(fixture);
+            const run = this.daemon.services.runs.createRun({
+                project,
+                role: 'orchestrator',
+                chatId: chat.id,
+                summary: chat.title,
+                engine: input.engine,
+                nextPrompt: firstMessage(text),
+            });
+            appendItem(this.store, run.id, { kind: 'user', text });
+            saveChat(this.store, { ...chat, ...choiceOf(run), orchestratorRunId: run.id });
+            this.daemon.services.driver.launch(run.id);
+            return { runId: run.id, chatId: chat.id };
+        });
     }
 
     /** Executes a command directly and returns its result. */
@@ -269,14 +331,15 @@ export async function restartHarness(
 }
 
 export async function waitFor<T>(
-    check: () => T | undefined | false | null,
+    check: () => T | Promise<T | undefined | false | null> | undefined | false | null,
     what: string,
     timeoutMs = 4000
 ): Promise<T> {
     const deadline = Date.now() + timeoutMs;
 
     for (;;) {
-        const value = check();
+        const checked = check();
+        const value = checked instanceof Promise ? await checked : checked;
 
         if (value) {
             return value;

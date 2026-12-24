@@ -1078,47 +1078,21 @@ describe('stop and send for an agent that cannot steer', () => {
         expect(chatNow().queuePaused).toBeUndefined();
     });
 
-    test('the task a chat was started from stays in its column while the turn is stopped to send a message, which is a rest and not a death', async () => {
+    test('stopping a turn to send a message and cancellation leave its backend task status unchanged', async () => {
         const { h, engine, project } = await setup();
-        const task = h.ok('task.create', { projectId: project.id, title: 'Fix the footer' }).task;
-        const { runId, chatId } = h.ok('task.start', { taskId: task.id });
-        const active = projectSnapshot(h.store, project.id).statuses.find(status => status.category === 'active')!;
-        h.ok('task.update', { taskId: task.id, statusId: active.id });
-
+        const backend = await h.useTaskBackend(project.id);
+        const task = await backend.create('Fix the footer', { status: 'active' });
+        const { chat } = await h.okAsync('chat.create', { projectId: project.id, taskId: task.id });
+        const { runId } = await h.okAsync('chat.send', { chatId: chat.id, text: 'Start' });
         await waitFor(() => engine.turns.length === 1 && h.run(runId).status === 'running', 'the first turn');
-
-        const message = h.ok('chat.send', { chatId, text: 'Change of plan' });
-        const itemId = (getChat(h.store.db, chatId) as Chat).queue![0].id;
-
-        expect(message.runId).toBe(runId);
-        h.ok('chat.sendQueued', { chatId, itemId });
-        await waitFor(
-            () => engine.turns.length === 2 && h.run(runId).status === 'running',
-            'the message as the next turn'
-        );
-
-        const columns = new Map(
-            projectSnapshot(h.store, project.id).statuses.map(status => [status.id, status.category])
-        );
-        const trail = h
-            .events()
-            .flatMap(event =>
-                event.data.type === 'task.upserted' && event.data.task.id === task.id
-                    ? [columns.get(event.data.task.statusId)]
-                    : []
-            );
-
-        expect(trail.filter((category, index) => category !== trail[index - 1])).toEqual(['todo', 'active']);
-
-        // An explicit status survives cancellation too.
+        h.ok('chat.send', { chatId: chat.id, text: 'Change of plan' });
+        const itemId = getChat(h.store.db, chat.id)!.queue![0].id;
+        h.ok('chat.sendQueued', { chatId: chat.id, itemId });
+        await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'running', 'the next turn');
+        expect((await backend.detail(task.id)).statusCategory).toBe('active');
         h.ok('run.cancel', { runId });
         await waitFor(() => h.run(runId).status === 'cancelled', 'the stop');
-
-        expect(
-            columns.get(
-                projectSnapshot(h.store, project.id).tasks.find(candidate => candidate.id === task.id)!.statusId
-            )
-        ).toBe('active');
+        expect((await backend.detail(task.id)).statusCategory).toBe('active');
     });
 });
 

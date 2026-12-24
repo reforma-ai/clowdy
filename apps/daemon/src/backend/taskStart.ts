@@ -46,7 +46,10 @@ export async function readTaskForChat(
     const key = JSON.stringify([...scope, taskId, link.projectId, link.membership.token]);
     let refresh = flights.get(key);
     if (!refresh) {
-        const client = new BackendTaskClient({ ...link, ...link.membership }, { ownerUserId: actor.userId });
+        const client = new BackendTaskClient(
+            { ...link, ...link.membership, store: worker },
+            { ownerUserId: actor.userId }
+        );
         const current = () => sameTaskSource(link, worker.linkOf(link.projectId));
         refresh = client
             .request<BackendTaskDetail>('GET', `/tasks/${encodeURIComponent(taskId)}`)

@@ -1,6 +1,12 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, ROUTES } from '@clowdy/protocol';
+import {
+    BROWSER_ACTION_TYPES,
+    BROWSER_CONTRACT_VERSION,
+    defaultAutopilotPolicy,
+    preferencesFromAutopilotPolicy,
+    ROUTES,
+} from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
 import { listItems } from '../src/db/items';
@@ -23,6 +29,14 @@ async function setup() {
     const h = await startHarness();
     harnesses.push(h);
     const project = h.openRepo();
+    h.ok('project.update', {
+        projectId: project.id,
+        settings: {
+            autopilotProfiles: {
+                safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: false },
+            },
+        },
+    });
     const first = (h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat }).chat;
     const second = (h.ok('chat.create', { projectId: project.id, mode: 'autopilot' }) as { chat: Chat }).chat;
     const runId = (h.ok('chat.send', { chatId: first.id, text: 'first' }) as { runId: string }).runId;

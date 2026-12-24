@@ -77,8 +77,8 @@ describe('the provider, model and reasoning level of a chat', () => {
 
         h.ok('project.update', { projectId: project.id, settings: { model: 'fast' } });
 
-        const { id: taskId } = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task;
-        const { chatId } = h.ok('task.start', { taskId });
+        const { id: taskId } = h.fixtureTask({ projectId: project.id, title: 'Fix it' }).task;
+        const { chatId } = h.startFixture({ taskId });
 
         expect(h.store.db.query('SELECT engine, model FROM chats WHERE id = ?').get(chatId)).toEqual({
             engine: 'fake',
@@ -88,8 +88,8 @@ describe('the provider, model and reasoning level of a chat', () => {
 
     test('a task started on an agent opens its chat on that agent', async () => {
         const { h, other, project } = await setup();
-        const { id: taskId } = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task;
-        const { chatId, runId } = h.ok('task.start', { taskId, engine: 'other' });
+        const { id: taskId } = h.fixtureTask({ projectId: project.id, title: 'Fix it' }).task;
+        const { chatId, runId } = h.startFixture({ taskId, engine: 'other' });
 
         await waitFor(() => other.turns.length === 1, 'the orchestrator to start on the other agent');
         expect(h.run(runId).engine).toBe('other');
@@ -663,7 +663,7 @@ describe('a provider that is switched off', () => {
         );
     });
 
-    test('also refuses to start a task on it, and opens no chat', async () => {
+    test('refuses the retired local task.start command without opening a chat', async () => {
         const h = await startHarness(
             {},
             {
@@ -677,7 +677,7 @@ describe('a provider that is switched off', () => {
         harnesses.push(h);
 
         const project = h.openRepo();
-        const { id: taskId } = h.ok('task.create', { projectId: project.id, title: 'Fix it' }).task;
+        const { id: taskId } = h.fixtureTask({ projectId: project.id, title: 'Fix it' }).task;
 
         h.ok('agent.update', { id: 'claude', enabled: false });
 
@@ -685,7 +685,7 @@ describe('a provider that is switched off', () => {
         const refused = failure(h.send('task.start', { taskId, engine: 'claude' }));
 
         expect(refused.code).toBe('unavailable');
-        expect(refused.message).toContain('Claude Code is switched off in Clowdy');
+        expect(refused.message).toContain('collaboration backend');
         expect(h.store.headCursor()).toBe(cursor);
         expect(h.store.db.query('SELECT COUNT(*) AS n FROM chats').get()).toEqual({ n: 0 });
     });

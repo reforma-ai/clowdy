@@ -6,6 +6,7 @@ import { BrowserBroker } from '../src/browser/broker';
 import { commandOf, flagsOf } from '../src/cli/args';
 import { getProject } from '../src/db/projects';
 import { toolsFor } from '../src/runs/tools';
+import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { defaultSystemSkillsSource } from '../src/skills/materialize';
 import { cleanTempDirs, startHarness, toolDeps } from './helpers';
 
@@ -24,7 +25,7 @@ const REMOVED = ['run_spawn', 'run_inspect', 'run_wait', 'run_cancel', 'report_r
  */
 const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow)_[a-z]+|git_[a-z_]+)\b/g;
 /** A Clowdy shell command as a skill writes it, with the rest of its line or code span, where its options are. */
-const COMMAND = /\bclowdy (task|thread|chat|workflow|git|board|computer|lock) ([a-z][a-z-]*)([^`\n]*)/g;
+const COMMAND = /\bclowdy (task|thread|chat|workflow|git|board|computer|lock|worktree|memory) ([a-z][a-z-]*)([^`\n]*)/g;
 /** Lock calls are used by the local with-lock wrapper and the post-commit sync by the git hook, not taught as agent commands. */
 const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release', 'git post-commit']);
 
@@ -58,6 +59,7 @@ async function daemonTools() {
 
     try {
         const project = h.openRepo();
+        await h.useTaskBackend(project.id);
         const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { store, runs, threads } = h.daemon.services;
         const orchestrator = runs.createRun({
@@ -70,11 +72,11 @@ async function daemonTools() {
         const schemas = new Map<string, ZodType[]>();
         const commands = new Map<string, CliTool>();
         const broker = new BrowserBroker();
-        const tools = toolsFor(
-            { ...toolDeps(h.daemon.services), browser: broker },
-            orchestrator,
-            runs.modeOf(orchestrator)
-        );
+        // Branch naming is conditional on the chat's current worktree, but its command is part of the vocabulary.
+        const tools = [
+            ...toolsFor({ ...toolDeps(h.daemon.services), browser: broker }, orchestrator, runs.modeOf(orchestrator)),
+            worktreeNameTool(toolDeps(h.daemon.services), orchestrator, chat.id),
+        ];
 
         // The task, thread and chat tools are shell commands for the agent (`ToolDefinition.cli`); the skills teach them as `clowdy` commands, not as tools.
         for (const tool of tools.filter(candidate => !candidate.cli)) {
@@ -85,7 +87,18 @@ async function daemonTools() {
         for (const tool of tools.filter(candidate => candidate.cli)) {
             const { group, command } = commandOf(tool);
 
-            expect(['task', 'thread', 'chat', 'workflow', 'git', 'board', 'computer', 'lock']).toContain(group);
+            expect([
+                'task',
+                'thread',
+                'chat',
+                'workflow',
+                'git',
+                'board',
+                'computer',
+                'lock',
+                'worktree',
+                'memory',
+            ]).toContain(group);
             if (INTERNAL_COMMANDS.has(`${group} ${command}`)) continue;
             commands.set(`${group} ${command}`, {
                 ...tool,
@@ -191,6 +204,8 @@ describe('the system skills and the tools the daemon gives agents', () => {
                 ...listed('git'),
                 ...listed('board'),
                 ...listed('computer'),
+                ...listed('worktree'),
+                ...listed('memory'),
             ].sort()
         ).toEqual([...commands.keys()].sort());
         expect(source).toContain("const LOCAL_COMMANDS = new Set(['with-lock'])");

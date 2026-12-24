@@ -228,8 +228,8 @@ describe('native sub-agents as child runs', () => {
         expect(((await (await fetch(`${h.url}/v1/health`)).json()) as { activeRuns: number }).activeRuns).toBe(1);
 
         // The cap of two runs is not used up by six rows in `running`: a second root run starts.
-        const task = h.ok('task.create', { projectId: project.id, title: 'Other' }).task;
-        const other = h.ok('task.start', { taskId: task.id }).runId as string;
+        const task = h.fixtureTask({ projectId: project.id, title: 'Other' }).task;
+        const other = h.startFixture({ taskId: task.id }).runId as string;
 
         await waitFor(() => h.run(other).status === 'running', 'the second run to start next to the sub-agents');
         expect(engine.turns).toHaveLength(2);

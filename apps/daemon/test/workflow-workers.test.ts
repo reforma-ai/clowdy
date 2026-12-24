@@ -1322,7 +1322,8 @@ describe('a worker is a thread of the origin that does not count as one', () => 
     });
 
     test('is not nudged to go on when it stops with a task of its own still open', async () => {
-        const { engine, on, call, attempt } = await setup();
+        const { h, project, engine, on, call, attempt } = await setup();
+        await h.useTaskBackend(project.id);
 
         on('Plan the work', async function* (turn) {
             yield { type: 'session', sessionId: `s-${turn.number}` };

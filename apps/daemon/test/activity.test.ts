@@ -188,30 +188,6 @@ test('a retried command and repeated archive request leave one observation of ea
     expect(activity(h, projectId).map(row => row.kind)).toEqual(['chat.created', 'chat.archived', 'chat.restored']);
 });
 
-test('keeps task category transitions after a task is reopened, canceled and deleted', async () => {
-    const h = await start();
-    const projectId = h.personal.id;
-    const statuses = h.statuses(projectId);
-    const status = (category: string) => statuses.find(candidate => candidate.category === category)!.id;
-    const { task } = h.ok('task.create', { projectId, title: 'Private task title' }) as { task: Task };
-
-    h.ok('task.update', { taskId: task.id, statusId: status('active') });
-    h.ok('task.update', { taskId: task.id, statusId: status('review') });
-    h.ok('task.update', { taskId: task.id, statusId: status('done') });
-    h.ok('task.update', { taskId: task.id, statusId: status('active') });
-    h.ok('task.archive', { taskId: task.id, cancel: true });
-    h.ok('task.delete', { taskId: task.id });
-
-    expect(activity(h, projectId).map(row => [row.kind, row.data])).toEqual([
-        ['task.created', { status: 'todo' }],
-        ['task.transition', { from: 'todo', to: 'active' }],
-        ['task.transition', { from: 'active', to: 'review' }],
-        ['task.transition', { from: 'review', to: 'done' }],
-        ['task.transition', { from: 'done', to: 'active' }],
-        ['task.transition', { from: 'active', to: 'canceled' }],
-    ]);
-});
-
 test('upgrading an existing database starts collecting from the next real action', async () => {
     const dataDir = tempDir('activity-upgrade');
     const now = Date.now();

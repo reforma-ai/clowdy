@@ -278,8 +278,8 @@ async function setup(script: Script, overrides: Parameters<typeof startHarness>[
 
     const project = h.openRepo();
     const start = (title: string) => {
-        const { runId, chatId } = h.ok('task.start', {
-            taskId: h.ok('task.create', { projectId: project.id, title }).task.id,
+        const { runId, chatId } = h.startFixture({
+            taskId: h.fixtureTask({ projectId: project.id, title }).task.id,
         });
         h.ok('chat.setMode', { chatId, mode: 'default' });
         return runId as string;

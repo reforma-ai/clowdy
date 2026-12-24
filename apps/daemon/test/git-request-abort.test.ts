@@ -239,7 +239,7 @@ test('aborting POST /v1/projects/:id/fs/search kills its ripgrep child process i
     }
 });
 
-test('aborting chat workspace and task detail routes kills their git child processes immediately', async () => {
+test('aborting the chat workspace route kills its git child processes immediately', async () => {
     const repo = makeRepo(tempDir('git-detail-abort'));
     const engine = new ScriptEngine(async function* ({ number }) {
         yield { type: 'session', sessionId: `s${number}` };
@@ -263,17 +263,7 @@ test('aborting chat workspace and task detail routes kills their git child proce
             return run?.status === 'succeeded';
         }, 'worktree turn succeeds');
 
-        const { task } = h.ok('task.create', {
-            projectId: project.id,
-            title: 'Task with location',
-        });
-        h.ok('task.location.add', { taskId: task.id, chatId: chat.id, path: repo });
-
-        const routes = [
-            `/v1/chats/${chat.id}/workspace`,
-            `/v1/tasks/${task.id}/detail`,
-            `/v1/projects/${project.id}/tasks/${encodeURIComponent(task.key)}/detail`,
-        ];
+        const routes = [`/v1/chats/${chat.id}/workspace`];
 
         for (const [index, routePath] of routes.entries()) {
             const binDir = tempDir(`git-detail-abort-bin-${index}`);

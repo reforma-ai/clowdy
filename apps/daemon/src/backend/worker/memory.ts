@@ -68,7 +68,7 @@ export function memoryTargets(
     if (home) {
         targets.push({
             scope: 'personal',
-            client: BackendMemoryClient.personal(home, execution),
+            client: BackendMemoryClient.personal(home, execution, workerStoreFor(dataDir), home.backendId),
             key: `personal:${home.backendId}:${execution.ownerUserId ?? ''}`,
         });
     }
@@ -109,6 +109,7 @@ function cacheOf(dataDir: string): Map<string, MemoryNoteSummary[]> {
 /** Keeps `notes` as the last good index of a scope, so a later turn whose read fails still lists them. */
 export function rememberMemoryIndex(dataDir: string, target: MemoryTarget, notes: MemoryNoteSummary[]): void {
     cacheOf(dataDir).set(target.key, notes);
+    target.client.rememberIndex?.(notes);
     failuresOf(dataDir).delete(target.key);
 }
 
@@ -138,7 +139,7 @@ export async function readMemoryIndex(
                 return [target.scope, notes] as const;
             } catch {
                 if (!resting) failures.set(target.key, Date.now());
-                const cached = cache.get(target.key);
+                const cached = target.client.cachedList?.()?.notes ?? cache.get(target.key);
                 return cached ? ([target.scope, cached] as const) : undefined;
             }
         })
@@ -151,7 +152,7 @@ export function cachedMemoryIndex(dataDir: string, targets: readonly MemoryTarge
     const cache = cacheOf(dataDir);
     return Object.fromEntries(
         targets.flatMap(target => {
-            const cached = cache.get(target.key);
+            const cached = target.client.cachedList?.()?.notes ?? cache.get(target.key);
             return cached ? [[target.scope, cached] as const] : [];
         })
     );

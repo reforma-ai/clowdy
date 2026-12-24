@@ -37,6 +37,7 @@ import type { RunDriver } from './driver';
 import type { RunService } from './service';
 
 export interface QueueDeps {
+    dataDir?: string;
     store: Store;
     runs: RunService;
     driver: RunDriver;
@@ -547,6 +548,7 @@ export class ChatQueue {
             run,
             stopped ? `${STOPPED_TURN_MESSAGE}\n\n${content}` : content,
             {
+                dataDir: this.deps.dataDir,
                 attachments: batch.flatMap(entry => [
                     ...(entry.annotations ?? []).map(annotation => annotation.screenshotId),
                     ...(entry.attachments ?? []).map(file => file.id),

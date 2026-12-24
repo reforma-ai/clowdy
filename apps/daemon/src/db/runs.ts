@@ -4,7 +4,7 @@ import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
-import type { BackgroundItem, Run, RunContext, RunOrigin, RunRole, RunTaskLink, RunUsage } from '@clowdy/protocol';
+import type { BackgroundItem, Run, RunContext, RunOrigin, RunRole, RunUsage } from '@clowdy/protocol';
 
 interface RunRow {
     id: string;
@@ -312,80 +312,6 @@ export function countRunsWithRole(db: Database, projectId: string, role: RunRole
             .query("SELECT COUNT(*) AS n FROM runs WHERE project_id = ? AND role = ? AND origin IS NOT 'native'")
             .get(projectId, role) as { n: number }
     ).n;
-}
-
-export function listRunTaskLinks(db: Database, projectId: string, actor?: ActorContext): RunTaskLink[] {
-    if (!actor) {
-        return db
-            .query(`
-            SELECT l.run_id AS runId, l.task_id AS taskId, l.relation FROM run_task_links l JOIN runs r ON r.id = l.run_id
-            WHERE r.project_id = ? ORDER BY l.rowid
-        `)
-            .all(projectId) as RunTaskLink[];
-    }
-
-    const owner = sqlChatOwnerCondition(actor, 'c');
-    const cond = actor.owner ? `(c.id IS NULL OR ${owner.sql})` : owner.sql;
-    return db
-        .query(`
-        SELECT l.run_id AS runId, l.task_id AS taskId, l.relation FROM run_task_links l
-        JOIN runs r ON r.id = l.run_id
-        LEFT JOIN runs root ON root.id = r.root_run_id
-        LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
-        WHERE r.project_id = ? AND ${cond}
-        ORDER BY l.rowid
-    `)
-        .all(projectId, ...owner.params) as RunTaskLink[];
-}
-
-export function linksOfRun(db: Database, runId: string): RunTaskLink[] {
-    return db
-        .query(
-            'SELECT run_id AS runId, task_id AS taskId, relation FROM run_task_links WHERE run_id = ? ORDER BY rowid'
-        )
-        .all(runId) as RunTaskLink[];
-}
-
-export function linksOfTask(db: Database, taskId: string): RunTaskLink[] {
-    return db
-        .query(
-            'SELECT run_id AS runId, task_id AS taskId, relation FROM run_task_links WHERE task_id = ? ORDER BY rowid'
-        )
-        .all(taskId) as RunTaskLink[];
-}
-
-/** Returns false when the link already existed. */
-export function insertRunTaskLink(db: Database, link: RunTaskLink): boolean {
-    return (
-        db
-            .query('INSERT OR IGNORE INTO run_task_links (run_id, task_id, relation) VALUES (?, ?, ?)')
-            .run(link.runId, link.taskId, link.relation).changes > 0
-    );
-}
-
-export function runIdsOfTask(db: Database, taskId: string, actor?: ActorContext): string[] {
-    if (!actor) {
-        return (
-            db
-                .query('SELECT run_id FROM run_task_links WHERE task_id = ? GROUP BY run_id ORDER BY MIN(rowid)')
-                .all(taskId) as { run_id: string }[]
-        ).map(row => row.run_id);
-    }
-
-    const owner = sqlChatOwnerCondition(actor, 'c');
-    const cond = actor.owner ? `(c.id IS NULL OR ${owner.sql})` : owner.sql;
-    return (
-        db
-            .query(`
-            SELECT l.run_id FROM run_task_links l
-            JOIN runs r ON r.id = l.run_id
-            LEFT JOIN runs root ON root.id = r.root_run_id
-            LEFT JOIN chats c ON c.id = COALESCE(r.chat_id, root.chat_id)
-            WHERE l.task_id = ? AND ${cond}
-            GROUP BY l.run_id ORDER BY MIN(l.rowid)
-        `)
-            .all(taskId, ...owner.params) as { run_id: string }[]
-    ).map(row => row.run_id);
 }
 
 /* ---------------------- Details the protocol does not show ---------------------- */

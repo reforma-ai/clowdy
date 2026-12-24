@@ -8,7 +8,6 @@ import {
     isWorkspaceVisible,
     LOCAL_OWNER_ACTOR,
 } from '../actor';
-import { workerStoreFor } from '../backend/client';
 import {
     writeAutopilotProfiles,
     writeBranchPrefix,
@@ -19,8 +18,6 @@ import {
 } from '../db/appSettings';
 import { listProjects } from '../db/projects';
 import { getRun } from '../db/runs';
-import { getLabel } from '../db/taskLabels';
-import { getTask } from '../db/tasks';
 import { writeWorkflowConcurrency } from '../db/workflowSettings';
 import { getWorkspace } from '../db/workspaces';
 import { requireChat } from '../domain/chats';
@@ -32,7 +29,6 @@ import { mcpHandlers } from './mcp';
 import { projectHandlers } from './project';
 import { runHandlers } from './run';
 import { skillsHandlers } from './skills';
-import { taskHandlers } from './task';
 import { workspaceAsyncHandlers, workspaceHandlers } from './workspace';
 
 import type { Command, CommandResult } from '@clowdy/protocol';
@@ -68,7 +64,6 @@ const handlers: Handlers = {
     },
     ...projectHandlers,
     ...chatHandlers,
-    ...taskHandlers,
     ...runHandlers,
     ...mcpHandlers,
     ...skillsHandlers,
@@ -143,20 +138,6 @@ function assertCommandAccess(services: Services, command: Command, actor: ActorC
                 throw notFound('Workspace', command.workspaceId);
             }
         }
-    }
-
-    if (
-        'taskId' in command &&
-        typeof command.taskId === 'string' &&
-        !(command.type === 'chat.create' && workerStoreFor(services.config.dataDir).linkOf(command.projectId))
-    ) {
-        const task = getTask(store.db, command.taskId);
-        if (task) assertProjectAccess(actor, task.projectId);
-    }
-
-    if ('labelId' in command && typeof command.labelId === 'string') {
-        const label = getLabel(store.db, command.labelId);
-        if (label) assertProjectAccess(actor, label.projectId);
     }
 }
 
@@ -237,6 +218,7 @@ export function executeCommand(
 
     return settle(scoped, command, key, () => {
         assertCommandAccess(scoped, command, actor);
+        if (!handler) throw new CommandError('unavailable', 'Tasks are managed by the collaboration backend');
         return handler(scoped, command);
     });
 }

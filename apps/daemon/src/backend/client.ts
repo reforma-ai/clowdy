@@ -1,12 +1,22 @@
 import { hostname } from 'node:os';
-import { BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/protocol';
+import { BACKEND_IDEMPOTENCY_KEY_HEADER, BACKEND_PROTOCOL_VERSION, messageDescriptorSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { CommandError } from '../errors';
+import {
+    cachedRead,
+    cacheMutationEligible,
+    optimisticWrite,
+    rememberRead,
+    type WorkerCacheScope,
+} from './worker/cache';
 import { type WorkerMembership, WorkerStore } from './worker/store';
 
 import type {
+    BackendTask,
     BackendTaskAttachment,
+    BackendTaskBoard,
+    BackendTaskDetail,
     ErrorCode,
     MemoryNote,
     MemoryNoteInput,
@@ -18,6 +28,8 @@ import type {
 /** A daemon project whose tasks live on a collaboration backend Space, reached with this machine's membership there. */
 export interface BackendTaskLink {
     projectId: string;
+    backendId?: string;
+    store?: WorkerStore;
     /** `https://…`, or `http://` to a backend on this machine. */
     url: string;
     /** The machine's worker credential on that backend. */
@@ -56,7 +68,15 @@ export function backendLinkOf(dataDir: string, projectId: string): BackendTaskLi
     }
     if (!link) return undefined;
     const { url, token, ca } = link.membership;
-    return { projectId, spaceId: link.spaceId, url, token, ca };
+    return {
+        projectId,
+        spaceId: link.spaceId,
+        url,
+        token,
+        ca,
+        backendId: link.membership.backendId,
+        store: workerStoreFor(dataDir),
+    };
 }
 
 const CODES: Record<string, ErrorCode> = {
@@ -111,10 +131,18 @@ export class BackendTaskClient {
     }
 
     async request<T>(method: BackendMethod, path: string, body?: unknown): Promise<T> {
-        return this.#send<T>(method, path, {
-            contentType: 'application/json',
-            payload: body === undefined ? undefined : JSON.stringify(body),
-        });
+        const prefix = `/v1/spaces/${encodeURIComponent(this.link.spaceId)}`;
+        const cache =
+            this.link.store && this.link.backendId
+                ? {
+                      store: this.link.store,
+                      backendId: this.link.backendId,
+                      scope: this.link.spaceId,
+                      actor: this.execution.ownerUserId ?? '',
+                      prefix,
+                  }
+                : undefined;
+        return cachedBackendRequest<T>(this.link, cache, this.execution, method, `${prefix}${path}`, body);
     }
 
     async uploadAttachment(
@@ -167,6 +195,7 @@ async function backendFetch<T>(
         payload: string | Uint8Array | undefined;
         unreachable: string;
         timeoutMs?: number;
+        idempotencyKey?: string;
     }
 ): Promise<T> {
     let response: Response;
@@ -178,6 +207,7 @@ async function backendFetch<T>(
                 authorization: `Bearer ${target.token}`,
                 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
                 'content-type': options.contentType,
+                ...(options.idempotencyKey && { [BACKEND_IDEMPOTENCY_KEY_HEADER]: options.idempotencyKey }),
                 ...(execution.chatId && { 'x-clowdy-chat': execution.chatId }),
                 ...(execution.runId && { 'x-clowdy-run': execution.runId }),
                 ...(execution.ownerUserId && { 'x-clowdy-chat-owner': execution.ownerUserId }),
@@ -189,7 +219,17 @@ async function backendFetch<T>(
     } catch {
         throw new CommandError('unavailable', options.unreachable);
     }
-    const result = await readBackendResponse(response);
+    let result: unknown;
+    try {
+        result = await readBackendResponse(response);
+    } catch (error) {
+        if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429)
+            throw new CommandError(
+                response.status === 409 ? 'conflict' : 'invalid',
+                `The collaboration backend refused the request (${response.status})`
+            );
+        throw error;
+    }
     if (!response.ok) {
         const body =
             result && typeof result === 'object'
@@ -209,7 +249,16 @@ async function backendFetch<T>(
         const message = nested?.message ?? body.message;
         const descriptor = messageDescriptorSchema.safeParse(nested?.messageDescriptor ?? body.messageDescriptor);
         throw new CommandError(
-            code && Object.hasOwn(CODES, code) ? CODES[code]! : 'unavailable',
+            code && Object.hasOwn(CODES, code)
+                ? CODES[code]!
+                : response.status === 409
+                  ? 'conflict'
+                  : response.status >= 400 &&
+                      response.status < 500 &&
+                      response.status !== 408 &&
+                      response.status !== 429
+                    ? 'invalid'
+                    : 'unavailable',
             typeof message === 'string'
                 ? message
                 : `The collaboration backend refused the request (${code ?? response.status})`,
@@ -218,6 +267,411 @@ async function backendFetch<T>(
         );
     }
     return result as T;
+}
+
+/** Short agent read/write deadline; persistent state carries an interrupted request across restarts. */
+export const WORKER_BACKEND_TIMEOUT_MS = 1500;
+const flushing = new WeakMap<WorkerStore, Map<string, Promise<Map<string, unknown>>>>();
+const unavailableAt = new WeakMap<WorkerStore, Map<string, number>>();
+const cacheEpochs = new WeakMap<WorkerStore, Map<string, number>>();
+const writeListeners = new WeakMap<WorkerStore, Map<string, Set<(value: unknown) => void>>>();
+
+function publishWriteResult(store: WorkerStore, backendId: string, key: string, value: unknown): void {
+    const listeners = writeListeners.get(store)?.get(JSON.stringify([backendId, key]));
+    for (const listener of [...(listeners ?? [])]) listener(value);
+}
+
+/** An agent waits for its own acknowledgement for one deadline; the ordered backend flight continues independently. */
+function awaitWorkerWrite(store: WorkerStore, backendId: string, key: string): Promise<Map<string, unknown>> {
+    return new Promise((resolve, reject) => {
+        let byWrite = writeListeners.get(store);
+        if (!byWrite) {
+            byWrite = new Map();
+            writeListeners.set(store, byWrite);
+        }
+        const listenerKey = JSON.stringify([backendId, key]);
+        const listeners = byWrite.get(listenerKey) ?? new Set<(value: unknown) => void>();
+        byWrite.set(listenerKey, listeners);
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout>;
+        const finish = (result: Map<string, unknown>, error?: unknown) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            listeners.delete(receive);
+            if (listeners.size === 0) byWrite.delete(listenerKey);
+            if (error !== undefined) reject(error);
+            else resolve(result);
+        };
+        const receive = (value: unknown) => finish(new Map([[key, value]]));
+        listeners.add(receive);
+        timer = setTimeout(() => finish(new Map()), WORKER_BACKEND_TIMEOUT_MS);
+        void flushWorkerOutbox(store, backendId).then(
+            result => finish(result),
+            error => finish(new Map(), error)
+        );
+    });
+}
+
+function cacheEpoch(store: WorkerStore, scope: string, actor: string, advance = false): number {
+    let epochs = cacheEpochs.get(store);
+    if (!epochs) {
+        epochs = new Map();
+        cacheEpochs.set(store, epochs);
+    }
+    const key = JSON.stringify([scope, actor]);
+    const epoch = (epochs.get(key) ?? 0) + Number(advance);
+    if (advance) epochs.set(key, epoch);
+    return epoch;
+}
+
+function backendUnavailable(store: WorkerStore, backendId: string): void {
+    let failures = unavailableAt.get(store);
+    if (!failures) {
+        failures = new Map();
+        unavailableAt.set(store, failures);
+    }
+    failures.set(backendId, Date.now());
+}
+
+export function workerBackendConnected(store: WorkerStore, backendId: string): void {
+    unavailableAt.get(store)?.delete(backendId);
+}
+
+function restingBackend(store: WorkerStore, backendId: string): boolean {
+    const failed = unavailableAt.get(store)?.get(backendId);
+    return failed !== undefined && Date.now() - failed < 30_000;
+}
+
+export async function flushWorkerOutbox(store: WorkerStore, backendId?: string): Promise<Map<string, unknown>> {
+    if (store.isClosed) return new Map();
+    if (!backendId) {
+        const results = await Promise.all(
+            store.memberships().map(membership => flushWorkerOutbox(store, membership.backendId))
+        );
+        return new Map(results.flatMap(result => [...result]));
+    }
+    let running = flushing.get(store);
+    if (!running) {
+        running = new Map();
+        flushing.set(store, running);
+    }
+    const current = running.get(backendId);
+    if (current) return current;
+    const flight = (async () => {
+        const results = new Map<string, unknown>();
+        const membership = store.membership(backendId);
+        if (!membership) return results;
+        for (;;) {
+            const write = store.queuedWrites(backendId)[0];
+            if (!write) break;
+            try {
+                const value = await backendFetch<unknown>(membership, write.path, write.execution, {
+                    method: write.method,
+                    contentType: 'application/json',
+                    payload: write.body == null ? undefined : JSON.stringify(write.body),
+                    idempotencyKey: write.idempotencyKey,
+                    timeoutMs: WORKER_BACKEND_TIMEOUT_MS,
+                    unreachable: 'The collaboration backend did not answer',
+                });
+                if (store.isClosed) break;
+                const current = store.membership(backendId);
+                if (
+                    !current ||
+                    current.token !== membership.token ||
+                    current.url !== membership.url ||
+                    current.ca !== membership.ca ||
+                    current.machineId !== membership.machineId
+                )
+                    break;
+                workerBackendConnected(store, backendId);
+                const oldId =
+                    write.optimistic && typeof write.optimistic === 'object'
+                        ? (write.optimistic as { id?: string }).id
+                        : undefined;
+                const newId = value && typeof value === 'object' ? (value as { id?: string }).id : undefined;
+                store.db.transaction(() => {
+                    cacheEpoch(store, write.scope, write.actor, true);
+                    if (oldId?.startsWith('pending_') && newId) store.remapCachedId(backendId, oldId, newId);
+                    store.completeWrite(write.sequence);
+                    const prefix = write.scope === 'personal' ? '/v1' : `/v1/spaces/${encodeURIComponent(write.scope)}`;
+                    const cache = { store, backendId, scope: write.scope, actor: write.actor, prefix };
+                    const hasLater = store
+                        .queuedWrites(backendId)
+                        .some(next => next.scope === write.scope && next.actor === write.actor);
+                    const task =
+                        value && typeof value === 'object'
+                            ? ((value as { task?: BackendTask }).task ??
+                              ('statusId' in value ? (value as BackendTask) : undefined))
+                            : undefined;
+                    if (task) {
+                        const board = cachedRead<BackendTaskBoard>(cache, `${prefix}/tasks`);
+                        if (board) {
+                            const optimisticTask = board.tasks.find(item => item.id === task.id);
+                            if (optimisticTask && optimisticTask.key !== task.key)
+                                store.remapCachedId(backendId, optimisticTask.key, task.key);
+                            const reconciled =
+                                hasLater && optimisticTask
+                                    ? {
+                                          ...optimisticTask,
+                                          key: task.key,
+                                          number: task.number,
+                                          createdAt: task.createdAt,
+                                      }
+                                    : task;
+                            board.tasks = [
+                                ...board.tasks.filter(item => item.id !== task.id),
+                                ...(reconciled.archivedAt === null ? [reconciled] : []),
+                            ];
+                            rememberRead(cache, `${prefix}/tasks`, board);
+                            if (!hasLater) {
+                                for (const ref of [task.id, task.key]) {
+                                    const detailPath = `${prefix}/tasks/${encodeURIComponent(ref)}`;
+                                    const previous = cachedRead<BackendTaskDetail>(cache, detailPath);
+                                    rememberRead(cache, detailPath, {
+                                        ...previous,
+                                        task,
+                                        statusCategory: board.statuses.find(status => status.id === task.statusId)
+                                            ?.category,
+                                        comments: previous?.comments ?? [],
+                                        children: previous?.children ?? [],
+                                        dependents: previous?.dependents ?? [],
+                                    });
+                                }
+                            }
+                        }
+                    } else if (!hasLater) {
+                        if (newId && write.path.includes('/memory')) {
+                            const indexPath = `${prefix}/memory`;
+                            const index = cachedRead<{ notes: MemoryNoteSummary[] }>(cache, indexPath) ?? { notes: [] };
+                            index.notes = [...index.notes.filter(note => note.id !== newId), value as MemoryNote];
+                            rememberRead(cache, indexPath, index);
+                            rememberRead(cache, `${indexPath}/${encodeURIComponent(newId)}`, value);
+                        }
+                    }
+                })();
+                const resultKey = JSON.stringify([write.scope, write.actor, write.idempotencyKey]);
+                results.set(resultKey, value);
+                publishWriteResult(store, backendId, resultKey, value);
+            } catch (error) {
+                if (store.isClosed) break;
+                if (!(error instanceof CommandError) || error.code === 'unavailable' || error.code === 'internal') {
+                    backendUnavailable(store, backendId);
+                    break;
+                }
+                store.db.transaction(() => {
+                    cacheEpoch(store, write.scope, write.actor, true);
+                    store.failWrite(write.sequence, error.message);
+                    // A rejected optimistic change must never remain the apparent server truth.
+                    store.clearResponses(backendId, write.scope, write.actor);
+                    for (const next of store.queuedWrites(backendId))
+                        if (next.scope === write.scope && next.actor === write.actor) {
+                            store.failWrite(
+                                next.sequence,
+                                'An earlier queued change was refused; read the backend before retrying'
+                            );
+                            results.set(
+                                JSON.stringify([next.scope, next.actor, next.idempotencyKey]),
+                                new CommandError(
+                                    'conflict',
+                                    'An earlier queued change was refused; read the backend before retrying'
+                                )
+                            );
+                        }
+                    for (const failed of store.queuedWrites(backendId, true)) {
+                        if (failed.state !== 'failed' || failed.scope !== write.scope || failed.actor !== write.actor)
+                            continue;
+                        const provisional =
+                            failed.optimistic && typeof failed.optimistic === 'object'
+                                ? (failed.optimistic as { id?: string }).id
+                                : undefined;
+                        if (
+                            failed.method === 'POST' &&
+                            failed.path.endsWith('/tasks') &&
+                            provisional?.startsWith('pending_')
+                        ) {
+                            store.db.run('DELETE FROM local_task_chats WHERE backendId=? AND spaceId=? AND taskId=?', [
+                                backendId,
+                                write.scope,
+                                provisional,
+                            ]);
+                            store.db.run('DELETE FROM task_cache WHERE backendId=? AND spaceId=? AND id=?', [
+                                backendId,
+                                write.scope,
+                                provisional,
+                            ]);
+                        }
+                    }
+                })();
+                results.set(JSON.stringify([write.scope, write.actor, write.idempotencyKey]), error);
+                for (const [key, result] of results) publishWriteResult(store, backendId, key, result);
+            }
+        }
+        return results;
+    })();
+    running.set(backendId, flight);
+    try {
+        return await flight;
+    } finally {
+        running.delete(backendId);
+    }
+}
+
+async function cachedBackendRequest<T>(
+    target: { url: string; token: string; ca?: string | null },
+    cache: WorkerCacheScope | undefined,
+    execution: BackendExecution,
+    method: BackendMethod,
+    path: string,
+    body?: unknown,
+    timeoutMs = WORKER_BACKEND_TIMEOUT_MS
+): Promise<T> {
+    if (cache) {
+        if (cache.store.isClosed) throw new CommandError('unavailable', 'The backend worker is stopping');
+        const membership = cache.store.membership(cache.backendId);
+        if (
+            !membership ||
+            membership.token !== target.token ||
+            membership.url !== target.url ||
+            membership.ca !== (target.ca ?? null)
+        )
+            throw new CommandError('unauthorized', 'The backend pairing changed; retry with the current membership');
+        const resolve = (value: unknown): unknown => {
+            if (typeof value === 'string') return cache.store.resolveCachedId(cache.backendId, value);
+            if (Array.isArray(value)) return value.map(resolve);
+            if (value && typeof value === 'object')
+                return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolve(item)]));
+            return value;
+        };
+        path = path
+            .split('/')
+            .map(part => {
+                const resolved = cache.store.resolveCachedId(cache.backendId, decodeURIComponent(part));
+                return resolved === decodeURIComponent(part) ? part : encodeURIComponent(resolved);
+            })
+            .join('/');
+        body = resolve(body);
+    }
+    const send = (key?: string) =>
+        backendFetch<T>(target, path, execution, {
+            method,
+            contentType: 'application/json',
+            payload: body === undefined ? undefined : JSON.stringify(body),
+            timeoutMs,
+            idempotencyKey: key,
+            unreachable: 'The collaboration backend did not answer',
+        });
+    if (!cache) return send();
+    const { store, backendId, scope, actor, prefix } = cache;
+    const pending = () => store.queuedWrites(backendId).some(write => write.scope === scope && write.actor === actor);
+    if (method === 'GET') {
+        const epoch = cacheEpoch(store, scope, actor);
+        const fallback = cachedRead<T>(cache, path);
+        if ((pending() || restingBackend(store, backendId)) && fallback !== undefined) {
+            if (fallback === null) throw new CommandError('not_found', 'This item was deleted locally');
+            return fallback;
+        }
+        if (restingBackend(store, backendId))
+            throw new CommandError('unavailable', 'The collaboration backend is temporarily unreachable');
+        try {
+            const value = await send();
+            if (store.isClosed) throw new CommandError('unavailable', 'The backend worker is stopping');
+            workerBackendConnected(store, backendId);
+            // A mutation may have arrived while this read was in flight.
+            const changed = epoch !== cacheEpoch(store, scope, actor);
+            if (!pending() && !changed) rememberRead(cache, path, value);
+            const latest = pending() || changed ? cachedRead<T>(cache, path) : value;
+            if (latest === null) throw new CommandError('not_found', 'This item was deleted locally');
+            return latest ?? value;
+        } catch (error) {
+            if (store.isClosed) throw error;
+            if (error instanceof CommandError && error.code === 'unavailable') {
+                backendUnavailable(store, backendId);
+                const latest = cachedRead<T>(cache, path);
+                if (latest === null) throw new CommandError('not_found', 'This item was deleted locally');
+                if (latest !== undefined) return latest;
+            }
+            throw error;
+        }
+    }
+    if (!cacheMutationEligible(method, path.slice(prefix.length))) {
+        if (restingBackend(store, backendId))
+            throw new CommandError('unavailable', 'The collaboration backend is temporarily unreachable');
+        return send();
+    }
+    const supplied =
+        body && typeof body === 'object' ? (body as { idempotencyKey?: string }).idempotencyKey : undefined;
+    const idempotencyKey = supplied ?? crypto.randomUUID();
+    // Persist before sending: the process may stop after the server commits but before its answer arrives.
+    const write = {
+        backendId,
+        scope,
+        actor,
+        method: method as 'POST' | 'PATCH' | 'DELETE',
+        path,
+        body: JSON.parse(
+            JSON.stringify(
+                method === 'DELETE' || path.endsWith('/local-chats')
+                    ? (body ?? null)
+                    : { ...((body as object) ?? {}), idempotencyKey }
+            )
+        ),
+        idempotencyKey,
+        execution,
+    };
+    const resultKey = JSON.stringify([scope, actor, idempotencyKey]);
+    const existing = store
+        .queuedWrites(backendId, true)
+        .find(item => item.scope === scope && item.actor === actor && item.idempotencyKey === idempotencyKey);
+    if (existing) {
+        const canonical = (value: unknown): string =>
+            JSON.stringify(value, (_key, item) =>
+                item && typeof item === 'object' && !Array.isArray(item)
+                    ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left.localeCompare(right)))
+                    : item
+            );
+        if (
+            existing.method !== write.method ||
+            existing.path !== write.path ||
+            canonical(existing.body) !== canonical(write.body ?? null)
+        )
+            throw new CommandError('conflict', 'This idempotency key already identifies a different queued change');
+        if (existing.state === 'failed')
+            throw new CommandError('conflict', existing.error ?? 'This queued change was refused');
+        const results = restingBackend(store, backendId)
+            ? new Map<string, unknown>()
+            : await awaitWorkerWrite(store, backendId, resultKey);
+        const result = results.get(resultKey);
+        if (result instanceof Error) throw result;
+        if (results.has(resultKey)) return result as T;
+        if (existing.optimistic !== null) return existing.optimistic as T;
+        throw new CommandError('unavailable', 'The change is queued until the backend returns');
+    }
+    let optimistic: unknown;
+    let optimisticError: unknown;
+    store.db.transaction(() => {
+        try {
+            optimistic = optimisticWrite(cache, write);
+        } catch (error) {
+            optimisticError = error;
+        }
+        store.enqueueWrite({ ...write, optimistic: optimistic ?? null });
+        cacheEpoch(store, scope, actor, true);
+    })();
+    const results = restingBackend(store, backendId)
+        ? new Map<string, unknown>()
+        : await awaitWorkerWrite(store, backendId, resultKey);
+    const result = results.get(resultKey);
+    if (result instanceof Error) throw result;
+    if (results.has(resultKey)) return result as T;
+    if (optimistic === undefined) {
+        // Keep uncertain writes durable, but do not pretend a result exists without enough cached state.
+        throw new CommandError(
+            'unavailable',
+            `The change is queued until the backend returns${optimisticError instanceof Error ? `: ${optimisticError.message}` : ''}`
+        );
+    }
+    return optimistic as T;
 }
 
 const physicalClientTrustRequests = z.object({
@@ -314,18 +768,56 @@ export class BackendMemoryClient {
     private constructor(
         private readonly target: { url: string; token: string; ca?: string | null },
         private readonly prefix: string,
-        private readonly execution: BackendExecution
+        private readonly execution: BackendExecution,
+        private readonly cache?: WorkerCacheScope
     ) {}
 
     static space(link: BackendTaskLink, execution: BackendExecution = {}): BackendMemoryClient {
-        return new BackendMemoryClient(link, `/v1/spaces/${encodeURIComponent(link.spaceId)}/memory`, execution);
+        const prefix = `/v1/spaces/${encodeURIComponent(link.spaceId)}`;
+        return new BackendMemoryClient(
+            link,
+            `${prefix}/memory`,
+            execution,
+            link.store && link.backendId
+                ? {
+                      store: link.store,
+                      backendId: link.backendId,
+                      scope: link.spaceId,
+                      actor: execution.ownerUserId ?? '',
+                      prefix,
+                  }
+                : undefined
+        );
     }
 
     static personal(
         membership: { url: string; token: string; ca?: string | null },
-        execution: BackendExecution = {}
+        execution: BackendExecution = {},
+        store?: WorkerStore,
+        backendId?: string
     ): BackendMemoryClient {
-        return new BackendMemoryClient(membership, '/v1/memory', execution);
+        return new BackendMemoryClient(
+            membership,
+            '/v1/memory',
+            execution,
+            store && backendId
+                ? {
+                      store,
+                      backendId,
+                      scope: 'personal',
+                      actor: execution.ownerUserId ?? '',
+                      prefix: '/v1',
+                  }
+                : undefined
+        );
+    }
+
+    cachedList(): { notes: MemoryNoteSummary[] } | undefined {
+        return this.cache ? cachedRead(this.cache, this.prefix) : undefined;
+    }
+
+    rememberIndex(notes: MemoryNoteSummary[]): void {
+        if (this.cache) rememberRead(this.cache, this.prefix, { notes });
     }
 
     list(timeoutMs?: number): Promise<{ notes: MemoryNoteSummary[] }> {
@@ -349,12 +841,14 @@ export class BackendMemoryClient {
     }
 
     #send<T>(method: BackendMethod, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
-        return backendFetch<T>(this.target, `${this.prefix}${path}`, this.execution, {
+        return cachedBackendRequest<T>(
+            this.target,
+            this.cache,
+            this.execution,
             method,
-            contentType: 'application/json',
-            payload: body === undefined ? undefined : JSON.stringify(body),
-            unreachable: 'The collaboration backend did not answer; list the notes again before retrying a change',
-            ...(timeoutMs !== undefined && { timeoutMs }),
-        });
+            `${this.prefix}${path}`,
+            body,
+            timeoutMs
+        );
     }
 }

@@ -4,12 +4,9 @@ import {
     type ActorContext,
     assertProjectAccess,
     canAccessProject,
-    getRunOwner,
-    isOwnerVisible,
     LOCAL_OWNER_ACTOR,
     sqlChatOwnerCondition,
 } from '../actor';
-import { toTaskAttachment } from '../attachments/service';
 import {
     readAutopilotProfiles,
     readBranchPrefix,
@@ -17,9 +14,7 @@ import {
     readMemorySettings,
     readWorktreeStart,
 } from '../db/appSettings';
-import { listArtifactsOfTask } from '../db/artifacts';
-import { listTaskAttachments } from '../db/attachments';
-import { chatIdsOfTask, listChats, listChatTaskLinks } from '../db/chats';
+import { listChats } from '../db/chats';
 import {
     getProjectUiOrder,
     listActorActivityComposerDrafts,
@@ -29,23 +24,11 @@ import {
     listProjectNewChatDrafts,
 } from '../db/clientState';
 import { clean, parseJson } from '../db/json';
-import { listProjects, listStatuses } from '../db/projects';
-import { listRuns, listRunTaskLinks, runIdsOfTask } from '../db/runs';
-import { listLabels } from '../db/taskLabels';
-import { listTasks } from '../db/tasks';
-import { notFound } from '../errors';
+import { listProjects } from '../db/projects';
+import { listRuns } from '../db/runs';
 import { requireProject } from './projects';
-import { findTaskByKey, requireTask } from './tasks';
 
-import type {
-    ActivityChat,
-    ActivityRun,
-    ActivitySnapshot,
-    ProjectSnapshot,
-    RootSnapshot,
-    Task,
-    TaskDetail,
-} from '@clowdy/protocol';
+import type { ActivityChat, ActivityRun, ActivitySnapshot, ProjectSnapshot, RootSnapshot } from '@clowdy/protocol';
 import type { WorkerStore } from '../backend/worker/store';
 import type { Store } from '../store';
 
@@ -147,7 +130,7 @@ export function projectSnapshot(
     return store.read(() => {
         assertProjectAccess(actor, projectId);
 
-        const omitTasks = options?.omitTasks === true;
+        void options;
         const chats = listChats(store.db, projectId, actor);
         const chatIds = new Set(chats.map(chat => chat.id));
         const backendLinks = worker?.projectTaskLinks(projectId, actor.backendId) ?? [];
@@ -155,64 +138,16 @@ export function projectSnapshot(
         return {
             cursor: store.headCursor(),
             project: requireProject(store, projectId),
-            statuses: omitTasks ? [] : listStatuses(store.db, projectId),
-            labels: omitTasks ? [] : listLabels(store.db, projectId),
+            statuses: [],
+            labels: [],
             chats,
-            tasks: omitTasks ? [] : listTasks(store.db, projectId),
+            tasks: [],
             runs: listRuns(store.db, projectId, actor),
-            chatTaskLinks: [
-                ...listChatTaskLinks(store.db, projectId, actor),
-                ...backendLinks.filter(link => chatIds.has(link.chatId)),
-            ],
-            runTaskLinks: listRunTaskLinks(store.db, projectId, actor),
+            chatTaskLinks: backendLinks.filter(link => chatIds.has(link.chatId)),
+            runTaskLinks: [],
             composerDrafts: listProjectComposerDrafts(store.db, projectId, actor),
             newChatDrafts: listProjectNewChatDrafts(store.db, projectId, actor),
             ...(uiOrder && { uiOrder }),
         };
     });
-}
-
-/** A task with its chats, runs and artifacts. The task is read whether or not it is archived: the snapshot has no archived tasks, and this is how a client opens one. */
-export function taskDetail(store: Store, taskId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): TaskDetail {
-    return store.read(() => {
-        const task = requireTask(store, taskId);
-        assertProjectAccess(actor, task.projectId);
-
-        return detailOf(store, task, actor);
-    });
-}
-
-/**
- * `taskDetail` for the task a key such as `CAR-12` names in the project, the archived one too: how a client reads a task it met as a key in a message, with no id to ask
- * for. `not_found` for a project that does not exist and for anything that is not a key of that project (`findTaskByKey`), never `invalid`: a client reads it as "no such task".
- */
-export function taskDetailByKey(
-    store: Store,
-    projectId: string,
-    key: string,
-    actor: ActorContext = LOCAL_OWNER_ACTOR
-): TaskDetail {
-    return store.read(() => {
-        assertProjectAccess(actor, projectId);
-        const task = findTaskByKey(store, requireProject(store, projectId), key);
-
-        if (!task) {
-            throw notFound('Task', key);
-        }
-
-        return detailOf(store, task, actor);
-    });
-}
-
-function detailOf(store: Store, task: Task, actor: ActorContext): TaskDetail {
-    return {
-        taskId: task.id,
-        task,
-        chatIds: chatIdsOfTask(store.db, task.id, actor),
-        runIds: runIdsOfTask(store.db, task.id, actor),
-        artifacts: listArtifactsOfTask(store.db, task.id).filter(
-            artifact => !artifact.runId || isOwnerVisible(getRunOwner(store.db, artifact.runId), actor)
-        ),
-        attachments: listTaskAttachments(store.db, task.id).map(toTaskAttachment),
-    };
 }

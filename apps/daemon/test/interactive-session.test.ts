@@ -96,7 +96,7 @@ const jsonResponse = (body: unknown, status = 200) => Response.json(body, { stat
 
 test.each([
     ['GET', '/v1/projects/p%2Fsecret/git/status', '/v1/projects/:id/git/status'],
-    ['GET', '/v1/projects/git/tasks/secret-task/detail', '/v1/projects/:id/tasks/:id/detail'],
+    ['GET', '/v1/projects/git/tasks/secret-task/detail', 'unclassified'],
     ['POST', '/v1/projects/private/git/pull-requests/archive', '/v1/projects/:id/git/pull-requests/archive'],
     ['GET', '/v1/skills/briefback/update', '/v1/skills/briefback/update'],
     ['GET', '/v1/projects/secret/unknown', 'unclassified'],

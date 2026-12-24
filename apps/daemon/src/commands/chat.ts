@@ -24,7 +24,6 @@ import {
 } from '../domain/chats';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
-import { linkChatTask, requireStartableTask } from '../domain/tasks';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
 import {
     assertChatAvailable,
@@ -41,7 +40,7 @@ import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 
-import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice, Task } from '@clowdy/protocol';
+import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice } from '@clowdy/protocol';
 import type { CachedTask, WorkerStore } from '../backend/worker/store';
 import type { RepositoryFacts } from '../domain/workspaces';
 import type { Store } from '../store';
@@ -167,13 +166,6 @@ export function projectChatRoots(store: Store, projectId: string): string[] {
 const worktreeOf = (choice: ChatWorkspaceChoice | undefined): ChatWorktreeChoice | undefined =>
     choice?.mode === 'main' ? undefined : choice;
 
-/** The task a `chat.create` is for, judged as `task.start` judges it. The async handler asks before git runs: a refusal must not leave a branch switched. */
-function taskOf({ store, runs }: Services, command: CommandOf<'chat.create'>): Task | undefined {
-    return command.taskId
-        ? requireStartableTask(store, runs, command.taskId, { projectId: command.projectId })
-        : undefined;
-}
-
 interface BackendChatTask {
     worker: WorkerStore;
     link: NonNullable<ReturnType<WorkerStore['linkOf']>>;
@@ -220,7 +212,7 @@ function makeChat(
     }
 
     // A chat made for a task is linked to it: its first message assigns the orchestrator (`sendMessage`).
-    let task: CachedTask | Task | undefined;
+    let task: CachedTask | undefined;
     if (backend) {
         if (!sameTaskSource(backend.link, backend.worker.linkOf(project.id)))
             throw unavailable('The backend Space changed while creating the chat. Try again');
@@ -229,7 +221,7 @@ function makeChat(
         assertTaskCanStart(latest);
         task = latest;
     } else {
-        task = taskOf(services, command);
+        if (command.taskId) throw unavailable('Link this project to a backend Space before starting a task');
     }
     const { workspace, taskId: _, ...rest } = command;
     const worktree = worktreeOf(workspace);
@@ -268,8 +260,6 @@ function makeChat(
                 present: true,
             });
         }
-    } else if (task) {
-        linkChatTask(store, project.id, { chatId: chat.id, taskId: task.id });
     }
 
     return chat;
@@ -281,7 +271,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
         if (command.workspace !== undefined) {
             throw new Error('chat.create with a workspace waits for git: run it with executeCommandAsync');
         }
-        if (command.taskId && workerStoreFor(services.config.dataDir).linkOf(command.projectId)) {
+        if (command.taskId) {
             throw new Error('chat.create with a backend task must run with executeCommandAsync');
         }
 
@@ -453,7 +443,8 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         if (!choice) return () => ({ chat: makeChat(services, command, undefined, backend) });
 
         const folder = chatFolder(project, command.folderId);
-        if (!backend) taskOf(services, command);
+        if (command.taskId && !backend)
+            throw unavailable('Link this project to a backend Space before starting a task');
 
         if (choice.mode !== 'main') {
             const actor = services.actor ?? LOCAL_OWNER_ACTOR;
