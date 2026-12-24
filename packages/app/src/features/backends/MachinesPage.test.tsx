@@ -534,8 +534,7 @@ describe('Machines page', () => {
         const remoteRow = container.querySelector('[role="listitem"] [aria-label="Build box"]');
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
-        expect(text(remoteRow)).toContain('Linux');
-        expect(text(remoteRow)).toContain('Cloud');
+        expect(text(remoteRow)).toContain(m.desktop_connections_connected_with_cloud());
     });
 
     it('requires Cloud sign-in before adding a direct SSH connection and opens the form after sign-in', async () => {
@@ -731,8 +730,9 @@ describe('Machines page', () => {
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
         const sshRow = section.querySelector('[role="listitem"] [aria-label="Build server"]')!;
-        expect(text(sshRow)).toContain('deploy@build.example.com:22');
-        expect(text(sshRow)).toContain('SSH');
+        expect(text(sshRow)).toContain(
+            m.desktop_connections_connected_with_ssh_v0({ v0: 'deploy@build.example.com:22' })
+        );
         expect(text(sshRow)).toContain('Online');
 
         const remoteRow = section.querySelector('[role="listitem"] [aria-label="Office Mac"]')!;
@@ -915,6 +915,7 @@ describe('Machines page', () => {
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Teammate box"]')!;
         expect(row).not.toBeNull();
         expect(buttonNamed(row, 'Teammate box actions')).toBeUndefined();
+        expect(buttonNamed(row, m.common_rename())).toBeUndefined();
     });
 
     it('lets the owner rename a paired remote machine and handles validation, pending state, and errors', async () => {
@@ -951,12 +952,7 @@ describe('Machines page', () => {
 
         const openRename = async () => {
             const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="clowdy-linux-2"]')!;
-            await press(buttonNamed(row, 'clowdy-linux-2 actions'));
-            await settle();
-            const renameItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
-                node.textContent?.includes(m.common_rename())
-            );
-            await press(renameItem);
+            await press(buttonNamed(row, m.common_rename()));
             await settle();
             return document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         };
@@ -1117,7 +1113,7 @@ describe('Machines page', () => {
         }
     });
 
-    it('lets the enrolled machine show, refresh and copy a confirmation code from its header', async () => {
+    it('shows and copies a code when a request reaches the enrolled machine', async () => {
         await draw(
             [LOCAL, CLOUD_IN],
             [MINE],
@@ -1127,56 +1123,66 @@ describe('Machines page', () => {
         const requests: BackendClientTrustRequest[] = [];
         daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
         daemon.transport.listPhysicalClientTrustRequests = vi.fn(async () => ({ requests, available: true }));
-        const issue = vi
-            .fn()
-            .mockResolvedValueOnce({ code: 'ABCD-EFGH', expiresAt })
-            .mockResolvedValueOnce({ code: 'JKLM-NPQR', expiresAt });
+        const issue = vi.fn(async () => {
+            requests[0] = { ...requests[0]!, codeRevision: 'issued-here' };
+            return { code: 'ABCD-EFGH', expiresAt, codeRevision: 'issued-here' };
+        });
         daemon.transport.showPhysicalClientTrustCode = issue;
         const writeText = vi.fn().mockResolvedValue(undefined);
         vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
 
+        vi.useFakeTimers();
         const rootStore = new RootStore(daemon.transport);
-        try {
-            await act(async () =>
+        const showSettings = () =>
+            act(async () =>
                 root.render(
                     <RootStoreProvider value={rootStore}>
                         <MachinesPage />
                     </RootStoreProvider>
                 )
             );
-            const showCode = buttonNamed(container, m.web_show_confirmation_code());
-            expect(showCode?.getAttribute('data-variant')).toBe('filled');
-            await press(showCode);
+        try {
+            await showSettings();
+            expect(buttonNamed(container, m.web_show_confirmation_code())).toBeUndefined();
+            expect(buttonNamed(container, m.common_copy())).toBeUndefined();
             expect(issue).not.toHaveBeenCalled();
-            expect(toasts.info).toHaveBeenCalledWith({
-                message: m.desktop_connections_request_code_on_the_device_you_want_to_confirm(),
-            });
 
             requests.push({ id: 'request', clientId: 'client', name: 'Requesting device', expiresAt });
-            await press(showCode);
-            expect(issue).toHaveBeenCalledWith('backend_cloud', 'request');
-            expect(text(container)).not.toContain('Requesting device');
-            expect(buttonNamed(container, m.web_hide_sign_in())).toBeUndefined();
-            expect(buttonNamed(container, m.web_show_confirmation_code())).toBeUndefined();
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            expect(text(container)).toContain('ABCD-EFGH');
 
-            const reload = buttonNamed(container, m.common_reload());
-            const code = buttonNamed(container, 'ABCD-EFGH');
-            expect(reload?.getAttribute('data-variant')).toBe('filling');
-            expect(code?.getAttribute('data-variant')).toBe('filled');
-            expect(reload?.nextElementSibling).toBe(code);
-            await press(reload);
-            await press(buttonNamed(container, 'JKLM-NPQR'));
-            expect(issue).toHaveBeenCalledTimes(2);
-            expect(writeText).toHaveBeenCalledExactlyOnceWith('JKLM-NPQR');
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            await act(async () => root.render(null));
+            await showSettings();
+            await press(buttonNamed(container, m.common_copy()));
+            expect(issue).toHaveBeenCalledExactlyOnceWith('backend_cloud', 'request', true);
+            expect(writeText).toHaveBeenCalledExactlyOnceWith('ABCD-EFGH');
+
+            requests[0] = { ...requests[0]!, codeRevision: 'replaced-elsewhere' };
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            expect(text(container)).not.toContain('ABCD-EFGH');
+            expect(buttonNamed(container, m.common_copy())).toBeUndefined();
+            expect(issue).toHaveBeenCalledTimes(1);
         } finally {
             vi.unstubAllGlobals();
+            vi.useRealTimers();
             rootStore.dispose();
         }
     });
 
-    it('keeps Show code available after approval and uses the trusted account to issue a code', async () => {
+    it('automatically issues a code from a trusted account for another client', async () => {
         const expiresAt = Date.now() + 60_000;
-        const requests: BackendClientTrustRequest[] = [];
+        const requests: BackendClientTrustRequest[] = [
+            { id: 'self-request', clientId: 'desktop:current', name: 'This device', expiresAt },
+            {
+                id: 'previous-request',
+                clientId: 'browser:previous',
+                name: 'Previous device',
+                expiresAt,
+                codeRevision: 'issued-elsewhere',
+            },
+            { id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt },
+        ];
         await draw(
             [LOCAL, CLOUD_IN],
             [MINE],
@@ -1198,28 +1204,58 @@ describe('Machines page', () => {
                     </RootStoreProvider>
                 )
             );
-            const showCode = buttonNamed(container, m.web_show_confirmation_code());
-            expect(showCode).toBeDefined();
-
-            requests.push({ id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt });
-            await press(showCode);
             expect(bridge.request).toHaveBeenCalledWith({
                 connectionId: 'cloud',
                 method: 'POST',
                 path: '/v1/client-trust/code',
-                body: { requestId: 'other-request' },
+                body: { requestId: 'other-request', ifUnissued: true },
             });
-            expect(buttonNamed(container, 'ABCD-EFGH')).toBeDefined();
+            expect(text(container)).toContain('ABCD-EFGH');
             expect(listPhysical).not.toHaveBeenCalled();
         } finally {
             rootStore.dispose();
         }
     });
 
-    it.each([
-        { timing: 'already known', initiallyPending: true, action: m.web_review_sign_in() },
-        { timing: 'found on refresh', initiallyPending: false, action: m.web_show_confirmation_code() },
-    ])('opens Active sessions for a number-matching request $timing', async ({ initiallyPending, action }) => {
+    it('lets an older backend issue a code explicitly once a request arrives', async () => {
+        const expiresAt = Date.now() + 60_000;
+        const requests: BackendClientTrustRequest[] = [
+            { id: 'other-request', clientId: 'browser:other', name: 'Other device', expiresAt },
+        ];
+        await draw(
+            [LOCAL, CLOUD_IN],
+            [MINE],
+            [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }],
+            {
+                'GET /v1/client-trust': () => ok({ id: 'desktop:current', trusted: true, requests, clients: [] }),
+                'POST /v1/client-trust/code': req =>
+                    'ifUnissued' in (req.body as object)
+                        ? { ok: false, status: 400, error: 'invalid', message: 'Unrecognized field' }
+                        : ok({ code: 'ABCD-EFGH', expiresAt }),
+            }
+        );
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        vi.useFakeTimers();
+        const rootStore = new RootStore(daemon.transport);
+        try {
+            await act(async () =>
+                root.render(
+                    <RootStoreProvider value={rootStore}>
+                        <MachinesPage />
+                    </RootStoreProvider>
+                )
+            );
+            await act(async () => vi.advanceTimersByTimeAsync(0));
+            expect(text(container)).not.toContain('ABCD-EFGH');
+            await press(buttonNamed(container, m.desktop_connections_new_code()));
+            expect(text(container)).toContain('ABCD-EFGH');
+        } finally {
+            vi.useRealTimers();
+            rootStore.dispose();
+        }
+    });
+
+    it('opens Active sessions when a number-matching request arrives', async () => {
         const expiresAt = Date.now() + 60_000;
         const numberMatch: BackendClientTrustRequest = {
             id: 'number-request',
@@ -1228,7 +1264,7 @@ describe('Machines page', () => {
             expiresAt,
             numberMatch: {},
         };
-        const requests = initiallyPending ? [numberMatch] : [];
+        const requests: BackendClientTrustRequest[] = [];
         const issueCode = vi.fn(() => ok({ code: 'ABCD-EFGH', expiresAt }));
         await draw(
             [LOCAL, CLOUD_IN],
@@ -1240,6 +1276,7 @@ describe('Machines page', () => {
             }
         );
         daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as SleepMode }));
+        vi.useFakeTimers();
         const rootStore = new RootStore(daemon.transport);
         try {
             await act(async () =>
@@ -1250,13 +1287,14 @@ describe('Machines page', () => {
                 )
             );
 
-            const review = buttonNamed(container, action);
-            requests[0] = numberMatch;
-            await press(review);
+            requests.push(numberMatch);
+            await act(async () => vi.advanceTimersByTimeAsync(10_000));
+            await press(buttonNamed(container, m.web_review_sign_in()));
 
             expect([rootStore.ui.settingsPage, rootStore.ui.settingsAccountSection]).toEqual(['account', 'sessions']);
             expect(issueCode).not.toHaveBeenCalled();
         } finally {
+            vi.useRealTimers();
             rootStore.dispose();
         }
     });
@@ -1277,8 +1315,9 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
-        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
-        expect(sshChip?.getAttribute('data-tone')).toBe('success');
+        expect(text(sshRow)).toContain(
+            m.desktop_connections_connected_with_ssh_v0({ v0: 'deploy@build.example.com:22' })
+        );
         const connected = [...sshRow.querySelectorAll('[data-shape]')].find(node => text(node) === 'Connected');
         expect(connected?.getAttribute('data-tone')).toBe('success');
         expect(text(sshRow)).toContain('Install Clowdy server to run Spaces and agents on this machine');
@@ -1319,8 +1358,7 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
-        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
-        expect(sshChip?.getAttribute('data-tone')).toBeNull();
+        expect(text(sshRow)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
         expect(text(sshRow)).toContain('Key refused');
         expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(1);
         expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
@@ -1455,6 +1493,8 @@ describe('Machines page', () => {
                 })
         );
         await press(buttonNamed(sshRow, 'Update server'));
+        expect(text(sshRow)).toContain(m.desktop_updating());
+        expect(buttonNamed(sshRow, m.desktop_updating())).toBeUndefined();
         ssh.send({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'reconnecting', since: 1000, reason: 'Daemon restarted' } },
@@ -1463,17 +1503,19 @@ describe('Machines page', () => {
         await settle();
         expect(text(sshRow)).toContain(m.desktop_updating());
         expect(text(sshRow)).not.toContain('Online');
-        expect(text(sshRow)).toContain('A new server version is available');
-        expect(buttonNamed(sshRow, 'Updating')?.hasAttribute('data-pending')).toBe(true);
+        expect(text(sshRow)).not.toContain('A new server version is available');
+        expect(buttonNamed(sshRow, m.desktop_updating())).toBeUndefined();
 
-        // Connected/reconnecting row explains why Edit is disabled and allows Remove while updating without Uninstall.
+        // An update blocks Edit and the Uninstall option until it finishes.
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
         const updatingMenu = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
-        const editItem = updatingMenu.find(node => node.textContent?.includes(m.desktop_settings_copy_edit()));
+        const editItem = updatingMenu.find(node =>
+            node.textContent?.includes(m.desktop_connections_edit_ssh_connection())
+        );
         const removeDuringUpdate = updatingMenu.find(node => node.textContent?.includes(m.common_remove()));
         expect(editItem?.getAttribute('aria-disabled')).toBe('true');
-        expect(editItem?.textContent).toContain(m.desktop_connections_disconnect_to_edit());
+        expect(editItem?.textContent).toContain(m.desktop_updating());
         expect(removeDuringUpdate?.getAttribute('aria-disabled')).not.toBe('true');
         await press(removeDuringUpdate);
         await settle();
@@ -1500,6 +1542,9 @@ describe('Machines page', () => {
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
         const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+        expect(
+            menuItems.find(node => node.getAttribute('data-key') === 'edit')?.getAttribute('aria-disabled')
+        ).toBeNull();
         expect(menuItems.some(node => node.textContent?.includes('Uninstall'))).toBe(false);
         const checkItem = menuItems.find(node => node.textContent?.includes('Check for server updates'));
         ssh.checkUpdate.mockResolvedValueOnce({ version: 42, available: false });
@@ -1714,6 +1759,25 @@ describe('Machines page', () => {
         expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
     });
 
+    it('renames an SSH-only device without editing its connection', async () => {
+        const ssh = mockBridge({ environments: [BUILD], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Build server"]')!;
+        expect(text(row)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
+        await press(buttonNamed(row, m.common_rename()));
+        await settle();
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        type(dialog.querySelector<HTMLInputElement>('input[type="text"]')!, 'Compiler');
+        await press(buttonNamed(dialog, m.common_save()));
+        await settle();
+        expect(ssh.save).toHaveBeenCalledExactlyOnceWith({ ...BUILD, name: 'Compiler' });
+        expect(ssh.connect).not.toHaveBeenCalled();
+    });
+
     it('merges SSH and Paired rows via remoteMachineIds, hides Scoped sharing, renames both, and removes all paired registrations', async () => {
         const sshEnv = {
             ...BUILD,
@@ -1760,17 +1824,11 @@ describe('Machines page', () => {
         )!;
         const rows = section.querySelectorAll('[role="listitem"]');
         expect(rows).toHaveLength(1);
-        expect(text(rows[0])).toContain('SSH/Cloud');
+        expect(text(rows[0])).toContain(m.desktop_connections_cloud_and_ssh_v0({ v0: 'deploy@build.example.com:22' }));
         expect(text(rows[0])).toContain('Online');
         expect(text(container)).not.toContain('Scoped sharing');
 
-        await press(buttonNamed(rows[0] as HTMLElement, 'Docker in Cloud actions'));
-        await settle();
-        const menuTexts = Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(el => el.textContent);
-        expect(menuTexts.some(t => t?.includes(m.common_rename()))).toBe(true);
-        expect(menuTexts.some(t => t?.includes('Scoped sharing'))).toBe(false);
-
-        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await press(buttonNamed(rows[0]!, m.common_rename()));
         await settle();
         const renameDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         const input = renameDialog.querySelector<HTMLInputElement>('input[type="text"]')!;
@@ -1790,6 +1848,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(section.querySelector('[role="listitem"]')!, 'Docker 2 Renamed actions'));
         await settle();
+        expect(document.body.querySelector('[role="menuitem"][data-key="rename"]')).toBeNull();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
@@ -1846,8 +1905,8 @@ describe('Machines page', () => {
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker 2"]')!;
         expect(row).not.toBeNull();
         expect(text(row)).toContain('SSH');
-        expect(text(row)).not.toContain('SSH/Cloud');
         expect(text(row)).not.toContain('Cloud');
+        expect(buttonNamed(row, m.common_rename())).toBeUndefined();
         expect(buttonNamed(row, m.web_enter_confirmation_code())).toBeDefined();
 
         await press(buttonNamed(row, 'Docker 2 actions'));
@@ -1907,7 +1966,6 @@ describe('Machines page', () => {
         );
 
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker Locked"]')!;
-        expect(text(row)).not.toContain('SSH/Cloud');
         expect(text(row)).not.toContain('Cloud');
         await press(buttonNamed(row, 'Docker Locked actions'));
         await settle();

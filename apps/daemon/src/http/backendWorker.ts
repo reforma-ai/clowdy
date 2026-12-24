@@ -23,7 +23,10 @@ const pairBody = z.object({
     remoteAccess: z.boolean().optional(),
 });
 const linkBody = z.object({ backendId: z.string().min(1).max(200), spaceId: z.string().min(1).max(200) });
-const clientTrustCodeBody = z.strictObject({ requestId: z.string().min(1).max(200) });
+const clientTrustCodeBody = z.strictObject({
+    requestId: z.string().min(1).max(200),
+    ifUnissued: z.boolean().optional(),
+});
 const confirmDesktopBody = z.strictObject({
     backendUrl: z.string().min(1).max(2048),
     backendCa: z
@@ -77,8 +80,11 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/backend-worker\/client-trust\/([^/]+)\/code$/,
             localOnly: true,
             handle: async (request, _url, [backendId]) => {
-                const { requestId } = await readJson(request, clientTrustCodeBody);
-                const result = await new BackendPhysicalClientTrust(workerStore(), backendId).showCode(requestId);
+                const { requestId, ifUnissued } = await readJson(request, clientTrustCodeBody);
+                const result = await new BackendPhysicalClientTrust(workerStore(), backendId).showCode(
+                    requestId,
+                    ifUnissued
+                );
                 return Response.json(result, { headers: { 'cache-control': 'no-store' } });
             },
         },

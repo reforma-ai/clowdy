@@ -2,6 +2,7 @@ import { MenuItem, MenuSection } from '@clowdy/components/List';
 import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SwitchIndicator } from '@clowdy/components/Switch';
+import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Refresh } from '@clowdy/icons/14';
@@ -139,21 +140,29 @@ export function ServerAutoUpdateMenuSection({
         );
     }
 
+    const unavailable = state.kind === 'unavailable';
+    const description = unavailable
+        ? m.desktop_connections_automatic_updates_unavailable()
+        : state.kind === 'error'
+          ? state.message
+          : undefined;
     return (
         <MenuItem
             id="auto-update"
             text={m.desktop_connections_automatic_updates()}
             icon={<Refresh />}
             shouldCloseOnSelect={false}
-            isDisabled={state.kind === 'unavailable'}
+            isDisabled={unavailable}
+            // Keep the explanation readable while the disabled action label and icon stay muted.
+            style={unavailable ? { opacity: 1, color: 'var(--color-secondary-muted-text)' } : undefined}
             aria-busy={state.kind === 'loading' || undefined}
             stacked={state.kind !== 'loading'}
             description={
-                state.kind === 'unavailable'
-                    ? m.desktop_connections_automatic_updates_unavailable()
-                    : state.kind === 'error'
-                      ? state.message
-                      : undefined
+                description && (
+                    <Text color={unavailable ? 'default' : 'inherit'} whitespace="normal" wrap="anywhere">
+                        {description}
+                    </Text>
+                )
             }
             endAffix={state.kind === 'loading' ? <Spinner size="xs" aria-hidden="true" /> : undefined}
             onAction={state.kind === 'error' ? () => void load() : undefined}

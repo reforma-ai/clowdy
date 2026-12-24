@@ -542,6 +542,7 @@ export class BackendService implements BackendsBridge {
                 .catch(() => undefined);
         }
 
+        if (this.#sshDaemons.get(entry.environmentId) !== entry) return;
         const changed = entry.remoteMachineIds[backendId] !== machineId;
         entry.remoteMachineIds[backendId] = machineId;
         if (changed) await this.#onSshRemoteMachineIds?.(entry.environmentId, { ...entry.remoteMachineIds });

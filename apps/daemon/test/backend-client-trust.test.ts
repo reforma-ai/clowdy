@@ -45,7 +45,10 @@ test('only the enrolled anchor can bootstrap; codes bind to the requesting ident
     );
     expect(request).not.toHaveProperty('numberMatch');
     await expect(store.db.write(tx => trust.physicalCode(tx, f.local.client.token, request.id))).rejects.toThrow();
-    const code = await store.db.write(tx => trust.physicalCode(tx, paired.credential.token, request.id));
+    const code = await store.db.write(tx => trust.physicalCode(tx, paired.credential.token, request.id, true));
+    await expect(
+        store.db.write(tx => trust.physicalCode(tx, paired.credential.token, request.id, true))
+    ).rejects.toMatchObject({ code: 'conflict' });
     expect(await store.db.write(tx => trust.confirm(tx, userId, credentialId, request.id, 'ZZZZ-ZZZZ'))).toBe(false);
     const other = await store.db.write(tx => store.createUser(tx, f.local.admin.principal, 'Other'));
     const otherId = await store.db.read(tx => store.credentialId(tx, other.credential.token));
@@ -140,7 +143,7 @@ test('browser trust survives bearer renewal and revocation invalidates outstandi
 });
 
 test('expiry and verified email recovery bind to the pending client and cannot follow an email change', async () => {
-    const { store, trust, userId, credentialId } = await fixture();
+    const { store, trust, userId, credentialId, paired } = await fixture();
     const request = await store.db.write(tx => trust.request(tx, userId, credentialId));
     await expect(store.db.write(tx => trust.recovery(tx, userId, credentialId, request.id))).rejects.toThrow();
     await store.db.write(tx =>
@@ -154,6 +157,9 @@ test('expiry and verified email recovery bind to the pending client and cannot f
     expect(mail.to).toBe('verified@example.test');
     expect(mail.html).toContain('Подтвердите удалённый доступ');
     expect(mail.html).toContain(`>${code}</p>`);
+    await expect(
+        store.db.write(tx => trust.physicalCode(tx, paired.credential.token, request.id, true))
+    ).rejects.toMatchObject({ code: 'conflict' });
     expect(mail.html).toContain('https://cloud.clowdy.app');
     await store.db.write(tx =>
         tx.execute(`UPDATE account_emails SET email=$1 WHERE "userId"=$2`, ['changed@example.test', userId])

@@ -518,21 +518,57 @@ describe('disconnecting, changing and removing', () => {
         expect(service.state().statuses[first.id]).toMatchObject({ state: 'connected' });
     });
 
-    test('renaming a connected environment keeps the connection; changing where it connects ends it and its trust', async () => {
-        const { service, known } = await setup();
+    test('reconnects an edited SSH target with fresh trust and keeps the connection on rename', async () => {
+        const { service, known, connections } = await setup({ other: { outcome: 'needs-trust' } });
         const { id } = await addEnvironment(service, 'build');
 
         await known.add('build', shownKey, id);
         await service.connect(id);
+        await service.setRemoteMachineIds(id, { cloud: 'machine_build' });
         await service.save({ id, name: 'Renamed', host: 'build' });
 
         expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
+        expect(connections).toHaveLength(1);
 
-        await service.save({ id, name: 'Renamed', host: 'build', port: 2200 });
+        const withNewKey = await service.save({
+            id,
+            name: 'Build with new key',
+            host: 'build',
+            identityFile: '/keys/new',
+        });
+        expect(connections[1]?.environment).toEqual(withNewKey);
+        expect(withNewKey.remoteMachineIds).toEqual({ cloud: 'machine_build' });
+        expect(await known.has('build')).toBe(true);
 
-        expect(service.state().statuses[id]).toBeUndefined();
+        const saved = await service.save({ id, name: 'Renamed', host: 'other', port: 2200 });
+
+        expect(connections[0]?.stopped).toBe(true);
+        expect(connections[1]?.stopped).toBe(true);
+        expect(connections[2]?.environment).toEqual(saved);
+        expect(saved.remoteMachineIds).toBeUndefined();
+        expect(service.state().statuses[id]).toMatchObject({ state: 'needs-trust' });
         expect(await known.has('build')).toBe(false);
     });
+
+    test.each(['settings', 'trust'] as const)(
+        'restores the previous SSH target if writing %s fails during an edit',
+        async failure => {
+            const { service, store, known, connections } = await setup();
+            const { id } = await addEnvironment(service, 'build');
+            await known.add('build', shownKey, id);
+            await service.connect(id);
+            const error = new Error('Could not write the file');
+            if (failure === 'settings') vi.spyOn(store, 'save').mockRejectedValueOnce(error);
+            else vi.spyOn(known, 'removeEnvironment').mockRejectedValueOnce(error);
+
+            await expect(service.save({ id, host: 'other' })).rejects.toThrow(error);
+
+            expect(store.get(id)?.host).toBe('build');
+            expect(connections[1]?.environment.host).toBe('build');
+            expect(service.state().statuses[id]).toMatchObject({ state: 'connected' });
+            expect(await known.has('build')).toBe(true);
+        }
+    );
 
     test('refuses an environment with a hostile field, and stores nothing of it', async () => {
         const { service, store } = await setup();
@@ -877,7 +913,8 @@ test('pairs connected SSH environments into the local backend and revokes remove
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
     expect(pairDaemon).toHaveBeenCalledWith(
         expect.objectContaining({ id: env.id, name: 'Build GPU' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 })
+        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5500 }),
+        expect.any(Function)
     );
 
     // Local backend restarting on a new port re-wires the SSH tunnel and re-pairs it.
@@ -907,7 +944,8 @@ test('calls pairDaemon without a relayPort when no local backend is running, the
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(1));
     expect(pairDaemon).toHaveBeenCalledWith(
         expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.not.objectContaining({ relayPort: expect.any(Number) })
+        expect.not.objectContaining({ relayPort: expect.any(Number) }),
+        expect.any(Function)
     );
 
     backendPort = 5600;
@@ -917,7 +955,8 @@ test('calls pairDaemon without a relayPort when no local backend is running, the
     await vi.waitFor(() => expect(pairDaemon).toHaveBeenCalledTimes(2));
     expect(pairDaemon).toHaveBeenLastCalledWith(
         expect.objectContaining({ id: env.id, name: 'Cloud Only SSH' }),
-        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 })
+        expect.objectContaining({ relayPort: 45100, reverseLocalPort: 5600 }),
+        expect.any(Function)
     );
 });
 
@@ -1150,6 +1189,7 @@ test('persists detected distro from connected health, preserves it on rename, an
     // Changing the host clears the previous host's detected distro.
     await service.save({ id: env.id, host: 'other-host', name: 'Other build' });
     expect(store.get(env.id)?.distro).toBeUndefined();
+    expect(service.state().statuses[env.id]).toBeUndefined();
 });
 
 test('setRemoteMachineIds emits updated state on change and skips redundant emits', async () => {

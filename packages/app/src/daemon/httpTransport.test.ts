@@ -1103,14 +1103,14 @@ describe('HttpTransport over the interactive socket', () => {
     it('sends physical confirmation requests directly over the local daemon HTTP connection', async () => {
         const { transport, sockets, http } = setup();
         await transport.listPhysicalClientTrustRequests('backend/test');
-        await transport.showPhysicalClientTrustCode('backend/test', 'request-test');
+        await transport.showPhysicalClientTrustCode('backend/test', 'request-test', true);
 
         expect(sockets).toHaveLength(0);
         expect(http.map(call => new URL(call.url).pathname)).toEqual([
             '/v1/backend-worker/client-trust/backend%2Ftest',
             '/v1/backend-worker/client-trust/backend%2Ftest/code',
         ]);
-        expect(http[1]?.init).toMatchObject({ method: 'POST', body: '{"requestId":"request-test"}' });
+        expect(http[1]?.init).toMatchObject({ method: 'POST', body: '{"requestId":"request-test","ifUnissued":true}' });
     });
 
     it.each([{ isLocal: false }, { backendTunnel: true }])(

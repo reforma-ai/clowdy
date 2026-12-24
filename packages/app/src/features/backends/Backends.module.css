@@ -188,13 +188,6 @@
     gap: var(--spacing-md);
 }
 
-.deviceCard {
-    display: flex;
-    flex-direction: column;
-    padding: var(--spacing-lg);
-    gap: var(--spacing-lg);
-}
-
 .computerHeader {
     display: flex;
     align-items: center;
@@ -211,7 +204,7 @@
     min-width: 0;
 }
 
-.computerNameRow {
+.deviceName {
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);
@@ -222,10 +215,11 @@
     --clowdy-button-color: var(--color-secondary-muted-text);
     --clowdy-button-opacity: 0.65;
     --clowdy-button-opacity--hover: 1;
+
+    flex-shrink: 0;
 }
 
-.computerHeader:hover .renameDeviceButton,
-.computerHeader:focus-within .renameDeviceButton {
+:is(.computerHeader, .pairedRow):is(:hover, :focus-within) .renameDeviceButton {
     --clowdy-button-opacity: 1;
 }
 
@@ -287,13 +281,6 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    min-width: 0;
-}
-
-.pairedNameRow {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
     min-width: 0;
 }
 

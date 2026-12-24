@@ -712,7 +712,11 @@ export interface Transport {
     /** Reads pending client confirmation requests from this computer's saved enrollment. */
     listPhysicalClientTrustRequests: (backendId: string) => Promise<WorkerPhysicalClientTrustRequests>;
     /** Issues and displays a confirmation code from this computer's saved enrollment. */
-    showPhysicalClientTrustCode: (backendId: string, requestId: string) => Promise<WorkerPhysicalClientTrustCode>;
+    showPhysicalClientTrustCode: (
+        backendId: string,
+        requestId: string,
+        ifUnissued?: boolean
+    ) => Promise<WorkerPhysicalClientTrustCode>;
     /** Redeems a one-time code a member made on the backend: this daemon becomes a machine of it. Refused with the backend's own reason. */
     pairBackendWorker: (request: WorkerBackendPairRequest) => Promise<WorkerBackendPairResult>;
     /** Leaves a backend on this computer only: its membership and the links to it go; the backend keeps its data. */

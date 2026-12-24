@@ -253,8 +253,8 @@ export function EnvironmentCard({
                         iconOnly
                         aria-label={m.desktop_connections_edit_v0({ v0: environment.name })}
                         tooltip={m.desktop_settings_copy_edit()}
-                        isDisabled={live || waiting}
-                        disabledReason={m.desktop_connections_disconnect_to_edit()}
+                        isDisabled={isInstalling || isUpdating}
+                        disabledReason={isUpdating ? m.desktop_updating() : m.desktop_installing()}
                         onPress={() => openEnvironmentDialog({ bridge, environment })}
                     >
                         <EditPen />

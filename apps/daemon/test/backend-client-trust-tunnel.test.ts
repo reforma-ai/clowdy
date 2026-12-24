@@ -23,7 +23,9 @@ test('account trust gates enabled hosts and revocation permanently ends the old 
     const request = await (await post(second.token, '/v1/client-trust/request', { name: 'Second client' })).json();
     const pending = await (await f.call(f.client.token, '/v1/client-trust')).json();
     expect(pending.requests).toContainEqual(request);
-    const code = await (await post(f.client.token, '/v1/client-trust/code', { requestId: request.id })).json();
+    const codeRequest = { requestId: request.id, ifUnissued: true };
+    const code = await (await post(f.client.token, '/v1/client-trust/code', codeRequest)).json();
+    expect((await post(f.client.token, '/v1/client-trust/code', codeRequest)).status).toBe(409);
     expect(
         (await post(second.token, '/v1/client-trust/confirm', { requestId: request.id, code: code.code })).status
     ).toBe(200);

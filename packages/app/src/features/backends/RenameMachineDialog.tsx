@@ -27,41 +27,45 @@ export function openRenameMachineDialog(
     machine: Pick<BackendMachineView, 'id' | 'name'>,
     options?: RenameMachineOptions
 ): void {
-    const title = m.desktop_connections_rename_v0({ v0: machine.name });
+    openRenameDeviceDialog(
+        machine.name,
+        async next => {
+            await renameMachine(store, connection, machine, next);
+            await options?.onRenamed?.(next);
+        },
+        options?.maxLength
+    );
+}
+
+export function openRenameDeviceDialog(
+    name: string,
+    onRename: (name: string) => Promise<void>,
+    maxLength = MAX_MACHINE_NAME_LENGTH
+): void {
+    const title = m.desktop_connections_rename_v0({ v0: name });
     openFormDialog({
         width: 420,
         ariaLabel: title,
-        component: (
-            <RenameMachineForm
-                store={store}
-                connection={connection}
-                machine={machine}
-                title={title}
-                options={options}
-            />
-        ),
+        component: <RenameMachineForm currentName={name} title={title} maxLength={maxLength} onRename={onRename} />,
     });
 }
 
 function RenameMachineForm({
-    store,
-    connection,
-    machine,
+    currentName,
     title,
-    options,
+    maxLength,
+    onRename,
 }: {
-    store: Backends;
-    connection: BackendConnection;
-    machine: Pick<BackendMachineView, 'id' | 'name'>;
+    currentName: string;
     title: string;
-    options?: RenameMachineOptions;
+    maxLength: number;
+    onRename: (name: string) => Promise<void>;
 }) {
     const { modal } = useModalContext();
-    const [name, setName] = useState(machine.name);
+    const [name, setName] = useState(currentName);
     const [nameError, setNameError] = useState<string>();
     const [failure, setFailure] = useState<string | Error>('');
     const [isPending, setIsPending] = useState(false);
-    const maxLength = options?.maxLength ?? MAX_MACHINE_NAME_LENGTH;
 
     const submit = async () => {
         if (isPending) return;
@@ -74,7 +78,7 @@ function RenameMachineForm({
             setNameError(m.desktop_connections_use_v0_characters_or_fewer({ v0: maxLength }));
             return;
         }
-        if (next === machine.name) {
+        if (next === currentName) {
             modal.cancel();
             return;
         }
@@ -85,8 +89,7 @@ function RenameMachineForm({
         modal.setDismissable(false);
 
         try {
-            await renameMachine(store, connection, machine, next);
-            await options?.onRenamed?.(next);
+            await onRename(next);
             modal.setDismissable(true);
             modal.cancel();
         } catch (error) {

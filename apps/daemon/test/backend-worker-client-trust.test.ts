@@ -31,7 +31,9 @@ test('physical client confirmation uses the enrolled credential only for direct 
                 return Response.json({ confirmed: true, token });
             }
             expect(pathname).toBe('/v1/client-trust/physical-code');
-            expect(await request.json()).toEqual({ requestId: pending.id });
+            expect(await request.json()).toEqual(
+                calls.length === 2 ? { requestId: pending.id, ifUnissued: true } : { requestId: pending.id }
+            );
             return Response.json({ ...code, token });
         },
     });
@@ -81,7 +83,10 @@ test('physical client confirmation uses the enrolled credential only for direct 
         const listed = await fetch(`${url}${listPath}`, { headers: codeInput.headers });
         expect(listed.headers.get('cache-control')).toBe('no-store');
         expect(await listed.json()).toEqual({ requests: [pending] });
-        const shown = await fetch(`${url}${codePath}`, codeInput);
+        const shown = await fetch(`${url}${codePath}`, {
+            ...codeInput,
+            body: JSON.stringify({ requestId: pending.id, ifUnissued: true }),
+        });
         expect(shown.headers.get('cache-control')).toBe('no-store');
         expect(await shown.json()).toEqual(code);
         const confirmed = await fetch(`${url}${confirmPath}`, confirmInput(upstream.url.origin, 'machine_test'));

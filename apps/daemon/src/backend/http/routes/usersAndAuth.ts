@@ -24,6 +24,7 @@ const clientTrustRequestSchema = z.strictObject({
 const clientTrustRequestIdSchema = z.strictObject({
     requestId: z.string(),
 });
+const clientTrustCodeSchema = clientTrustRequestIdSchema.extend({ ifUnissued: z.boolean().optional() });
 
 const clientTrustConfirmSchema = z.strictObject({
     requestId: z.string(),
@@ -139,8 +140,8 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             async ({ tx, actor, credentialId, body }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');
                 limiter.consume(`client-trust:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
-                const { requestId } = parseJson(body, clientTrustRequestIdSchema);
-                return await clientTrust.code(tx, actor.userId, credentialId, requestId);
+                const { requestId, ifUnissued } = parseJson(body, clientTrustCodeSchema);
+                return await clientTrust.code(tx, actor.userId, credentialId, requestId, ifUnissued);
             },
         ],
         [
@@ -188,8 +189,8 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             ({ tx, actor, token, body }) => {
                 if (actor.kind !== 'worker') throw new BackendError('forbidden');
                 limiter.consume(`physical-trust:${actor.machineId}`, AUTH_RATE_ACCOUNT_LIMIT);
-                const { requestId } = parseJson(body, clientTrustRequestIdSchema);
-                return clientTrust.physicalCode(tx, token, requestId);
+                const { requestId, ifUnissued } = parseJson(body, clientTrustCodeSchema);
+                return clientTrust.physicalCode(tx, token, requestId, ifUnissued);
             },
         ],
         [

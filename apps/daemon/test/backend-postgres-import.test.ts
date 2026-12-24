@@ -351,13 +351,15 @@ postgres('PostgreSQL snapshot import', () => {
             `);
         });
         await importSqliteSnapshot(sql, snapshot);
-        await sql`ALTER TABLE client_trust_requests DROP COLUMN "matchNumber", DROP COLUMN "matchAttempts"`;
+        await sql`ALTER TABLE client_trust_requests
+            DROP COLUMN "matchNumber", DROP COLUMN "matchAttempts", DROP COLUMN "codeRevision"`;
         await sql`UPDATE clowdy_postgres_schema SET version=34`;
         await migratePostgres(sql);
 
-        const requests = await sql`SELECT id,hash,"matchNumber","matchAttempts" FROM client_trust_requests`;
+        const requests =
+            await sql`SELECT id,hash,"matchNumber","matchAttempts","codeRevision" FROM client_trust_requests`;
         expect(Array.from(requests)).toEqual([
-            { id: 'pending', hash: 'already-issued-hash', matchNumber: null, matchAttempts: 0n },
+            { id: 'pending', hash: 'already-issued-hash', matchNumber: null, matchAttempts: 0n, codeRevision: null },
         ]);
     });
 

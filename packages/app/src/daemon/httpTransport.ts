@@ -1576,9 +1576,16 @@ export class HttpTransport implements Transport {
         return this.#read(ROUTES.backendWorkerClientTrust(backendId));
     }
 
-    async showPhysicalClientTrustCode(backendId: string, requestId: string): Promise<WorkerPhysicalClientTrustCode> {
+    async showPhysicalClientTrustCode(
+        backendId: string,
+        requestId: string,
+        ifUnissued?: boolean
+    ): Promise<WorkerPhysicalClientTrustCode> {
         this.#requireLocalClientTrust();
-        return this.#write(ROUTES.backendWorkerClientTrustCode(backendId), { requestId });
+        return this.#write(ROUTES.backendWorkerClientTrustCode(backendId), {
+            requestId,
+            ...(ifUnissued && { ifUnissued }),
+        });
     }
 
     #requireLocalClientTrust(): void {

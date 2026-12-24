@@ -113,16 +113,16 @@ export function localPlatform(
     return 'darwin';
 }
 
-/** The platform, and for a machine that is offline when it was last seen. */
-export function machineDescription(
-    machine: Pick<BackendMachineView, 'platform' | 'online' | 'lastSeenAt'>,
+/** Cloud connectivity and, for an offline device, when it was last seen. */
+export function cloudMachineDescription(
+    machine: Pick<BackendMachineView, 'online' | 'lastSeenAt'>,
     now: number
 ): string {
-    const platform = platformLabel(machine.platform);
-
-    return machine.online || machine.lastSeenAt === null
-        ? platform
-        : m.desktop_connections__v0_last_seen_v1({ v0: platform, v1: formatAgo(machine.lastSeenAt, now) });
+    if (machine.online) return m.desktop_connections_connected_with_cloud();
+    const route = m.desktop_connections_via_cloud();
+    return machine.lastSeenAt === null
+        ? route
+        : m.desktop_connections__v0_last_seen_v1({ v0: route, v1: formatAgo(machine.lastSeenAt, now) });
 }
 
 /** This computer's membership on a backend, or nothing when it never paired with it. */

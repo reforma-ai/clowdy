@@ -45,7 +45,11 @@ export interface RemoteServiceDeps extends Omit<ConnectionDeps, 'timings'> {
     /** Called when an SSH tunnel closes so dependent workspace proxies can fall back or stop. */
     daemonDisconnected?: (environmentId: string) => void;
     /** Pairs a connected SSH daemon into the local and remote backends through its tunnel. */
-    pairDaemon?: (environment: RemoteEnvironment, address: DaemonAddress) => Promise<{ machineId?: string } | void>;
+    pairDaemon?: (
+        environment: RemoteEnvironment,
+        address: DaemonAddress,
+        isCurrent: () => boolean
+    ) => Promise<{ machineId?: string } | void>;
     /** Cleans up an enrolled machine on the local backend when its SSH entry is removed. */
     onMachineRemoved?: (machineId: string) => Promise<void> | void;
     /** For tests: how a connection is made. */
@@ -154,6 +158,21 @@ export class RemoteService implements RemoteActions {
             const validated = store.validate(rawInput);
             const sameTarget =
                 before !== undefined && connectionKey({ ...validated, id: before.id }) === connectionKey(before);
+            const changedTarget = before !== undefined && !sameTarget;
+            const sameMachine =
+                before !== undefined &&
+                before.host === validated.host &&
+                before.port === validated.port &&
+                before.user === validated.user &&
+                before.dataDir === validated.dataDir;
+            if (
+                changedTarget &&
+                (this.#installingId === before.id ||
+                    this.#updatingId === before.id ||
+                    this.#uninstallingId === before.id)
+            ) {
+                throw new RemoteInputError('Wait for the server operation to finish before editing the SSH connection');
+            }
             const preserved: Record<string, unknown> =
                 typeof rawInput === 'object' && rawInput !== null
                     ? {
@@ -162,25 +181,53 @@ export class RemoteService implements RemoteActions {
                               (rawInput as { autoConnect?: unknown }).autoConnect === undefined && {
                                   autoConnect: false,
                               }),
-                          ...(before?.remoteMachineIds &&
+                          ...(sameMachine &&
+                              before.remoteMachineIds &&
                               (rawInput as { remoteMachineIds?: unknown }).remoteMachineIds === undefined && {
                                   remoteMachineIds: before.remoteMachineIds,
                               }),
-                          ...(sameTarget &&
+                          ...(sameMachine &&
                               before?.distro &&
                               (rawInput as { distro?: unknown }).distro === undefined && {
                                   distro: before.distro,
                               }),
+                          ...(before && !sameMachine && { remoteMachineIds: undefined, distro: undefined }),
                       }
                     : (rawInput as Record<string, unknown>);
-            const saved = await store.save(preserved);
 
-            if (before && connectionKey(before) !== connectionKey(saved)) {
-                if (before.host !== saved.host || before.port !== saved.port) await known.removeEnvironment(saved.id);
-                if (this.#connections.has(saved.id)) await this.#end(saved.id);
+            if (changedTarget) {
+                const reconnect = this.#connections.has(before.id);
+                const generation = this.#generation(before.id);
+                this.#clearCheck(before.id);
+                if (reconnect) await this.#end(before.id);
                 await closeControlMaster(this.#deps.runner, before, this.#deps.paths);
+
+                let saved: RemoteEnvironment | undefined;
+                try {
+                    saved = await store.save(preserved);
+                    if (before.host !== saved.host || before.port !== saved.port)
+                        await known.removeEnvironment(saved.id);
+                } catch (error) {
+                    try {
+                        if (saved) await store.save(before);
+                        if (reconnect && generation === this.#generation(before.id)) {
+                            await this.#connect(before.id).catch(() => undefined);
+                        }
+                    } finally {
+                        this.#emit();
+                    }
+                    throw error;
+                }
+                if (!sameMachine) this.#machineIds.delete(saved.id);
+                if (generation === this.#generation(saved.id)) {
+                    this.#bumpGeneration(saved.id);
+                    if (reconnect && saved.autoConnect !== false) await this.#connect(saved.id);
+                }
+                this.#emit();
+                return saved;
             }
 
+            const saved = await store.save(preserved);
             this.#emit();
 
             return saved;
@@ -742,7 +789,7 @@ export class RemoteService implements RemoteActions {
             .then(async () => {
                 if (this.#disposed || this.#connections.get(environment.id) !== connection) return;
                 if (this.#pairedSignatures.get(environment.id) === signature) return;
-                const result = await pairDaemon(environment, address);
+                const result = await pairDaemon(environment, address, () => this.address(environment.id) === address);
                 if (this.#disposed || this.#connections.get(environment.id) !== connection) return;
                 this.#pairedSignatures.set(environment.id, signature);
                 if (result?.machineId) this.#machineIds.set(environment.id, result.machineId);

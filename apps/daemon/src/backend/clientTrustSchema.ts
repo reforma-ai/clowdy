@@ -27,3 +27,8 @@ export const CLIENT_NUMBER_MATCH_SCHEMA = `
 ALTER TABLE client_trust_requests ADD COLUMN "matchNumber" TEXT;
 ALTER TABLE client_trust_requests ADD COLUMN "matchAttempts" INTEGER NOT NULL DEFAULT 0;
 `;
+
+/** v36: identify code replacements without exposing a digest of the code. */
+export const CLIENT_CODE_REVISION_SCHEMA = `
+ALTER TABLE client_trust_requests ADD COLUMN "codeRevision" TEXT;
+`;
