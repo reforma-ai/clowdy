@@ -12,6 +12,8 @@ import { openEffects } from '../openWith';
 
 import type { WorktreeInfo } from '@clowdy/protocol';
 
+export type BranchComparison = Pick<WorktreeInfo, 'branch' | 'comparisonAhead'>;
+
 /** Every chat observing the same branch shares its PR state and opens the latest open PR. */
 export function BranchPullRequestBadge({
     branchKey,
@@ -28,7 +30,7 @@ export function BranchPullRequestBadge({
     hoverOnly?: boolean;
     /** The room the row gives it, and the colours of its states (`data-pr-state`, `data-stale`). */
     className?: string;
-    worktree?: WorktreeInfo;
+    worktree?: BranchComparison;
 }) {
     const [row, setRow] = useState<HTMLElement | null>(null);
     // Observe the row even before the badge has anything to render.
