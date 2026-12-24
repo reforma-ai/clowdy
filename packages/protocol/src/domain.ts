@@ -1220,6 +1220,35 @@ export interface TaskComment {
     editedAt?: number;
 }
 
+export type TaskEventField =
+    | 'title'
+    | 'description'
+    | 'status'
+    | 'priority'
+    | 'estimate'
+    | 'assignee'
+    | 'parent'
+    | 'labels'
+    | 'dependencies'
+    | 'references';
+
+export type TaskEventKind = 'created' | 'edited' | 'archived' | 'restored';
+
+/** A durable, attributed entry in a task's chronological timeline (creation, field edits, archive/restore). */
+export interface TaskEvent {
+    id: string;
+    taskId: TaskId;
+    actor: Actor;
+    kind: TaskEventKind;
+    /** Which field changed when `kind === 'edited'`. */
+    field?: TaskEventField;
+    /** Human-readable previous value when applicable (status name, priority, assignee, etc.). */
+    from?: string;
+    /** Human-readable new value when applicable. */
+    to?: string;
+    createdAt: number;
+}
+
 /**
  * A file a task keeps: the bytes are the daemon's, the task is the owner of the link. Attachments are not on `Task` and not in the project snapshot:
  * a client reads them from `TaskDetail.attachments` and follows `task.attachment.upserted` and `task.attachment.deleted` after that.

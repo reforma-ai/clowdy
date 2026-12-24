@@ -6,7 +6,16 @@ import type {
     BackendTaskRetentionPreview,
     BackendTaskRetentionSettings,
 } from './backendSettings';
-import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority, TaskStatusCategory } from './domain';
+import type {
+    AiMember,
+    Run,
+    TaskAssignee,
+    TaskEstimate,
+    TaskEventField,
+    TaskEventKind,
+    TaskPriority,
+    TaskStatusCategory,
+} from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -449,11 +458,22 @@ export interface BackendTaskAttachment {
     createdAt: number;
     createdBy: BackendActor;
 }
+export interface BackendTaskEvent {
+    id: string;
+    taskId: string;
+    actor: BackendActor;
+    kind: TaskEventKind;
+    field?: TaskEventField;
+    from?: string;
+    to?: string;
+    createdAt: number;
+}
 export interface BackendTaskDetail {
     task: BackendTask;
     statusCategory?: TaskStatusCategory;
     comments: BackendTaskComment[];
     attachments?: BackendTaskAttachment[];
+    events?: BackendTaskEvent[];
     children: string[];
     dependents: string[];
 }

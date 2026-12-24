@@ -578,6 +578,8 @@ export interface TaskDetail {
     artifacts: import('./domain').Artifact[];
     /** The files the task holds, oldest first; `[]` when none. */
     attachments: import('./domain').TaskAttachment[];
+    /** Durable chronological task events, oldest first. */
+    events?: import('./domain').TaskEvent[];
     /** Live checkout state, resolved from the space's registered Git worktrees. */
     locationStates?: TaskLocationState[];
 }
