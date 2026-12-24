@@ -18,15 +18,15 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Depends on** None
 
-- [ ] Split signed candidate discovery from download and installation and keep periodic updates on the shared path.
-- [ ] Expose owner-only check and apply operations through the daemon and its Cloud workspace transport. Use `GET /v1/server-update` for installed and available versions plus persisted update state, and `POST /v1/server-update` with the selected numeric `version` for explicit apply. Return unsupported distinctly and report busy, running, successful and failed operations.
-- [ ] Reuse the existing installer, admission lock and rollback and ensure its process survives restarting the daemon. Keep Cloud authorization at least as restrictive as the existing preference and keep internal preparation local-only.
+- [x] Split signed candidate discovery from download and installation and keep periodic updates on the shared path.
+- [x] Expose owner-only check and apply operations through the daemon and its Cloud workspace transport. Use `GET /v1/server-update` for installed and available versions plus persisted update state, and `POST /v1/server-update` with the selected numeric `version` for explicit apply. Return unsupported distinctly and report busy, running, successful and failed operations.
+- [x] Reuse the existing installer, admission lock and rollback and ensure its process survives restarting the daemon. Keep Cloud authorization at least as restrictive as the existing preference and keep internal preparation local-only.
 
 **Files** `apps/daemon/server/auto-update-download.ts`, `apps/daemon/server/clowdy-server.sh`, `apps/daemon/server/ctl.ts`, `apps/daemon/src/http/routes.ts` and the server update route authorization and protocol entries in `packages/protocol/src/api.ts` and `packages/protocol/src/backendWorkspace.ts`. Reuse focused daemon and server tests.
 
 **Verify** Run focused daemon/server tests for metadata-only discovery, candidate validation, local and Cloud authorization, idle admission and update results.
 
-**Commits** None yet.
+**Commits** `c941817c2` implements the host API, Dev release-source contract and managed installer. [Evidence](stage-1-evidence.md) records the focused suites and the disposable systemd launcher check. Complete supported-host HTTP installation with a signed release remains for integration.
 
 ## Stage 2 — Dev release publication
 
@@ -63,7 +63,7 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Task** `CLO-884`
 
-**Depends on** Stages 1 and 3
+**Depends on** Stage 1 for the shared controls and Stage 3 for desktop transport wiring.
 
 - [ ] Route check, update and preference controls through one UI to the host updater. Prefer the direct route for a connected SSH/Cloud device and retain Cloud as its other route. Pure SSH and pure Cloud use the same availability and progress states.
 - [ ] Report unsupported hosts with a reason, reconcile the result after reboot and document current availability. Preserve the running Dev checkout, existing Cloud permissions and connections.

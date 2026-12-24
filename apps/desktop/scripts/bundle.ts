@@ -7,7 +7,7 @@
  *   daemon/main.js, mcp-stdio.js, clowdy.js   the daemon and the two programs an agent starts, run by the Bun the shell ships (`bun-runtime.ts`)
  *   system-skills/                        the system skills plugin: `.claude-plugin/plugin.json` and `skills/`
  *
- * Its version is the number of first-parent commits on the branch it was built from: it grows with every commit on
+ * Its version is the number of reachable commits on the branch it was built from: it grows with every commit on
  * `main`, and a shell built from the same commit carries the same number.
  */
 
@@ -35,7 +35,7 @@ export async function bundleVersion(): Promise<number> {
         );
     }
 
-    return Number((await $`git rev-list --first-parent --count HEAD`.cwd(repoRoot).text()).trim());
+    return Number((await $`git rev-list --count HEAD`.cwd(repoRoot).text()).trim());
 }
 
 export async function bundleInfo(): Promise<BundleInfo> {

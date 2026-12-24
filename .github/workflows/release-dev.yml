@@ -1,0 +1,65 @@
+name: Release Dev bundles
+
+on:
+    schedule:
+        - cron: '23 6 * * *'
+    workflow_dispatch: {}
+
+# A running publish completes before another starts. Archives stay available for clients holding an older manifest.
+concurrency:
+    group: release-dev
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    publish:
+        runs-on: ubuntu-latest
+        # The signing key lives in this environment, which only main (and next) may use.
+        environment: desktop-release
+        permissions:
+            contents: write
+        env:
+            CLOWDY_RELEASE_CHANNEL: dev
+        steps:
+            # Full history and tags: the bundle version counts all reachable commits, and the shell's files are compared with its release tag.
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: next
+                  fetch-depth: 0
+            # Vite runs on the runner's Node.
+            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+              with:
+                  node-version: 24
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - run: bun install --frozen-lockfile
+            - id: revision
+              name: Skip an already published revision
+              run: bun apps/desktop/scripts/publish-ota.ts --check-dev
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
+            - name: Build archives without the signing key
+              if: steps.revision.outputs.build == 'true'
+              run: bun apps/desktop/scripts/publish-ota.ts --prepare-bootstrap "$RUNNER_TEMP/ota"
+              env:
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
+            - name: Sign and verify archives
+              if: steps.revision.outputs.build == 'true'
+              run: bun apps/desktop/scripts/publish-ota.ts --sign-bootstrap "$RUNNER_TEMP/ota"
+              env:
+                  CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_DEV_OTA_SIGNING_KEY }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
+            - name: Publish verified archives
+              if: steps.revision.outputs.build == 'true'
+              run: bun apps/desktop/scripts/publish-ota.ts --publish-prepared "$RUNNER_TEMP/ota"
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
