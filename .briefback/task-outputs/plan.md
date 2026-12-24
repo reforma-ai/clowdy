@@ -52,49 +52,52 @@
 
 **Depends on:** Stage 1 (`CLO-916`).
 **Stage task:** `CLO-917`
-**Assignment:** Delegated `code` thread.
+**Assignment:** Delegated `code` thread (`cht_01MAMJZV855CHGX1C5SW0NXJFQ`).
 
 - [ ] Complete
-  - [ ] Update `task_references` schema + SQLite/PostgreSQL upgrades (following `CLO-913`'s version +1) and `sqliteSchema.ts` to store `kind`, `url`, `title`
-  - [ ] Validate HTTPS URL outputs in `backend/tasks/mutations.ts` and route schemas
-  - [ ] Auto-record location `prUrl` as a URL output when set, and support URL outputs in `backend-task-tools.ts`
-  - [ ] Verify daemon typecheck and backend tests
+  - [x] Update `task_references` schema + SQLite/PostgreSQL upgrades (v39) and `sqliteSchema.ts` to store `kind`, `url`, `title`
+  - [x] Validate URL outputs in `backend/tasks/mutations.ts`, `backend/tasks/references.ts`, and route schemas
+  - [x] Auto-record location `prUrl` as a URL output when set, and support URL + `[Title](https://...)` outputs in `backend-task-tools.ts`
+  - [x] Verify daemon typecheck and backend tests
+  - [ ] Independent review & integration (paired with Stage 3)
 
 **Done when:** Backend SQLite/Postgres, import, mutations, location PR sync, and agent tools support file + URL outputs and pass tests.
 **Verify:** `cd apps/daemon && bun run typecheck && bun test test/backend-tasks.test.ts test/backend-upgrade.test.ts test/backend-postgres-import.test.ts --timeout 20000`
-**Evidence:** Pending.
+**Evidence:** Thread `cht_01MAMJZV855CHGX1C5SW0NXJFQ` moved `CLO-917` to Review: Biome clean on 14 files; daemon `typecheck` exit 0; `backend-tasks`, `backend-upgrade`, and `backend-postgres-import` passed 82/82 (561 assertions) against disposable local PostgreSQL (v39 upgrade + parity verified; PostgreSQL HTTP mutation routes remain unexecuted e2e).
 
 ## Stage 3 — Local daemon Outputs storage, validation, and agent tools
 
 **Depends on:** Stage 1 (`CLO-916`).
 **Stage task:** `CLO-918`
-**Assignment:** Delegated `code` thread.
+**Assignment:** Delegated `code` thread (`cht_01MAMJZV3R1JAMZAKZJTGNQHV2`).
 
 - [ ] Complete
-  - [ ] Support `{ kind: 'url', url, title? }` in `apps/daemon/src/domain/taskReferences.ts` and `tasks.ts`
-  - [ ] Auto-record location `prUrl` as a URL output in `taskLocations.ts`
-  - [ ] Support URL/PR outputs in `runs/task-tools.ts` and CLI (`cli/clowdy.ts`)
-  - [ ] Verify daemon typecheck and local task tests
+  - [x] Support `{ kind: 'url', url, title? }` in `apps/daemon/src/domain/taskReferences.ts` and `tasks.ts`
+  - [x] Auto-record location `prUrl` as a URL output in `taskLocations.ts`
+  - [x] Support URL/PR outputs in `runs/task-tools.ts` and CLI (`cli/clowdy.ts`)
+  - [x] Verify daemon typecheck and local task tests
+  - [ ] Independent review & integration (paired with Stage 2)
 
 **Done when:** Local storage, validation, location PR sync, agent tools, and CLI support file + URL outputs and pass tests.
 **Verify:** `cd apps/daemon && bun run typecheck && bun test test/task-references.test.ts test/task-locations.test.ts test/tools.test.ts --timeout 20000`
-**Evidence:** Pending.
+**Evidence:** Thread `cht_01MAMJZV3R1JAMZAKZJTGNQHV2` moved `CLO-918` to Review: Biome clean on 9 changed files; daemon `typecheck` exit 0; `test/task-references.test.ts`, `test/task-locations.test.ts`, `test/tools.test.ts` passed 109; `test/cli.test.ts` passed 55; 11 neighbouring local task tests passed 163 (awaiting grouped review with Stage 2).
 
 ## Stage 4 — App Outputs section, docs/builds integration, and removal of manual add
 
 **Depends on:** Stage 1 (`CLO-916`).
 **Stage task:** `CLO-919`
-**Assignment:** Delegated `code` thread.
+**Assignment:** Delegated `code` thread (`cht_01MAMK6614396MD2THAF48FX61`) + coordinator polish (borderless Parent above title, real ancestor breadcrumbs).
 
-- [ ] Complete
-  - [ ] Rename `References` to `Outputs` (`packages/i18n` + `ReferencesSection.tsx` / `DetailPanel.tsx` / `ArchivedPanel.tsx`)
-  - [ ] Remove manual Add button, `ReferencePicker` trigger, and inline Space path form; return `null` when empty; preserve `×` removal with undo
-  - [ ] Render PR/URL outputs (with PR vs external link icon, click to open safely) and surface `doc`/`build` artifacts in `Outputs` (filtering them from `Results`)
-  - [ ] Update tests and verify i18n build, typecheck, and Biome
+- [x] Complete
+  - [x] Rename `References` to `Outputs` (`packages/i18n` + `ReferencesSection.tsx` / `DetailPanel.tsx` / `ArchivedPanel.tsx`)
+  - [x] Remove manual Add button, `ReferencePicker` / `referenceOptions`, and inline Space path form; return `null` when empty; preserve `×` removal with undo
+  - [x] Render PR/URL outputs (PR vs link icon, safe external URL opening) and surface `doc`/`build` artifacts in `Outputs` (filtering them from `Results`)
+  - [x] Place borderless `Parent` above title and update panel breadcrumbs to show real ancestors (open parent task on click) without duplicating scoped `Details`
+  - [x] Independent review & integrated verification
 
 **Done when:** `Outputs` displays files, PRs, URLs, and doc/build outputs with no manual add UI and preserved removal with undo, passing all checks.
 **Verify:** `cd packages/i18n && bun run build && cd ../app && bun run typecheck && bun run test src/features/tasks/ReferencesSection.test.tsx src/features/tasks/DetailPanel.test.tsx src/features/tasks/taskView.test.ts src/features/backends/taskSource.test.ts`
-**Evidence:** Pending.
+**Evidence:** Reviewed by `cht_01MAMVSJ968CFVGSCCYSEX1ESJ` (Passed, 0 blocking findings; low findings fixed: titled PR descriptions now include host, and artifact retry error says `Outputs did not load`). Rebuilt `packages/i18n` (exit 0), `bunx biome check` across changed files (exit 0), `packages/app` `typecheck` (exit 0), and 9 focused test files (`taskReferences`, `ReferencesSection`, `ScreenArchived`, `DetailPanel`, `ScreenScope`, `taskView`, `taskUndo`, `taskSource`, `fixtureTasks`) passed 346/346 (exit 0). Marked `CLO-919` Done.
 
 ## Integrated verification and delivery
 

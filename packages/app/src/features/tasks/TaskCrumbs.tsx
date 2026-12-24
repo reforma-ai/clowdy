@@ -13,6 +13,10 @@ export interface TaskCrumbsProps {
     isArchive: boolean;
     /** The key of the open task, the last crumb. Without it the scope or the archive is the last one. */
     taskKey?: string;
+    /** The open task's parent chain, root first. When provided on an open non-archived task, breadcrumbs follow its real ancestors and open the clicked parent task. */
+    taskAncestors?: readonly TaskCrumb[];
+    /** Opens an ancestor task in the detail panel when clicking its crumb. */
+    onOpenTask?: (taskId: TaskId) => void;
     /** A press on a crumb: show the insides of that task, or the project's roots with `null`. */
     onOpenScope: (taskId: TaskId | null) => void;
     onArchiveChange: (isArchive: boolean) => void;
@@ -20,9 +24,19 @@ export interface TaskCrumbsProps {
     onCloseTask?: () => void;
 }
 
-/** Where the screen is: `Tasks`, the tasks above the scope, the scope or the archive, and the open task. Every crumb but the last goes back to its place. */
-export function TaskCrumbs({ path, isArchive, taskKey, onOpenScope, onArchiveChange, onCloseTask }: TaskCrumbsProps) {
+/** Where the screen is: `Tasks`, the tasks above the scope (or the open task's ancestors), the scope or the archive, and the open task. Every crumb but the last goes back to its place. */
+export function TaskCrumbs({
+    path,
+    isArchive,
+    taskKey,
+    taskAncestors,
+    onOpenTask,
+    onOpenScope,
+    onArchiveChange,
+    onCloseTask,
+}: TaskCrumbsProps) {
     const hasTask = taskKey !== undefined;
+    const useTaskAncestors = hasTask && !isArchive && taskAncestors !== undefined;
 
     return (
         <Breadcrumb aria-label={m.desktop_workspace_task_path()}>
@@ -40,14 +54,23 @@ export function TaskCrumbs({ path, isArchive, taskKey, onOpenScope, onArchiveCha
             >
                 {m.desktop_workspace_tasks()}
             </Breadcrumb.Link>
+            {useTaskAncestors &&
+                taskAncestors.map(crumb => (
+                    <Breadcrumb.Link key={crumb.id} onPress={() => onOpenTask?.(crumb.id)}>
+                        {crumb.key}
+                    </Breadcrumb.Link>
+                ))}
             {!isArchive &&
+                !useTaskAncestors &&
                 path?.ancestors.map(crumb => (
                     <Breadcrumb.Link key={crumb.id} onPress={() => onOpenScope(crumb.id)}>
                         {crumb.key}
                     </Breadcrumb.Link>
                 ))}
             {!isArchive &&
+                !useTaskAncestors &&
                 path &&
+                !(hasTask && path.task.key === taskKey) &&
                 (hasTask ? (
                     <Breadcrumb.Link key={path.task.id} onPress={onCloseTask}>
                         {path.task.key}

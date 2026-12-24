@@ -10,11 +10,11 @@ import { RunStatusPill, StatusDot } from '../../shared';
 import { ChatIcon } from '../agents/ChatIcon';
 import styles from './DetailSections.module.css';
 import { type ResultRow, resultRows } from './taskView';
-import { useTaskArtifacts } from './useTaskArtifacts';
 
-import type { Artifact, TaskId } from '@clowdy/protocol';
+import type { Artifact } from '@clowdy/protocol';
 import type { ComponentType, ReactNode, SVGProps } from 'react';
 import type { TaskChatRow } from './taskChats';
+import type { TaskArtifacts } from './useTaskArtifacts';
 
 export interface SectionProps {
     title: string;
@@ -96,7 +96,7 @@ export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOp
     );
 }
 
-const RESULT_ICONS: Record<Artifact['kind'], ComponentType<SVGProps<SVGSVGElement>>> = {
+export const RESULT_ICONS: Record<Artifact['kind'], ComponentType<SVGProps<SVGSVGElement>>> = {
     diff: CodeBraces,
     commit: Commit,
     check: Terminal,
@@ -125,17 +125,16 @@ function ResultContent({ row }: { row: ResultRow }) {
     );
 }
 
-/** What the task produced: changes, commits, checks, documents. A document opens on the Docs tab. */
+/** What the work on the task did: changes, commits, checks. The documents and builds it produced are in `ReferencesSection`. */
 export function Results({
-    taskId,
+    state,
+    onRetry,
     expectChecks,
-    onOpenDoc,
 }: {
-    taskId: TaskId;
+    state: TaskArtifacts;
+    onRetry: () => void;
     expectChecks: boolean;
-    onOpenDoc: (path: string) => void;
 }) {
-    const { state, retry } = useTaskArtifacts(taskId);
     const rows = state.status === 'ready' ? resultRows(state.artifacts, { expectChecks }) : [];
 
     if (state.status === 'ready' && rows.length === 0 && !expectChecks) return null;
@@ -143,19 +142,14 @@ export function Results({
     return (
         <Section title={m.desktop_workspace_results()} count={rows.length}>
             {state.status === 'loading' && <Spinner size="sm" aria-label={m.desktop_workspace_loading_results()} />}
-            {state.status === 'failed' && <InlineRetry message={m.desktop_task_results_failed()} onRetry={retry} />}
+            {state.status === 'failed' && <InlineRetry message={m.desktop_task_results_failed()} onRetry={onRetry} />}
             {state.status === 'ready' && rows.length === 0 && (
                 <None>{m.desktop_workspace_nothing_yet_changes_and_checks_show_up_here()}</None>
             )}
             {rows.length > 0 && (
                 <GridList aria-label={m.desktop_workspace_task_results()} className={styles.rows}>
                     {rows.map(row => (
-                        <GridListItem
-                            key={row.id}
-                            id={row.id}
-                            textValue={row.title}
-                            onAction={row.docPath ? () => onOpenDoc(row.docPath as string) : undefined}
-                        >
+                        <GridListItem key={row.id} id={row.id} textValue={row.title}>
                             <span className={styles.rowContent}>
                                 <ResultContent row={row} />
                             </span>

@@ -22,6 +22,7 @@ import {
     NO_FILTER,
     newestChat,
     newestDocPath,
+    outputRows,
     resultRows,
     runsByTask,
     startBlockedReason,
@@ -438,26 +439,26 @@ describe('resultRows', () => {
         createdAt = 1
     ): Artifact => ({ id, projectId: 'p', kind, title, ref, createdAt });
 
-    it('reads each kind of artifact, newest first', () => {
-        const rows = resultRows(
-            [
-                artifact('a', 'commit', 'Add the table', { sha: 'f00dcafe1234' }, 1),
-                artifact('b', 'diff', 'Form changes', { files: 2, added: 42, removed: 118 }, 5),
-                artifact('c', 'check', 'Typecheck', { command: 'bun run typecheck', exitCode: 2 }, 4),
-                artifact('d', 'check', 'Tests', { exitCode: 0 }, 3),
-                artifact('e', 'doc', 'Pricing notes', { path: 'decisions/pricing.md' }, 2),
-                artifact('f', 'build', 'App build', { path: 'release/app.zip' }, 0),
-            ],
-            { expectChecks: false }
-        );
+    it('reads each kind of artifact, newest first, with documents and builds as outputs and the rest as results', () => {
+        const artifacts = [
+            artifact('a', 'commit', 'Add the table', { sha: 'f00dcafe1234' }, 1),
+            artifact('b', 'diff', 'Form changes', { files: 2, added: 42, removed: 118 }, 5),
+            artifact('c', 'check', 'Typecheck', { command: 'bun run typecheck', exitCode: 2 }, 4),
+            artifact('d', 'check', 'Tests', { exitCode: 0 }, 3),
+            artifact('e', 'doc', 'Pricing notes', { path: 'decisions/pricing.md' }, 2),
+            artifact('f', 'build', 'App build', { path: 'release/app.zip' }, 0),
+        ];
+        const rows = resultRows(artifacts, { expectChecks: false });
+        const outputs = outputRows(artifacts);
 
-        expect(rows.map(row => row.id)).toEqual(['b', 'c', 'd', 'e', 'a', 'f']);
+        expect(rows.map(row => row.id)).toEqual(['b', 'c', 'd', 'a']);
+        expect(outputs.map(row => row.id)).toEqual(['e', 'f']);
         expect(rows[0].meta).toBe('+42 −118');
         expect(rows[1].verdict).toEqual({ label: 'Failed', tone: 'danger' });
         expect(rows[2].verdict).toEqual({ label: 'Passed', tone: 'success' });
-        expect(rows[3].docPath).toBe('decisions/pricing.md');
-        expect(rows[4].meta).toBe('f00dcaf');
-        expect(rows[5].meta).toBe('release/app.zip');
+        expect(outputs[0].docPath).toBe('decisions/pricing.md');
+        expect(rows[3].meta).toBe('f00dcaf');
+        expect(outputs[1].meta).toBe('release/app.zip');
     });
 
     it('treats a check without an exit code as still waiting, and survives artifacts with thin refs', () => {

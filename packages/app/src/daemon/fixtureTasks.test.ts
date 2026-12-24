@@ -295,6 +295,28 @@ describe('task.create', () => {
         expect(empty.ok && 'references' in empty.data.task).toBe(false);
     });
 
+    it('keeps a link once, under the title it was last given, and refuses one that is not safe to open', async () => {
+        const { send } = await connected();
+        const url = 'https://github.com/acme/app/pull/7';
+
+        expect(
+            await send(
+                create('Has a pull request', {
+                    references: [
+                        { kind: 'url', url: 'https://GitHub.com/acme/app/pull/7' },
+                        { kind: 'url', url, title: ' Fix the  price ' },
+                        { kind: 'url', url },
+                    ],
+                })
+            )
+        ).toMatchObject({ ok: true, data: { task: { references: [{ kind: 'url', url, title: 'Fix the price' }] } } });
+
+        for (const bad of ['javascript:alert(1)', 'https://me:secret@example.com/'])
+            expect(refusal(await send(create('x', { references: [{ kind: 'url', url: bad }] })))).toMatchObject({
+                code: 'invalid',
+            });
+    });
+
     it('refuses a reference to a folder the space does not have, one that climbs out of its folder, and one with no path', async () => {
         const { send } = await connected();
 

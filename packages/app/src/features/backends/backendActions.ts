@@ -23,6 +23,7 @@ import type {
     BackendTask,
     BackendTaskBoard,
     BackendTaskDetail,
+    BackendTaskReference,
     BackendTeam,
     Project,
 } from '@clowdy/protocol';
@@ -625,9 +626,13 @@ export async function migrateSpaceToBackend(
                 ...(task.archivedAt !== undefined && { archivedAt: task.archivedAt }),
                 labelIds: task.labelIds ?? [],
                 dependsOn: task.dependsOn,
-                references: (task.references ?? [])
-                    .map(ref => ({ folderId: folderIdMap.get(ref.folderId) ?? '', path: ref.path }))
-                    .filter(ref => ref.folderId !== ''),
+                references: (task.references ?? []).flatMap((ref): BackendTaskReference[] => {
+                    if (ref.kind === 'url') return [ref];
+
+                    const folderId = folderIdMap.get(ref.folderId);
+
+                    return folderId ? [{ folderId, path: ref.path }] : [];
+                }),
             })),
             comments: details.flatMap(detail =>
                 detail.comments.map(comment => ({

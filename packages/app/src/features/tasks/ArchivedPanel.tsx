@@ -28,6 +28,7 @@ import { ChecklistChip } from './TaskChips';
 import { taskNav } from './taskNav';
 import { checklistOf } from './taskTree';
 import { formatAgo, runsByTask } from './taskView';
+import { useTaskArtifacts } from './useTaskArtifacts';
 import { useTaskById, useTaskReadings } from './useTaskReadings';
 
 import type { Task } from '@clowdy/protocol';
@@ -59,6 +60,7 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
     const nav = taskNav(root, project, ui, { reveal: true });
     const { reading: parent } = useTaskById(task.parentId ?? null);
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
+    const { state: artifacts, retry: retryArtifacts } = useTaskArtifacts(project.source ? null : task.id);
     const [isRestoring, setIsRestoring] = useState(false);
 
     const checklist = checklistOf(task);
@@ -98,9 +100,21 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
 
             <div className={panelStyles.body}>
                 <div className={panelStyles.top}>
-                    <Text variant="heading-3" className={styles.title}>
-                        {task.title}
-                    </Text>
+                    <div className={panelStyles.titleGroup}>
+                        <div className={panelStyles.parentRow}>
+                            <ParentProperty
+                                task={task}
+                                parent={above}
+                                statuses={project.statuses}
+                                isBorderless
+                                onOpen={id => nav.openTask(id)}
+                                unknownText={parentText(parent.status)}
+                            />
+                        </div>
+                        <Text variant="heading-3" className={styles.title}>
+                            {task.title}
+                        </Text>
+                    </div>
                     <div className={styles.state}>
                         <Chip shape="pill" tone="neutral">
                             {task.archivedAt === undefined
@@ -115,13 +129,6 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                         <AssigneeProperty task={task} source={project.source} />
                         <EstimateProperty estimate={task.estimate} />
                         <LabelsProperty task={task} />
-                        <ParentProperty
-                            task={task}
-                            parent={above}
-                            statuses={project.statuses}
-                            onOpen={id => nav.openTask(id)}
-                            unknownText={parentText(parent.status)}
-                        />
                         <DependenciesProperty
                             ids={task.dependsOn}
                             tasks={project.tasks}
@@ -146,11 +153,11 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                 <ReferencesSection
                     references={task.references ?? []}
                     folders={project.source ? project.referenceFolders : project.project.folders}
-                    canOpen={!project.source}
-                    isReadOnly
+                    artifacts={!project.source && artifacts.status === 'ready' ? artifacts.artifacts : undefined}
+                    onRetryArtifacts={!project.source && artifacts.status === 'failed' ? retryArtifacts : undefined}
+                    canOpenFiles={!project.source}
                     onOpen={reference => void nav.openReference(reference)}
-                    onAdd={() => undefined}
-                    onRemove={() => undefined}
+                    onOpenDoc={path => nav.openDoc(path)}
                 />
 
                 <CommentsSection

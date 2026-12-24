@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectState } from '../../stores/ProjectState';
 import { assigneeName, assigneeOptions } from '../tasks/taskAssignees';
 import { Backends } from './backendsStore';
+import { mapTask } from './taskMapping';
 import { BackendTaskSource, CHANGED_MEANWHILE, POLL_INTERVAL_MS, SIDE_LIST_TTL_MS } from './taskSource';
 import { type MockBackends, mockBackends, ok, refused, TEAM_BACKEND } from './testing';
 
@@ -198,6 +199,16 @@ describe('BackendTaskSource board', () => {
         expect(state.status).toBe('ready');
         expect(source.folderNames.get('folder_1')).toBe('website');
         expect(source.assignees).toEqual([{ id: 'user_max', name: 'Max' }]);
+    });
+
+    it('keeps the files and the links of a task', () => {
+        const references: BackendTask['references'] = [
+            { folderId: 'folder_1', path: 'docs/' },
+            { kind: 'url', url: 'https://github.com/acme/app/pull/7', title: 'Fix' },
+            { kind: 'url', url: 'https://example.com/' },
+        ];
+
+        expect(mapTask(task(1, { references }), 'p').references).toEqual(references);
     });
 
     it('turns a live claim into the working chip of the card', async () => {

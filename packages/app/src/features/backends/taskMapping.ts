@@ -52,7 +52,11 @@ export function mapTask(task: BackendTask, uiProjectId: string): Task {
         dependsOn: task.dependsOn,
         ...(task.parentId !== null && { parentId: task.parentId }),
         ...(task.references.length > 0 && {
-            references: task.references.map(({ folderId, path }) => ({ folderId, path })),
+            references: task.references.map(reference =>
+                reference.kind === 'url'
+                    ? { kind: 'url', url: reference.url, ...(reference.title && { title: reference.title }) }
+                    : { folderId: reference.folderId, path: reference.path }
+            ),
         }),
         ...(task.labelIds.length > 0 && { labelIds: task.labelIds }),
         ...(task.assigneeUserId != null && { assigneeUserId: task.assigneeUserId }),

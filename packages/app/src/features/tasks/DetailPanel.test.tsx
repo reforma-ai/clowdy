@@ -123,9 +123,12 @@ describe('the Parent pill', () => {
         await mountScreen({ prepare: window => window.openTask('t-34'), transport: daemon });
 
         const pill = parentPill('CAR-34');
+        const titleEl = panel('CAR-34').querySelector('[aria-label="Title"]')!;
 
         expect(pill.textContent).toBe('CAR-32 Card checkout');
         expect(pill.hasAttribute('data-empty')).toBe(false);
+        expect(pill.hasAttribute('data-borderless')).toBe(true);
+        expect(pill.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
         await click(pill);
         await wait(50);
@@ -143,10 +146,13 @@ describe('the Parent pill', () => {
         await mountScreen({ prepare: window => window.openTask('t-28'), transport: daemon });
 
         const pill = parentPill('CAR-28');
+        const titleEl = panel('CAR-28').querySelector('[aria-label="Title"]')!;
 
         expect(pill.textContent).toBe('Parent');
         expect(pill.getAttribute('aria-label')).toBe('Parent, None');
         expect(pill.hasAttribute('data-empty')).toBe(true);
+        expect(pill.hasAttribute('data-borderless')).toBe(true);
+        expect(pill.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
         await openPicker('CAR-28', 'Set parent');
 

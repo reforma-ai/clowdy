@@ -148,7 +148,7 @@ export function quickSearchSource(
 
     const placeServers = () => {
         if (!serverStore || !serverKey) return undefined;
-        // Callers such as `ReferencePicker` use `quickSearchSource(...).files(...)` without calling `dispose()`.
+        // File-only callers may invoke `quickSearchSource(...).files(...)` without calling `dispose()`.
         // Observe `ServersStore` lazily only when commands are actually queried so file-only callers never leak polling.
         if (!disposed && !releaseServers) releaseServers = serverStore.observe(serverKey);
 

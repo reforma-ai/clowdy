@@ -3,7 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 
 import { type UndoEntry, type UndoStack, undoStack } from '../../hotkeys/undo';
 import { sendEach } from './commands';
-import { sameReference } from './taskReferences';
+import { isUrlReference, sameReference } from './taskReferences';
 
 import type {
     CommandResult,
@@ -64,6 +64,10 @@ interface Change {
     after: Fields;
 }
 
+/** Whether two references are one and say the same: a link that got another title was changed, and an undo must not take that back. */
+const isUnchanged = (a: TaskReference, b: TaskReference): boolean =>
+    sameReference(a, b) && (!isUrlReference(a) || !isUrlReference(b) || a.title === b.title);
+
 /**
  * A dependency is the same dependency wherever it sits in the list, so only the set counts; references are listed in the order they were added, so their order counts, and
  * a task with none holds nothing where the command says `[]`. A root has no parent, which the task holds as nothing and the command says as `null`: the two are the same value.
@@ -76,9 +80,7 @@ function sameValue(field: Field, a: Fields[Field], b: Fields[Field]): boolean {
         const x = (a ?? []) as TaskReference[];
         const y = (b ?? []) as TaskReference[];
 
-        return (
-            x.length === y.length && x.every((reference, index) => sameReference(reference, y[index] as TaskReference))
-        );
+        return x.length === y.length && x.every((reference, index) => isUnchanged(reference, y[index]));
     }
 
     if (field === 'labelIds') {

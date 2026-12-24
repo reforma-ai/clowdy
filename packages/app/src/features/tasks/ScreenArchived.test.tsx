@@ -353,24 +353,66 @@ describe('the panel of an archived task', () => {
         expect(section.querySelector('a')?.getAttribute('href')).toBe('https://example.com/pr/2');
     });
 
-    it('lists the files and folders it points at, which open, with no way to add or remove one', async () => {
+    it('lists its outputs, with the documents its runs produced, and no way to add or remove one', async () => {
         const data = createFixtureData();
 
         (data.tasks.find(task => task.id === 't-38') as Task).references = [
             { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
             { folderId: 'fld_car_rental', path: 'docs/' },
         ];
+        data.artifacts.push({
+            id: 'a-doc',
+            projectId: 'p-car',
+            taskId: 't-38',
+            kind: 'doc',
+            title: 'Report layout',
+            ref: { path: 'specs/booking.md' },
+            createdAt: 1,
+        });
         await mountScreen({ data, prepare: window => window.openTask('t-38') });
-        await wait(0);
+        await wait(250);
         await draw();
 
-        const references = sectionOf('CAR-38', 'References');
+        const references = sectionOf('CAR-38', 'Outputs');
 
         expect(references.textContent).toContain('price.ts');
         expect(references.textContent).toContain('docs');
+        expect(references.textContent).toContain('Report layout');
         expect(references.querySelector('[title="src/booking/price.ts"]')).not.toBeNull();
         expect(buttonNamed('Add file or folder', references)).toBeUndefined();
-        expect(buttonNamed(/^Remove reference/, references)).toBeUndefined();
+        expect(buttonNamed(/^Remove output/, references)).toBeUndefined();
+    });
+
+    it('says when what its runs produced did not load, and reads it again', async () => {
+        let isDown = false;
+
+        await mountScreen({
+            prepare: window => window.openTask('t-38'),
+            transport: base =>
+                overrideTransport(base, {
+                    getTaskDetail: async id => {
+                        if (isDown) throw new Error('The daemon cannot be reached');
+
+                        return base.getTaskDetail(id);
+                    },
+                }),
+        });
+        await wait(0);
+        await draw();
+        // The task itself is read by now; what its runs produced is read after a pause.
+        isDown = true;
+        await wait(250);
+        await draw();
+
+        const outputs = sectionOf('CAR-38', 'Outputs');
+
+        expect(outputs.textContent).toContain('Outputs did not load');
+        isDown = false;
+        await click(buttonNamed('Retry', outputs));
+        await wait(250);
+        await draw();
+
+        expect(sectionOf('CAR-38', 'Outputs')).toBeUndefined();
     });
 
     it('opens the chat of the agent that wrote one of its comments, as the panel of a task on the board does', async () => {

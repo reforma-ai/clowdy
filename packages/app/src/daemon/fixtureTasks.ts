@@ -4,6 +4,7 @@ import {
     BLOCKED_LABEL_COLOR,
     isBlockedLabel,
     isClosedCategory,
+    isSafeTaskOutputUrl,
     labelKey,
     localTaskAssignees,
     MAX_TASK_DEPTH,
@@ -335,12 +336,27 @@ export class FixtureTasks {
 
     /**
      * Validates a reference list: folders the space has, paths settled as the daemon settles them (`/` separators, no empty or `.` parts, none that climbs out of its folder,
-     * a trailing slash kept for a folder), and no repeats.
+     * a trailing slash kept for a folder), URLs that are safe to open, and no repeats (a URL repeated with a title takes that title).
      */
     #checkReferences(project: Project, references: readonly TaskReference[]): TaskReference[] {
-        const settled: TaskReference[] = [];
+        const settled = new Map<string, TaskReference>();
 
-        for (const { folderId, path } of references) {
+        for (const reference of references) {
+            if (reference.kind === 'url') {
+                if (!isSafeTaskOutputUrl(reference.url))
+                    throw invalid('A reference URL must use http or https without credentials');
+
+                const { href } = new URL(reference.url);
+                const title = reference.title?.trim().replace(/\s+/g, ' ');
+
+                if (title || !settled.has(`url:${href}`))
+                    settled.set(`url:${href}`, { kind: 'url', url: href, ...(title && { title }) });
+
+                continue;
+            }
+
+            const { folderId, path } = reference;
+
             if (!project.folders.some(folder => folder.id === folderId))
                 throw invalid(`The space has no folder ${folderId}`);
 
@@ -353,13 +369,12 @@ export class FixtureTasks {
 
             if (parts.length === 0) throw invalid('A reference needs a path inside its folder');
 
-            const reference = { folderId, path: `${parts.join('/')}${path.endsWith('/') ? '/' : ''}` };
+            const file = { folderId, path: `${parts.join('/')}${path.endsWith('/') ? '/' : ''}` };
 
-            if (!settled.some(candidate => candidate.folderId === folderId && candidate.path === reference.path))
-                settled.push(reference);
+            settled.set(`file:${folderId}:${file.path}`, file);
         }
 
-        return settled;
+        return [...settled.values()];
     }
 
     /* ---------------------------------- Parent --------------------------------- */

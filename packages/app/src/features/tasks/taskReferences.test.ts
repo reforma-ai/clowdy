@@ -2,13 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
     isFolderReference,
+    linkView,
     referenceDirectory,
     referenceName,
-    referenceOf,
     relativeOf,
     sameReference,
     withoutReference,
-    withReference,
 } from './taskReferences';
 
 const price = { folderId: 'fld_a', path: 'src/booking/price.ts' };
@@ -31,11 +30,42 @@ describe('what a reference says of itself', () => {
         expect(referenceDirectory({ folderId: 'fld_a', path: 'README.md' })).toBe('');
         expect(referenceDirectory({ folderId: 'fld_a', path: 'src/' })).toBe('');
     });
+});
 
-    it('is made of what was picked, a folder keeping one slash at the end of its path', () => {
-        expect(referenceOf('fld_a', 'src/booking/price.ts', false)).toEqual(price);
-        expect(referenceOf('fld_a', 'docs/guides', true)).toEqual(docs);
-        expect(referenceOf('fld_a', 'docs/guides/', true)).toEqual(docs);
+describe('what a link says', () => {
+    const view = (url: string, title?: string) => linkView({ kind: 'url', url, title });
+
+    it('is a pull request by its address, named by its repository and number', () => {
+        for (const [url, name] of [
+            ['https://github.com/acme/app/pull/12/files', 'acme/app #12'],
+            ['https://gitlab.com/acme/team/app/-/merge_requests/3', 'acme/team/app !3'],
+            ['https://bitbucket.org/acme/app/pull-requests/4', 'acme/app #4'],
+            ['https://dev.azure.com/acme/web/_git/app/pullrequest/5', 'acme/web/_git/app #5'],
+        ] as const)
+            expect(view(url)).toEqual({ href: url, isPullRequest: true, name, description: new URL(url).host });
+    });
+
+    it('puts its title first, and where it leads after it', () => {
+        expect(view('https://github.com/acme/app/pull/12', 'Fix')).toMatchObject({
+            name: 'Fix',
+            description: 'acme/app #12 (github.com)',
+        });
+        expect(view('https://evil.example/acme/app/pull/12', 'Fix')).toMatchObject({
+            name: 'Fix',
+            description: 'acme/app #12 (evil.example)',
+        });
+        expect(view('https://www.example.com/docs/', 'Docs')).toMatchObject({
+            isPullRequest: false,
+            name: 'Docs',
+            description: 'example.com/docs',
+        });
+        expect(view('https://example.com/a?b=1')).toMatchObject({ name: 'example.com/a?b=1', description: undefined });
+        expect(view('https://github.com/acme/app/pulls').isPullRequest).toBe(false);
+    });
+
+    it('has no address to open when it is not safe', () => {
+        expect(view('javascript:alert(1)').href).toBeUndefined();
+        expect(view('https://me:secret@example.com/').href).toBeUndefined();
     });
 });
 
@@ -44,12 +74,10 @@ describe('the list of references', () => {
         expect(sameReference(price, { ...price })).toBe(true);
         expect(sameReference(price, { ...price, folderId: 'fld_b' })).toBe(false);
         expect(sameReference({ folderId: 'fld_a', path: 'docs' }, { folderId: 'fld_a', path: 'docs/' })).toBe(false);
-    });
-
-    it('takes a new reference at the end, and refuses one it has', () => {
-        expect(withReference([], price)).toEqual([price]);
-        expect(withReference([price], docs)).toEqual([price, docs]);
-        expect(withReference([price, docs], { ...price })).toBeUndefined();
+        expect(
+            sameReference({ kind: 'url', url: 'https://a.b/' }, { kind: 'url', url: 'https://a.b/', title: 'A' })
+        ).toBe(true);
+        expect(sameReference({ kind: 'url', url: 'https://a.b/' }, price)).toBe(false);
     });
 
     it('gives the list without a reference, and the same list for one it does not have', () => {

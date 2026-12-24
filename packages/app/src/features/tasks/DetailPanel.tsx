@@ -37,13 +37,14 @@ import { ChecklistChip } from './TaskChips';
 import { taskChatRows } from './taskChats';
 import { createCommand } from './taskDraft';
 import { taskNav } from './taskNav';
-import { withoutReference, withReference } from './taskReferences';
+import { withoutReference } from './taskReferences';
 import { checklistOf, parentCandidates, type TaskTree } from './taskTree';
 import { sendWithUndo } from './taskUndo';
 import { activeExecutors, dependencyCandidates, startBlockedReason } from './taskView';
+import { useTaskArtifacts } from './useTaskArtifacts';
 import { useTaskReadings } from './useTaskReadings';
 
-import type { Run, Task, TaskReference } from '@clowdy/protocol';
+import type { Run, Task } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
 export interface DetailPanelProps {
@@ -98,6 +99,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
 
     const { source } = project;
+    const { state: artifacts, retry: retryArtifacts } = useTaskArtifacts(source ? null : task.id);
     const pendingStatus = source?.pendingStatus(task, project.statuses);
     const machineChoices = source && project.backendOnly ? root.spaceMachineChoices(project.id) : [];
     const directoryLoaded = Boolean(
@@ -137,12 +139,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
 
     const references = task.references ?? [];
 
-    // A file the task points at already is not listed twice; the picker has it off, and a drop or a second press cannot add it either.
-    const addReference = (reference: TaskReference) => {
-        const next = withReference(references, reference);
-
-        if (next) void update({ references: next });
-    };
+    const canRemoveReference = source?.supports('referenceEdit') ?? true;
 
     const remove = async () => {
         const result = await sendCommand(root, { type: 'task.delete', taskId: task.id }, project);
@@ -180,14 +177,27 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                 }
             >
                 <div className={styles.top}>
-                    <EditableText
-                        ref={titleRef}
-                        variant="title"
-                        aria-label={m.desktop_workspace_title()}
-                        required
-                        value={task.title}
-                        onCommit={title => update({ title })}
-                    />
+                    <div className={styles.titleGroup}>
+                        <div className={styles.parentRow}>
+                            <ParentProperty
+                                task={task}
+                                parent={tree.parentOf(task)}
+                                candidates={parentCandidates(project.taskList, task)}
+                                statuses={project.statuses}
+                                isBorderless
+                                onOpen={id => nav.openTask(id)}
+                                onChange={parentId => void update({ parentId })}
+                            />
+                        </div>
+                        <EditableText
+                            ref={titleRef}
+                            variant="title"
+                            aria-label={m.desktop_workspace_title()}
+                            required
+                            value={task.title}
+                            onCommit={title => update({ title })}
+                        />
+                    </div>
                     {checklist && (
                         <div className={styles.chips}>
                             <ChecklistChip checklist={checklist} />
@@ -212,14 +222,6 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                             task={task}
                             onChange={labelIds => void update({ labelIds })}
                             canAdminister={source?.supports('labelAdmin') ?? true}
-                        />
-                        <ParentProperty
-                            task={task}
-                            parent={tree.parentOf(task)}
-                            candidates={parentCandidates(project.taskList, task)}
-                            statuses={project.statuses}
-                            onOpen={id => nav.openTask(id)}
-                            onChange={parentId => void update({ parentId })}
                         />
                         <DependenciesProperty
                             ids={task.dependsOn}
@@ -268,20 +270,24 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
 
                 {!source && (
                     <Results
-                        taskId={task.id}
+                        state={artifacts}
+                        onRetry={retryArtifacts}
                         expectChecks={activeExecutors(taskRuns).length > 0}
-                        onOpenDoc={path => nav.openDoc(path)}
                     />
                 )}
 
                 <ReferencesSection
                     references={references}
                     folders={source ? project.referenceFolders : project.project.folders}
-                    isReadOnly={source ? !source.supports('referenceEdit') : false}
-                    canOpen={!source}
+                    artifacts={!source && artifacts.status === 'ready' ? artifacts.artifacts : undefined}
+                    canOpenFiles={!source}
                     onOpen={reference => void nav.openReference(reference)}
-                    onAdd={addReference}
-                    onRemove={reference => void update({ references: withoutReference(references, reference) })}
+                    onOpenDoc={path => nav.openDoc(path)}
+                    onRemove={
+                        canRemoveReference
+                            ? reference => void update({ references: withoutReference(references, reference) })
+                            : undefined
+                    }
                 />
 
                 {!source && <LocationsSection task={task} />}

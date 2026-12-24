@@ -18,9 +18,9 @@ export const FETCH_DELAY_MS = 120;
 
 /**
  * The task's artifacts from the daemon, fetched again whenever an artifact is added, after a short pause so that a task the person is only passing by is not fetched.
- * A refetch keeps showing the old ones.
+ * A refetch keeps showing the old ones. With no task (one of a shared Space, whose artifacts this daemon does not have) nothing is fetched.
  */
-export function useTaskArtifacts(taskId: TaskId): { state: TaskArtifacts; retry: () => void } {
+export function useTaskArtifacts(taskId: TaskId | null): { state: TaskArtifacts; retry: () => void } {
     const root = useRootStore();
     const project = useProjectState();
     const transport = useOptionalPlaceTransport({ projectId: project.id }) ?? root.transport;
@@ -29,6 +29,8 @@ export function useTaskArtifacts(taskId: TaskId): { state: TaskArtifacts; retry:
     const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
+        if (taskId === null) return;
+
         let isCurrent = true;
 
         const timer = setTimeout(() => {

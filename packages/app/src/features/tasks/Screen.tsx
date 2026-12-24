@@ -428,11 +428,13 @@ export function Screen() {
     };
 
     // The sheet covers the header, so the path to the open task is drawn in the sheet's head; the header keeps the path of the scope.
-    const crumbsOf = (taskKey?: string) => (
+    const crumbsOf = (task?: Pick<Task, 'id' | 'key' | 'parentId'>) => (
         <TaskCrumbs
             path={scope && { ancestors, task: scope }}
             isArchive={isArchive}
-            taskKey={taskKey}
+            taskKey={task?.key}
+            taskAncestors={!isArchive && task ? tree.ancestorsOf(task) : undefined}
+            onOpenTask={id => nav.openTask(id)}
             onOpenScope={open}
             onArchiveChange={showArchive}
             onCloseTask={() => nav.openTask(null)}
@@ -579,7 +581,7 @@ export function Screen() {
                     <DetailPanel
                         key={selected.id}
                         task={selected}
-                        crumbs={crumbsOf(selected.key)}
+                        crumbs={crumbsOf(selected)}
                         taskRuns={runsOfTask.get(selected.id) ?? []}
                         titleRef={titleField}
                         // Not for the task the screen is inside already: its sub-tasks are what is drawn.
@@ -593,7 +595,7 @@ export function Screen() {
                 )}
 
                 {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
-                    <ArchivedPanel key={opened.task.id} task={opened.task} crumbs={crumbsOf(opened.task.key)} />
+                    <ArchivedPanel key={opened.task.id} task={opened.task} crumbs={crumbsOf(opened.task)} />
                 )}
 
                 {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (

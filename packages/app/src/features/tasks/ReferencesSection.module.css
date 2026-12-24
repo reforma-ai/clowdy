@@ -4,9 +4,3 @@
     gap: var(--spacing-xs);
     min-width: 0;
 }
-.add {
-    --clowdy-button-justify: flex-start;
-
-    align-self: stretch;
-    color: var(--color-secondary-muted-text);
-}
