@@ -285,7 +285,6 @@ export function RemoteMenu({
                                 <MenuSeparator />
                             </>
                         )}
-                        {showPullRequestActions && <CreatePullRequest facts={facts} />}
                         {actions.map(action => (
                             <MenuItem
                                 key={action.id}
@@ -308,6 +307,7 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
+                        {showPullRequestActions && <CreatePullRequest facts={facts} />}
                         <MenuSeparator />
                         <MenuItem
                             id="merge-from"

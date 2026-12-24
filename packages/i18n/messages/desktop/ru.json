@@ -3165,6 +3165,7 @@
     "desktop_git_request_open_to_create": "Открыть {site}, чтобы создать {request}",
     "desktop_git_request_stop_generation": "Остановить генерацию {request}",
     "desktop_git_request_generate": "Сгенерировать {request}",
+    "desktop_git_generate": "Сгенерировать",
     "desktop_git_request_ai_help": "ИИ напишет заголовок и описание, затем создаст {request}",
     "desktop_git_request_more": "Дополнительные действия с {request}",
     "desktop_git_request_actions": "Действия с {request}",

@@ -1,8 +1,9 @@
-import { MenuItem, MenuSeparator } from '@clowdy/components/List';
+import { Menu, MenuItem, SubmenuTrigger } from '@clowdy/components/List';
+import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight } from '@clowdy/icons/14';
+import { ArrowUpRight, ChevronRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
@@ -91,7 +92,7 @@ function canGeneratePullRequest(facts: PlaceFacts): boolean {
 
 /**
  * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
- * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
+ * Generate sends the request through `glab`, and Open in GitLab opens GitLab's form.
  */
 export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const creation = creationOf(facts);
@@ -274,9 +275,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         facts.github?.gitLabCreate === true &&
         (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'));
     const browserKind = gitlabFallback || gitlab ? 'gitlab' : 'github';
-    const browserLabel = gitlabFallback
-        ? m.desktop_workspace_create_merge_request()
-        : m.desktop_git_request_create_at({ request: words.request, site: words.site });
+    const browserLabel = m.desktop_open_in_named({ name: browserKind === 'gitlab' ? 'GitLab' : 'GitHub' });
     const browserLink = browserKind === 'gitlab' ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
     const browserAvailable =
         gitlabFallback || (!!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled);
@@ -309,7 +308,11 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
           : phase === 'push'
             ? m.desktop_workspace_pushing_origin()
             : m.desktop_git_request_creating({ request: words.short });
-    const ProviderIcon = gitlab ? Gitlab : Github;
+    const ProviderIcon = browserKind === 'gitlab' ? Gitlab : Github;
+    const menuLabel =
+        browserKind === 'gitlab'
+            ? m.desktop_workspace_create_merge_request()
+            : m.desktop_workspace_create_pull_request();
     const generateOrStop = () => {
         if (creation.request) {
             runInAction(() => {
@@ -320,37 +323,45 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     };
 
     return (
-        <>
-            {canGenerate && (
-                <MenuItem
-                    id="generate-pull-request"
-                    text={generating ? stopLabel : generateLabel}
-                    aria-label={actionLabel}
-                    icon={<ProviderIcon size={14} aria-hidden="true" />}
-                    description={generating ? generationProgress : disabledReason}
-                    endAffix={
-                        !facts.creatingPullRequest && !disabledReason && commitCount ? (
-                            <Text variant="xs" color="secondary">
-                                {commitCount}
-                            </Text>
-                        ) : undefined
-                    }
-                    isDisabled={disabled}
-                    onAction={generateOrStop}
-                />
-            )}
-            {browserAvailable && (
-                <MenuItem
-                    id="open-pull-request-form"
-                    text={browserLabel}
-                    aria-label={browserLabel}
-                    icon={<ArrowUpRight aria-hidden="true" />}
-                    description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
-                    isDisabled={browserDisabled}
-                    onAction={openBrowser}
-                />
-            )}
-            <MenuSeparator />
-        </>
+        <SubmenuTrigger>
+            <MenuItem
+                id="create-pull-request"
+                icon={<ProviderIcon size={14} aria-hidden="true" />}
+                text={menuLabel}
+                endAffix={<ChevronRight aria-hidden="true" />}
+            />
+            <Popover spacing="xs" width={240}>
+                <Menu aria-label={menuLabel} size="sm">
+                    {canGenerate && (
+                        <MenuItem
+                            id="generate-pull-request"
+                            text={generating ? stopLabel : m.desktop_git_generate()}
+                            aria-label={actionLabel}
+                            description={generating ? generationProgress : disabledReason}
+                            endAffix={
+                                !facts.creatingPullRequest && !disabledReason && commitCount ? (
+                                    <Text variant="xs" color="secondary">
+                                        {commitCount}
+                                    </Text>
+                                ) : undefined
+                            }
+                            isDisabled={disabled}
+                            onAction={generateOrStop}
+                        />
+                    )}
+                    {browserAvailable && (
+                        <MenuItem
+                            id="open-pull-request-form"
+                            text={browserLabel}
+                            aria-label={browserLabel}
+                            icon={<ArrowUpRight aria-hidden="true" />}
+                            description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
+                            isDisabled={browserDisabled}
+                            onAction={openBrowser}
+                        />
+                    )}
+                </Menu>
+            </Popover>
+        </SubmenuTrigger>
     );
 }

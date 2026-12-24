@@ -687,6 +687,12 @@ describe('pull requests in Source Control', () => {
             await press(syncMenu());
             await settle();
         }
+        const create = menuItems().find(item => item.dataset.key === 'create-pull-request');
+        if (!create) return undefined;
+        if (create.getAttribute('aria-expanded') !== 'true') {
+            await key(create, 'ArrowRight');
+            await settle();
+        }
         return menuItems().find(item => item.getAttribute('aria-label')?.startsWith(label));
     };
     const generate = (request: 'PR' | 'MR') => requestAction(m.desktop_git_request_generate({ request }));

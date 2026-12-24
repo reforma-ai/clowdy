@@ -127,6 +127,14 @@ async function requestAction(label: string) {
     const trigger = dropdown();
     if (!trigger || trigger.disabled) return undefined;
     if (trigger.getAttribute('aria-expanded') !== 'true') await openMenu();
+    const create = items().find(candidate => candidate.dataset.key === 'create-pull-request');
+    if (!create) return undefined;
+    if (create.getAttribute('aria-expanded') !== 'true') {
+        await act(async () => {
+            create.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        });
+        await settle();
+    }
     return items().find(candidate => {
         const name = candidate.getAttribute('aria-label') ?? candidate.textContent;
         return name === label || name?.startsWith(`${label},`);
@@ -1918,7 +1926,10 @@ describe('Pull request actions in Sync', () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const commits = m.desktop_settings_git_commit_count({ count: 2 });
         expect(sidebar().textContent).not.toContain('Generate PR');
-        expect((await generatePR())?.textContent).toContain(commits);
+        await openMenu();
+        expect(item('Push origin').nextElementSibling?.textContent).toBe('Create PR');
+        expect(items().some(candidate => candidate.dataset.key === 'generate-pull-request')).toBe(false);
+        expect((await generatePR())?.textContent).toBe(`Generate${commits}`);
         expect((await generatePR())?.getAttribute('aria-label')).toBe(`Generate PR, ${commits}`);
         await press(dropdown());
         await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
@@ -1939,8 +1950,8 @@ describe('Pull request actions in Sync', () => {
             return info.isRepository ? { ...info, gitHubCreate: true } : info;
         });
         const create = vi.spyOn(transport, 'createGitPullRequest');
-        expect(await requestAction('Create PR on GitHub')).toBeDefined();
-        await pressRequest('Create PR on GitHub');
+        expect(await requestAction('Open in GitHub')).toBeDefined();
+        await pressRequest('Open in GitHub');
         await settle();
         expect(opened).toEqual(['https://github.com/acme/car-rental/compare/dev...clowdy%2Fab12cd34?quick_pull=1']);
         await pressRequest('Generate PR');
@@ -1999,7 +2010,7 @@ describe('Pull request actions in Sync', () => {
         expect(success).not.toHaveBeenCalled();
         expect(isDisabled(await requestAction('Stop generating PR'))).toBe(false);
         expect(model.facts.creatingPullRequest).toBe(true);
-        expect(isDisabled(await requestAction('Create PR on GitHub'))).toBe(true);
+        expect(isDisabled(await requestAction('Open in GitHub'))).toBe(true);
         expect(create).toHaveBeenCalledWith(
             FIXTURE_PROJECT_ID,
             { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
@@ -2167,13 +2178,11 @@ describe('Pull request actions in Sync', () => {
             await gate.promise;
             return result;
         });
-        await pressRequest('Create PR on GitHub');
+        await pressRequest('Open in GitHub');
         expect(progress).toHaveBeenCalledWith(expect.objectContaining({ title: 'Opening GitHub', initialValue: null }));
         expect(close).not.toHaveBeenCalled();
         expect(isDisabled(await generatePR())).toBe(true);
-        expect((await requestAction('Create PR on GitHub'))?.textContent).toContain(
-            m.desktop_workspace_pushing_origin()
-        );
+        expect((await requestAction('Open in GitHub'))?.textContent).toContain(m.desktop_workspace_pushing_origin());
         expect(await requestAction('Stop generating PR')).toBeUndefined();
         await act(async () => gate.resolve());
         await settle();
@@ -2195,7 +2204,7 @@ describe('Pull request actions in Sync', () => {
         const main = (await generatePR())!;
         main.focus();
         expect(document.activeElement).toBe(main);
-        expect(await requestAction('Create PR on GitHub')).toBeUndefined();
+        expect(await requestAction('Open in GitHub')).toBeUndefined();
 
         act(() =>
             runInAction(() => {
@@ -2204,7 +2213,7 @@ describe('Pull request actions in Sync', () => {
                 model.facts.pullRequest.value = { ...current, gitHubCreate: true };
             })
         );
-        expect(await requestAction('Create PR on GitHub')).toBeDefined();
+        expect(await requestAction('Open in GitHub')).toBeDefined();
         expect(document.activeElement).toBe(main);
 
         act(() =>
@@ -2216,7 +2225,7 @@ describe('Pull request actions in Sync', () => {
                 model.facts.pullRequest.value = withoutBrowser;
             })
         );
-        expect(await requestAction('Create PR on GitHub')).toBeUndefined();
+        expect(await requestAction('Open in GitHub')).toBeUndefined();
         expect(document.activeElement).toBe(main);
     });
 
@@ -2235,7 +2244,8 @@ describe('Pull request actions in Sync', () => {
             );
         setBrowser(true);
         await openMenu();
-        act(() => item('Create PR on GitHub').focus());
+        const browserAction = await requestAction('Open in GitHub');
+        act(() => browserAction!.focus());
         setBrowser(false);
         await vi.waitFor(() => expect(document.activeElement?.closest('[role="menu"]')).toBeTruthy());
 
@@ -2646,7 +2656,7 @@ describe('Pull request actions in Sync', () => {
         await openMenu();
         expect(isOff('Fetch origin')).toBe(true);
         expect(isOff('Merge from branch')).toBe(true);
-        expect(isOff('Stop generating PR')).toBe(false);
+        expect(isDisabled(await requestAction('Stop generating PR'))).toBe(false);
         expect(sync).not.toHaveBeenCalled();
         expect(push).toHaveBeenCalledTimes(1);
         const originalStatus = transport.getGitStatus.bind(transport);
@@ -2694,7 +2704,7 @@ describe('Pull request actions in Sync', () => {
         );
         vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(info);
         const push = vi.spyOn(transport, 'pushGit');
-        await pressRequest(host === 'gitlab' ? 'Create merge request' : 'Create PR on GitHub');
+        await pressRequest(host === 'gitlab' ? 'Open in GitLab' : 'Open in GitHub');
         await settle();
         expect(push).toHaveBeenCalledTimes(1);
         expect(opened).toEqual([
@@ -2723,7 +2733,7 @@ describe('Pull request actions in Sync', () => {
         );
         vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(info);
         vi.spyOn(transport, 'pushGit').mockRejectedValueOnce(new TransportError('Push rejected', 409, 'Fetch first'));
-        await pressRequest('Create PR on GitHub');
+        await pressRequest('Open in GitHub');
         await settle();
         expect(opened).toEqual([]);
         expect(alert()?.textContent).toContain('Push rejected');
@@ -2817,7 +2827,7 @@ describe('Pull request actions in Sync', () => {
         await start({ tweak: noPullRequest, key: CHECKOUT });
 
         expect(await generatePR()).toBeUndefined();
-        expect(await requestAction('Create PR on GitHub')).toBeUndefined();
+        expect(await requestAction('Open in GitHub')).toBeUndefined();
     });
 
     it('hides GitHub and GitLab creation when no commits are ahead of the base', async () => {
@@ -2833,7 +2843,7 @@ describe('Pull request actions in Sync', () => {
             })
         );
         expect(await generatePR()).toBeUndefined();
-        expect(await requestAction('Create PR on GitHub')).toBeUndefined();
+        expect(await requestAction('Open in GitHub')).toBeUndefined();
         act(() =>
             runInAction(() => {
                 const info = model.facts.pullRequest.value;
@@ -2846,7 +2856,7 @@ describe('Pull request actions in Sync', () => {
                 };
             })
         );
-        expect(await requestAction('Create merge request')).toBeUndefined();
+        expect(await requestAction('Open in GitLab')).toBeUndefined();
     });
 
     it('supports an authenticated enterprise host and reports missing authentication', async () => {
@@ -2933,8 +2943,8 @@ describe('Pull request actions in Sync', () => {
         const push = vi.spyOn(transport, 'pushGit');
         const create = vi.spyOn(transport, 'createGitPullRequest');
 
-        expect(await requestAction('Create PR on GitHub')).toBeUndefined();
-        expect(await requestAction('Create merge request')).toBeUndefined();
+        expect(await requestAction('Open in GitHub')).toBeUndefined();
+        expect(await requestAction('Open in GitLab')).toBeUndefined();
         expect(isDisabled(await generatePR())).toBe(false);
         await pressRequest('Generate PR');
         await settle();
@@ -3033,7 +3043,7 @@ describe('Pull request actions in Sync', () => {
             })
         );
         vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(model.facts.pullRequest.value!);
-        await pressRequest('Create merge request');
+        await pressRequest('Open in GitLab');
         await settle();
         expect(opened).toEqual([
             'https://gitlab.com/acme/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=clowdy%2Fab12cd34&merge_request%5Btarget_branch%5D=main',
@@ -3063,7 +3073,7 @@ describe('Pull request actions in Sync', () => {
                 })
             );
             vi.spyOn(transport, 'getGitPullRequest').mockResolvedValue(model.facts.pullRequest.value!);
-            await pressRequest('Create PR on GitHub');
+            await pressRequest('Open in GitHub');
             await settle();
             expect(opened).toEqual(['https://github.com/acme/app/compare/main...clowdy%2Fab12cd34?quick_pull=1']);
             expect(create).not.toHaveBeenCalled();
@@ -3081,7 +3091,7 @@ describe('Pull request actions in Sync', () => {
             })
         );
         expect(container.querySelector('[role="row"][aria-label^="Open PR 128"]')).not.toBeNull();
-        expect(await requestAction('Create PR on GitHub')).toBeUndefined();
+        expect(await requestAction('Open in GitHub')).toBeUndefined();
     });
 
     it('disables browser creation while facts are stale', async () => {
@@ -3097,7 +3107,7 @@ describe('Pull request actions in Sync', () => {
                 model.facts.status.stale = true;
             })
         );
-        expect(isDisabled(await requestAction('Create PR on GitHub'))).toBe(true);
+        expect(isDisabled(await requestAction('Open in GitHub'))).toBe(true);
         expect(opened).toEqual([]);
     });
 
@@ -3108,7 +3118,7 @@ describe('Pull request actions in Sync', () => {
             },
             gitWrites: { remote: 'behind' },
         });
-        expect(await requestAction('Create PR on GitHub')).toBeUndefined();
+        expect(await requestAction('Open in GitHub')).toBeUndefined();
     });
 
     it('does not offer creation for an unidentified host', async () => {
@@ -3120,7 +3130,7 @@ describe('Pull request actions in Sync', () => {
             gitWrites: { remote: 'behind' },
         });
         expect(await generatePR()).toBeUndefined();
-        expect(await requestAction('Create merge request')).toBeUndefined();
+        expect(await requestAction('Open in GitLab')).toBeUndefined();
         expect(syncButton()).toBeDefined();
     });
 
@@ -3132,7 +3142,7 @@ describe('Pull request actions in Sync', () => {
             },
             gitWrites: { remote: 'behind' },
         });
-        expect(await requestAction('Create merge request')).toBeUndefined();
+        expect(await requestAction('Open in GitLab')).toBeUndefined();
         expect(syncButton()).toBeDefined();
     });
 
@@ -3196,7 +3206,7 @@ describe('merge requests of a repository on GitLab', () => {
         expect(opened).toEqual([`https://${SELF}/acme/car-rental`]);
         opened = [];
 
-        await pressRequest('Create merge request on GitLab');
+        await pressRequest('Open in GitLab');
         await settle();
 
         expect(opened).toEqual([
@@ -3254,7 +3264,7 @@ describe('merge requests of a repository on GitLab', () => {
         expect(buttonOf('Set up GitHub')).toBeUndefined();
         expect(await requestAction('Generate MR')).toBeUndefined();
 
-        await pressRequest('Create merge request');
+        await pressRequest('Open in GitLab');
         await settle();
 
         expect(opened).toEqual([

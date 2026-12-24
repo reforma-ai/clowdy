@@ -3073,6 +3073,7 @@
     "desktop_git_request_open_to_create": "Abrir {site} para crear {request}",
     "desktop_git_request_stop_generation": "Detener la generación de {request}",
     "desktop_git_request_generate": "Generar {request}",
+    "desktop_git_generate": "Generar",
     "desktop_git_request_ai_help": "La IA redacta el título y la descripción y crea la {request}",
     "desktop_git_request_more": "Más acciones de {request}",
     "desktop_git_request_actions": "Acciones de {request}",
