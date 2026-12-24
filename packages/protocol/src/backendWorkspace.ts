@@ -480,6 +480,10 @@ export const backendWorkspaceDeadlineMs = (operation: BackendWorkspaceOperation)
 const ID_TEXT = '[A-Za-z0-9_-]{1,200}';
 const ID = new RegExp(`^${ID_TEXT}$`);
 const id = (value: string) => ID.test(value);
+const newChatDraftRef = new RegExp(
+    `^@new-chat:${ID_TEXT}:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`,
+    'i'
+);
 
 function relativePath(value: string): boolean {
     if (value === '') return true;
@@ -612,8 +616,16 @@ const SHAPES: Shape[] = [
 
     shape('annotation-draft-state-get', 'GET', `${P}/annotation-draft-state`, { draftId: id }),
     shape('annotation-draft-state-put', 'PUT', `${P}/annotation-draft-state`, { draftId: id }),
-    shape('annotation-drafts-get', 'GET', `${P}/annotation-drafts`, { draftId: id }),
-    shape('annotation-drafts-delete', 'DELETE', `${P}/annotation-drafts`, { draftId: id }),
+    shape('annotation-drafts-get', 'GET', `${P}/annotation-drafts`, { draftId: value => newChatDraftRef.test(value) }, [
+        'draftId',
+    ]),
+    shape(
+        'annotation-drafts-delete',
+        'DELETE',
+        `${P}/annotation-drafts`,
+        { draftId: value => newChatDraftRef.test(value) },
+        ['draftId']
+    ),
     shape('annotation-capture-pin-get', 'GET', `${P}/annotation-capture-pins/${ID_TEXT}`, {
         draftId: id,
         status: boolFlag,
@@ -805,6 +817,11 @@ export function classifyBackendWorkspaceRoute(
     if (!row || row.transport !== transport) return null;
     const params = queryOf(query, row.query ?? {});
     if (!params || row.required?.some(key => !params.has(key))) return null;
+    if (row.operation === 'annotation-drafts-get' || row.operation === 'annotation-drafts-delete') {
+        const projectId = path.split('/')[3];
+        const scope = params.get('draftId')?.split(':')[1];
+        if (scope !== projectId && scope !== `ask-${projectId}`) return null;
+    }
     if (row.operation === 'project-worktrees' && params.has('folderId') !== params.has('path')) return null;
     if (row.operation === 'project-worktrees' && params.has('workspaceId') && !params.has('path')) return null;
     return {

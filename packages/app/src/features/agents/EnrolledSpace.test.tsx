@@ -2,6 +2,7 @@
 import { GridList } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
+import { classifyBackendWorkspaceRoute, ROUTES } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -11,10 +12,12 @@ import { createUnavailableTransport } from '../../daemon/config';
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
+import { TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { press } from '../remote/testing';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
@@ -1358,6 +1361,63 @@ describe('Enrolled machines in one Space', () => {
             ])
         );
         root.dispose();
+    });
+
+    it('closes a new draft using the enrolled device’s project ID even when the Space has a different local ID', async () => {
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const remove = remoteTransport.deleteAnnotationDraft.bind(remoteTransport);
+        vi.spyOn(remoteTransport, 'deleteAnnotationDraft').mockImplementation(async (projectId, draftId) => {
+            const target = `${ROUTES.projectAnnotationDrafts(projectId)}?draftId=${encodeURIComponent(draftId)}`;
+            if (!classifyBackendWorkspaceRoute('DELETE', target, 'http')) {
+                throw new TransportError('Unsupported remote workspace route', 403);
+            }
+            await remove(projectId, draftId);
+        });
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(root.projectBindings(FIXTURE_PROJECT_ID).some(b => b.daemonId === daemonId)).toBe(true)
+            );
+            await root
+                .projectBindings(FIXTURE_PROJECT_ID)
+                .find(b => b.daemonId === daemonId)
+                ?.state?.load();
+
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            act(() => {
+                ui.openDraft([], null, null, null, daemonId);
+            });
+            const id = ui.draftId!;
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <Screen />
+                    </RootStoreProvider>
+                )
+            );
+            const close = container.querySelector(
+                `[data-key="@draft:${id}"] button[aria-label="${m.desktop_conversation_close_draft()}"]`
+            );
+            await press(close);
+
+            expect(ui.newChatDrafts.get(id)).toBeUndefined();
+            expect(await remoteTransport.getAnnotationDraft('prj_remote', `@new-chat:prj_remote:${id}`)).toEqual({
+                state: 'discarded',
+            });
+        } finally {
+            root.dispose();
+        }
     });
 
     it('keeps local sidebar and DraftChat visible when targeting a loading remote device on a synced Space', async () => {

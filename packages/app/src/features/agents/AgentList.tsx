@@ -1450,9 +1450,9 @@ export function AgentList({
         const draftKey = `@new-chat:${ui.projectId ?? project.id}:${draft.id}`;
         const draftBinding = bindingOfDraft(draft);
         const draftDaemonId = draft.daemonId ?? draftBinding?.daemonId ?? defaultBinding.daemonId;
-        const draftState = draftBinding?.state ?? project;
+        const draftProjectId = draftBinding?.project.id ?? project.id;
         const draftTransport =
-            draftBinding?.transport ?? root.transportFor({ projectId: draftState.id, daemonId: draftDaemonId });
+            draftBinding?.transport ?? root.transportFor({ projectId: draftProjectId, daemonId: draftDaemonId });
         const hasContent =
             messageOf(draft.doc) !== '' ||
             Boolean(draft.attachments?.length) ||
@@ -1503,7 +1503,7 @@ export function AgentList({
                                                 await discardAnnotationDraft(
                                                     ui.newChatDrafts,
                                                     draftTransport,
-                                                    draftState.id,
+                                                    draftProjectId,
                                                     draft.id,
                                                     draftKey
                                                 )
@@ -1535,7 +1535,7 @@ export function AgentList({
                                         try {
                                             const results = await Promise.allSettled(
                                                 draft.annotationCaptures!.map(pin =>
-                                                    abandonDraftCapture(draftTransport, draftState.id, draftKey, pin)
+                                                    abandonDraftCapture(draftTransport, draftProjectId, draftKey, pin)
                                                 )
                                             );
                                             if (results.some(result => result.status === 'rejected'))

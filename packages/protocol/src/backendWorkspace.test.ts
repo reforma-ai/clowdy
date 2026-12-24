@@ -20,6 +20,21 @@ import {
 } from './backendWorkspace';
 
 describe('workspace route boundary', () => {
+    test.each([
+        ['GET', 'annotation-drafts-get'],
+        ['DELETE', 'annotation-drafts-delete'],
+    ])('admits %s for a new chat draft in the routed project', (method, operation) => {
+        const id = 'a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
+        const route = (draftId: string) => `/v1/projects/p1/annotation-drafts?draftId=${encodeURIComponent(draftId)}`;
+        expect(classifyBackendWorkspaceRoute(method, route(`@new-chat:p1:${id}`), 'http')?.operation).toBe(operation);
+        expect(classifyBackendWorkspaceRoute(method, route(`@new-chat:ask-p1:${id}`), 'http')?.operation).toBe(
+            operation
+        );
+        expect(classifyBackendWorkspaceRoute(method, route(`@new-chat:p2:${id}`), 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute(method, route('@new-chat:p1:invalid'), 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute(method, '/v1/projects/p1/annotation-drafts', 'http')).toBeNull();
+    });
+
     test('admits native interactive, fs-watch-socket, server, and removal routes while refusing chat-* aliases and admin routes', () => {
         expect(classifyBackendWorkspaceRoute('GET', '/v1/interactive?protocol=1', 'websocket')?.operation).toBe(
             'interactive'
