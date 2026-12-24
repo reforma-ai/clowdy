@@ -732,6 +732,7 @@
     "desktop_workspace_github_cli_setup": "Configurar la CLI de GitHub",
     "desktop_workspace_back_to_the_branches": "Volver a las ramas",
     "desktop_workspace_create_a_branch": "Crear una rama",
+    "desktop_git_access_label": "Acceso",
     "desktop_workspace_github_access": "Acceso a GitHub",
     "desktop_workspace_merge_mode": "Modo de fusión",
     "desktop_workspace_filter_branches": "Filtrar ramas",

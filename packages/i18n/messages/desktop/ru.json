@@ -747,6 +747,7 @@
     "desktop_workspace_github_cli_setup": "Настройка GitHub CLI",
     "desktop_workspace_back_to_the_branches": "Назад к веткам",
     "desktop_workspace_create_a_branch": "Создать ветку",
+    "desktop_git_access_label": "Доступ",
     "desktop_workspace_github_access": "Доступ к GitHub",
     "desktop_workspace_merge_mode": "Режим слияния",
     "desktop_workspace_filter_branches": "Фильтр веток",

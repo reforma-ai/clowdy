@@ -78,3 +78,50 @@
     min-width: 0;
     font-weight: 400;
 }
+
+.githubAccess {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(var(--spacing-36), auto));
+    align-items: center;
+    column-gap: var(--spacing-2);
+    row-gap: var(--spacing-4);
+    padding: var(--spacing-8) var(--clowdy-listbox-item-padding-inline) var(--spacing-4);
+}
+
+.githubHeader {
+    display: contents;
+}
+
+.githubTitle {
+    grid-area: 1 / 1 / 2 / -1;
+}
+
+.githubAccessLabel {
+    grid-area: 2 / 1;
+}
+
+.githubAccessStatus {
+    grid-area: 3 / 1 / 4 / -1;
+}
+
+.githubAccess::before {
+    content: '';
+    grid-area: 2 / 2 / 3 / -1;
+    align-self: stretch;
+    border: 1px solid var(--color-surface-border);
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    pointer-events: none;
+}
+
+.githubAccessMode {
+    --clowdy-listbox-item-height: var(--spacing-24);
+    --clowdy-listbox-item-padding: 0 var(--spacing-8);
+
+    grid-area: 2 / 2;
+    text-align: center;
+}
+
+.githubAccessMode + .githubAccessMode {
+    grid-column: 3;
+}

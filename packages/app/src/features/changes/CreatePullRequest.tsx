@@ -3,7 +3,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight, ChevronRight } from '@clowdy/icons/14';
+import { AiStar, ArrowUpRight, ChevronRight } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { errorMessage } from '@clowdy/lib';
 import { observable, runInAction } from 'mobx';
@@ -94,7 +94,15 @@ function canGeneratePullRequest(facts: PlaceFacts): boolean {
  * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
  * Generate sends the request through `glab`, and Open in GitLab opens GitLab's form.
  */
-export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
+export function CreatePullRequest({
+    facts,
+    inline = false,
+    accessSwitching = false,
+}: {
+    facts: PlaceFacts;
+    inline?: boolean;
+    accessSwitching?: boolean;
+}) {
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
@@ -113,6 +121,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const initial = kind === 'generated' ? status : facts.status.value;
         const pushState = pullRequestPushState(initial);
         if (
+            accessSwitching ||
             remote.busy ||
             (kind !== 'generated' && verifyingFacts) ||
             !initial?.isRepository ||
@@ -275,11 +284,14 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         facts.github?.gitLabCreate === true &&
         (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'));
     const browserKind = gitlabFallback || gitlab ? 'gitlab' : 'github';
-    const browserLabel = m.desktop_open_in_named({ name: browserKind === 'gitlab' ? 'GitLab' : 'GitHub' });
+    const site = browserKind === 'gitlab' ? 'GitLab' : 'GitHub';
+    const browserLabel = inline
+        ? m.desktop_git_request_create_at({ request: words.short, site })
+        : m.desktop_open_in_named({ name: site });
     const browserLink = browserKind === 'gitlab' ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
     const browserAvailable =
         gitlabFallback || (!!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled);
-    const browserDisabled = remote.busy || verifyingFacts;
+    const browserDisabled = accessSwitching || remote.busy || verifyingFacts;
     const openBrowser = () => void execute(browserKind, browserLink);
     const browserProgress =
         phase === 'push'
@@ -295,7 +307,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const generating = !!creation.request;
     const generateLabel = m.desktop_git_request_generate({ request: words.short });
     const stopLabel = m.desktop_git_request_stop_generation({ request: words.request });
-    const disabled = generating ? creation.stopping : remote.busy || pushUnverified;
+    const disabled = generating ? creation.stopping : accessSwitching || remote.busy || pushUnverified;
     const disabledReason = pushUnverified && !remote.busy && !facts.creatingPullRequest ? pushFirst() : undefined;
     const commitCount =
         status?.isRepository && status.base.state === 'ready' ? commitsWords(status.base.ahead) : undefined;
@@ -322,6 +334,42 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         } else void execute('generated');
     };
 
+    const rows = (
+        <>
+            {canGenerate && (
+                <MenuItem
+                    id="generate-pull-request"
+                    text={generating ? stopLabel : inline ? generateLabel : m.desktop_git_generate()}
+                    icon={<AiStar aria-hidden="true" />}
+                    aria-label={actionLabel}
+                    description={generating ? generationProgress : disabledReason}
+                    endAffix={
+                        !facts.creatingPullRequest && !disabledReason && commitCount ? (
+                            <Text variant="xs" color="secondary">
+                                {commitCount}
+                            </Text>
+                        ) : undefined
+                    }
+                    isDisabled={disabled}
+                    onAction={generateOrStop}
+                />
+            )}
+            {browserAvailable && (
+                <MenuItem
+                    id="open-pull-request-form"
+                    text={browserLabel}
+                    aria-label={browserLabel}
+                    icon={<ArrowUpRight aria-hidden="true" />}
+                    description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
+                    isDisabled={browserDisabled}
+                    onAction={openBrowser}
+                />
+            )}
+        </>
+    );
+
+    if (inline) return rows;
+
     return (
         <SubmenuTrigger>
             <MenuItem
@@ -332,34 +380,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             />
             <Popover spacing="xs" width={240}>
                 <Menu aria-label={menuLabel} size="sm">
-                    {canGenerate && (
-                        <MenuItem
-                            id="generate-pull-request"
-                            text={generating ? stopLabel : m.desktop_git_generate()}
-                            aria-label={actionLabel}
-                            description={generating ? generationProgress : disabledReason}
-                            endAffix={
-                                !facts.creatingPullRequest && !disabledReason && commitCount ? (
-                                    <Text variant="xs" color="secondary">
-                                        {commitCount}
-                                    </Text>
-                                ) : undefined
-                            }
-                            isDisabled={disabled}
-                            onAction={generateOrStop}
-                        />
-                    )}
-                    {browserAvailable && (
-                        <MenuItem
-                            id="open-pull-request-form"
-                            text={browserLabel}
-                            aria-label={browserLabel}
-                            icon={<ArrowUpRight aria-hidden="true" />}
-                            description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
-                            isDisabled={browserDisabled}
-                            onAction={openBrowser}
-                        />
-                    )}
+                    {rows}
                 </Menu>
             </Popover>
         </SubmenuTrigger>

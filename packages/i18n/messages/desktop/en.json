@@ -738,6 +738,7 @@
     "desktop_workspace_github_cli_setup": "GitHub CLI setup",
     "desktop_workspace_back_to_the_branches": "Back to the branches",
     "desktop_workspace_create_a_branch": "Create a branch",
+    "desktop_git_access_label": "Access",
     "desktop_workspace_github_access": "GitHub access",
     "desktop_workspace_merge_mode": "Merge mode",
     "desktop_workspace_filter_branches": "Filter branches",
