@@ -11,9 +11,8 @@ import { isRunActive } from './chatRun';
 import styles from './InfoTab.module.css';
 import { SummaryContext } from './SummaryBlocks';
 import { SummaryContent } from './SummaryContent';
-import { WorkspaceMenuButton } from './SummaryEnvironment';
 import { ComposerBannerVariantContext } from './summaryContext';
-import { summaryGitState, useSummaryGit } from './useSummaryGit';
+import { useSummaryGit } from './useSummaryGit';
 
 /** The current chat's workspace and activity in the side panel. */
 export function InfoTab() {
@@ -27,7 +26,6 @@ export function InfoTab() {
     const secondaryReady = typeof root?.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
     const git = useSummaryGit(chat, hasPlace && secondaryReady);
     const pickerKey = git ? JSON.stringify([git.place.folder.id, git.place.workspace?.id, chat?.id]) : '';
-    const showClose = !alwaysShowInfo.enabled;
     const panel = useRef<HTMLDivElement>(null);
     const [lastReading, setLastReading] = useState<{ runId: string; finishedAt?: number }>();
     const hasContext = !!run?.context && run.context.size > 0;
@@ -58,23 +56,16 @@ export function InfoTab() {
 
     return (
         <div ref={panel} className={styles.column}>
-            <PanelHeader className={styles.header} data-info-header="">
-                <span role="heading" aria-level={2}>
-                    {m.desktop_conversation_info()}
-                </span>
-                {(git || showClose) && (
+            {!alwaysShowInfo.enabled && (
+                <PanelHeader data-info-header="">
+                    <span role="heading" aria-level={2}>
+                        {m.desktop_conversation_info()}
+                    </span>
                     <PanelHeader.Actions>
-                        {git && (
-                            <WorkspaceMenuButton
-                                key={pickerKey}
-                                git={git}
-                                pending={summaryGitState(git).kind === 'pending'}
-                            />
-                        )}
-                        {showClose && <ClosePanelButton />}
+                        <ClosePanelButton />
                     </PanelHeader.Actions>
-                )}
-            </PanelHeader>
+                </PanelHeader>
+            )}
             {git ? (
                 <ComposerBannerVariantContext value="popover">
                     <Scrollable className={styles.scroll} contentClass={styles.content}>

@@ -4320,5 +4320,15 @@
             }
         }
     ],
-    "desktop_git_files_partly_discarded": "{done} of {total} files discarded"
+    "desktop_git_files_partly_discarded": "{done} of {total} files discarded",
+    "desktop_terminal_running_commands": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Running command",
+                "category=*": "{count} running commands"
+            }
+        }
+    ]
 }

@@ -238,21 +238,7 @@ const ReadyTerminalTab = observer(function ReadyTerminalTab({ place }: { place: 
         };
     }, [store, ui, projectId, folderId, workspaceId]);
 
-    const hasUnstreamedRunning = store
-        .sessionsOf(projectId, folderId, workspaceId)
-        .some(session => session.isRunning && session.status !== 'open');
-
-    useEffect(() => {
-        if (!hasUnstreamedRunning) return undefined;
-
-        const timer = setInterval(() => {
-            if (document.visibilityState === 'visible') {
-                void store.reload(projectId);
-            }
-        }, 2000);
-
-        return () => clearInterval(timer);
-    }, [store, projectId, hasUnstreamedRunning]);
+    useEffect(() => store.observeProject(projectId), [store, projectId]);
 
     return (
         <div ref={rootRef} className={styles.root}>

@@ -3498,18 +3498,48 @@ describe('worktree cards', () => {
 
     it('keeps a pending terminal closed when switching away from the overview and back', async () => {
         await restart();
-        const terminals = Promise.withResolvers<[]>();
-        const list = vi.spyOn(store.transport, 'listTerminals').mockReturnValueOnce(terminals.promise);
-        const start = vi.spyOn(store.transport, 'createTerminal');
         await draw(() => ui().setGroupByWorktree(true));
         await press(rowOf(workspaceKey()));
         await draw();
+        const terminals = Promise.withResolvers<[]>();
+        const list = vi.spyOn(store.transport, 'listTerminals').mockReturnValueOnce(terminals.promise);
+        const start = vi.spyOn(store.transport, 'createTerminal');
+        vi.spyOn(terminalsStoreOf(store.transport), 'load').mockImplementationOnce(async id => {
+            await store.transport.listTerminals(id);
+        });
         await press(overviewAction(m.desktop_connections_open_in_terminal()));
         expect(list).toHaveBeenCalledWith(FIXTURE_PROJECT_ID);
         await draw(() => store.selectProject(FIXTURE_EMPTY_PROJECT_ID, { instant: true }));
         await draw(() => store.selectProject(FIXTURE_PROJECT_ID, { instant: true }));
         await act(async () => terminals.resolve([]));
         expect(start).not.toHaveBeenCalled();
+    });
+
+    it('shows a running terminal button on worktree and folder headers and opens the running terminal on click', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        const terminals = terminalsStoreOf(store.transport);
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const start = vi.spyOn(store.transport, 'createTerminal');
+
+        await act(async () => {
+            const session = await terminals.start(FIXTURE_PROJECT_ID, workspace.folderId, undefined, workspace.id);
+            session?.update({ busy: true });
+        });
+
+        const indicator = rowOf(workspaceKey()).querySelector<HTMLButtonElement>(
+            `button[aria-label^="${m.desktop_terminal_running_commands({ count: 1 })}"]`
+        );
+        expect(indicator).not.toBeNull();
+        const badge = rowOf(workspaceKey()).querySelector('[data-pr-state], [data-comparison-ahead]');
+        if (badge) expect(indicator!.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        start.mockClear();
+        await press(indicator!);
+        expect(start).not.toHaveBeenCalled();
+        expect(ui().sidePanelOpen).toBe(true);
+        expect(ui().sidePanelTab).toBe('terminal');
+        expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id);
     });
 
     it('copies the full branch name from the overview copy button without opening the picker', async () => {

@@ -4,7 +4,9 @@ import { partitionPullRequests, useBranchPullRequests } from '../changes/branchP
 import { commitsWords } from '../changes/changesActions';
 import { type ChangesSummary, changesSummary } from '../changes/changesStage';
 import { useGitFacts } from '../changes/useGitFacts';
-import { currentPlace } from './currentPlace';
+import { currentPlace, type Place } from './currentPlace';
+
+import type { ProjectState, ProjectUi } from '../../stores';
 
 /** What the rail says of the changes of a place: `changesSummary`, whether the branch has a pull request to show, and whether it has work that is nowhere else. */
 export interface RailChanges extends ChangesSummary {
@@ -14,12 +16,11 @@ export interface RailChanges extends ChangesSummary {
     dot?: { tone: 'primary' | 'neutral' | 'success'; label: string };
 }
 
-/**
- * What the rail says of the changes of the place the window works in (the one the Changes tab shows), whether that tab is on show or not. It reads the place's git facts and the
- * same single branch pull request as the sidebar badge. Nothing while no project's screen is on show, the place is a worktree not made
- * yet, or it is no repository.
- */
-export function useChangesSummary(enabled = true): RailChanges | undefined {
+/** Resolves the active project, place, and transport shown by the right rail, when `enabled` and the project screen is ready. */
+export function useActivePanelPlace(
+    enabled = true,
+    resolvePlace: (project: Pick<ProjectState, 'chats' | 'project'>, ui: ProjectUi) => Place = currentPlace
+) {
     const root = useRootStore();
     const binding =
         enabled && root.projectScreenReady ? root.panelPlaceBinding(root.selectedProjectId ?? undefined) : undefined;
@@ -27,7 +28,18 @@ export function useChangesSummary(enabled = true): RailChanges | undefined {
         ? (binding?.state ?? (root.projectScreenReady && !root.backendOnlySelected ? root.selectedProject : undefined))
         : undefined;
     const ui = enabled && root.selectedProjectId ? root.ui.forProject(root.selectedProjectId) : undefined;
-    const place = project && ui && project.project.folders.length > 0 ? currentPlace(project, ui) : undefined;
+    const place = project && ui && project.project.folders.length > 0 ? resolvePlace(project, ui) : undefined;
+
+    return { root, binding, project, ui, place };
+}
+
+/**
+ * What the rail says of the changes of the place the window works in (the one the Changes tab shows), whether that tab is on show or not. It reads the place's git facts and the
+ * same single branch pull request as the sidebar badge. Nothing while no project's screen is on show, the place is a worktree not made
+ * yet, or it is no repository.
+ */
+export function useChangesSummary(enabled = true): RailChanges | undefined {
+    const { binding, project, place } = useActivePanelPlace(enabled);
     const facts = useGitFacts(
         enabled && project ? project.id : undefined,
         enabled ? place : undefined,

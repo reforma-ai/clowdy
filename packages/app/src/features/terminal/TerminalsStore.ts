@@ -1,5 +1,5 @@
 import { errorMessage } from '@clowdy/lib';
-import { makeAutoObservable, runInAction } from 'mobx';
+import { makeAutoObservable, reaction, runInAction } from 'mobx';
 
 import type { FolderId, ProjectId, TerminalInfo, WorkspaceId } from '@clowdy/protocol';
 import type { TerminalStreamStatus } from '../../daemon/terminalStream';
@@ -71,6 +71,8 @@ export class TerminalsStore {
     readonly #closing = new Set<string>();
     /** The shells being made for a place with none, keyed as `chosen` is, so two asks at once make one. */
     readonly #starting = new Map<string, Promise<TerminalSession | undefined>>();
+    /** Ref-counted project observers that keep `TerminalsStore` loaded and poll unstreamed running shells. */
+    readonly #observers = new Map<ProjectId, { count: number; release: () => void }>();
 
     constructor(
         readonly transport: Pick<
@@ -105,6 +107,85 @@ export class TerminalsStore {
     /** Whether the project's terminals were read from the daemon yet. */
     isLoaded(projectId: ProjectId): boolean {
         return this.#loaded.has(projectId);
+    }
+
+    /** Whether the project has any running shells whose stream is not open in this window. */
+    hasUnstreamedRunning(projectId: ProjectId): boolean {
+        return this.sessions.some(
+            session => session.info.projectId === projectId && session.isRunning && session.status !== 'open'
+        );
+    }
+
+    /** Busy command count for `place` (`workspaceId` undefined for a folder checkout). */
+    busyCountOf(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): number {
+        let count = 0;
+
+        for (const session of this.sessionsOf(projectId, folderId, workspaceId)) {
+            if (session.isBusy) count++;
+        }
+
+        return count;
+    }
+
+    /**
+     * Subscribes to terminal status for `projectId`, loading existing shells once and polling every 2s while any running shell is unstreamed.
+     * Ref-counted per project so the rail, sidebar rows, and terminal tab share one reader.
+     */
+    observeProject(projectId: ProjectId): () => void {
+        if (this.#disposed) return () => undefined;
+
+        let entry = this.#observers.get(projectId);
+
+        if (!entry) {
+            void this.load(projectId);
+
+            let timer: ReturnType<typeof setInterval> | undefined;
+            const stopPoll = () => {
+                if (!timer) return;
+                clearInterval(timer);
+                timer = undefined;
+            };
+            const stopReaction = reaction(
+                () => !this.#disposed && this.hasUnstreamedRunning(projectId),
+                polling => {
+                    if (polling) {
+                        timer ??= setInterval(() => {
+                            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                                void this.reload(projectId);
+                            }
+                        }, 2000);
+                    } else {
+                        stopPoll();
+                    }
+                },
+                { fireImmediately: true }
+            );
+
+            entry = {
+                count: 0,
+                release: () => {
+                    stopReaction();
+                    stopPoll();
+                },
+            };
+            this.#observers.set(projectId, entry);
+        }
+
+        entry.count++;
+
+        let active = true;
+
+        return () => {
+            if (!active) return;
+            active = false;
+
+            const current = this.#observers.get(projectId);
+
+            if (!current || --current.count > 0) return;
+
+            this.#observers.delete(projectId);
+            current.release();
+        };
     }
 
     /** Reads the project's shells from the daemon, once; a second ask waits for the first. A failure is kept in `error` and the next ask tries again. */
@@ -263,6 +344,8 @@ export class TerminalsStore {
     /** Ends every view and forgets everything. */
     dispose(): void {
         this.#disposed = true;
+        for (const observer of this.#observers.values()) observer.release();
+        this.#observers.clear();
         for (const session of this.sessions) session.view?.dispose();
 
         this.sessions = [];

@@ -4321,5 +4321,15 @@
             }
         }
     ],
-    "desktop_git_files_partly_discarded": "Se descartaron {done} de {total} archivos"
+    "desktop_git_files_partly_discarded": "Se descartaron {done} de {total} archivos",
+    "desktop_terminal_running_commands": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Ejecutando comando",
+                "category=*": "{count} comandos en ejecución"
+            }
+        }
+    ]
 }

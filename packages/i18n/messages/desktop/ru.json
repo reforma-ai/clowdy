@@ -4456,5 +4456,16 @@
             }
         }
     ],
-    "desktop_git_files_partly_discarded": "Изменения отменены в {done} из {total} файлов"
+    "desktop_git_files_partly_discarded": "Изменения отменены в {done} из {total} файлов",
+    "desktop_terminal_running_commands": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Выполнение команды",
+                "category=few": "Выполняются {count} команды",
+                "category=*": "Выполняется {count} команд"
+            }
+        }
+    ]
 }

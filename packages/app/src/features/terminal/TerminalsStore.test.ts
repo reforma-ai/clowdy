@@ -375,6 +375,44 @@ describe('TerminalsStore', () => {
 
         expect(store.sessions.map(session => session.id)).toEqual([created!.id]);
     });
+
+    it('shares one load across observers and polls unstreamed running shells until stopped', async () => {
+        vi.useFakeTimers();
+
+        try {
+            const { transport, projectId, folderId } = await setup();
+            const created = await transport.createTerminal({ projectId, folderId, cols: 80, rows: 24 });
+            let busy = true;
+            const listTerminals = vi.fn(async () => [{ ...created, ...(busy && { busy: true }) }]);
+            const store = new TerminalsStore(overrideTransport(transport, { listTerminals }));
+
+            const releaseA = store.observeProject(projectId);
+            const releaseB = store.observeProject(projectId);
+            await Promise.resolve();
+            await Promise.resolve();
+
+            expect(listTerminals).toHaveBeenCalledTimes(1);
+            expect(store.busyCountOf(projectId, folderId)).toBe(1);
+
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(2);
+
+            busy = false;
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(3);
+            expect(store.busyCountOf(projectId, folderId)).toBe(0);
+
+            releaseA();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(4);
+
+            releaseB();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(listTerminals).toHaveBeenCalledTimes(4);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe('the fixture shell', () => {

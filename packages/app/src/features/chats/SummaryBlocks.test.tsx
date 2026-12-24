@@ -219,7 +219,9 @@ const open = async () => {
 const block = (name: string) =>
     infoPanel()?.querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`) as HTMLElement;
 const infoHeader = () => infoPanel()!.querySelector<HTMLElement>('[data-info-header]')!;
-const workspaceMenu = () => infoHeader().querySelector<HTMLButtonElement>('button[aria-haspopup="true"]')!;
+const workspaceMenu = () =>
+    block('Workspace')?.querySelector<HTMLButtonElement>('button[aria-haspopup="true"]') as HTMLButtonElement;
+const groupChatsByFolder = () => act(() => store.ui.forProject(FIXTURE_PROJECT_ID).setChatListLayout('folder'));
 const uncommittedRow = (count = '3') => rowIn('Commits', `${count} uncommitted files`);
 const text = (name: string) => block(name)?.textContent ?? '';
 const lines = (name: string) =>
@@ -288,17 +290,21 @@ afterEach(() => {
 });
 
 describe('the environment block', () => {
-    it('shows the worktree menu in the Info header before the close button', async () => {
+    it('shows workspace actions in the body only when the sidebar is not grouped by worktree', async () => {
         await start();
         await open();
 
         expect(infoHeader().querySelector('[role="heading"]')?.textContent).toBe('Info');
-        expect([...infoHeader().querySelectorAll('button')]).toEqual([
-            workspaceMenu(),
-            infoHeader().querySelector('button[aria-label="Close panel"]'),
+        expect([...infoHeader().querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
+            'Close panel',
         ]);
+        expect(block('Workspace')).toBeNull();
+
+        await groupChatsByFolder();
         expect(workspaceMenu().textContent).toBe('clowdy/ab12cd34');
-        expect(infoPanel()?.querySelector('[aria-label="Workspace"]')).toBeNull();
+        expect(infoHeader().contains(workspaceMenu())).toBe(false);
+        await act(() => store.ui.forProject(FIXTURE_PROJECT_ID).setChatListLayout('worktree'));
+        expect(block('Workspace')).toBeNull();
         expect(rowIn('Source control', 'Current branch: clowdy/ab12cd34')).not.toBeNull();
         expect(text('Source control')).toContain('2 ahead, 1 behind');
         expect(rowIn('Source control', 'More source control actions')).not.toBeNull();
@@ -307,6 +313,7 @@ describe('the environment block', () => {
 
     it('names the folder in the worktree menu of the main checkout', async () => {
         await start({ chat: CHECKOUT_CHAT_ID });
+        await groupChatsByFolder();
         await open();
 
         expect(workspaceMenu().textContent).toBe('car-rental');
@@ -375,7 +382,7 @@ describe('the environment block', () => {
         await open();
 
         expect(text('Source control')).toContain('No changes until the worktree is made');
-        expect(workspaceMenu()).toBeNull();
+        expect(workspaceMenu()).toBeFalsy();
     });
 
     it('says the place could not be read when its status is not there, and keeps the last answer when a later read fails', async () => {
@@ -1072,6 +1079,7 @@ describe('the rows of the environment', () => {
 
         await start();
         await openChat(FIXTURE_WORKSPACE_CHAT_ID);
+        await groupChatsByFolder();
         await open();
         await press(workspaceMenu());
         await settle();
@@ -1091,6 +1099,7 @@ describe('the rows of the environment', () => {
                 placeOf(data, 'c-6').archivedAt = Date.now();
             },
         });
+        await groupChatsByFolder();
         await open();
         await press(workspaceMenu());
         await press(item('Archived chats'));
@@ -1116,6 +1125,7 @@ describe('the rows of the environment', () => {
     it('keeps the folder GitHub action on reopening while its new read is pending', async () => {
         vi.spyOn(openEffects, 'copy').mockImplementation(() => undefined);
         await start();
+        await groupChatsByFolder();
         await open();
         await press(workspaceMenu());
         await settle();
@@ -1133,6 +1143,7 @@ describe('the rows of the environment', () => {
     it('opens the same menu on a right click on the folder', async () => {
         await start();
         await openChat(FIXTURE_WORKSPACE_CHAT_ID);
+        await groupChatsByFolder();
         await open();
         await rightClick(workspaceMenu());
         await settle();
@@ -1142,9 +1153,11 @@ describe('the rows of the environment', () => {
 
     it('has no menu on the folder of a worktree that is not made yet', async () => {
         await start({ tweak: worktreeNotMade });
+        await groupChatsByFolder();
         await open();
 
-        expect(workspaceMenu()).toBeNull();
+        expect(block('Workspace')).not.toBeNull();
+        expect(workspaceMenu()).toBeFalsy();
     });
 
     it('changes the comparison base of the chat worktree without switching its branch', async () => {
@@ -1315,6 +1328,7 @@ describe('the rows of the environment', () => {
 
     it('opens one menu only: a right click inside an open menu does not open another', async () => {
         await start();
+        await groupChatsByFolder();
         await open();
         await press(workspaceMenu());
         await settle();

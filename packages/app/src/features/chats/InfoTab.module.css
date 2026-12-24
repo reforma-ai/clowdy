@@ -9,11 +9,6 @@
     min-height: 0;
 }
 
-.header > :last-child:not(:first-child) {
-    flex-shrink: 1;
-    min-width: 0;
-}
-
 .scroll {
     flex: 1;
     min-height: 0;
