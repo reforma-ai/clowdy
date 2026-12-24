@@ -4,6 +4,8 @@ import { recordActivity } from '../db/activity';
 import { chatIdsOfTask, insertChatTaskLink } from '../db/chats';
 import { listStatuses, takeTaskNumber } from '../db/projects';
 import { insertRunTaskLink, linksOfTask } from '../db/runs';
+import { insertTaskEvent } from '../db/taskEvents';
+import { listLabels } from '../db/taskLabels';
 import {
     childIdsOf,
     deleteTask as deleteTaskRow,
@@ -28,6 +30,8 @@ import type {
     Project,
     RunTaskLink,
     Task,
+    TaskEvent,
+    TaskEventField,
     TaskReference,
     TaskStatusCategory,
 } from '@clowdy/protocol';
@@ -288,6 +292,7 @@ export function createTask(store: Store, input: NewTask): Task {
         if (input.assigneeUserId != null) task.assigneeUserId = localAssignee(project, input.assigneeUserId);
 
         upsertTask(store.db, task);
+        recordTaskEvent(store, task, input.createdBy, { kind: 'created' }, now);
         recordActivity(store.db, {
             kind: 'task.created',
             at: now,
@@ -323,7 +328,7 @@ export interface TaskPatch {
     assigneeUserId?: string | null;
 }
 
-export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task {
+export function updateTask(store: Store, taskId: string, patch: TaskPatch, actor: Actor = { kind: 'user' }): Task {
     return store.tx(() => {
         const task = requireTask(store, taskId);
         const next: Task = {
@@ -411,6 +416,7 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
 
         next.updatedAt = now;
         upsertTask(store.db, next);
+        recordTaskEdits(store, task, next, actor, now);
         if (from !== to) {
             recordActivity(store.db, {
                 kind: 'task.transition',
@@ -425,6 +431,70 @@ export function updateTask(store: Store, taskId: string, patch: TaskPatch): Task
 
         return next;
     });
+}
+
+/** Called inside the task write transaction so durable history and the change feed commit together. */
+export function recordTaskEvent(
+    store: Store,
+    task: Pick<Task, 'id' | 'projectId'>,
+    actor: Actor,
+    change: Pick<TaskEvent, 'kind' | 'field' | 'from' | 'to'>,
+    createdAt = Date.now()
+): void {
+    const event: TaskEvent = { id: `tev_${crypto.randomUUID()}`, taskId: task.id, actor, ...change, createdAt };
+    insertTaskEvent(store.db, event);
+    store.emit(task.projectId, { type: 'task.event.added', event });
+}
+
+/** Diff the validated values; descriptions and titles deliberately keep no copy in history. */
+export function recordTaskEdits(store: Store, before: Task, after: Task, actor: Actor, now: number): void {
+    const fields: [TaskEventField, boolean, string?, string?][] = [
+        ['title', before.title !== after.title],
+        ['description', before.description !== after.description],
+        ['status', before.statusId !== after.statusId],
+        ['priority', before.priority !== after.priority, before.priority, after.priority],
+        ['estimate', before.estimate !== after.estimate, before.estimate, after.estimate],
+        ['assignee', before.assigneeUserId !== after.assigneeUserId],
+        ['parent', before.parentId !== after.parentId],
+        ['labels', (before.labelIds ?? []).join() !== (after.labelIds ?? []).join()],
+        ['dependencies', before.dependsOn.join() !== after.dependsOn.join()],
+        ['references', !sameReferences(before.references, after.references)],
+    ];
+
+    for (const [field, changed, previous, next] of fields) {
+        if (!changed) continue;
+        let from = previous;
+        let to = next;
+        if (field === 'status') {
+            const statuses = listStatuses(store.db, before.projectId);
+            from = statuses.find(status => status.id === before.statusId)?.name;
+            to = statuses.find(status => status.id === after.statusId)?.name;
+        } else if (field === 'parent') {
+            from = before.parentId ? getTask(store.db, before.parentId)?.key : undefined;
+            to = after.parentId ? getTask(store.db, after.parentId)?.key : undefined;
+        } else if (field === 'assignee') {
+            const members = localTaskAssignees(requireProject(store, before.projectId).settings);
+            from = members.find(member => member.id === before.assigneeUserId)?.name ?? before.assigneeUserId;
+            to = members.find(member => member.id === after.assigneeUserId)?.name ?? after.assigneeUserId;
+        } else if (field === 'labels') {
+            const labels = listLabels(store.db, before.projectId);
+            const names = (ids: string[] = []) =>
+                ids.map(id => labels.find(label => label.id === id)?.name ?? id).join(', ') || undefined;
+            from = names(before.labelIds);
+            to = names(after.labelIds);
+        } else if (field === 'dependencies') {
+            const keys = (ids: string[]) => ids.map(id => getTask(store.db, id)?.key ?? id).join(', ') || undefined;
+            from = keys(before.dependsOn);
+            to = keys(after.dependsOn);
+        }
+        recordTaskEvent(
+            store,
+            after,
+            actor,
+            { kind: 'edited', field, ...(from !== undefined && { from }), ...(to !== undefined && { to }) },
+            now
+        );
+    }
 }
 
 /** Moves a task to the project's first status of `category` (logic moving a task, not a person choosing a column). */
@@ -449,7 +519,12 @@ export function categoryOf(store: Store, task: Task): TaskStatusCategory {
  * inside it keeps its own `archivedAt` through the move (an archived child under a parent on the board is a state the archive allows). Its files
  * go too when `attachments` is given (`AttachmentsService.removeOfTask`), as the `task.delete` command does.
  */
-export function deleteTask(store: Store, taskId: string, attachments?: Pick<AttachmentsService, 'removeOfTask'>): void {
+export function deleteTask(
+    store: Store,
+    taskId: string,
+    attachments?: Pick<AttachmentsService, 'removeOfTask'>,
+    actor: Actor = { kind: 'user' }
+): void {
     store.tx(() => {
         const task = requireTask(store, taskId);
 
@@ -480,6 +555,10 @@ export function deleteTask(store: Store, taskId: string, attachments?: Pick<Atta
             }
 
             changed.set(id, moved);
+        }
+
+        for (const moved of changed.values()) {
+            recordTaskEdits(store, requireTask(store, moved.id), moved, actor, now);
         }
 
         deleteTaskRow(store.db, taskId);

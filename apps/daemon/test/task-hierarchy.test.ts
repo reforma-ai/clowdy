@@ -60,9 +60,12 @@ describe('a task inside a task', () => {
 
         expect(stage.parentId).toBe(epic.id);
         expect(epic).not.toHaveProperty('parentId');
-        expect(h.events(cursor).map(event => event.data)).toEqual([
-            { type: 'task.upserted', task: expect.objectContaining({ id: stage.id, parentId: epic.id }) },
-        ]);
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([{ type: 'task.upserted', task: expect.objectContaining({ id: stage.id, parentId: epic.id }) }]);
         expect(get(stage.id).parentId).toBe(epic.id);
         expect(get(epic.id)).not.toHaveProperty('parentId');
         expect(projectSnapshot(h.store, project.id).tasks.filter(task => task.parentId === epic.id)).toHaveLength(1);
@@ -91,7 +94,7 @@ describe('a task inside a task', () => {
         h.ok('task.update', { taskId: epic.id, parentId: null });
         expect(h.store.headCursor()).toBe(cursor);
         h.ok('task.update', { taskId: stage.id, parentId: null });
-        expect(h.store.headCursor()).toBe(cursor + 1);
+        expect(h.store.headCursor()).toBe(cursor + 2);
     });
 
     test('a change to the parent alone moves updatedAt and keeps everything else', async () => {
@@ -261,7 +264,12 @@ describe('a task inside a task', () => {
 
         h.ok('task.delete', { taskId: stage.id });
 
-        expect(h.events(cursor).map(event => event.data)).toEqual([
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([
             { type: 'task.upserted', task: expect.objectContaining({ id: stepA.id, parentId: epic.id }) },
             { type: 'task.upserted', task: expect.objectContaining({ id: stepB.id, parentId: epic.id }) },
             { type: 'task.deleted', taskId: stage.id },
@@ -280,7 +288,12 @@ describe('a task inside a task', () => {
 
         h.ok('task.delete', { taskId: epic.id });
 
-        expect(h.events(cursor).map(event => event.data)).toEqual([
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([
             { type: 'task.upserted', task: expect.objectContaining({ id: stage.id, dependsOn: [] }) },
             { type: 'task.upserted', task: expect.objectContaining({ id: other.id }) },
             { type: 'task.deleted', taskId: epic.id },
@@ -366,7 +379,12 @@ describe('closedAt', () => {
         const cursor = h.store.headCursor();
         const closed = h.ok('task.update', { taskId: task.id, statusId: status('done') }).task as Task;
 
-        expect(h.events(cursor).map(event => event.data)).toEqual([
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([
             { type: 'task.upserted', task: expect.objectContaining({ id: task.id, closedAt: closed.closedAt }) },
         ]);
         expect(get(task.id).closedAt).toBe(closed.closedAt);

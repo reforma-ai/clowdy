@@ -119,7 +119,12 @@ describe('task.label.create', () => {
             name: 'Needs design',
             color: '#abcdef',
         });
-        expect(h.events(cursor).map(event => event.data)).toEqual([{ type: 'task.label.upserted', label }]);
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([{ type: 'task.label.upserted', label }]);
         expect(h.events(cursor)[0].projectId).toBe(project.id);
     });
 
@@ -171,7 +176,12 @@ describe('task.label.update', () => {
         const renamed = h.ok('task.label.update', { labelId: bug.id, name: ' Defect ', color: '#445566' }).label;
 
         expect(renamed).toEqual({ ...bug, name: 'Defect', color: '#445566' });
-        expect(h.events(cursor).map(event => event.data)).toEqual([{ type: 'task.label.upserted', label: renamed }]);
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([{ type: 'task.label.upserted', label: renamed }]);
         expect(get(task.id).labelIds).toEqual([bug.id]);
     });
 
@@ -215,7 +225,12 @@ describe('task.label.delete', () => {
         expect(get(third.id).labelIds).toEqual([design.id]);
         expect(get(first.id).updatedAt).toBeGreaterThanOrEqual(before);
         expect(labels().map(label => label.name)).toEqual([BLOCKED_LABEL, 'Design']);
-        expect(h.events(cursor).map(event => event.data)).toEqual([
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([
             { type: 'task.upserted', task: expect.objectContaining({ id: first.id, labelIds: [design.id] }) },
             { type: 'task.upserted', task: expect.not.objectContaining({ labelIds: expect.anything() }) },
             { type: 'task.label.deleted', labelId: bug.id },
@@ -263,7 +278,12 @@ describe('labels on a task', () => {
             design.id,
             bug.id,
         ]);
-        expect(h.events(cursor).map(event => event.data)).toEqual([
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([
             { type: 'task.upserted', task: expect.objectContaining({ id: task.id, labelIds: [design.id, bug.id] }) },
         ]);
         expect(h.ok('task.update', { taskId: task.id, labelIds: [] }).task).not.toHaveProperty('labelIds');

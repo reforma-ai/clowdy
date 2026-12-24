@@ -31,6 +31,7 @@ import {
 import { clean, parseJson } from '../db/json';
 import { listProjects, listStatuses } from '../db/projects';
 import { listRuns, listRunTaskLinks, runIdsOfTask } from '../db/runs';
+import { listTaskEvents } from '../db/taskEvents';
 import { listLabels } from '../db/taskLabels';
 import { listTasks } from '../db/tasks';
 import { notFound } from '../errors';
@@ -208,6 +209,7 @@ function detailOf(store: Store, task: Task, actor: ActorContext): TaskDetail {
     return {
         taskId: task.id,
         task,
+        events: listTaskEvents(store.db, task.id),
         chatIds: chatIdsOfTask(store.db, task.id, actor),
         runIds: runIdsOfTask(store.db, task.id, actor),
         artifacts: listArtifactsOfTask(store.db, task.id).filter(

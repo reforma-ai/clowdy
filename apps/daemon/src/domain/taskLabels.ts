@@ -19,8 +19,9 @@ import {
 import { getTask, upsertTask } from '../db/tasks';
 import { invalid, notFound } from '../errors';
 import { newId } from '../ids';
+import { recordTaskEdits } from './tasks';
 
-import type { Task, TaskLabel } from '@clowdy/protocol';
+import type { Actor, Task, TaskLabel } from '@clowdy/protocol';
 import type { Store } from '../store';
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -152,7 +153,7 @@ export function updateLabel(store: Store, labelId: string, patch: { name?: strin
 }
 
 /** Deletes a label; every task that carried it loses it and is announced. The built-in `Blocked` stays. */
-export function deleteLabel(store: Store, labelId: string): void {
+export function deleteLabel(store: Store, labelId: string, actor: Actor = { kind: 'user' }): void {
     store.tx(() => {
         const label = requireLabel(store, labelId);
 
@@ -176,6 +177,7 @@ export function deleteLabel(store: Store, labelId: string): void {
                 delete next.labelIds;
             }
 
+            recordTaskEdits(store, task, next, actor, now);
             changed.push(next);
         }
 

@@ -710,7 +710,12 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     for (const reference of input.blocks ?? []) {
                         const waiting = resolveTask(store, run.projectId, reference);
 
-                        updateTask(store, waiting.id, { dependsOn: [...waiting.dependsOn, task.id] });
+                        updateTask(
+                            store,
+                            waiting.id,
+                            { dependsOn: [...waiting.dependsOn, task.id] },
+                            { kind: 'run', runId: run.id }
+                        );
                     }
 
                     return task;
@@ -828,25 +833,30 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     }
 
                     const task = resolveTask(store, run.projectId, input.taskId);
-                    return updateTask(store, task.id, {
-                        priority: input.priority === 'none' ? null : input.priority,
-                        estimate: input.estimate === 'none' ? null : input.estimate,
-                        title: input.title,
-                        description: input.description,
-                        statusId:
-                            input.status === undefined
-                                ? undefined
-                                : resolveStatus(store, run.projectId, input.status).id,
-                        dependsOn: dependenciesAfter(store, run, task, input),
-                        references: referencesAfter(store, run, task, input),
-                        labelIds: labelsAfter(store, run, task, input),
-                        assigneeUserId: input.unassign ? null : assigneeId(store, run.projectId, input.assignee),
-                        parentId: input.clearParent
-                            ? null
-                            : input.parent === undefined
-                              ? undefined
-                              : resolveTask(store, run.projectId, input.parent).id,
-                    });
+                    return updateTask(
+                        store,
+                        task.id,
+                        {
+                            priority: input.priority === 'none' ? null : input.priority,
+                            estimate: input.estimate === 'none' ? null : input.estimate,
+                            title: input.title,
+                            description: input.description,
+                            statusId:
+                                input.status === undefined
+                                    ? undefined
+                                    : resolveStatus(store, run.projectId, input.status).id,
+                            dependsOn: dependenciesAfter(store, run, task, input),
+                            references: referencesAfter(store, run, task, input),
+                            labelIds: labelsAfter(store, run, task, input),
+                            assigneeUserId: input.unassign ? null : assigneeId(store, run.projectId, input.assignee),
+                            parentId: input.clearParent
+                                ? null
+                                : input.parent === undefined
+                                  ? undefined
+                                  : resolveTask(store, run.projectId, input.parent).id,
+                        },
+                        { kind: 'run', runId: run.id }
+                    );
                 });
 
                 if (input.attach) {
@@ -942,6 +952,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                         const result = archiveTask(store, deps.runs, task.id, {
                             cancel: input.cancel,
                             exceptRunId: run.id,
+                            actor: { kind: 'run', runId: run.id },
                         });
 
                         archived.push(...result.archived);
@@ -972,7 +983,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     const restored: Task[] = [];
 
                     for (const task of shallowFirst(store, run, input.taskId)) {
-                        restored.push(...unarchiveTask(store, task.id).restored);
+                        restored.push(...unarchiveTask(store, task.id, { kind: 'run', runId: run.id }).restored);
                     }
 
                     return { restored: restored.map(task => task.key) };

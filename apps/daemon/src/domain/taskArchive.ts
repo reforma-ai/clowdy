@@ -6,10 +6,10 @@ import { countArchivedTasks, latestArchiveTime, listAllTasks, listArchivedTasks,
 import { conflict, invalid } from '../errors';
 import { requireProject, statusOfCategory } from './projects';
 import { DEFAULT_LIMIT, MAX_LIMIT } from './taskQuery';
-import { requireTask } from './tasks';
+import { recordTaskEdits, recordTaskEvent, requireTask } from './tasks';
 import { TaskTree } from './taskTree';
 
-import type { Task } from '@clowdy/protocol';
+import type { Actor, Task } from '@clowdy/protocol';
 import type { ArchivePosition } from '../db/tasks';
 import type { Store } from '../store';
 
@@ -19,6 +19,7 @@ export interface RunLookup {
 }
 
 export interface ArchiveOptions {
+    actor?: Actor;
     /** Close the open work along with the archive: the task and every open task inside it go to the project's first Canceled status first. */
     cancel?: boolean;
     /** The run that asks, an agent archiving the task it works on: its own work on a task does not stop the archive, since it cannot stop itself first. */
@@ -104,6 +105,9 @@ export function archiveTask(store: Store, runs: RunLookup, taskId: string, optio
             };
 
             upsertTask(store.db, next);
+            const actor = options.actor ?? { kind: 'user' };
+            recordTaskEdits(store, member, next, actor, now);
+            recordTaskEvent(store, next, actor, { kind: 'archived' }, now);
             store.emit(next.projectId, { type: 'task.upserted', task: next });
             archived.push(next);
 
@@ -156,7 +160,7 @@ function batchOf(tree: TaskTree, task: Task): Task[] {
  * stays archived. It is refused (`invalid`) while the task's parent is archived: the task would be on the board under a parent that is off it, so the
  * parent comes back first (which brings this task along when they were archived together). Restoring a task that is not archived changes nothing.
  */
-export function unarchiveTask(store: Store, taskId: string): Unarchived {
+export function unarchiveTask(store: Store, taskId: string, actor: Actor = { kind: 'user' }): Unarchived {
     return store.tx(() => {
         const task = requireTask(store, taskId);
 
@@ -171,10 +175,12 @@ export function unarchiveTask(store: Store, taskId: string): Unarchived {
             throw invalid(`Task ${task.key} is inside ${parent.key}, which is archived: restore ${parent.key} first`);
         }
 
+        const now = Date.now();
         const restored = batchOf(tree, task).map((member): Task => {
             const { archivedAt: _, ...rest } = member;
 
             upsertTask(store.db, rest);
+            recordTaskEvent(store, rest, actor, { kind: 'restored' }, now);
             store.emit(rest.projectId, { type: 'task.upserted', task: rest });
 
             return rest;

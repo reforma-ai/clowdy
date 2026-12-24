@@ -79,7 +79,12 @@ describe('task.archive', () => {
                 canceled: [],
             });
             expect(answer.task.archivedAt).toBeGreaterThan(0);
-            expect(h.events(cursor).map(event => event.data)).toEqual([{ type: 'task.upserted', task: answer.task }]);
+            expect(
+                h
+                    .events(cursor)
+                    .filter(event => event.data.type !== 'task.event.added')
+                    .map(event => event.data)
+            ).toEqual([{ type: 'task.upserted', task: answer.task }]);
             // A flag, not an edit: the place in the order of changes, the status and the closing time stay.
             expect(get(task.id)).toEqual(answer.task);
             expect(get(task.id).updatedAt).toBe(before.updatedAt);
@@ -153,13 +158,13 @@ describe('task.archive', () => {
         expect(times.size).toBe(1);
         expect(get(outside.id)).not.toHaveProperty('archivedAt');
 
-        const events = h.events(cursor);
+        const events = h.events(cursor).filter(event => event.data.type === 'task.upserted');
 
         expect(events.map(event => event.data)).toEqual(
             [epic, stage, other, step].map(task => ({ type: 'task.upserted', task: get(task.id) }))
         );
-        // One transaction: the events follow each other with nothing between them, and the project saw no other change.
-        expect(events.map(event => event.cursor)).toEqual([cursor + 1, cursor + 2, cursor + 3, cursor + 4]);
+        // Each upsert follows its timeline event in the same transaction.
+        expect(events.map(event => event.cursor)).toEqual([cursor + 2, cursor + 4, cursor + 6, cursor + 8]);
         expect(events.every(event => event.projectId === project.id)).toBe(true);
     });
 
@@ -194,10 +199,13 @@ describe('task.archive', () => {
         // The closed one only gets the flag.
         expect(get(done.id)).toEqual({ ...doneBefore, archivedAt: get(epic.id).archivedAt });
         expect(new Set([epic, stage, step, parked, done].map(task => get(task.id).archivedAt)).size).toBe(1);
-        // One event per task, not one for the cancel and another for the archive.
-        expect(h.events(cursor).map(event => event.data)).toEqual(
-            [epic, stage, parked, done, step].map(task => ({ type: 'task.upserted', task: get(task.id) }))
-        );
+        // One task upsert per task carries the final state; timeline events describe both changes.
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([epic, stage, parked, done, step].map(task => ({ type: 'task.upserted', task: get(task.id) })));
     });
 
     test('cancel on a task that is closed already, and cancel false, change nothing beyond the archive; cancel false refuses open work like no cancel', () => {
@@ -355,10 +363,18 @@ describe('task.unarchive', () => {
 
         // A canceled task comes back canceled: restoring is not reopening.
         expect(get(epic.id).statusId).toBe(status('canceled'));
-        expect(h.events(cursor).map(event => event.data)).toEqual(
-            [epic, stage, step].map(task => ({ type: 'task.upserted', task: get(task.id) }))
-        );
-        expect(h.events(cursor).map(event => event.cursor)).toEqual([cursor + 1, cursor + 2, cursor + 3]);
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([epic, stage, step].map(task => ({ type: 'task.upserted', task: get(task.id) })));
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type === 'task.upserted')
+                .map(event => event.cursor)
+        ).toEqual([cursor + 2, cursor + 4, cursor + 6]);
     });
 
     test('restores only the batch: a task archived on its own earlier stays in the archive, and comes back alone afterwards', () => {
@@ -611,7 +627,12 @@ describe('what an archived task leaves and what it keeps', () => {
         expect(get(grand.id)).not.toHaveProperty('archivedAt');
         expect(getTask(h.store.db, epic.id)).toBeUndefined();
         expect(get(dependent.id).dependsOn).toEqual([]);
-        expect(h.events(cursor).map(event => event.data)).toEqual([
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([
             { type: 'task.upserted', task: get(dependent.id) },
             { type: 'task.upserted', task: get(stage.id) },
             { type: 'task.deleted', taskId: epic.id },

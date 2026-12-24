@@ -96,9 +96,12 @@ describe('task.create and task.update with references', () => {
         expect(
             projectSnapshot(h.store, project.id).tasks.find(candidate => candidate.id === task.id)?.references
         ).toEqual(expected);
-        expect(h.events(cursor).map(event => event.data)).toEqual([
-            { type: 'task.upserted', task: expect.objectContaining({ id: task.id, references: expected }) },
-        ]);
+        expect(
+            h
+                .events(cursor)
+                .filter(event => event.data.type !== 'task.event.added')
+                .map(event => event.data)
+        ).toEqual([{ type: 'task.upserted', task: expect.objectContaining({ id: task.id, references: expected }) }]);
     });
 
     test('a task with none carries no references at all, not an empty list', () => {

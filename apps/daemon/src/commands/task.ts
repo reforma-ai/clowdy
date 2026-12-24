@@ -44,22 +44,25 @@ const handlers: Pick<
 
     'task.create': ({ store }, command) => ({ task: createTask(store, { ...command, createdBy: { kind: 'user' } }) }),
 
-    'task.update': ({ store }, command) => ({ task: updateTask(store, command.taskId, command) }),
+    'task.update': ({ store }, command) => ({ task: updateTask(store, command.taskId, command, { kind: 'user' }) }),
 
     'task.delete': ({ store, attachments }, command) => {
-        deleteTask(store, command.taskId, attachments);
+        deleteTask(store, command.taskId, attachments, { kind: 'user' });
 
         return { taskId: command.taskId };
     },
 
     'task.archive': ({ store, runs }, command) => {
-        const { task, archived, canceled } = archiveTask(store, runs, command.taskId, { cancel: command.cancel });
+        const { task, archived, canceled } = archiveTask(store, runs, command.taskId, {
+            cancel: command.cancel,
+            actor: { kind: 'user' },
+        });
 
         return { task, archived: archived.map(entry => entry.id), canceled: canceled.map(entry => entry.id) };
     },
 
     'task.unarchive': ({ store }, command) => {
-        const { task, restored } = unarchiveTask(store, command.taskId);
+        const { task, restored } = unarchiveTask(store, command.taskId, { kind: 'user' });
 
         return { task, restored: restored.map(entry => entry.id) };
     },
@@ -136,7 +139,7 @@ const handlers: Pick<
     }),
 
     'task.label.delete': ({ store }, command) => {
-        deleteLabel(store, command.labelId);
+        deleteLabel(store, command.labelId, { kind: 'user' });
 
         return { labelId: command.labelId };
     },
