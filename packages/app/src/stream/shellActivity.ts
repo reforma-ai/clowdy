@@ -294,6 +294,8 @@ export function shellActivity(name: string, input: unknown): ShellActivity | und
     return recognized ? { actions } : undefined;
 }
 
+const joinsPipeOrFallback = (operator?: ShellOperator) => operator === '|' || operator === '||';
+
 export function shellActivityLabel(activity: ShellActivity, providerTitle?: string): string {
     const { actions } = activity;
     if (actions.length === 1) {
@@ -301,22 +303,32 @@ export function shellActivityLabel(activity: ShellActivity, providerTitle?: stri
         return (!gitIcon && providerTitle) || title;
     }
     const labels: string[] = [];
-    for (let index = 0; index < actions.length; index++) {
-        let action = actions[index];
-        let title = action.title;
-        if (action.paths) {
-            const paths = new Set(action.paths);
-            while (action.after === ';' || action.after === '&&') {
-                const next = actions[index + 1];
-                if (!next?.paths) break;
-                for (const path of next.paths) paths.add(path);
-                action = next;
-                index++;
-            }
-            title = fileReadTitle(paths.size);
+    for (let start = 0; start < actions.length; ) {
+        const first = actions[start];
+        let end = start;
+        // Keep each operand of a pipe or fallback separate from neighboring steps.
+        const followsPipeOrFallback = joinsPipeOrFallback(actions[start - 1]?.after);
+        while (!followsPipeOrFallback && (actions[end].after === ';' || actions[end].after === '&&')) {
+            const next = actions[end + 1];
+            if (
+                !next ||
+                joinsPipeOrFallback(next.after) ||
+                next.kind !== first.kind ||
+                (next.title !== first.title && !(first.paths && next.paths))
+            )
+                break;
+            end++;
         }
-        const { after } = action;
+        const count = end - start + 1;
+        let title = first.title;
+        if (count > 1) {
+            title = first.paths
+                ? fileReadTitle(new Set(actions.slice(start, end + 1).flatMap(action => action.paths ?? [])).size)
+                : `${title} ×${count}`;
+        }
+        const { after } = actions[end];
         labels.push(title + (after === ';' ? after : after ? ` ${after}` : ''));
+        start = end + 1;
     }
     return labels.join(' ');
 }

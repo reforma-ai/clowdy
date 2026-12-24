@@ -923,6 +923,11 @@ describe('ToolCard', () => {
             output: "import { createContext } from 'react';",
             title: m.desktop_tool_verb_read_files({ count: 5 }),
         },
+        {
+            command: 'rg first src && rg second src; bun run test first; bun run test second; rg third src',
+            output: '1 pass\n0 fail',
+            title: `${m.desktop_shell_search_code()} ×2; ${m.desktop_shell_test()} ×2; ${m.desktop_shell_search_code()}`,
+        },
     ])('summarizes $command and keeps its original output available', async ({ command, output, title }) => {
         await draw({ name: 'exec_command', input: { cmd: command }, output });
 
