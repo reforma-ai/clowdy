@@ -137,7 +137,7 @@ export const BranchPickerView = observer(function BranchPickerView({
             <Text weight="medium" truncate className={styles.label} data-branch-name="">
                 {label}
             </Text>
-            <ChevronDown size={8} aria-hidden="true" className={styles.chevron} />
+            {triggerStyle === 'inline' && <ChevronDown size={8} aria-hidden="true" className={styles.chevron} />}
         </Button>
     );
 
