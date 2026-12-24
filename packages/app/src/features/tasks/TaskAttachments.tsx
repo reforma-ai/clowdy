@@ -1,4 +1,3 @@
-import { Button } from '@clowdy/components/Button';
 import { FileIcon } from '@clowdy/components/FileIcon';
 import { Lightbox } from '@clowdy/components/Lightbox';
 import {
@@ -14,7 +13,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Clip, More } from '@clowdy/icons/14';
+import { More, Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useCommands } from '../../hotkeys';
@@ -115,23 +114,7 @@ export function TaskAttachments({
         });
     };
     return (
-        <Section
-            title={m.desktop_workspace_attachments()}
-            count={attachments.length}
-            aside={
-                <Button
-                    iconOnly
-                    size="xs"
-                    variant="filling"
-                    aria-label={m.desktop_workspace_attach_files()}
-                    tooltip={m.desktop_workspace_attach_files()}
-                    isDisabled={pending}
-                    onPress={() => pickTaskAttachments(taskId)}
-                >
-                    <Clip />
-                </Button>
-            }
-        >
+        <Section title={m.desktop_workspace_attachments()} count={attachments.length}>
             <input
                 className={styles.picker}
                 id={attachmentPickerId(taskId)}
@@ -145,17 +128,22 @@ export function TaskAttachments({
             />
             {loading && <Spinner size="xs" />}
             {error && <InlineRetry message={error} onRetry={refresh} />}
-            {attachments.length > 0 && (
-                <GridList aria-label={m.desktop_workspace_task_attachments()}>
-                    {attachments.map(attachment => (
-                        <AttachmentRow
-                            key={attachment.id}
-                            attachment={attachment}
-                            onRemove={() => void remove(attachment)}
-                        />
-                    ))}
-                </GridList>
-            )}
+            <GridList aria-label={m.desktop_workspace_task_attachments()} className={styles.list}>
+                {attachments.map(attachment => (
+                    <AttachmentRow
+                        key={attachment.id}
+                        attachment={attachment}
+                        onRemove={() => void remove(attachment)}
+                    />
+                ))}
+                <GridListItem
+                    id="attach-files"
+                    text={m.desktop_workspace_attach_files()}
+                    icon={<Plus />}
+                    isDisabled={pending}
+                    onAction={() => pickTaskAttachments(taskId)}
+                />
+            </GridList>
         </Section>
     );
 }
@@ -248,7 +236,7 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
                 }
                 onAction={() => void act('open')}
                 endAffix={
-                    <RowControls>
+                    <RowControls className={styles.controls}>
                         <span className={styles.size}>{attachmentSize(attachment.size)}</span>
                         <MenuTrigger>
                             <RowActionButton

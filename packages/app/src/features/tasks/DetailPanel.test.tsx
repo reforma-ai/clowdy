@@ -1191,7 +1191,10 @@ describe('the detail composition', () => {
         const detail = panel('CAR-31');
         const head = detail.firstElementChild!;
         const footer = detail.lastElementChild!;
+        const startButton = buttonNamed('Start in new chat', footer)!;
         expect(footer.textContent).toBe('Start in new chat');
+        expect(startButton.getAttribute('data-color')).toBe('contrast');
+        expect(startButton.querySelector('svg')).not.toBeNull();
         expect(head.querySelector('button[aria-label="Task actions"]')).toBeNull();
         expect(buttonNamed('Close', head)).toBeDefined();
         await click(footer.querySelector('button[aria-label="Task actions"]'));
@@ -1208,6 +1211,15 @@ describe('task attachments', () => {
         await mountScreen({ data, transport: daemon, prepare: window => window.openTask(task.id) });
         await wait(300);
         expect(page.container.textContent).toContain('Product brief.pdf');
+        const attachmentsSection = sectionOf(task.key, 'Attachments');
+        const attachRow = attachmentsSection.querySelector<HTMLElement>('[data-key="attach-files"]')!;
+        expect(attachRow.textContent).toContain('Attach files');
+        expect(attachmentsSection.firstElementChild?.querySelector('button')).toBeNull();
+        const picker = attachmentsSection.querySelector<HTMLInputElement>('input[type="file"]')!;
+        const clickSpy = vi.spyOn(picker, 'click');
+        await click(attachRow);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        clickSpy.mockRestore();
         await click(buttonNamed('Actions for Product brief.pdf'));
         const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
             item.textContent?.includes('Remove')

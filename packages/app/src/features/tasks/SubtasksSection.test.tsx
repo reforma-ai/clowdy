@@ -220,4 +220,15 @@ describe('SubtasksSection', () => {
         await act(async () => row.click());
         expect(card()).toBeNull();
     });
+
+    it('drops the grid list when opening the card with no sub-tasks and styles Create as contrast', async () => {
+        await render({ subtasks: [], rollUp: undefined });
+
+        expect(container.querySelector('[role="grid"]')).not.toBeNull();
+        await openCard();
+
+        expect(container.querySelector('[role="grid"]')).toBeNull();
+        const createButton = [...card()!.querySelectorAll('button')].find(button => button.textContent === 'Create')!;
+        expect(createButton.getAttribute('data-color')).toBe('contrast');
+    });
 });

@@ -5,10 +5,10 @@ import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { Popover } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, Clip, Close, Copy, Layers, More, Trash } from '@clowdy/icons/14';
+import { Archive, Clip, Close, Copy, Layers, More, NewChat, Trash } from '@clowdy/icons/14';
 import { type ReactNode, type Ref, useState } from 'react';
 
-import { commandTooltip } from '../../hotkeys';
+import { CommandHotkey, commandHint } from '../../hotkeys';
 import { useRunLabel } from '../../shared';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
@@ -301,13 +301,14 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                 <div className={styles.actions}>
                     {/* The keys act on the cursor task, which is this one while the panel follows the cursor. A task that cannot start has no hint (the command is off). */}
                     <Button
-                        color="primary"
+                        color="contrast"
                         size="sm"
                         isDisabled={blocked !== null}
                         disabledReason={blocked ?? undefined}
-                        tooltip={commandTooltip(m.desktop_workspace_start_in_new_chat(), 'tasks.start')}
+                        tooltip={commandHint('tasks.start') ? <CommandHotkey id="tasks.start" size="sm" /> : undefined}
                         onPress={start}
                     >
+                        <NewChat aria-hidden="true" />
                         {m.desktop_workspace_start_in_new_chat()}
                     </Button>
                     <span className={styles.spacer} />

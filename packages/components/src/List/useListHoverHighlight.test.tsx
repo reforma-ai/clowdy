@@ -261,4 +261,14 @@ describe('useListHoverHighlight', () => {
             await popup.happyDOM.close();
         }
     });
+
+    it('hides the plate when the currently highlighted row is removed from the DOM', async () => {
+        row('b').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 55 }));
+        expect(plate()).toEqual({ shown: true, top: '50px' });
+
+        row('b').remove();
+        await Promise.resolve();
+
+        expect(plate().shown).toBe(false);
+    });
 });
