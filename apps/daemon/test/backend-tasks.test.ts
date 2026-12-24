@@ -135,7 +135,10 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
     const created = await call(alice.token, 'POST', `spaces/${space.id}/tasks`, {
         title: '  Ship backend tasks ',
         labels: ['backend'],
-        references: [{ folderId: 'app', path: './src/backend' }],
+        references: [
+            { folderId: 'app', path: './src/backend' },
+            { kind: 'url', url: ' https://EXAMPLE.com:443/build ', title: ' Build ' },
+        ],
     });
     expect(created.status).toBe(200);
     expect(created.body).toMatchObject({
@@ -145,10 +148,14 @@ test('two clients share one task board, Spaces stay isolated, and assignees are 
         assigneeUserId: null,
     });
     expect(created.body.createdBy).toEqual({ kind: 'user', userId: aliceUser.id });
-    expect(created.body.references).toEqual([{ folderId: 'app', path: 'src/backend' }]);
+    expect(created.body.references).toEqual([
+        { folderId: 'app', path: 'src/backend' },
+        { kind: 'url', url: 'https://example.com/build', title: 'Build' },
+    ]);
     // Bob, a second client, sees the same row and assigns it to Alice.
     const board = (await call(bob.credential.token, 'GET', `spaces/${space.id}/tasks`)).body as BackendTaskBoard;
     expect(board.tasks.map(task => task.id)).toEqual([created.body.id]);
+    expect(board.tasks[0].references).toEqual(created.body.references);
     const before = board.revision;
     const assigned = await call(bob.credential.token, 'PATCH', `spaces/${space.id}/tasks/CLO-1`, {
         assigneeUserId: aliceUser.id,
@@ -447,15 +454,39 @@ test('the real clowdy CLI drives the backend task tools through the tool bridge'
         ]);
         return { code, stdout, stderr };
     };
-    const created = await cli('task', 'create', '--title', 'Made by the CLI');
+    const created = await cli(
+        'task',
+        'create',
+        '--title',
+        'Made by the CLI',
+        '--references',
+        '[CLI build](https://example.com/build)'
+    );
     expect(created.code).toBe(0);
     const key = JSON.parse(created.stdout).task.key;
     expect((await cli('task', 'claim', key)).code).toBe(0);
     const board = (await call(alice.token, 'GET', `spaces/${space.id}/tasks`)).body as BackendTaskBoard;
     expect(board.tasks.find(task => task.key === key)?.claim).toMatchObject({ state: 'accepted', chatId: 'cht_cli' });
+    expect(board.tasks.find(task => task.key === key)?.references).toEqual([
+        { kind: 'url', url: 'https://example.com/build', title: 'CLI build' },
+    ]);
+    expect(
+        (
+            await cli(
+                'task',
+                'update',
+                key,
+                '--add-references',
+                'https://example.com/docs',
+                '--remove-references',
+                '[CLI build](https://example.com/build)'
+            )
+        ).code
+    ).toBe(0);
     expect((await cli('task', 'release', key)).code).toBe(0);
     const released = (await call(alice.token, 'GET', `spaces/${space.id}/tasks/${key}`)).body as BackendTaskDetail;
     expect(released.task.claim).toBeNull();
+    expect(released.task.references).toEqual([{ kind: 'url', url: 'https://example.com/docs' }]);
 });
 test('the execution daemon refuses local task commands for a project linked to a backend', async () => {
     const harness: Harness = await startHarness();
@@ -1233,6 +1264,7 @@ test('resumes a shared Space transfer after a quota failure without charging a s
                     id: 'tsk_source',
                     number: 1,
                     title: 'Imported task',
+                    references: [{ kind: 'url', url: 'https://example.com/merged', title: 'Merged' }],
                     description: '',
                     statusId: 'st_todo',
                     createdAt: 1,
@@ -1244,6 +1276,9 @@ test('resumes a shared Space transfer after a quota failure without charging a s
         });
     expect((await upload(filler.id, 'filler.txt')).status).toBe(200);
     expect((await importTasks()).body).toMatchObject({ imported: 1, attachmentTaskIds: ['tsk_source'] });
+    expect((await call(alice.token, 'GET', `${base}/tasks/tsk_source`)).body.task.references).toEqual([
+        { kind: 'url', url: 'https://example.com/merged', title: 'Merged' },
+    ]);
     const initial = await upload('tsk_source', 'one.txt', 'att_source_one');
     expect(initial.status).toBe(200);
     const firstFile = await initial.json();
@@ -1299,6 +1334,10 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
                 id: 'tsk_41',
                 number: 41,
                 title: 'Migrated parent',
+                references: [
+                    { folderId: 'app', path: 'dist/' },
+                    { kind: 'url', url: 'https://example.com/import', title: 'Imported build' },
+                ],
                 description: 'Kept number',
                 statusId: 'sts_custom_1',
                 createdAt: 100,
@@ -1342,6 +1381,10 @@ test('importSpace preserves prefix, numbering, custom statuses, comments, archiv
     expect(board.prefix).toBe('IMP');
     expect(board.statuses.map(s => s.id)).toEqual(['sts_custom_1', 'sts_custom_2']);
     expect(board.tasks.map(t => t.key)).toEqual(['IMP-41']);
+    expect(board.tasks[0].references).toEqual([
+        { folderId: 'app', path: 'dist/' },
+        { kind: 'url', url: 'https://example.com/import', title: 'Imported build' },
+    ]);
     expect((await call(alice.token, 'GET', `spaces/${freshSpace.id}/archive`)).body.tasks).toMatchObject([
         { key: 'IMP-40', archivedAt: 20 },
     ]);
@@ -1810,3 +1853,236 @@ test('POST /v1/spaces/:space/tasks/archive archives multiple closed subtrees ato
         batch.body.archivedAt
     );
 });
+
+test.each([
+    { kind: 'url', url: 'https://name:secret@example.com/build' },
+    { kind: 'url', url: 'javascript:alert(1)' },
+    { kind: 'url', url: 'https://example.com/' + 'a'.repeat(2048) },
+    { kind: 'url', url: 'https://example.com', title: 'a'.repeat(201) },
+])('rejects an invalid URL output without replacing existing outputs: %j', async output => {
+    const { call, alice, space } = await fixture();
+    const base = `spaces/${space.id}/tasks`;
+    const created = await call(alice.token, 'POST', base, {
+        title: 'Outputs',
+        references: [{ folderId: 'app', path: 'src/' }],
+    });
+    expect((await call(alice.token, 'PATCH', `${base}/${created.body.id}`, { references: [output] })).status).toBe(400);
+    expect((await call(alice.token, 'GET', `${base}/${created.body.id}`)).body.task.references).toEqual([
+        { folderId: 'app', path: 'src/' },
+    ]);
+});
+
+test('agent output edits preserve titled links, deduplicate URLs, and remove files or URLs', async () => {
+    const { machine, space, url, alice, call } = await fixture();
+    const tools = backendTaskTools(
+        new BackendTaskClient(
+            { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id },
+            { chatId: 'cht_outputs', runId: 'run_outputs' }
+        ),
+        run('cht_outputs', 'run_outputs')
+    );
+    const created = (await tool(tools, 'task_create').execute(
+        {
+            title: 'Outputs',
+            references: ['app:dist/', '[Build](https://example.com/build)'],
+        },
+        signal
+    )) as { task: { key: string } };
+    const taskId = created.task.key;
+    await tool(tools, 'task_update').execute(
+        {
+            taskId,
+            addReferences: [
+                'https://EXAMPLE.com:443/build',
+                { kind: 'url', url: 'https://example.com/docs', title: 'Docs' },
+            ],
+        },
+        signal
+    );
+    expect(
+        ((await tool(tools, 'task_get').execute({ taskId }, signal)) as { task: { references: unknown[] } }).task
+            .references
+    ).toEqual(['app:dist/', '[Build](https://example.com/build)', '[Docs](https://example.com/docs)']);
+    await tool(tools, 'task_update').execute(
+        { taskId, removeReferences: ['app:dist/', '[Other title](https://EXAMPLE.com:443/build)'] },
+        signal
+    );
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/${taskId}`)).body.task.references).toEqual([
+        { kind: 'url', url: 'https://example.com/docs', title: 'Docs' },
+    ]);
+    await expect(
+        tool(tools, 'task_update').execute({ taskId, references: [], addReferences: ['https://example.com'] }, signal)
+    ).rejects.toThrow();
+    await tool(tools, 'task_update').execute({ taskId, references: [] }, signal);
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/${taskId}`)).body.task.references).toEqual([]);
+});
+
+test('location PR updates add deduplicated outputs and leave them when cleared or removed', async () => {
+    const { call, alice, machine, space } = await fixture();
+    const base = `spaces/${space.id}/tasks`;
+    const created = await call(alice.token, 'POST', base, {
+        title: 'PR',
+        references: [{ folderId: 'app', path: 'src/' }],
+    });
+    const path = `${base}/${created.body.id}`;
+    const headers = { 'x-clowdy-chat': 'cht_pr' };
+    const added = await call(
+        machine.credential.token,
+        'POST',
+        `${path}/locations`,
+        { path: '/tmp/checkout', prUrl: 'https://GITHUB.com:443/o/r/pull/1' },
+        headers
+    );
+    expect(added.status).toBe(200);
+    const locationPath = `${path}/locations/${added.body.id}`;
+    expect(
+        (
+            await call(
+                machine.credential.token,
+                'PATCH',
+                locationPath,
+                { prUrl: 'https://github.com/o/r/pull/1' },
+                headers
+            )
+        ).status
+    ).toBe(200);
+    expect(
+        (
+            await call(
+                machine.credential.token,
+                'PATCH',
+                locationPath,
+                { prUrl: 'https://github.com/o/r/pull/2' },
+                headers
+            )
+        ).status
+    ).toBe(200);
+    const detail = (await call(alice.token, 'GET', path)).body.task;
+    expect(detail.references).toEqual([
+        { folderId: 'app', path: 'src/' },
+        { kind: 'url', url: 'https://github.com/o/r/pull/1' },
+        { kind: 'url', url: 'https://github.com/o/r/pull/2' },
+    ]);
+    expect(detail.revision).toBe(created.body.revision + 2);
+    expect(
+        (await call(alice.token, 'GET', path)).body.events.filter(
+            (event: { field: string }) => event.field === 'references'
+        )
+    ).toMatchObject([
+        { kind: 'edited', actor: { kind: 'agent', chatId: 'cht_pr', machineId: machine.machine.id } },
+        { kind: 'edited', actor: { kind: 'agent', chatId: 'cht_pr', machineId: machine.machine.id } },
+    ]);
+    expect(
+        (await call(alice.token, 'PATCH', path, { expectedRevision: created.body.revision, references: [] })).status
+    ).toBe(409);
+    await call(machine.credential.token, 'PATCH', locationPath, { prUrl: null }, headers);
+    expect((await call(alice.token, 'GET', path)).body.task.locations[0].prUrl).toBeUndefined();
+    await call(machine.credential.token, 'DELETE', locationPath, undefined, headers);
+    expect((await call(alice.token, 'GET', path)).body.task).toMatchObject({
+        references: detail.references,
+        locations: [],
+    });
+});
+
+test('a full output list keeps newly declared and updated PR work locations', async () => {
+    const { call, alice, machine, space } = await fixture();
+    const references = Array.from({ length: 50 }, (_, i) => ({ folderId: 'app', path: `file${i}` }));
+    const base = `spaces/${space.id}/tasks`;
+    const created = await call(alice.token, 'POST', base, { title: 'Full', references });
+    const path = `${base}/${created.body.id}`;
+    const headers = { 'x-clowdy-chat': 'cht_full' };
+    const added = await call(
+        machine.credential.token,
+        'POST',
+        `${path}/locations`,
+        { path: '/tmp/full', prUrl: 'https://example.com/pr/1' },
+        headers
+    );
+    expect(added.status).toBe(200);
+    expect(
+        (
+            await call(
+                machine.credential.token,
+                'PATCH',
+                `${path}/locations/${added.body.id}`,
+                { prUrl: 'https://example.com/pr/2' },
+                headers
+            )
+        ).status
+    ).toBe(200);
+    const detail = (await call(alice.token, 'GET', path)).body;
+    expect(detail.task).toMatchObject({
+        references,
+        revision: created.body.revision,
+        locations: [{ path: '/tmp/full', prUrl: 'https://example.com/pr/2' }],
+    });
+    expect(detail.events.filter((event: { field: string }) => event.field === 'references')).toEqual([]);
+});
+
+test('agent outputs normalize files, update URL titles and accept local HTTP previews', async () => {
+    const { machine, space, url, alice, call } = await fixture();
+    const tools = backendTaskTools(
+        new BackendTaskClient(
+            { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id },
+            { chatId: 'cht_norm' }
+        ),
+        run('cht_norm')
+    );
+    const created = (await tool(tools, 'task_create').execute(
+        { title: 'Preview', references: ['app:src', 'http://localhost:3000'] },
+        signal
+    )) as { task: { key: string } };
+    const taskId = created.task.key;
+    await tool(tools, 'task_update').execute(
+        { taskId, addReferences: ['app:./src', '[Preview](http://LOCALHOST:3000)'] },
+        signal
+    );
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/${taskId}`)).body.task.references).toEqual([
+        { folderId: 'app', path: 'src' },
+        { kind: 'url', url: 'http://localhost:3000/', title: 'Preview' },
+    ]);
+    await tool(tools, 'task_update').execute(
+        { taskId, addReferences: ['[Updated preview](http://localhost:3000)'], removeReferences: ['app:./src'] },
+        signal
+    );
+    expect((await call(alice.token, 'GET', `spaces/${space.id}/tasks/${taskId}`)).body.task.references).toEqual([
+        { kind: 'url', url: 'http://localhost:3000/', title: 'Updated preview' },
+    ]);
+    const refused = await call(
+        machine.credential.token,
+        'POST',
+        `spaces/${space.id}/tasks/${taskId}/locations`,
+        { path: '/tmp/http', prUrl: 'http://localhost:3000' },
+        { 'x-clowdy-chat': 'cht_norm' }
+    );
+    expect(refused.status).toBe(400);
+});
+
+test.each(['bad URL', 'https://name:secret@example.com', 'file:///tmp/output'])(
+    'agent object URLs fail with actionable errors: %s',
+    async urlValue => {
+        const { machine, space, url } = await fixture();
+        const tools = backendTaskTools(
+            new BackendTaskClient(
+                { projectId: 'prj_local', url, token: machine.credential.token, spaceId: space.id },
+                { chatId: 'cht_invalid' }
+            ),
+            run('cht_invalid')
+        );
+        await expect(
+            tool(tools, 'task_create').execute({ title: 'Bad', references: [{ kind: 'url', url: urlValue }] }, signal)
+        ).rejects.toMatchObject({
+            code: 'invalid',
+            message: 'The output URL must use HTTP or HTTPS without credentials',
+        });
+        await expect(
+            tool(tools, 'task_update').execute(
+                { taskId: 'CLO-1', references: [{ kind: 'url', url: urlValue }] },
+                signal
+            )
+        ).rejects.toMatchObject({
+            code: 'invalid',
+            message: 'The output URL must use HTTP or HTTPS without credentials',
+        });
+    }
+);

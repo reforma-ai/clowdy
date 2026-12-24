@@ -6,9 +6,9 @@
 > Record scope changes, review findings, and check evidence as work progresses.
 > Record final integrated verification and delivery for the feature.
 
-**Goal:** Replace task References with a unified Outputs model supporting repo files/folders, PR links, arbitrary HTTPS URLs, and doc/build Results, removing manual addition UI while keeping human removal with undo.
+**Goal:** Replace task References with a unified Outputs model supporting repo files/folders, PR links, arbitrary HTTP(S) URLs, and doc/build Results, removing manual addition UI while keeping human removal with undo.
 
-**Approach:** Extend `TaskReference` / `BackendTaskReference` in `@clowdy/protocol` into a simple union supporting repo files/folders (`kind?: 'file'`) and HTTPS URLs/PR links (`kind: 'url'`) (Stage 1), support URL/PR outputs in local daemon & backend storage + agent/CLI tools + location PR syncing (Stages 2 and 3), and update the app UI to render `Outputs` (including `doc`/`build` Results while leaving diffs/commits/checks in `Results` and checkout/branch in `Work locations`) with no manual Add UI and preserved `×` removal (Stage 4).
+**Approach:** Extend `TaskReference` / `BackendTaskReference` in `@clowdy/protocol` into a simple union supporting repo files/folders (`kind?: 'file'`) and HTTP(S) URLs/PR links (`kind: 'url'`) (Stage 1), support URL/PR outputs in local daemon & backend storage + agent/CLI tools + location PR syncing (Stages 2 and 3), and update the app UI to render `Outputs` (including `doc`/`build` Results while leaving diffs/commits/checks in `Results` and checkout/branch in `Work locations`) with no manual Add UI and preserved `×` removal (Stage 4).
 
 **Feature task:** `CLO-915`
 **Research and specs:**
@@ -17,7 +17,7 @@
 **Decisions**
 
 - Rename `References` to `Outputs` in the task panel UI.
-- Support files/folders, PR links, arbitrary HTTPS URLs, and `doc`/`build` Results inside `Outputs` (leaving `diff`/`commit`/`check` in `Results` and checkout/branch/chat in `Work locations`).
+- Support files/folders, PR links, arbitrary HTTP(S) URLs, and `doc`/`build` Results inside `Outputs` (leaving `diff`/`commit`/`check` in `Results` and checkout/branch/chat in `Work locations`).
 - Remove the manual `+ Add file or folder` button, `ReferencePicker` popover, and manual Space path form; hide `Outputs` when empty; preserve human `×` removal with undo.
 - Keep a simple model with no complex legacy data-backfill heuristics beyond clean schema upgrades.
 
@@ -54,16 +54,16 @@
 **Stage task:** `CLO-917`
 **Assignment:** Delegated `code` thread (`cht_01MAMJZV855CHGX1C5SW0NXJFQ`).
 
-- [ ] Complete
+- [x] Complete
   - [x] Update `task_references` schema + SQLite/PostgreSQL upgrades (v39) and `sqliteSchema.ts` to store `kind`, `url`, `title`
-  - [x] Validate URL outputs in `backend/tasks/mutations.ts`, `backend/tasks/references.ts`, and route schemas
+  - [x] Validate HTTP(S) URL outputs in `backend/tasks/mutations.ts`, `backend/tasks/references.ts`, and route schemas
   - [x] Auto-record location `prUrl` as a URL output when set, and support URL + `[Title](https://...)` outputs in `backend-task-tools.ts`
   - [x] Verify daemon typecheck and backend tests
-  - [ ] Independent review & integration (paired with Stage 3)
+  - [x] Independent review & integration (paired with Stage 3)
 
 **Done when:** Backend SQLite/Postgres, import, mutations, location PR sync, and agent tools support file + URL outputs and pass tests.
 **Verify:** `cd apps/daemon && bun run typecheck && bun test test/backend-tasks.test.ts test/backend-upgrade.test.ts test/backend-postgres-import.test.ts --timeout 20000`
-**Evidence:** Thread `cht_01MAMJZV855CHGX1C5SW0NXJFQ` moved `CLO-917` to Review: Biome clean on 14 files; daemon `typecheck` exit 0; `backend-tasks`, `backend-upgrade`, and `backend-postgres-import` passed 82/82 (561 assertions) against disposable local PostgreSQL (v39 upgrade + parity verified; PostgreSQL HTTP mutation routes remain unexecuted e2e).
+**Evidence:** Fixed all 5 review findings and re-reviewed cleanly by `cht_01MAMKKYDK7CWE2B93K37ZSNCV` (Passed, 0 open findings, SQLite + Postgres HTTP mutations verified): Biome check clean on 14 files; daemon `typecheck` exit 0; `backend-tasks`, `backend-upgrade`, and `backend-postgres-import` passed 86/86 (573 assertions) with disposable PostgreSQL. Marked `CLO-917` Done.
 
 ## Stage 3 — Local daemon Outputs storage, validation, and agent tools
 
@@ -71,16 +71,16 @@
 **Stage task:** `CLO-918`
 **Assignment:** Delegated `code` thread (`cht_01MAMJZV3R1JAMZAKZJTGNQHV2`).
 
-- [ ] Complete
+- [x] Complete
   - [x] Support `{ kind: 'url', url, title? }` in `apps/daemon/src/domain/taskReferences.ts` and `tasks.ts`
   - [x] Auto-record location `prUrl` as a URL output in `taskLocations.ts`
   - [x] Support URL/PR outputs in `runs/task-tools.ts` and CLI (`cli/clowdy.ts`)
   - [x] Verify daemon typecheck and local task tests
-  - [ ] Independent review & integration (paired with Stage 2)
+  - [x] Independent review & integration (paired with Stage 2)
 
 **Done when:** Local storage, validation, location PR sync, agent tools, and CLI support file + URL outputs and pass tests.
 **Verify:** `cd apps/daemon && bun run typecheck && bun test test/task-references.test.ts test/task-locations.test.ts test/tools.test.ts --timeout 20000`
-**Evidence:** Thread `cht_01MAMJZV3R1JAMZAKZJTGNQHV2` moved `CLO-918` to Review: Biome clean on 9 changed files; daemon `typecheck` exit 0; `test/task-references.test.ts`, `test/task-locations.test.ts`, `test/tools.test.ts` passed 109; `test/cli.test.ts` passed 55; 11 neighbouring local task tests passed 163 (awaiting grouped review with Stage 2).
+**Evidence:** Fixed both CLI nested-parentheses and post-normalization 2048-char PR bounds findings and re-reviewed cleanly by `cht_01MAMKKYDK7CWE2B93K37ZSNCV` (Passed, 0 open findings): Biome check clean on 9 files; daemon `typecheck` exit 0; `task-references`, `task-locations`, `tools`, and `cli` passed 165/165 (exit 0). Marked `CLO-918` Done.
 
 ## Stage 4 — App Outputs section, docs/builds integration, and removal of manual add
 
@@ -101,6 +101,6 @@
 
 ## Integrated verification and delivery
 
-**Verify:** Combined `packages/protocol`, `apps/daemon`, `packages/i18n`, and `packages/app` typecheck, Biome, and test suites + independent review (`review` role).
-**Evidence:** Pending.
-**Delivery:** Commit verified work to `clowdy/dev`.
+**Verify:** Combined `packages/protocol`, `apps/daemon`, `packages/i18n`, and `packages/app` typecheck, Biome, and test suites + independent reviews (`cht_01MAMKKYDK7CWE2B93K37ZSNCV`, `cht_01MAMVSJ968CFVGSCCYSEX1ESJ`).
+**Evidence:** All 4 stages reviewed cleanly (0 blocking findings), Biome check exit 0, package typechecks exit 0, and focused protocol (505/505), daemon (backend + local SQLite/CLI/tools), and app (346/346 across 9 task/backend/fixture suites) suites passed on `clowdy/dev`. Visual browser inspection remains unchecked per policy.
+**Delivery:** Committed stage-by-stage to `clowdy/dev` (`CLO-915`..`CLO-919` Done).

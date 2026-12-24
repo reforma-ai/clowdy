@@ -4,6 +4,7 @@ import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { eachAsync, invalid, newId, requireMember, text, withSpaceWrite } from './context';
 import { recordTaskEvents } from './events';
+import { insertReference, parseReferences } from './references';
 
 import type { BackendActor, BackendPrincipal, BackendSpaceImport, BackendSpaceImportResult } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
@@ -161,11 +162,8 @@ async function mergeIntoExistingSpace(
                 [item.id, mappedLabelId, position]
             );
         });
-        await eachAsync(item.references ?? [], async (ref, position) => {
-            await tx.execute(
-                'INSERT INTO task_references ("taskId",position,"folderId",path) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-                [item.id, position, ref.folderId, ref.path]
-            );
+        await eachAsync(parseReferences(item.references ?? []), async (ref, position) => {
+            await insertReference(tx, item.id, position, ref);
         });
     }
     // Imported history belongs to the importer, like the task and comment authors above.
@@ -316,11 +314,8 @@ async function importIntoEmptySpace(
                 [item.id, labelId, position]
             );
         });
-        await eachAsync(item.references ?? [], async (ref, position) => {
-            await tx.execute(
-                'INSERT INTO task_references ("taskId",position,"folderId",path) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-                [item.id, position, ref.folderId, ref.path]
-            );
+        await eachAsync(parseReferences(item.references ?? []), async (ref, position) => {
+            await insertReference(tx, item.id, position, ref);
         });
     }
     // Imported history belongs to the importer, like the task and comment authors above.

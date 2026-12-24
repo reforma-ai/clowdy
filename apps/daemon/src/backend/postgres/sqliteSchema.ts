@@ -1,4 +1,4 @@
-/** Schema 38 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 39 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -538,7 +538,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'task_references',
         tbl_name: 'task_references',
-        sql: 'CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(taskId, position))',
+        sql: "CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT, path TEXT, kind TEXT NOT NULL DEFAULT 'file' CHECK(kind IN ('file','url')), url TEXT, title TEXT, PRIMARY KEY(taskId, position), CHECK((kind='file' AND folderId IS NOT NULL AND path IS NOT NULL AND url IS NULL AND title IS NULL) OR (kind='url' AND folderId IS NULL AND path IS NULL AND url IS NOT NULL)))",
     },
     {
         type: 'table',
@@ -2334,6 +2334,9 @@ export const TABLES: {
                 type: 'TEXT',
                 pk: 0,
             },
+            { name: 'kind', type: 'TEXT', pk: 0 },
+            { name: 'url', type: 'TEXT', pk: 0 },
+            { name: 'title', type: 'TEXT', pk: 0 },
         ],
     },
     {

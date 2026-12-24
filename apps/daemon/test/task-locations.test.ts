@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
+import { MAX_TASK_OUTPUT_URL, MAX_TASK_REFERENCES } from '@clowdy/protocol';
 
 import { getTask } from '../src/db/tasks';
 import { projectSnapshot } from '../src/domain/snapshots';
@@ -84,4 +85,79 @@ test('archiving preserves places and deleting a task removes its places', () => 
     expect(h.store.db.query('SELECT COUNT(*) AS count FROM task_locations WHERE task_id = ?').get(task.id)).toEqual({
         count: 0,
     });
+});
+
+test('a pull request of a place is listed once on the task, and moving the place does not bring it back', () => {
+    const project = h.openRepo();
+    const chat = h.ok('chat.create', { projectId: project.id }).chat;
+    const folderId = projectSnapshot(h.store, project.id).project.folders[0]!.id;
+    const task = h.ok('task.create', {
+        projectId: project.id,
+        title: 'Work',
+        references: [{ folderId, path: 'a.md' }],
+    }).task;
+    const references = () => getTask(h.store.db, task.id)?.references;
+    const url = (number: number) => `https://github.com/acme/app/pull/${number}`;
+    const cursor = h.store.headCursor();
+    const added = h.ok('task.location.add', { taskId: task.id, chatId: chat.id, path: '/work', prUrl: url(1) });
+    const first = [
+        { folderId, path: 'a.md' },
+        { kind: 'url' as const, url: url(1) },
+    ];
+
+    expect(added.task.references).toEqual(first);
+    // One announcement, which has both the place and the reference.
+    const upserts = h.events(cursor).filter(event => event.data.type === 'task.upserted');
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0]!.data).toMatchObject({ task: { locations: [added.location], references: first } });
+
+    // A title given to it stays when another place names the same pull request.
+    const titled = [
+        { folderId, path: 'a.md' },
+        { kind: 'url' as const, url: url(1), title: 'Fix' },
+    ];
+    h.ok('task.update', { taskId: task.id, references: titled });
+    h.ok('task.location.add', { taskId: task.id, chatId: chat.id, path: '/other', prUrl: url(1) });
+    expect(references()).toEqual(titled);
+
+    const change = { taskId: task.id, locationId: added.location.id };
+    h.ok('task.location.update', { ...change, prUrl: url(2) });
+    expect(references()).toEqual([...titled, { kind: 'url', url: url(2) }]);
+    h.ok('task.location.update', { ...change, prUrl: null });
+    expect(references()).toHaveLength(3);
+
+    h.ok('task.location.update', { ...change, prUrl: url(2) });
+    h.ok('task.update', { taskId: task.id, references: [] });
+    h.ok('task.location.update', { ...change, path: '/moved' });
+    expect(references()).toBeUndefined();
+});
+
+test('a task whose reference list is full still takes a place with a pull request', () => {
+    const project = h.openRepo();
+    const chat = h.ok('chat.create', { projectId: project.id }).chat;
+    const references = Array.from({ length: MAX_TASK_REFERENCES }, (_, index) => ({
+        kind: 'url' as const,
+        url: `https://example.com/${index}`,
+    }));
+    const task = h.ok('task.create', { projectId: project.id, title: 'Work', references }).task;
+    const prUrl = 'https://github.com/acme/app/pull/1';
+    const added = h.ok('task.location.add', { taskId: task.id, chatId: chat.id, path: '/work', prUrl });
+
+    expect(added.task.locations).toEqual([added.location]);
+    expect(added.task.references).toEqual(references);
+});
+
+test('a pull request URL too long for a reference is kept on its place and not listed on the task', () => {
+    const project = h.openRepo();
+    const chat = h.ok('chat.create', { projectId: project.id }).chat;
+    const task = h.ok('task.create', { projectId: project.id, title: 'Work' }).task;
+    const long = `https://example.com/${'x'.repeat(MAX_TASK_OUTPUT_URL)}`;
+    // Short as written, too long once its letters are percent-encoded.
+    const encoded = `https://example.com/${'é'.repeat(MAX_TASK_OUTPUT_URL / 4)}`;
+    const { location } = h.ok('task.location.add', { taskId: task.id, chatId: chat.id, path: '/work', prUrl: long });
+
+    expect(getTask(h.store.db, task.id)?.locations).toEqual([{ ...location, prUrl: long }]);
+    h.ok('task.location.update', { taskId: task.id, locationId: location.id, prUrl: encoded });
+    expect(getTask(h.store.db, task.id)?.locations).toEqual([{ ...location, prUrl: encoded }]);
+    expect(getTask(h.store.db, task.id)?.references).toBeUndefined();
 });

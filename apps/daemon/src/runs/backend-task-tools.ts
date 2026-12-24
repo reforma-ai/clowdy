@@ -4,6 +4,8 @@ import { MAX_ATTACHMENT_BYTES, MAX_TASK_DEPTH, taskEstimate, taskPriority } from
 import { z } from 'zod';
 
 import { mediaTypeOf, safeFileName } from '../attachments/names';
+import { parseReferences } from '../backend/tasks/references';
+import { urlReferenceFromText } from '../domain/taskReferences';
 import { invalid, notFound } from '../errors';
 import { defineTool, taskRef } from './tool-kit';
 
@@ -29,7 +31,17 @@ const statusField = z
     .string()
     .optional()
     .describe('A status by id, name ("In progress") or category (todo, active, ...)');
-const referencesField = z.array(z.string()).optional().describe(`Files and folders the task points at. ${REFERENCE}`);
+const outputField = z.union([
+    z.string(),
+    z.strictObject({ kind: z.literal('file').optional(), folderId: z.string(), path: z.string() }),
+    z.strictObject({ kind: z.literal('url'), url: z.string(), title: z.string().optional() }),
+]);
+const referencesField = z
+    .array(outputField)
+    .optional()
+    .describe(
+        `File/folder or HTTP(S) URL outputs. ${REFERENCE}. Links may be HTTP(S) URLs, [Title](https://...), or { kind: "url", url, title? }`
+    );
 const attachField = z
     .array(z.string())
     .optional()
@@ -43,12 +55,27 @@ export interface LocalTaskChat {
     taskIds: () => string[];
 }
 
-function reference(text: string): BackendTaskReference {
-    const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
-    return match ? { folderId: match[1], path: match[2] } : { folderId: 'default', path: text.trim() };
+function reference(text: string | BackendTaskReference): BackendTaskReference {
+    try {
+        let value = text;
+        if (typeof text === 'string') {
+            const url = urlReferenceFromText(text);
+            const match = /^([^:/\\]+):(.+)$/.exec(text.trim());
+            value =
+                url ?? (match ? { folderId: match[1], path: match[2] } : { folderId: 'default', path: text.trim() });
+        }
+        return parseReferences([value])[0];
+    } catch (error) {
+        throw invalid(error instanceof Error ? error.message : 'Invalid task output');
+    }
 }
 
-const spell = (item: BackendTaskReference) => `${item.folderId}:${item.path}`;
+const spell = (item: BackendTaskReference) =>
+    item.kind === 'url' ? (item.title ? `[${item.title}](${item.url})` : item.url) : `${item.folderId}:${item.path}`;
+const referenceKey = (item: BackendTaskReference) =>
+    item.kind === 'url'
+        ? JSON.stringify(['url', new URL(item.url.trim()).href])
+        : JSON.stringify(['file', item.folderId, item.path]);
 
 /**
  * The task tools of a run whose project is linked to a collaboration backend Space. They carry the same names, so `clowdy task ...`
@@ -361,6 +388,8 @@ export function backendTaskTools(
                 parent: taskRef.optional(),
                 clearParent: z.boolean().optional(),
                 references: referencesField,
+                addReferences: referencesField,
+                removeReferences: referencesField,
                 addLabels: z.array(z.string()).optional(),
                 removeLabels: z.array(z.string()).optional(),
                 assignee: z.string().optional().describe('A member by id or name'),
@@ -381,10 +410,24 @@ export function backendTaskTools(
                     throw invalid('Give parent or clearParent, not both');
                 if (input.assignee !== undefined && input.unassign)
                     throw invalid('Give assignee or unassign, not both');
-                const relative = input.addDependsOn || input.removeDependsOn || input.addLabels || input.removeLabels;
+                if (
+                    input.references !== undefined &&
+                    (input.addReferences !== undefined || input.removeReferences !== undefined)
+                )
+                    throw invalid(
+                        'references is the whole list; do not combine it with addReferences or removeReferences'
+                    );
+                const relative =
+                    input.addDependsOn ||
+                    input.removeDependsOn ||
+                    input.addLabels ||
+                    input.removeLabels ||
+                    input.addReferences ||
+                    input.removeReferences;
                 let expectedRevision = input.expectedRevision;
                 let dependsOn = input.dependsOn;
                 let labels: string[] | undefined;
+                let references = input.references?.map(reference);
                 if (relative) {
                     const [current, context] = await Promise.all([detail(input.taskId), board()]);
                     expectedRevision ??= current.task.revision;
@@ -398,6 +441,24 @@ export function backendTaskTools(
                             ...current.task.dependsOn.filter(id => !removed.includes(id)).map(keyOf),
                             ...(input.addDependsOn ?? []),
                         ];
+                    }
+                    if (input.addReferences || input.removeReferences) {
+                        const removed = new Set(
+                            (input.removeReferences ?? []).map(item => referenceKey(reference(item)))
+                        );
+                        references = current.task.references
+                            .map(reference)
+                            .filter(item => !removed.has(referenceKey(item)));
+                        const existing = new Set(references.map(referenceKey));
+                        for (const item of (input.addReferences ?? []).map(reference)) {
+                            const key = referenceKey(item);
+                            const index = references.findIndex(held => referenceKey(held) === key);
+                            if (index >= 0 && item.kind === 'url' && item.title) references[index] = item;
+                            if (!existing.has(key)) {
+                                references.push(item);
+                                existing.add(key);
+                            }
+                        }
                     }
                     if (input.addLabels || input.removeLabels) {
                         const names = current.task.labelIds.map(
@@ -417,7 +478,7 @@ export function backendTaskTools(
                     status: input.status,
                     dependsOn,
                     parent: input.clearParent ? null : input.parent,
-                    references: input.references?.map(reference),
+                    references,
                     labels,
                     assigneeUserId: input.unassign
                         ? null

@@ -155,6 +155,7 @@ describe('the tool vocabulary', () => {
             'thread_spawn',
             'thread_tell',
             'thread_stop',
+            'thread_archive',
             'thread_wait',
             'thread_output',
             'thread_log',
@@ -201,6 +202,7 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'worktree_move',
         ]);
 
         const asking = await setup(undefined, {}, 'default');
@@ -233,6 +235,7 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'worktree_move',
             'ask_user',
         ]);
 
@@ -301,6 +304,7 @@ describe('the tool vocabulary', () => {
             'thread_spawn',
             'thread_tell',
             'thread_stop',
+            'thread_archive',
             'thread_wait',
             'thread_output',
             'thread_log',
@@ -318,6 +322,7 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'worktree_move',
         ];
 
         expect(shell()).toEqual([
@@ -722,6 +727,38 @@ describe('the tool vocabulary', () => {
             /is not in a folder of this space/
         );
         await expect(task('Empty', { references: ['  '] })).rejects.toThrow(/cannot be empty/);
+    });
+
+    test('references take URLs with or without a title, and a pull request of a place is recorded as the work of the run', async () => {
+        const { h, exec, orchestrator, task, chat } = await setup();
+        const pr = 'https://github.com/acme/app/pull/12';
+        const made = await task('Ship it', { references: ['a.md', pr] });
+        const update = async (input: Record<string, unknown>) =>
+            (await exec(orchestrator, 'task_update', { taskId: made.key, ...input })).task.references;
+
+        expect(made.references).toEqual(['a.md', pr]);
+        expect(await update({ addReferences: [`[Fix, the cache](${pr})`] })).toEqual([
+            'a.md',
+            `[Fix, the cache](${pr})`,
+        ]);
+        expect(await update({ removeReferences: [pr] })).toEqual(['a.md']);
+        await expect(update({ addReferences: ['https://me:secret@example.com/'] })).rejects.toThrow(
+            /without credentials/
+        );
+
+        const { location } = await exec(orchestrator, 'task_location_add', {
+            taskId: made.key,
+            chatId: chat.id,
+            path: '/work',
+        });
+        const cursor = h.daemon.services.store.headCursor();
+
+        await exec(orchestrator, 'task_location_update', { taskId: made.key, locationId: location.id, prUrl: pr });
+        expect((await exec(orchestrator, 'task_get', { taskId: made.key })).task.references).toEqual(['a.md', pr]);
+        expect(h.events(cursor).map(event => event.data)).toContainEqual({
+            type: 'task.event.added',
+            event: expect.objectContaining({ field: 'references', actor: { kind: 'run', runId: orchestrator.id } }),
+        });
     });
 
     test('a reference in another folder is written with its full path, and a path in a worktree names the folder it was made from', async () => {

@@ -120,9 +120,9 @@ function labelsFiltered(labels: readonly TaskLabel[], names: readonly string[]):
     });
 }
 
-/** How a model spells a file or folder of the space in a reference. */
+/** How a model spells a file or folder of the space, or a URL, in a reference. */
 const REFERENCE_SPELLING =
-    'a path from the main folder such as .briefback/feature/plan.md, or a full path, which may be in another folder of the space or in a worktree; a trailing / marks a folder';
+    'a path from the main folder such as .briefback/feature/plan.md, or a full path, which may be in another folder of the space or in a worktree; a trailing / marks a folder; or an http(s) URL such as a pull request, written [Title](https://...) to give it a title';
 
 const labelsField = z
     .array(z.string())
@@ -135,7 +135,7 @@ const referencesField = z
     .array(z.string())
     .optional()
     .describe(
-        `Files and folders the task points at, which the user opens from the task and a run started on it is told about: the research, plan or spec it works from, not a path in the description (${REFERENCE_SPELLING})`
+        `The task's outputs: files, folders and URLs it points at, which the user opens from the task and a run started on it is told about, such as the research, plan or spec it works from, a pull request or a link, not a path in the description (${REFERENCE_SPELLING})`
     );
 
 const attachField = z
@@ -300,7 +300,7 @@ function readTaskTools(deps: ToolDeps, run: Run): ToolDefinition[] {
         ),
         defineTool(
             'task_get',
-            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files and folders it points at (references), the files uploaded to it (attachments: id, name, type, size and a local path to read), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks that depend on it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
+            'Reads one task, an archived one too (it says archived: true and when): key, title, full description (with its checklist count), status, the task it is inside, the labels it carries (names), the files, folders and URLs it points at (references, shown to the user as Outputs), the files uploaded to it (attachments: id, name, type, size and a local path to read), its declared work locations, the tasks inside it (key, title, status; at most 50, with the total, and the tasks below it counted by category), the tasks it depends on and the tasks that depend on it (key, title, status), the runs working on it now, who created it and when it last changed, and its comments (how many, and the last three cut short: task_comments reads them whole).',
             z.strictObject({ taskId: taskRef }),
             input => {
                 const task = resolveTask(store, run.projectId, input.taskId);
@@ -601,14 +601,18 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_location_add',
-            'Declare a current place for task work. Supply the working chat and absolute checkout path; optionally supply an HTTPS pull request URL.',
+            'Declare a current place for task work. Supply the working chat and absolute checkout path; optionally supply an HTTPS pull request URL, which is also added to the references of the task.',
             z.strictObject({ taskId: taskRef, chatId: z.string(), path: z.string(), prUrl: z.string().optional() }),
-            input => addLocation(store, resolveTask(store, run.projectId, input.taskId).id, input),
+            input =>
+                addLocation(store, resolveTask(store, run.projectId, input.taskId).id, input, {
+                    kind: 'run',
+                    runId: run.id,
+                }),
             { cli: { positional: ['taskId'] } }
         ),
         defineTool(
             'task_location_update',
-            'Update one declared place by its ID. Set clearPr to remove its pull request association.',
+            'Update one declared place by its ID. A prUrl is also added to the references of the task. Set clearPr to remove its pull request association; the references keep the URL.',
             z.strictObject({
                 taskId: taskRef,
                 locationId: z.string(),
@@ -619,10 +623,13 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
             }),
             input => {
                 if (input.clearPr && input.prUrl !== undefined) throw invalid('Use prUrl or clearPr, not both');
-                return changeLocation(store, resolveTask(store, run.projectId, input.taskId).id, input.locationId, {
-                    ...input,
-                    prUrl: input.clearPr ? null : input.prUrl,
-                });
+                return changeLocation(
+                    store,
+                    resolveTask(store, run.projectId, input.taskId).id,
+                    input.locationId,
+                    { ...input, prUrl: input.clearPr ? null : input.prUrl },
+                    { kind: 'run', runId: run.id }
+                );
             },
             { cli: { positional: ['taskId', 'locationId'] } }
         ),
@@ -654,7 +661,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_create',
-            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks depend on the new one, put the new task inside another one, point it at the files and folders it works from, and label it. Without a status the task starts in To do.',
+            'Creates a task in the space, linked to this chat. Create the tasks it depends on first. It can also make existing tasks depend on the new one, put the new task inside another one, point it at files, folders and URLs, and label it. Without a status the task starts in To do.',
             z.strictObject({
                 title: z.string().min(1).describe('The outcome in a few words'),
                 description: z.string().optional().describe('Outcome, Owns, Needs, Check, Out of scope'),
@@ -732,7 +739,7 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
 
         defineTool(
             'task_update',
-            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), the files and folders it points at (replaced, or added to and taken from), its labels (added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified. Dependencies provide context and do not prevent a run from starting.',
+            'Changes a task: its title, its description (replaced whole), the tasks it depends on (replaced, or added to and taken from), the files, folders and URLs it points at (replaced, or added to and taken from), its labels (added to and taken from), its status, or the task it is inside. A note goes in a comment (task_comment), not in the description. Set Done only after the work is verified. Dependencies provide context and do not prevent a run from starting.',
             z.strictObject({
                 taskId: taskRef,
                 title: z.string().min(1).optional(),
@@ -756,16 +763,20 @@ export function orchestratorTaskTools(deps: ToolDeps, run: Run): ToolDefinition[
                     .optional()
                     .describe('Make the task a top-level task again, inside no task (not together with parent)'),
                 references: referencesField.describe(
-                    `The complete list of files and folders the task points at (${REFERENCE_SPELLING}); [] takes them all off`
+                    `The complete list of files, folders and URLs the task points at (${REFERENCE_SPELLING}); [] takes them all off`
                 ),
                 addReferences: z
                     .array(z.string())
                     .optional()
-                    .describe(`Files or folders to add to the task's references (${REFERENCE_SPELLING})`),
+                    .describe(
+                        `Files, folders or URLs to add to the task's references (${REFERENCE_SPELLING}); a URL it already has takes a new title`
+                    ),
                 removeReferences: z
                     .array(z.string())
                     .optional()
-                    .describe("Files or folders to take off the task's references, spelled as task_get shows them"),
+                    .describe(
+                        "Files, folders or URLs to take off the task's references, spelled as task_get shows them; a URL also without its title"
+                    ),
                 addLabels: z
                     .array(z.string())
                     .optional()

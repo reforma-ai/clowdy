@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_TASK_REFERENCE_PATH } from '@clowdy/protocol';
+import { MAX_TASK_OUTPUT_TITLE, MAX_TASK_OUTPUT_URL, MAX_TASK_REFERENCE_PATH } from '@clowdy/protocol';
 
 import { getTask, upsertTask } from '../src/db/tasks';
 import { insertWorkspace } from '../src/db/workspaces';
 import { projectSnapshot } from '../src/domain/snapshots';
-import { referenceFromText, settleReferencePath } from '../src/domain/taskReferences';
+import { checkReferences, referenceFromText, settleReferencePath, spellReference } from '../src/domain/taskReferences';
 import { newId } from '../src/ids';
 import { taskMessage } from '../src/runs/prompts';
 import { cleanTempDirs, startHarness, tempDir } from './helpers';
@@ -251,6 +251,72 @@ describe('task.create and task.update with references', () => {
             { folderId: api!.id, path: 'schema.md' },
             { folderId: web!.id, path: 'schema.md' },
         ]);
+    });
+});
+
+describe('URL references', () => {
+    const pr = 'https://github.com/acme/app/pull/12';
+
+    test('are kept with files in order, and a file given with its kind is stored as one without', () => {
+        const { folder, create, get } = setup();
+        const task = create({
+            references: [
+                { kind: 'url', url: ` ${pr} `, title: ' Fix the cache ' },
+                { kind: 'file', folderId: folder.id, path: './a.md' },
+                { folderId: folder.id, path: 'a.md' },
+            ],
+        });
+
+        expect(get(task.id).references).toStrictEqual([
+            { kind: 'url', url: pr, title: 'Fix the cache' },
+            { folderId: folder.id, path: 'a.md' },
+        ]);
+    });
+
+    test('one address is kept once in its place, a repeat only changes the title, and the same list changes nothing', () => {
+        const { create, update, get } = setup();
+        const other = { kind: 'url', url: 'https://example.com/' };
+        const task = create({ references: [{ kind: 'url', url: pr }, other] });
+        const references = [
+            { kind: 'url', url: pr },
+            other,
+            { kind: 'url', url: pr.replace('github.com', 'GitHub.com:443'), title: 'Fix' },
+        ];
+
+        expect(update(task.id, { references }).ok).toBe(true);
+        expect(get(task.id).references as unknown).toEqual([{ kind: 'url', url: pr, title: 'Fix' }, other]);
+
+        const cursor = h.store.headCursor();
+
+        expect(update(task.id, { references: [{ kind: 'url', url: pr, title: 'Fix' }, other] }).ok).toBe(true);
+        expect(h.events(cursor)).toEqual([]);
+    });
+
+    test('the domain refuses unsafe and overlong ones itself, the URL measured as it is stored', () => {
+        const { project } = setup();
+        const check = (url: string, title?: string) => () => checkReferences(project, [{ kind: 'url', url, title }]);
+
+        for (const url of ['javascript:alert(1)', 'ftp://example.com/a', 'https://me:secret@example.com/', 'nope']) {
+            expect(check(url)).toThrow(/must use http or https without credentials/);
+        }
+
+        expect(check(`https://example.com/${'é'.repeat(MAX_TASK_OUTPUT_URL / 4)}`)).toThrow(/at most 2048 characters/);
+        expect(check(pr, 'x'.repeat(MAX_TASK_OUTPUT_TITLE + 1))).toThrow(/at most 200 characters/);
+        expect(check(pr, '  ')()).toStrictEqual([{ kind: 'url', url: pr }]);
+    });
+
+    test('are written bare or as a Markdown link, and read back from what was written', () => {
+        const { project } = setup();
+        const read = (text: string) => referenceFromText(h.store, project, text);
+
+        for (const text of [pr, `[Fix [the] cache, (again)](${pr})`, '[Wiki](https://example.com/a_(b))']) {
+            expect(spellReference(project.folders, read(text))).toBe(text);
+        }
+
+        expect(read(`[](${pr})`)).toEqual({ kind: 'url', url: pr });
+        expect(() => read('ftp://example.com/a')).toThrow(/must use http or https/);
+        // Not a link to a URL, so a file of that name.
+        expect(read('[slug](a).md')).toMatchObject({ path: '[slug](a).md' });
     });
 });
 

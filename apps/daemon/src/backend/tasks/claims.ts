@@ -2,25 +2,22 @@ import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { findStartableTask, hydrateTask } from './board';
 import { actorOf, findTaskRow, formatClaim, invalid, newId, requireWorker, text, withSpaceWrite } from './context';
+import { outputUrl, recordPullRequestOutput } from './references';
 
 import type { BackendActor, BackendPrincipal, BackendTaskClaim, BackendTaskLocation } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendExecution, ClaimRow, TaskContext, TaskRow } from './context';
 
+function pullRequest(value: unknown): string {
+    const url = outputUrl(value);
+    if (new URL(url).protocol !== 'https:') throw invalid('The PR URL must be HTTPS without credentials');
+    return url;
+}
+
 function checkoutPath(value: unknown): string {
     const path = text(value, 'The checkout path', 4096);
     if (!path.startsWith('/') && !/^[a-z]:[\\/]/i.test(path)) throw invalid('The checkout path must be absolute');
     return path;
-}
-
-function pullRequest(value: unknown): string {
-    let url: URL | undefined;
-    try {
-        url = new URL(text(value, 'The PR URL', 2000));
-    } catch {}
-    if (!url || url.protocol !== 'https:' || url.username || url.password)
-        throw invalid('The PR URL must be HTTPS without credentials');
-    return url.href;
 }
 
 /** Inside a write: a pending claim of exactly this execution, or `conflict` while another execution holds the task. */
@@ -174,7 +171,7 @@ export async function addTaskLocation(
     },
     execution: BackendExecution
 ): Promise<BackendTaskLocation> {
-    const { machine, chatId } = await requireWorker(ctx, tx, principal, spaceId, execution);
+    const { machine, chatId, actor } = await requireWorker(ctx, tx, principal, spaceId, execution);
     const path = checkoutPath(input?.path);
     const prUrl = input.prUrl === undefined ? undefined : pullRequest(input.prUrl);
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
@@ -194,6 +191,7 @@ export async function addTaskLocation(
             'INSERT INTO task_locations (id,"taskId","machineId","chatId","runId",path,"prUrl") VALUES ($1,$2,$3,$4,$5,$6,$7)',
             [location.id, row.id, machine.id, chatId, execution.runId ?? null, path, prUrl ?? null]
         );
+        if (prUrl) await recordPullRequestOutput(tx, row.id, prUrl, actor);
         return location;
     });
 }
@@ -212,7 +210,7 @@ export async function updateTaskLocation(
     },
     execution: BackendExecution
 ): Promise<BackendTaskLocation> {
-    const { machine } = await requireWorker(ctx, tx, principal, spaceId, execution);
+    const { machine, actor } = await requireWorker(ctx, tx, principal, spaceId, execution);
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
         const task = await findTaskRow(tx, spaceId, reference);
         const existing = await queryOne<{ path: string; prUrl: string | null }>(
@@ -225,6 +223,7 @@ export async function updateTaskLocation(
         const prUrl =
             input.prUrl === null ? null : input.prUrl === undefined ? existing.prUrl : pullRequest(input.prUrl);
         await tx.execute('UPDATE task_locations SET path=$1, "prUrl"=$2 WHERE id=$3', [path, prUrl, locationId]);
+        if (input.prUrl !== undefined && prUrl) await recordPullRequestOutput(tx, task.id, prUrl, actor);
         return (await hydrateTask(ctx, tx, task)).locations.find(
             location => location.id === locationId
         ) as BackendTaskLocation;

@@ -13,6 +13,7 @@ import {
     taskArchivedAt,
 } from './context';
 import { listTaskEvents } from './events';
+import { referenceFromRow } from './references';
 
 import type {
     BackendPrincipal,
@@ -26,6 +27,7 @@ import type {
 } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { ClaimRow, HydrateTasksOptions, TaskContext, TaskReadOptions, TaskRow } from './context';
+import type { ReferenceRow } from './references';
 
 export async function hydrateTasks(
     ctx: TaskContext,
@@ -45,7 +47,7 @@ export async function hydrateTasks(
     let claimRows: ClaimRow[];
     let depRows: { taskId: string; dependsOnId: string }[];
     let labelRows: { taskId: string; labelId: string }[];
-    let refRows: { taskId: string; folderId: string; path: string }[];
+    let refRows: ReferenceRow[];
     let aiAssigneeRows: { taskId: string; memberId: string }[];
     let locationRows: (Omit<BackendTaskLocation, 'backendId' | 'spaceId'> & {
         runId: string | null;
@@ -77,9 +79,9 @@ export async function hydrateTasks(
                 ORDER BY l.position`,
             [spaceId]
         );
-        refRows = await queryAll<{ taskId: string; folderId: string; path: string }>(
+        refRows = await queryAll<ReferenceRow>(
             tx,
-            `SELECT r."taskId", r."folderId", r.path
+            `SELECT r."taskId", r."folderId", r.path, r.kind, r.url, r.title
                 FROM task_references r JOIN tasks t ON t.id = r."taskId"
                 WHERE t."spaceId"=$1${archiveFilter}
                 ORDER BY r.position`,
@@ -128,11 +130,11 @@ export async function hydrateTasks(
             placeholders =>
                 `SELECT "taskId", "labelId" FROM task_label_links WHERE "taskId" IN (${placeholders}) ORDER BY position`
         );
-        refRows = await queryByTaskIds<{ taskId: string; folderId: string; path: string }>(
+        refRows = await queryByTaskIds<ReferenceRow>(
             tx,
             taskIds,
             placeholders =>
-                `SELECT "taskId", "folderId", path FROM task_references WHERE "taskId" IN (${placeholders}) ORDER BY position`
+                `SELECT "taskId", "folderId", path, kind, url, title FROM task_references WHERE "taskId" IN (${placeholders}) ORDER BY position`
         );
         aiAssigneeRows = await queryByTaskIds<{ taskId: string; memberId: string }>(
             tx,
@@ -186,7 +188,7 @@ export async function hydrateTasks(
             items = [];
             refsByTask.set(ref.taskId, items);
         }
-        items.push({ folderId: ref.folderId, path: ref.path });
+        items.push(referenceFromRow(ref));
     }
 
     const aiAssigneeByTask = new Map<string, string>();

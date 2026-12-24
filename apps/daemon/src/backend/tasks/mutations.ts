@@ -25,25 +25,12 @@ import {
 } from './context';
 import { recordTaskChanges, recordTaskEdits, recordTaskEvents } from './events';
 import { resolveLabelIds } from './labels';
+import { insertReference, parseReferences } from './references';
 
-import type {
-    BackendActor,
-    BackendPrincipal,
-    BackendSpace,
-    BackendTask,
-    BackendTaskInput,
-    BackendTaskReference,
-} from '@clowdy/protocol';
+import type { BackendActor, BackendPrincipal, BackendSpace, BackendTask, BackendTaskInput } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendTaskFileEffects } from './attachments';
 import type { BackendExecution, TaskContext, TaskRow } from './context';
-
-function relativePath(value: unknown): string {
-    const path = text(value, 'A reference path', 4096).replaceAll('\\', '/');
-    if (path.startsWith('/') || /^[a-z]:/i.test(path) || path.split('/').includes('..'))
-        throw invalid('A reference path is relative to its folder and stays inside it');
-    return path.replace(/^\.\/+/, '') || '.';
-}
 
 async function resolveDependencies(
     tx: BackendTransaction,
@@ -107,15 +94,6 @@ async function resolveParent(
     if ((await taskArchivedAt(tx, parent.id)) !== null && (await taskArchivedAt(tx, taskId)) === null)
         throw invalid('The parent is archived: restore it before putting tasks inside it');
     return parent.id;
-}
-
-function parseReferences(value: unknown): BackendTaskReference[] {
-    return list(value, 'references').map(reference => {
-        if (!reference || typeof reference !== 'object') throw invalid('A reference is { folderId, path }');
-        const { folderId, path } = reference as Record<string, unknown>;
-        if (!text(folderId, 'A reference folder', 200).trim()) throw invalid('A reference needs its folder');
-        return { folderId: (folderId as string).trim(), path: relativePath(path) };
-    });
 }
 
 /** Applies the given fields inside a write: graph, labels, references and assignee are validated against the Space. */
@@ -217,11 +195,7 @@ async function applyTaskInput(
         await tx.execute('DELETE FROM task_references WHERE "taskId"=$1', [row.id]);
         await eachAsync(
             references,
-            async (reference, position) =>
-                await tx.execute(
-                    'INSERT INTO task_references ("taskId",position,"folderId",path) VALUES ($1,$2,$3,$4)',
-                    [row.id, position, reference.folderId, reference.path]
-                )
+            async (reference, position) => await insertReference(tx, row.id, position, reference)
         );
     }
 }

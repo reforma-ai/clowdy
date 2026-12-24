@@ -220,7 +220,7 @@ export interface NewTask {
     description?: string;
     statusId?: string;
     dependsOn?: string[];
-    /** The files and folders the task points at; checked by `checkReferences`. */
+    /** The files, folders and URLs the task points at; checked by `checkReferences`. */
     references?: TaskReference[];
     /** The id of the task this one is part of. */
     parentId?: string;
