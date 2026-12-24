@@ -995,6 +995,7 @@ export class RootStore {
                 [...this.enrolled.values()].some(
                     peer => peer.phase === 'ready' && this.daemons.entryOf(peer.daemonId)?.status === 'connected'
                 ),
+            isRemovedDevice: daemonId => this.isRemovedDevice(daemonId),
             isLocalDaemon: daemonId => {
                 if (this.cloudOnly) return false;
                 if (daemonId && daemonId !== this.daemons.primaryId) return false;
@@ -2166,9 +2167,10 @@ export class RootStore {
         return 'Remote machine';
     }
 
-    /** A device removed from the cloud: its access was revoked and its backend's machine list no longer has it, so lists leave it out. */
+    /** A remembered device that is no longer in its backend's successfully read machine list. */
     isRemovedDevice(daemonId: string): boolean {
-        if (this.daemons.entryOf(daemonId)?.status !== 'revoked') return false;
+        const status = this.daemons.entryOf(daemonId)?.status;
+        if (status === 'connected' || status === 'connecting') return false;
         const parsed = parseEnrolledDaemonId(daemonId);
         const directory = parsed && this.#backends?.directories.get(parsed.connectionId);
         // A failed read leaves an empty or old list: only a list the cloud did give can say the device is gone.
@@ -2446,11 +2448,12 @@ export class RootStore {
         const bindings = this.projectBindings(uiProjectId);
         if (bindings.length === 0) return undefined;
         const ui = this.ui.forProject(uiProjectId);
+        const availableBindings = bindings.filter(binding => !this.isRemovedDevice(binding.daemonId));
         const preferredReady = () =>
-            bindings.find(binding => binding.isLocal && binding.state?.status === 'ready') ??
-            bindings.find(binding => binding.state?.status === 'ready') ??
-            bindings.find(binding => binding.isLocal && binding.state) ??
-            bindings[0];
+            availableBindings.find(binding => binding.isLocal && binding.state?.status === 'ready') ??
+            availableBindings.find(binding => binding.state?.status === 'ready') ??
+            availableBindings.find(binding => binding.isLocal && binding.state) ??
+            availableBindings[0];
         if (ui.checkout || ui.draft) {
             const daemonId = ui.checkout?.daemonId ?? ui.draftDaemonId;
             return daemonId ? bindings.find(binding => binding.daemonId === daemonId) : preferredReady();
@@ -2467,7 +2470,7 @@ export class RootStore {
             const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
             if (owner) return owner;
         }
-        for (const binding of bindings) {
+        for (const binding of availableBindings) {
             if (binding.state && visibleChats([...binding.state.chats.values()], ui.chatOrder).length > 0) {
                 return binding;
             }
@@ -3017,7 +3020,7 @@ export class RootStore {
         return this.#commandOn(transport, input, daemonId);
     }
 
-    async command(input: CommandInput): Promise<CommandResult> {
+    async command(input: CommandInput, boundDaemonId?: string): Promise<CommandResult> {
         if (
             isTaskCommand(input) &&
             'projectId' in input &&
@@ -3037,6 +3040,7 @@ export class RootStore {
 
         const fields = input as { projectId?: string; chatId?: string; runId?: string; workspaceId?: string };
         const daemonId = this.resolveDaemonId({
+            daemonId: boundDaemonId,
             projectId: fields.projectId,
             chatId: fields.chatId,
             runId: fields.runId,
@@ -3418,7 +3422,8 @@ export class RootStore {
                 if (revision !== this.#remoteDevicesRevision) throw error;
                 const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
                 if (ensureSucceeded || isMachineConnectivityError(error)) {
-                    if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
+                    const status = this.daemons.entryOf(daemonId)?.status;
+                    if (status !== 'revoked' && status !== 'failed') {
                         this.daemons.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
                     }
                 } else if (this.daemons.entryOf(daemonId)?.status === 'connecting') {
@@ -3469,7 +3474,7 @@ export class RootStore {
             if (revision !== this.#remoteDevicesRevision) return;
             if (peer.phase !== 'ready') {
                 const status = this.daemons.entryOf(daemonId)?.status;
-                if (status !== 'revoked' && status !== 'connecting') {
+                if (status !== 'revoked' && status !== 'connecting' && status !== 'failed') {
                     this.applyWorkspaceStatus({
                         daemonId,
                         status: 'offline',
@@ -3482,7 +3487,8 @@ export class RootStore {
         } catch (error) {
             if (revision !== this.#remoteDevicesRevision) return;
             const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
-            if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
+            const status = this.daemons.entryOf(daemonId)?.status;
+            if (status !== 'revoked' && status !== 'failed') {
                 this.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
             }
         }
@@ -3781,7 +3787,7 @@ export class RootStore {
                 const uiProjectId = this.#resolveUiProjectForPending(peer, pending.projectId);
                 if (uiProjectId) {
                     this.selectProject(uiProjectId, { instant: true, daemonId: peer.daemonId });
-                } else {
+                } else if (this.daemons.entryOf(pending.daemonId)?.status !== 'failed') {
                     this.daemons.applyWorkspaceStatus({
                         daemonId: pending.daemonId,
                         status: 'offline',
@@ -4330,7 +4336,7 @@ export class RootStore {
             }
             return;
         }
-        if (payload.status === 'revoked' || payload.status === 'offline') {
+        if (payload.status === 'revoked' || payload.status === 'offline' || payload.status === 'incompatible') {
             this.#peerResyncSeq.set(peer.daemonId, (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1);
             peer.unsubscribe?.();
             clearTimeout(peer.resyncTimer);
@@ -4353,6 +4359,7 @@ export class RootStore {
                 peer.phase = 'unreachable';
                 peer.loadError =
                     payload.error ??
+                    this.daemons.entryOf(peer.daemonId)?.error ??
                     (payload.status === 'revoked' ? 'Workspace access was revoked' : 'This machine is offline');
                 this.activity.dropPeer(peer.daemonId);
             });

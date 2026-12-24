@@ -6,6 +6,7 @@ import {
     isBackendWorkspaceLiveOperation,
     isOwnerOnlyWorkspaceMutation,
     parseBackendWorkspaceBody,
+    WORKSPACE_INCOMPATIBLE_ERROR,
 } from '@clowdy/protocol';
 
 import { BackendError } from '../errors';
@@ -88,8 +89,14 @@ export class TunnelRequestProxy {
               classifyBackendWorkspaceRoute(request.method, target, 'sse'));
         if (!route || !isBackendWorkspaceLiveOperation(route.operation))
             throw new BackendError('invalid', 'This daemon request is not supported');
-        if (!peer.data.operations?.includes(route.operation))
+        if (!peer.data.operations?.includes(route.operation)) {
+            if (route.operation === 'health')
+                return Response.json(
+                    { error: WORKSPACE_INCOMPATIBLE_ERROR },
+                    { status: 409, headers: { 'cache-control': 'no-store' } }
+                );
             throw new BackendError('invalid', 'This machine does not support this daemon request');
+        }
         if (route.ownerOnly && access.access !== 'owner')
             throw new BackendError('forbidden', 'Only the machine owner can access this endpoint');
 
@@ -219,7 +226,29 @@ export class TunnelRequestProxy {
             Math.ceil((backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS) / 1000) + 10
         );
         keepOpen(isStream || idleSeconds > MAX_IDLE_SECONDS ? 0 : idleSeconds);
-        return response;
+        const answer = await response;
+        if (route.operation !== 'health' || !answer.ok) return answer;
+
+        const health = await readCapped(answer.body, 16 * 1024, request.signal);
+        if (typeof health === 'string')
+            throw new BackendError('conflict', 'The machine did not answer its health check');
+        let native: unknown;
+        try {
+            native = JSON.parse(health.text);
+        } catch {
+            throw new BackendError('conflict', 'The machine did not answer its health check');
+        }
+        if (!native || typeof native !== 'object' || !('ok' in native) || native.ok !== true)
+            throw new BackendError('conflict', 'The machine did not answer its health check');
+
+        // The answer has already passed workspace authorization and the worker's live native health handler.
+        return Response.json(
+            {
+                ...native,
+                workspace: { operations: peer.data.operations, revision: peer.data.workspaceRevision ?? 0 },
+            },
+            { headers: { 'cache-control': 'no-store' } }
+        );
     }
 
     async handleBinaryChunk(peer: TunnelPeer, id: string, payload: Uint8Array): Promise<void> {

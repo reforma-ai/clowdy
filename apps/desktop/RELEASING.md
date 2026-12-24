@@ -181,6 +181,14 @@ Retain all versioned archives indefinitely; retries accept only byte-identical
 assets. A complete existing server release plus a desktop gate that requires no
 publication skips rebuilding; interrupted uploads are retried.
 
+The Linux server tab in Cloud & Devices uses the desktop's release channel for
+new installations. GitHub Pages publishes `install-dev.sh` from the same source
+as `install.sh`, with the repository's Dev public key embedded. Run the Pages
+workflow once after setting or rotating that key. The Dev installer needs Python 3
+and OpenSSL with Ed25519 support, and verifies the announcement, the per-version
+manifest and the archive before running a fresh install. Pairing is independent
+of the release channel. The Stable installation command remains `install.sh`.
+
 Future signed Stable and Dev bundles both use `git rev-list --count HEAD`, counting
 all reachable commits with a shallow-clone refusal. Do not rewrite older releases.
 The desktop gate still requires a published shell at least as new as minShell,

@@ -9,9 +9,9 @@ import {
 } from 'mobx';
 
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
-import { isDraftSending } from '../features/chats/draftSending';
+import { isDraftSending, pendingDraftSend } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
-import { type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
+import { hasDeviceDraftContent, type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
@@ -1260,21 +1260,23 @@ export class ProjectUi {
 
     /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
     setDraftDaemon(daemonId: string | null): void {
-        if (this.draftPlaceLocked()) return;
+        if (daemonId === this.draftDaemonId || this.draftPlaceLocked() || this.draftDeviceHasContent) return;
         if (!this.draft) {
             if (this.chatId !== null || this.runId !== null) return;
             this.draftDaemonId = daemonId;
             return;
         }
-        if (daemonId !== this.draftDaemonId) {
-            this.sidePanelPlaceVersion++;
-            this.sidePanelPlace = null;
-            this.draftFolderId = null;
-            this.draftWorkspace = null;
-            this.draftWorkspaceRow = null;
-        }
+        this.sidePanelPlaceVersion++;
+        this.sidePanelPlace = null;
+        this.draftFolderId = null;
+        this.draftWorkspace = null;
+        this.draftWorkspaceRow = null;
         this.draftDaemonId = daemonId;
         if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, null, daemonId);
+    }
+
+    get draftDeviceHasContent(): boolean {
+        return Boolean(this.draftId && hasDeviceDraftContent(this.newChatDrafts.get(this.draftId)));
     }
 
     /**
@@ -1319,9 +1321,9 @@ export class ProjectUi {
         if (!this.draftId) return false;
         const draft = this.newChatDrafts.get(this.draftId);
         return Boolean(
-            draft?.operation ||
+            pendingDraftSend(draft) ||
                 draft?.createdChat ||
-                draft?.firstMessage ||
+                draft?.deleting ||
                 isDraftSending(`@new-chat:${this.projectId}:${this.draftId}`)
         );
     }

@@ -2,7 +2,6 @@ import { MenuItem, MenuSection } from '@clowdy/components/List';
 import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { SwitchIndicator } from '@clowdy/components/Switch';
-import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Refresh } from '@clowdy/icons/14';
@@ -141,7 +140,7 @@ export function ServerAutoUpdateMenuSection({
     }
 
     const unavailable = state.kind === 'unavailable';
-    const description = unavailable
+    const title = unavailable
         ? m.desktop_connections_automatic_updates_unavailable()
         : state.kind === 'error'
           ? state.message
@@ -153,17 +152,8 @@ export function ServerAutoUpdateMenuSection({
             icon={<Refresh />}
             shouldCloseOnSelect={false}
             isDisabled={unavailable}
-            // Keep the explanation readable while the disabled action label and icon stay muted.
-            style={unavailable ? { opacity: 1, color: 'var(--color-secondary-muted-text)' } : undefined}
             aria-busy={state.kind === 'loading' || undefined}
-            stacked={state.kind !== 'loading'}
-            description={
-                description && (
-                    <Text color={unavailable ? 'default' : 'inherit'} whitespace="normal" wrap="anywhere">
-                        {description}
-                    </Text>
-                )
-            }
+            title={title}
             endAffix={state.kind === 'loading' ? <Spinner size="xs" aria-hidden="true" /> : undefined}
             onAction={state.kind === 'error' ? () => void load() : undefined}
         />
@@ -254,7 +244,7 @@ export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: str
             if (seq === generation.current) setPending(false);
         }
     };
-    const description =
+    const title =
         error ??
         (status?.supported
             ? [
@@ -284,8 +274,7 @@ export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: str
                       : m.desktop_connections_check_for_server_updates()
             }
             icon={<Refresh />}
-            description={description}
-            stacked={Boolean(description)}
+            title={title}
             shouldCloseOnSelect={false}
             isDisabled={Boolean(running) || status?.supported === false}
             onAction={() => void (version && !error ? apply() : load())}

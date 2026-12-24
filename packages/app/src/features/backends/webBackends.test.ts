@@ -114,6 +114,34 @@ describe('createWebBackendsBridge', () => {
         );
     });
 
+    it('reports a reachable relay without the workspace contract as incompatible', async () => {
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app/',
+            getToken: () => 'live-token',
+            fetch: async () =>
+                Response.json({
+                    ok: true,
+                    workspace: { operations: ['health', 'snapshot', 'interactive', 'workspace-command'], revision: 0 },
+                }),
+        });
+        const result = await bridge.ensureWorkspace!({ connectionId: 'cloud', machineId: 'mach_1' });
+        expect([result.status, result.capabilities]).toEqual([
+            'incompatible',
+            { operations: ['health', 'snapshot', 'interactive', 'workspace-command'], revision: 0 },
+        ]);
+    });
+
+    it('reports a worker missing health support as incompatible', async () => {
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app/',
+            getToken: () => 'live-token',
+            fetch: async () => Response.json({ error: 'incompatible' }, { status: 409 }),
+        });
+        expect((await bridge.ensureWorkspace!({ connectionId: 'cloud', machineId: 'mach_1' })).status).toBe(
+            'incompatible'
+        );
+    });
+
     it('delegates openAdministration and signOut while notifying subscribers', async () => {
         const onOpenAdministration = vi.fn();
         const onSignOut = vi.fn(async () => undefined);

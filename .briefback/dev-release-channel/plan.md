@@ -77,3 +77,11 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 ## Release handoff
 
 Implementation and focused verification are complete on the worktree branch. The scheduled workflow runs from the default branch and builds the current `next` revision. Production availability requires the [Dev signing settings](../../apps/desktop/RELEASING.md), integration into `next` and `main`, and a compatible regular shell release with the Dev public key and SSH bridge. GitHub publication and the running application remain unverified.
+
+## Cloud Linux installation follow-up
+
+**Task** `CLO-890`
+
+The Linux server tab previously emitted a Stable installer URL for every desktop channel. Select the command from the active desktop channel and keep pairing independent of it. Publish a separate Dev entry point from the same installer source so stale Stable scripts cannot consume the Dev command. Verify the announcement, per-version manifest and archive with the dedicated key before a fresh install. Check both Linux architectures, signature and checksum rejection, and the copyable command for both channels.
+
+**Result** The 69 device settings and About tests, app typecheck, localization build, scoped Biome and shell syntax passed. The public installer dry run verified both signed Dev 5201 architectures, rejected altered manifests and archive content, and exercised the Stable checksum path. The generated Dev entry point installed a healthy `systemd` service on disposable Ubuntu arm64 and retained the Dev release source. Publication through GitHub Pages and a live application check remain pending.

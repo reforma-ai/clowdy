@@ -111,6 +111,7 @@ export function EmptyAsk() {
                             );
                             return true;
                         },
+                        onOpenBoundChat: chatId => side.add(chatId, false),
                     }}
                 />
             </ContentColumn>

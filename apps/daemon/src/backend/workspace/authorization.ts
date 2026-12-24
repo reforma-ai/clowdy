@@ -11,6 +11,7 @@ export type TunnelPeer = ServerWebSocket<{
     workspaceToken?: string;
     machineId: string;
     operations?: BackendWorkspaceLiveOperation[];
+    workspaceRevision?: number;
     ready: boolean;
 }>;
 

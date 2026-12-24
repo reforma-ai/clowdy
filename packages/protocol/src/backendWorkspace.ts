@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES } from './api';
+import { isNewChatDraftKey } from './browserAnnotations';
 import {
     chatIdFromComposerDraftKey,
     chatReadUpdateSchema,
@@ -480,10 +481,8 @@ export const backendWorkspaceDeadlineMs = (operation: BackendWorkspaceOperation)
 const ID_TEXT = '[A-Za-z0-9_-]{1,200}';
 const ID = new RegExp(`^${ID_TEXT}$`);
 const id = (value: string) => ID.test(value);
-const newChatDraftRef = new RegExp(
-    `^@new-chat:${ID_TEXT}:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`,
-    'i'
-);
+const newChatDraftRef = (value: string, path: string) => isNewChatDraftKey(path.split('/')[3] ?? '', value);
+const annotationDraftRef = (value: string, path: string) => id(value) || newChatDraftRef(value, path);
 
 function relativePath(value: string): boolean {
     if (value === '') return true;
@@ -510,12 +509,12 @@ const scope = (value: string) => value.length <= 200 && parseGitScope(value) !==
 const boolFlag = (value: string) => value === '1';
 const composerDraftKey = (value: string) => chatIdFromComposerDraftKey(value) !== undefined;
 
-type Checks = Record<string, (value: string) => boolean>;
-function queryOf(query: string, allowed: Checks): Map<string, string> | null {
+type Checks = Record<string, (value: string, path: string) => boolean>;
+function queryOf(query: string, path: string, allowed: Checks): Map<string, string> | null {
     const params = new Map<string, string>();
     for (const [key, value] of new URLSearchParams(query)) {
         const check = Object.hasOwn(allowed, key) ? allowed[key] : undefined;
-        if (!check || params.has(key) || !check(value)) return null;
+        if (!check || params.has(key) || !check(value, path)) return null;
         params.set(key, value);
     }
     return params;
@@ -551,6 +550,14 @@ const shape = (
     required,
     ownerOnly,
 });
+
+const annotationShape = (
+    operation: BackendWorkspaceOperation,
+    method: BackendWorkspaceMethod,
+    path: string,
+    query: Checks = {},
+    draftRef = annotationDraftRef
+) => shape(operation, method, `${P}/${path}`, { ...query, draftId: draftRef }, ['draftId']);
 
 const SHAPES: Shape[] = [
     shape('workspace-command', 'POST', '/v1/commands'),
@@ -614,35 +621,19 @@ const SHAPES: Shape[] = [
     shape('task-attachments-upload', 'POST', `/v1/tasks/${ID_TEXT}/attachments`, { name: text(255) }),
     shape('task-attachment-read', 'GET', `/v1/tasks/${ID_TEXT}/attachments/${ID_TEXT}`),
 
-    shape('annotation-draft-state-get', 'GET', `${P}/annotation-draft-state`, { draftId: id }),
-    shape('annotation-draft-state-put', 'PUT', `${P}/annotation-draft-state`, { draftId: id }),
-    shape('annotation-drafts-get', 'GET', `${P}/annotation-drafts`, { draftId: value => newChatDraftRef.test(value) }, [
-        'draftId',
-    ]),
-    shape(
-        'annotation-drafts-delete',
-        'DELETE',
-        `${P}/annotation-drafts`,
-        { draftId: value => newChatDraftRef.test(value) },
-        ['draftId']
-    ),
-    shape('annotation-capture-pin-get', 'GET', `${P}/annotation-capture-pins/${ID_TEXT}`, {
-        draftId: id,
-        status: boolFlag,
-    }),
-    shape('annotation-capture-pin-put', 'PUT', `${P}/annotation-capture-pins/${ID_TEXT}`, { draftId: id }),
-    shape('annotation-capture-pin-delete', 'DELETE', `${P}/annotation-capture-pins/${ID_TEXT}`, {
-        draftId: id,
+    annotationShape('annotation-draft-state-get', 'GET', 'annotation-draft-state'),
+    annotationShape('annotation-draft-state-put', 'PUT', 'annotation-draft-state'),
+    annotationShape('annotation-drafts-get', 'GET', 'annotation-drafts', {}, newChatDraftRef),
+    annotationShape('annotation-drafts-delete', 'DELETE', 'annotation-drafts', {}, newChatDraftRef),
+    annotationShape('annotation-capture-pin-get', 'GET', `annotation-capture-pins/${ID_TEXT}`, { status: boolFlag }),
+    annotationShape('annotation-capture-pin-put', 'PUT', `annotation-capture-pins/${ID_TEXT}`),
+    annotationShape('annotation-capture-pin-delete', 'DELETE', `annotation-capture-pins/${ID_TEXT}`, {
         onlyEmpty: boolFlag,
         discard: boolFlag,
     }),
-    shape('annotation-image-upload', 'POST', `${P}/annotation-images`, {
-        draftId: id,
-        name: text(255),
-        pinId: id,
-    }),
-    shape('annotation-image-read', 'GET', `${P}/annotation-images/${ID_TEXT}`, { draftId: id }),
-    shape('annotation-image-delete', 'DELETE', `${P}/annotation-images/${ID_TEXT}`, { draftId: id }),
+    annotationShape('annotation-image-upload', 'POST', 'annotation-images', { name: text(255), pinId: id }),
+    annotationShape('annotation-image-read', 'GET', `annotation-images/${ID_TEXT}`),
+    annotationShape('annotation-image-delete', 'DELETE', `annotation-images/${ID_TEXT}`),
 
     // Per-actor synced client state (isolated by actorKey in daemon SQLite).
     shape('chat-read-put', 'PUT', `${P}/chat-read`),
@@ -815,13 +806,8 @@ export function classifyBackendWorkspaceRoute(
     if (!path || target.split('?').length > 2 || /%|(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return null;
     const row = SHAPES.find(s => s.method === method && s.path.test(path));
     if (!row || row.transport !== transport) return null;
-    const params = queryOf(query, row.query ?? {});
+    const params = queryOf(query, path, row.query ?? {});
     if (!params || row.required?.some(key => !params.has(key))) return null;
-    if (row.operation === 'annotation-drafts-get' || row.operation === 'annotation-drafts-delete') {
-        const projectId = path.split('/')[3];
-        const scope = params.get('draftId')?.split(':')[1];
-        if (scope !== projectId && scope !== `ask-${projectId}`) return null;
-    }
     if (row.operation === 'project-worktrees' && params.has('folderId') !== params.has('path')) return null;
     if (row.operation === 'project-worktrees' && params.has('workspaceId') && !params.has('path')) return null;
     return {

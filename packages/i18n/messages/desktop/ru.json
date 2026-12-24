@@ -351,6 +351,7 @@
     "desktop_conversation_model": "Модель",
     "desktop_conversation_model_and_reasoning_effort": "Model and reasoning effort",
     "desktop_conversation_more": "Ещё",
+    "desktop_conversation_send_in_new_chat": "Отправить в новом чате",
     "desktop_conversation_new_chat": "Новый чат",
     "desktop_conversation_new_or_reopen_chat": "Создать или открыть чат",
     "desktop_conversation_next": "Далее",
@@ -608,6 +609,7 @@
     "desktop_conversation_this_folder_no_longer_exists": "Эта папка больше не существует",
     "desktop_conversation_open_folder": "Открыть папку",
     "desktop_conversation_workspace_access_was_revoked": "Доступ к рабочей области отозван",
+    "desktop_conversation_workspace_connection_requires_update": "Обновите Clowdy на обоих устройствах и попробуйте снова",
     "desktop_conversation_offline": "Не в сети",
     "desktop_conversation_couldn_t_prepare_this_machine": "Не удалось подготовить эту машину",
     "desktop_conversation_sub_agent": "Субагент",
@@ -4487,6 +4489,7 @@
             }
         }
     ],
+    "desktop_connections_could_not_read_release_channel": "Не удалось прочитать канал обновлений",
     "desktop_settings_release_channel": "Канал обновлений",
     "desktop_settings_release_channel_description": "Обновления применяются после перезапуска Clowdy. Stable может ждать, пока догонит Dev",
     "desktop_connections_server_versions": "Установлена {current}, доступна {available}",

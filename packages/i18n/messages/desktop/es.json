@@ -346,6 +346,7 @@
     "desktop_conversation_model": "Modelo",
     "desktop_conversation_model_and_reasoning_effort": "Model and reasoning effort",
     "desktop_conversation_more": "Más",
+    "desktop_conversation_send_in_new_chat": "Enviar en un chat nuevo",
     "desktop_conversation_new_chat": "Nuevo chat",
     "desktop_conversation_new_or_reopen_chat": "Crear o reabrir chat",
     "desktop_conversation_next": "Siguiente",
@@ -595,6 +596,7 @@
     "desktop_conversation_this_folder_no_longer_exists": "Esta carpeta ya no existe",
     "desktop_conversation_open_folder": "Abrir carpeta",
     "desktop_conversation_workspace_access_was_revoked": "Se revocó el acceso al espacio de trabajo",
+    "desktop_conversation_workspace_connection_requires_update": "Actualiza Clowdy en ambos dispositivos y vuelve a intentarlo",
     "desktop_conversation_offline": "Sin conexión",
     "desktop_conversation_couldn_t_prepare_this_machine": "No se pudo preparar este equipo",
     "desktop_conversation_sub_agent": "Subagente",
@@ -4341,6 +4343,7 @@
             }
         }
     ],
+    "desktop_connections_could_not_read_release_channel": "No se pudo leer el canal de actualización",
     "desktop_settings_release_channel": "Canal de versiones",
     "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Dev",
     "desktop_connections_server_versions": "Instalada {current}, disponible {available}",

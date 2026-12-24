@@ -10,7 +10,12 @@ import {
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll } from '@clowdy/icons/14';
-import { chatModeForAutopilotLevel, resolveAutopilotPolicy, resolveSpaceAutopilotProfiles } from '@clowdy/protocol';
+import {
+    chatModeForAutopilotLevel,
+    rebindNewChatDraftKey,
+    resolveAutopilotPolicy,
+    resolveSpaceAutopilotProfiles,
+} from '@clowdy/protocol';
 import {
     type DragEvent,
     type MouseEvent,
@@ -23,8 +28,10 @@ import {
 } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
+import { TransportError } from '../../daemon/transport';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
+import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
@@ -61,6 +68,7 @@ import { perform } from './commands';
 import {
     annotationDraftOf,
     annotationsOf,
+    mirrorAnnotationState,
     moveAnnotationReferences,
     reconcileAnnotationReferences,
     redirectAnnotations,
@@ -120,7 +128,7 @@ import {
 import { dictation } from './dictation/dictationStore';
 import { withDictatedText } from './dictation/insertion';
 import { useDictationTarget } from './dictation/useDictationTarget';
-import { isDraftSending, setDraftSending, useDraftSending } from './draftSending';
+import { isDraftSending, pendingDraftSend, setDraftSending, useDraftSending } from './draftSending';
 import { flushComposerDraft, notifyComposerDraftChanged, setComposerDraftFocused } from './draftSync';
 import { visibleEditorContext } from './editorContext';
 import { existingState, transitionExisting } from './existingChatJournal';
@@ -153,6 +161,7 @@ import type {
 } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { ClipboardFile } from '../../bridge/bridge';
+import type { Transport } from '../../daemon/transport';
 import type { ReplyMessage } from '../../stream/MessageActions';
 
 /** What a press on the card's empty parts must leave alone: the controls, which take the press themselves. */
@@ -284,6 +293,10 @@ export interface ComposerProps {
      */
     start?: {
         projectId: ProjectId;
+        daemonId?: string;
+        deviceReady?: boolean;
+        /** The sidebar ID used by the local journal when it differs from the device project. */
+        draftScopeProjectId?: ProjectId;
         sideChat?: boolean;
         draftKey?: string;
         draftDoc?: ComposerDoc;
@@ -303,6 +316,7 @@ export interface ComposerProps {
         around?: (create: () => Promise<CommandResult>) => Promise<CommandResult>;
         waiting?: string;
         onStarted: (chatId: ChatId, draftKey?: string) => unknown;
+        onOpenBoundChat?: (chatId: ChatId) => void;
         defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
         onModelPick?: (choice: import('./modelSelection').ModelChoice) => void;
@@ -361,6 +375,8 @@ export function Composer({
     const root = useRootStore();
     const project = useProjectState();
     const transport = useOptionalPlaceTransport() ?? root.transport;
+    const deviceReady = start?.deviceReady !== false;
+    const daemonId = start?.daemonId ?? root.daemonIdForTransport?.(transport);
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
@@ -407,8 +423,10 @@ export function Composer({
     const activeKey = useRef<string | undefined>(key);
     const keyEpoch = useRef(0);
     useLayoutEffect(() => {
-        activeKey.current = key;
         keyEpoch.current++;
+    }, [key, transport, start?.projectId, start?.daemonId]);
+    useLayoutEffect(() => {
+        activeKey.current = key;
         return () => {
             if (activeKey.current === key) activeKey.current = undefined;
             if (!editMode) {
@@ -444,9 +462,11 @@ export function Composer({
     const checkingKeys = useRef(new Set<string>());
     const [, setCheckingRevision] = useState(0);
     const checking = checkingKeys.current.has(key);
-    const unresolved = Boolean(start?.journal?.get()?.operation || start?.journal?.get()?.firstMessage);
-    const discarding = Boolean(start?.journal?.get()?.deleting);
+    const savedDraft = start?.journal?.get();
+    const unresolved = Boolean(pendingDraftSend(savedDraft));
+    const discarding = Boolean(savedDraft?.deleting);
     const draftLocked = Boolean(start && (inFlight || checking || unresolved || discarding));
+    const filesLocked = draftLocked || !deviceReady;
     const hiddenDraftKey = useRef<string | undefined>(undefined);
     useLayoutEffect(() => {
         const returningFromQuestion = !hidden && hiddenDraftKey.current === key;
@@ -489,7 +509,7 @@ export function Composer({
     // the start) it was made for: the page of another project, folder or place (the same composer, drawn again) starts its own chat, and a model picked there is not picked for this one.
     const where = JSON.stringify(start?.workspace ?? null);
     const [madeIn, setMade] = useState<{ chat: Chat; where: string; key: string }>();
-    const persistedChat = start?.journal?.get()?.createdChat;
+    const persistedChat = savedDraft?.createdChat;
     const candidate = persistedChat ? { chat: persistedChat, where } : madeIn?.key === key ? madeIn : undefined;
     const made =
         candidate &&
@@ -512,7 +532,7 @@ export function Composer({
     });
     const attach = useComposerFiles(
         key,
-        chat?.projectId ?? start?.projectId,
+        deviceReady ? (chat?.projectId ?? start?.projectId) : undefined,
         start?.journal?.setHasFiles,
         start && !start.journal && start.ensureJournal ? () => start.ensureJournal!().key : undefined
     );
@@ -556,14 +576,16 @@ export function Composer({
     const replyTo = useReplyQuote(key);
     const { agents } = useAgents();
     const selectedAgent = agents.find(agent => agent.id === model.choice?.engine);
-    const providerSetupLabel = model.noProvider
-        ? m.desktop_conversation_set_up_a_provider()
-        : !target && selectedAgent?.signIn?.status === 'signed-out'
-          ? m.desktop_sign_in_to_name({ name: selectedAgent.name })
-          : undefined;
+    const providerSetupLabel =
+        unresolved || !deviceReady
+            ? undefined
+            : model.noProvider
+              ? m.desktop_conversation_set_up_a_provider()
+              : !target && selectedAgent?.signIn?.status === 'signed-out'
+                ? m.desktop_sign_in_to_name({ name: selectedAgent.name })
+                : undefined;
     const setupOnSend = !editMode && !discarding && !unresolved && providerSetupLabel !== undefined;
     const openProviderSettings = () => {
-        const daemonId = root.daemonIdForTransport?.(transport);
         if (daemonId && daemonId !== LOCAL_DAEMON_ID) {
             const devices = root.availableCreateMachines({ ownerOnly: true });
             if (!devices.some(device => device.daemonId === daemonId)) {
@@ -613,19 +635,78 @@ export function Composer({
         if (wasTyping && noteQuestionId) focusNote?.(noteQuestionId);
     }, [key, noteDraftKey, noteQuestionId, focusNote, checking, inFlight, setShown]);
 
-    const authoritativeKey = !editMode && (chat?.id === key || /^@new-chat:[^:]+:[0-9a-f-]{36}$/i.test(key));
-    const refreshComments = (draftKey: string) => refreshAnnotationDraft(transport, project.project.id, draftKey);
+    const annotationProjectId = activeProjectId ?? project.id;
+    const draftScopeProjectId = start?.draftScopeProjectId ?? annotationProjectId;
+    const nativeDraftId = (draftKey: string) =>
+        rebindNewChatDraftKey(draftKey, draftScopeProjectId, annotationProjectId);
+    const [closedDraft, setClosedDraft] = useState<{
+        key: string;
+        draftId: string;
+        transport: Transport;
+        chatId?: ChatId;
+    }>();
+    const closed =
+        start &&
+        closedDraft?.key === key &&
+        closedDraft.draftId === nativeDraftId(key) &&
+        closedDraft.transport === transport
+            ? closedDraft
+            : undefined;
+    const boundChatId = closed?.chatId;
+    const sendInNewChat = Boolean(closed && !boundChatId);
+    const openingBoundChat = Boolean(boundChatId && start?.onOpenBoundChat && !unresolved);
+    const draftIdOnDevice = nativeDraftId(key);
+    const annotationOwner =
+        !editMode &&
+        deviceReady &&
+        !closed &&
+        (chat?.id === key ? key : draftIdOnDevice && (made?.id ?? draftIdOnDevice));
+    const authoritativeKey = Boolean(annotationOwner);
+    const checkClosedDraft = async (draftKey: string) => {
+        const draftId = nativeDraftId(draftKey);
+        if (!draftId) return false;
+        const binding = await transport.getAnnotationDraft(annotationProjectId, draftId).catch(() => undefined);
+        if (binding?.state !== 'bound' && binding?.state !== 'discarded') return false;
+        const local = annotationDraftOf(draftKey);
+        if (
+            binding.state === 'discarded' &&
+            (local.annotations.length || local.annotationEdit || local.annotationCaptures?.length)
+        )
+            return false;
+        setClosedDraft({
+            key: draftKey,
+            draftId,
+            transport,
+            ...(binding.state === 'bound' && { chatId: binding.chatId }),
+        });
+        return true;
+    };
+    const refreshComments = (draftKey: string) =>
+        refreshAnnotationDraft(transport, annotationProjectId, draftKey, nativeDraftId(draftKey) ?? draftKey);
     useEffect(() => {
-        if (!authoritativeKey) return;
+        if (!annotationOwner) return;
+        let active = true;
         const refresh = () => {
-            void refreshComments(key)
-                .then(() => reconcileAnnotationCaptures(transport, project.project.id, key))
+            void transport
+                .getAnnotationDraftState(annotationProjectId, annotationOwner)
+                .then(state => {
+                    if (!active || isDraftSending(key)) return;
+                    if (state.boundChatId) {
+                        setClosedDraft({ key, draftId: annotationOwner, transport, chatId: state.boundChatId });
+                        return;
+                    }
+                    mirrorAnnotationState(key, state, annotationOwner);
+                    return reconcileAnnotationCaptures(transport, annotationProjectId, key, annotationOwner);
+                })
                 .catch(() => {});
         };
         refresh();
         window.addEventListener('focus', refresh);
-        return () => window.removeEventListener('focus', refresh);
-    }, [key, authoritativeKey, transport]);
+        return () => {
+            active = false;
+            window.removeEventListener('focus', refresh);
+        };
+    }, [key, annotationOwner, annotationProjectId, transport]);
 
     // What can be sent besides words; `ComposerSendSlot` adds the words, which are the only part that changes with a letter.
     const hasOther =
@@ -633,6 +714,7 @@ export function Composer({
         Boolean(chat && existingState(key).pendingQueueEdit) ||
         attach.files.length > 0 ||
         unresolved ||
+        openingBoundChat ||
         (!editMode && annotations.length > 0);
     // A file still going up, or one that failed, holds the message back until the person has dealt with it.
     const uploadHint = attach.uploading
@@ -646,13 +728,15 @@ export function Composer({
     // Submit waits for it to stop, as it waits for a file, rather than sending what is refused.
     const blocked = discarding
         ? m.desktop_conversation_retry_deleting_the_draft()
-        : editMode
-          ? running
-              ? m.desktop_conversation_stop_the_agent_to_edit()
-              : uploadHint
-          : existingPending || setupOnSend
-            ? undefined
-            : (handoffBlocked ?? uploadHint ?? (target ? undefined : start?.waiting));
+        : !deviceReady
+          ? m.desktop_connecting_to_devices()
+          : editMode
+            ? running
+                ? m.desktop_conversation_stop_the_agent_to_edit()
+                : uploadHint
+            : existingPending || unresolved || openingBoundChat || setupOnSend
+              ? undefined
+              : (handoffBlocked ?? uploadHint ?? (target ? undefined : start?.waiting));
 
     // A message of this chat that has not reached the daemon (it could not be reached): the box is empty again, so it says what Send will do.
     const retryNote =
@@ -765,7 +849,7 @@ export function Composer({
     };
 
     const pasted = (files: readonly File[]) => {
-        if (draftLocked || !place) return;
+        if (filesLocked || !place) return;
         void pasteFiles(files, {
             folders,
             place,
@@ -776,7 +860,7 @@ export function Composer({
     };
 
     const mentionFiles = (files: readonly ClipboardFile[], point?: { x: number; y: number }): boolean => {
-        if (draftLocked || !place) return false;
+        if (filesLocked || !place) return false;
         const input = field.current;
         const chips = mentionedFiles(files, folders, place);
 
@@ -801,18 +885,18 @@ export function Composer({
                 const answering = answerBoxOf(chat?.id);
 
                 if (answering) answering.addFiles(files);
-                else if (!draftLocked) attach.add(files);
+                else if (!filesLocked) attach.add(files);
             },
             pasteFiles: files => {
                 const answering = answerBoxOf(chat?.id);
 
                 if (answering) answering.pasteFiles(files);
-                else if (!draftLocked) pasted(files);
+                else if (!filesLocked) pasted(files);
             },
             reply,
             quote,
         }),
-        [draftLocked, attach.add, pasted, reply, quote]
+        [filesLocked, attach.add, pasted, reply, quote]
     );
     const appendText = (text: string): boolean => {
         if (draftLocked || !field.current || !text) return false;
@@ -844,7 +928,7 @@ export function Composer({
             // An older tunnel can reject the optional threshold before delivery. Turning the option off
             // lets the user retry the same message and retain its original deduplication key.
             if (!idleContextPreference.enabled) delete command.idleContextThreshold;
-            const result = await perform(root, command);
+            const result = await perform(root, command, daemonId);
             if (!result.ok && result.requestId === 'unsent') return;
             if (pending.command.annotationRevision !== undefined) await refreshComments(chatKey);
             const current = existingState(chatKey);
@@ -927,9 +1011,10 @@ export function Composer({
     }, [key, chat?.id, editMode]);
 
     /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
-    const send = async (from: ComposerDoc, mod = false) => {
+    const send = async (from: ComposerDoc, mod = false, confirmNewChat = false) => {
         // A press while the same message is being checked or sent waits for that one: it would send the message twice.
-        if (checkingKeys.current.has(key)) return;
+        if (checkingKeys.current.has(key) || isDraftSending(key) || start?.journal?.get()?.deleting || !deviceReady)
+            return;
         if (chat && !editMode && existingState(key).pendingQueueEdit) {
             await recoverQueuedEdit(key);
             return;
@@ -938,7 +1023,8 @@ export function Composer({
             await recoverExisting(key);
             return;
         }
-        const pending = start?.journal?.get()?.operation ?? start?.journal?.get()?.firstMessage;
+        const pending = pendingDraftSend(start?.journal?.get());
+        if (!pending && (boundChatId || (sendInNewChat && !confirmNewChat))) return;
         const held = filesOf(key);
         const message = sentAttachmentMessage(from, held, model.choice?.engine);
         if (!message && held.length === 0 && (editMode || annotationsOf(key).length === 0) && !pending) return;
@@ -948,10 +1034,11 @@ export function Composer({
         }
         // A real send waits for files, a usable provider, and the selected folder.
         if (
-            held.some(file => file.status !== 'ready') ||
-            handoffBlocked !== undefined ||
-            (model.noProvider && !pending) ||
-            (!target && start?.waiting !== undefined && !pending)
+            !pending &&
+            (held.some(file => file.status !== 'ready') ||
+                handoffBlocked ||
+                model.noProvider ||
+                (!target && start?.waiting))
         )
             return;
         checkingKeys.current.add(key);
@@ -1008,11 +1095,19 @@ export function Composer({
                 });
             return changed;
         };
-        if (authoritativeKey && !pending) {
+        if (annotationOwner && !pending) {
             let state: Awaited<ReturnType<typeof refreshComments>>;
             try {
-                state = await refreshComments(key);
-            } catch {
+                state = await transport.getAnnotationDraftState(annotationProjectId, annotationOwner);
+                if (changedMeanwhile()) return;
+                if (state.boundChatId) {
+                    setClosedDraft({ key, draftId: annotationOwner, transport, chatId: state.boundChatId });
+                    return;
+                }
+                state = mirrorAnnotationState(key, state, annotationOwner);
+            } catch (error) {
+                if (start && error instanceof TransportError && error.status === 404 && (await checkClosedDraft(key)))
+                    return;
                 toast.error({
                     message: m.desktop_couldn_t_check_the_browser_comments_so_the_message_was_not_sent_send_it_again(),
                 });
@@ -1104,28 +1199,7 @@ export function Composer({
 
         const journal = start?.journal ?? start?.ensureJournal?.();
         const sendKey = journal?.key ?? key;
-        const scopeProjectId =
-            start && typeof root.uiProjectIdFor === 'function'
-                ? root.uiProjectIdFor(start.projectId)
-                : start?.projectId;
-        const draftPrefix =
-            start &&
-            [
-                `@new-chat:${start.projectId}:`,
-                `@new-chat:ask-${start.projectId}:`,
-                ...(scopeProjectId && scopeProjectId !== start.projectId
-                    ? [`@new-chat:${scopeProjectId}:`, `@new-chat:ask-${scopeProjectId}:`]
-                    : []),
-            ].find(prefix => sendKey.startsWith(prefix));
-        const draftId = draftPrefix && sendKey.slice(draftPrefix.length);
-        const annotationDraftKey =
-            start &&
-            journal &&
-            draftPrefix &&
-            draftId &&
-            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(draftId)
-                ? `${newChatDraftKey(draftPrefix.startsWith('@new-chat:ask-') ? `ask-${start.projectId}` : start.projectId)}:${draftId}`
-                : undefined;
+        const annotationDraftKey = start && journal && !sendInNewChat ? nativeDraftId(sendKey) : undefined;
         if (heldAnnotations.length && !annotationDraftKey) {
             toast.error({ message: m.desktop_conversation_comments_are_unavailable_in_this_draft() });
             return;
@@ -1154,11 +1228,11 @@ export function Composer({
         const files = journal ? filesOf(sendKey) : takeFiles(sendKey);
         const replied = journal ? replyQuoteOf(sendKey) : takeReplyQuote(sendKey);
         // Keep both the attempted message and any replacement typed while it was in flight.
-        const giveBack = async () => {
-            if (annotationDraftKey) {
+        const giveBack = async (closedElsewhere = false) => {
+            if (annotationDraftKey && !closedElsewhere) {
                 try {
-                    // The draft may already be bound to the new chat; the daemon resolves its original key.
-                    await refreshComments(sendKey);
+                    const owner = journal?.get()?.createdChat?.id ?? annotationDraftKey;
+                    await refreshAnnotationDraft(transport, annotationProjectId, sendKey, owner);
                 } catch {
                     // Keep the last known collection and the current document when the daemon is unreachable.
                 }
@@ -1273,50 +1347,24 @@ export function Composer({
                     )
                 )
                     throw new Error('Could not save the pending message');
-                const create = async () => {
-                    const res = await root.command(command);
-                    if (
-                        !res.ok &&
-                        res.requestId !== 'unsent' &&
-                        'annotationDraft' in command &&
-                        command.annotationDraft &&
-                        !previous?.operation &&
-                        !heldAnnotations.length &&
-                        typeof transport.getAnnotationDraft === 'function'
-                    ) {
-                        const binding = await transport
-                            .getAnnotationDraft(start.projectId, command.annotationDraft.draftId)
-                            .catch(() => undefined);
-                        if (binding?.state === 'bound') {
-                            const { annotationDraft: _, ...withoutDraft } = command;
-                            const retry = {
-                                ...withoutDraft,
-                                ...(journal && { requestId: crypto.randomUUID() }),
-                            };
-                            if (
-                                journal &&
-                                !journal.set(
-                                    { ...retry, requestId: retry.requestId! },
-                                    undefined,
-                                    firstMessage,
-                                    attachments,
-                                    replied ?? previous?.reply
-                                )
-                            )
-                                throw new Error('Could not save the pending message');
-                            return perform(root, retry);
-                        }
-                    }
-                    if (!res.ok) toast.error({ message: res.error.message });
-                    return res;
-                };
+                const create = () => (daemonId ? root.command(command, daemonId) : root.command(command));
                 const created = await (start.around ? start.around(create) : create());
                 const fresh = (created.ok ? created.data : {}) as { chat?: Chat; workspaceOrderPath?: string };
 
                 if (!fresh.chat) {
-                    if (journal && created.requestId !== 'unsent' && journal.clearRefused?.() === false)
-                        toast.error({ message: m.desktop_conversation_could_not_save_the_pending_message() });
-                    await giveBack();
+                    let closedElsewhere = false;
+                    if (journal && created.requestId !== 'unsent') {
+                        if (journal.clearRefused?.() === false)
+                            toast.error({ message: m.desktop_conversation_could_not_save_the_pending_message() });
+                        else if (
+                            !created.ok &&
+                            command.annotationDraft &&
+                            ['conflict', 'invalid', 'not_found'].includes(created.error.code)
+                        )
+                            closedElsewhere = await checkClosedDraft(sendKey);
+                    }
+                    if (!created.ok && !closedElsewhere) toast.error({ message: displayError(created.error) });
+                    await giveBack(closedElsewhere);
 
                     return;
                 }
@@ -1342,28 +1390,9 @@ export function Composer({
                     throw new Error('Could not save the new chat');
                 setMade({ chat: fresh.chat, where, key });
                 chatId = fresh.chat.id;
-                if (typeof root.rememberChatDaemon === 'function' && typeof root.resolveDaemonId === 'function') {
-                    const ownerDaemonId = root.resolveDaemonId({
-                        projectId: fresh.chat.projectId ?? start.projectId,
-                    });
-                    root.rememberChatDaemon(chatId, ownerDaemonId);
-                    if (fresh.chat.workspace?.id && typeof root.rememberWorkspaceDaemon === 'function') {
-                        root.rememberWorkspaceDaemon(fresh.chat.workspace.id, ownerDaemonId);
-                    }
-                }
             }
 
-            if (
-                chatId &&
-                !chat &&
-                typeof root.rememberChatDaemon === 'function' &&
-                typeof root.resolveDaemonId === 'function'
-            ) {
-                const createdProjectId = previous?.createdChat?.projectId ?? start?.projectId;
-                if (createdProjectId) {
-                    root.rememberChatDaemon(chatId, root.resolveDaemonId({ projectId: createdProjectId }));
-                }
-            }
+            if (!chat && daemonId) root.rememberChatDaemon?.(chatId, daemonId);
 
             if (firstMessage.annotations?.length) {
                 firstMessage = {
@@ -1396,7 +1425,7 @@ export function Composer({
                 )
             )
                 throw new Error('Could not save the pending message');
-            const result = await perform(root, command);
+            const result = await perform(root, command, daemonId);
 
             if (!result.ok) {
                 if (journal && result.requestId !== 'unsent' && journal.clearRefused?.() === false)
@@ -1425,27 +1454,28 @@ export function Composer({
                 if (annotationDraftKey) {
                     const source = annotationDraftOf(sendKey);
                     const submitted = new Map((firstMessage.annotations ?? []).map(item => [item.id, item]));
-                    const remaining =
+                    const confirmed =
                         firstMessage.annotationRevision !== undefined
-                            ? (await refreshComments(chatId)).annotations
-                            : source.annotations.filter(item => {
-                                  const sent = submitted.get(item.id);
-                                  return (
-                                      !sent ||
-                                      JSON.stringify({ ...item, owner: { ...item.owner, draftId: chatId } }) !==
-                                          JSON.stringify(sent)
-                                  );
-                              });
+                            ? await refreshComments(chatId).catch(() => undefined)
+                            : undefined;
+                    const remaining =
+                        confirmed?.annotations ??
+                        source.annotations.filter(item => {
+                            const sent = submitted.get(item.id);
+                            return (
+                                !sent ||
+                                JSON.stringify({ ...item, owner: { ...item.owner, draftId: chatId } }) !==
+                                    JSON.stringify(sent)
+                            );
+                        });
                     const destination = annotationDraftOf(chatId);
                     const present = new Set(destination.annotations.map(item => item.id));
                     if (
                         !setAnnotationDraft(chatId, {
                             annotations: [
-                                ...(firstMessage.annotationRevision !== undefined ? [] : destination.annotations),
+                                ...(confirmed ? [] : destination.annotations),
                                 ...remaining
-                                    .filter(
-                                        item => firstMessage.annotationRevision !== undefined || !present.has(item.id)
-                                    )
+                                    .filter(item => confirmed || !present.has(item.id))
                                     .map(item => ({ ...item, owner: { ...item.owner, draftId: chatId } })),
                             ],
                             annotationEdit: destination.annotationEdit ?? source.annotationEdit,
@@ -1513,7 +1543,7 @@ export function Composer({
         if (!pending || isDraftSending(chatKey)) return;
         setDraftSending(chatKey, true);
         try {
-            const result = await perform(root, pending.command);
+            const result = await perform(root, pending.command, daemonId);
             if (!result.ok && result.requestId === 'unsent') return;
             if (result.ok && pending.item.annotations?.length) await refreshComments(chatKey);
             const state = existingState(chatKey);
@@ -1935,7 +1965,7 @@ export function Composer({
                                             color="secondary"
                                             size="sm"
                                             iconOnly
-                                            isDisabled={draftLocked}
+                                            isDisabled={filesLocked}
                                             aria-label={m.desktop_conversation_attach_files()}
                                             tooltip={m.desktop_conversation_attach_files()}
                                             onPress={() => picker.current?.click()}
@@ -1951,7 +1981,7 @@ export function Composer({
                                         aria-hidden
                                         tabIndex={-1}
                                         onChange={event => {
-                                            attach.add(Array.from(event.currentTarget.files ?? []));
+                                            if (!filesLocked) attach.add(Array.from(event.currentTarget.files ?? []));
                                             // The same file may be picked again.
                                             event.currentTarget.value = '';
                                             field.current?.focus();
@@ -1997,15 +2027,31 @@ export function Composer({
                                             docKey={key}
                                             pageDoc={start?.draftDoc}
                                             hasOther={hasOther}
+                                            showLabel={openingBoundChat || (sendInNewChat && !unresolved)}
                                             blockedHint={blocked}
                                             tooltipHint={retryNote}
                                             inFlight={inFlight}
-                                            label={editMode ? m.desktop_conversation_submit_edit() : undefined}
+                                            label={
+                                                editMode
+                                                    ? m.desktop_conversation_submit_edit()
+                                                    : openingBoundChat
+                                                      ? m.desktop_open_chat()
+                                                      : unresolved
+                                                        ? m.desktop_try_again()
+                                                        : sendInNewChat
+                                                          ? m.desktop_conversation_send_in_new_chat()
+                                                          : undefined
+                                            }
                                             isPending={editMode?.isPending || inFlight || checking}
                                             running={running && !editMode}
                                             waits={busy && !editMode && !model.handoff ? busyEnter.mode : undefined}
                                             isStopping={isStopping}
                                             onSend={() => {
+                                                if (boundChatId && openingBoundChat) {
+                                                    if (daemonId) root.rememberChatDaemon?.(boundChatId, daemonId);
+                                                    start?.onOpenBoundChat?.(boundChatId);
+                                                    return;
+                                                }
                                                 const words = currentDoc();
 
                                                 if (editMode) {
@@ -2014,7 +2060,7 @@ export function Composer({
                                                     return;
                                                 }
 
-                                                void send(words);
+                                                void send(words, false, true);
                                                 // A sent message gives focus back to the field; provider setup takes it into Settings.
                                                 if (!setupOnSend) field.current?.focus();
                                             }}

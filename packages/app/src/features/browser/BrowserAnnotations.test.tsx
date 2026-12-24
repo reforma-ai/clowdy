@@ -80,78 +80,89 @@ describe('browser comment ownership', () => {
         expect(annotationOwner('project', null, null)).toBe('');
     });
 
-    it('persists a delayed screenshot and comment to the initiating draft, not another chat', async () => {
-        const projectId = 'annotation-project';
-        const drafts = new NewChatDrafts(projectId);
-        const id = drafts.createOrOpen(null, null).id;
-        const owner = annotationOwner(projectId, null, id);
-        const image = { id: 'image', name: 'shot.png', mediaType: 'image/png', size: 1 };
-        let state: AnnotationDraftState = { revision: 0, annotations: [] };
-        let release!: () => void;
-        const acquired = new Promise<void>(resolve => {
-            release = resolve;
-        });
-        const transport = {
-            acquireAnnotationCapture: vi.fn(() => acquired),
-            getAnnotationCapture: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(image),
-            uploadAnnotationImage: vi.fn().mockResolvedValue(image),
-            getAnnotationDraftState: vi.fn(async () => state),
-            replaceAnnotationDraftState: vi.fn(
-                async (_project, _owner, next: AnnotationDraftState) =>
-                    (state = { ...next, revision: next.revision + 1 })
-            ),
-            releaseAnnotationCapture: vi.fn().mockResolvedValue(undefined),
-        } as unknown as Transport;
-        const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
-        const pending = saveNewAnnotation(
-            transport,
-            { projectId, owner, tabId: 'tab' },
-            {
-                id: crypto.randomUUID(),
-                tabId: 'tab',
-                selection: {
-                    sequence: 1,
-                    page: { url: 'https://example.test', document, frame: document },
-                    viewport: { width: 800, height: 600 },
-                    target: { kind: 'regions', rects: [{ x: 1, y: 2, width: 3, height: 4 }] },
-                    image: 'data:image/png;base64,AA==',
+    it.each(['annotation-project', 'sidebar:space'])(
+        'persists a delayed screenshot and comment to the initiating draft in %s',
+        async sidebarProjectId => {
+            const projectId = 'annotation-project';
+            const drafts = new NewChatDrafts(sidebarProjectId);
+            const id = drafts.createOrOpen(null, null).id;
+            const owner = annotationOwner(sidebarProjectId, null, id);
+            const draftId = annotationOwner(projectId, null, id);
+            const scope = { projectId, owner, draftId, tabId: 'tab' };
+            const image = { id: 'image', name: 'shot.png', mediaType: 'image/png', size: 1 };
+            let state: AnnotationDraftState = { revision: 0, annotations: [] };
+            let release!: () => void;
+            const acquired = new Promise<void>(resolve => {
+                release = resolve;
+            });
+            const transport = {
+                acquireAnnotationCapture: vi.fn(() => acquired),
+                getAnnotationCapture: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(image),
+                uploadAnnotationImage: vi.fn().mockResolvedValue(image),
+                getAnnotationDraftState: vi.fn(async () => state),
+                replaceAnnotationDraftState: vi.fn(
+                    async (_project, _owner, next: AnnotationDraftState) =>
+                        (state = { ...next, revision: next.revision + 1 })
+                ),
+                releaseAnnotationCapture: vi.fn().mockResolvedValue(undefined),
+            } as unknown as Transport;
+            const document = { kind: 'opaque' as const, generation: '12345678-1234-4123-8123-123456789abc' };
+            const pending = saveNewAnnotation(
+                transport,
+                scope,
+                {
+                    id: crypto.randomUUID(),
+                    tabId: 'tab',
+                    selection: {
+                        sequence: 1,
+                        page: { url: 'https://example.test', document, frame: document },
+                        viewport: { width: 800, height: 600 },
+                        target: { kind: 'regions', rects: [{ x: 1, y: 2, width: 3, height: 4 }] },
+                        image: 'data:image/png;base64,AA==',
+                    },
                 },
-            },
-            'Keep this in A'
-        );
-        await vi.waitFor(() => expect(annotationDraftOf(owner).annotationCaptures).toHaveLength(1));
-        release();
-        const saved = await pending;
-        expect(annotationDraftOf(owner).annotations).toEqual([saved]);
-        expect(docMentions(drafts.get(id)!.doc).map(item => item.id)).toEqual(['annotation:' + saved.id]);
-        expect(docMentions(draftOf('chat-other'))).toEqual([]);
-        expect(annotationDraftOf('chat-other').annotations).toEqual([]);
-        expect(transport.replaceAnnotationDraftState).toHaveBeenCalledWith(projectId, owner, {
-            revision: 0,
-            annotations: [saved],
-        });
-        expect(transport.uploadAnnotationImage).toHaveBeenCalledWith(projectId, owner, saved.id, expect.any(File));
-        const retry = await saveNewAnnotation(
-            transport,
-            { projectId, owner, tabId: 'tab' },
-            {
-                id: saved.id,
-                tabId: 'tab',
-                selection: {
-                    sequence: 1,
-                    page: saved.page,
-                    viewport: saved.viewport,
-                    target: saved.target,
-                    image: 'data:image/png;base64,AA==',
+                'Keep this in A'
+            );
+            await vi.waitFor(() => expect(annotationDraftOf(owner).annotationCaptures).toHaveLength(1));
+            release();
+            const saved = await pending;
+            expect(annotationDraftOf(owner).annotations).toEqual([{ ...saved, owner: { projectId, draftId: owner } }]);
+            expect(docMentions(drafts.get(id)!.doc).map(item => item.id)).toEqual(['annotation:' + saved.id]);
+            expect(docMentions(draftOf('chat-other'))).toEqual([]);
+            expect(annotationDraftOf('chat-other').annotations).toEqual([]);
+            expect(transport.replaceAnnotationDraftState).toHaveBeenCalledWith(projectId, draftId, {
+                revision: 0,
+                annotations: [saved],
+            });
+            expect(saved.owner).toEqual({ projectId, draftId });
+            expect(transport.uploadAnnotationImage).toHaveBeenCalledWith(
+                projectId,
+                draftId,
+                saved.id,
+                expect.any(File)
+            );
+            const retry = await saveNewAnnotation(
+                transport,
+                scope,
+                {
+                    id: saved.id,
+                    tabId: 'tab',
+                    selection: {
+                        sequence: 1,
+                        page: saved.page,
+                        viewport: saved.viewport,
+                        target: saved.target,
+                        image: 'data:image/png;base64,AA==',
+                    },
                 },
-            },
-            saved.comment
-        );
-        expect(retry).toEqual(saved);
-        expect(docMentions(drafts.get(id)!.doc).map(item => item.id)).toEqual(['annotation:' + saved.id]);
-        expect(transport.acquireAnnotationCapture).toHaveBeenCalledTimes(1);
-        expect(transport.uploadAnnotationImage).toHaveBeenCalledTimes(1);
-    });
+                saved.comment
+            );
+            expect(retry).toEqual(saved);
+            expect(docMentions(drafts.get(id)!.doc).map(item => item.id)).toEqual(['annotation:' + saved.id]);
+            expect(transport.acquireAnnotationCapture).toHaveBeenCalledTimes(1);
+            expect(transport.uploadAnnotationImage).toHaveBeenCalledTimes(1);
+        }
+    );
 
     it('reports a refused startup as a toast and never opens a persisted empty editor on repeated toggles', async () => {
         const report = vi.spyOn(toast, 'error').mockImplementation(() => undefined as never);
@@ -672,6 +683,46 @@ describe('changing the selection of a browser comment', () => {
         target: { kind: 'element', rect: { x: 10, y: 10, width: 10, height: 10 } },
         screenshotId,
     });
+
+    it('does not show another chat’s comments in a stale new-chat draft', async () => {
+        const { id } = new NewChatDrafts('sidebar').createOrOpen(null, null);
+        const owner = annotationOwner('sidebar', null, id);
+        const draftId = annotationOwner('project', null, id);
+        const transport = {
+            getAnnotationDraftState: async () => ({
+                revision: 3,
+                annotations: [stored('other-chat', 'comment', 'image')],
+                boundChatId: 'other-chat',
+            }),
+        } as unknown as Transport;
+        const bridge = async () => ({ active: true });
+        function Panel() {
+            const annotation = useBrowserAnnotations(bridge, transport, {
+                owner,
+                projectId: 'project',
+                draftId,
+                tabId: 'tab',
+            });
+            return (
+                <>
+                    {annotation.button}
+                    {annotation.footer}
+                </>
+            );
+        }
+        const div = document.createElement('div');
+        document.body.append(div);
+        const root = createRoot(div);
+        try {
+            await act(async () => root.render(<Panel />));
+            expect(div.querySelector('button')?.disabled).toBe(true);
+            expect(annotationDraftOf(owner).annotations).toEqual([]);
+        } finally {
+            await act(async () => root.unmount());
+            div.remove();
+        }
+    });
+
     const moved = (sequence: number, annotationId: string) => ({
         sequence,
         annotationId,

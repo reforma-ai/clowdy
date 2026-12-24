@@ -1,7 +1,8 @@
 import {
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     type BackendSpaceEnsureResult,
-    isBackendWorkspaceLiveOperation,
+    negotiateBackendWorkspaceOperations,
+    workspaceContractRevision,
 } from '@clowdy/protocol';
 
 import { type TunnelHost, type TunnelPeer, verifyWorkerPeer } from './authorization';
@@ -130,11 +131,13 @@ export class BackendDaemonTunnel {
                 m.backendId !== this.store.backendId ||
                 m.machineId !== peer.data.machineId ||
                 offered.length === 0 ||
-                !offered.every(isBackendWorkspaceLiveOperation) ||
+                offered.length > 256 ||
+                !offered.every(op => typeof op === 'string' && /^[a-z][a-z0-9-]{0,79}$/.test(op)) ||
                 new Set(offered).size !== offered.length
             )
                 throw new Error();
-            peer.data.operations = BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => offered.includes(op));
+            peer.data.operations = negotiateBackendWorkspaceOperations(offered);
+            peer.data.workspaceRevision = workspaceContractRevision(m.workspaceRevision);
             peer.data.ready = true;
             return;
         }

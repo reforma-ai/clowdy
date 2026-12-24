@@ -1,3 +1,4 @@
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
@@ -42,6 +43,11 @@ function statusMessage(status: DaemonEntryStatus, error?: string): string {
         default:
             return 'This machine is unavailable';
     }
+}
+
+function entryStatus(status: BackendWorkspaceStatus): DaemonEntryStatus {
+    if (status === 'incompatible') return 'failed';
+    return status === 'idle' ? 'connecting' : status;
 }
 
 /**
@@ -162,14 +168,7 @@ export class DaemonRegistry {
         const binding = await this.#ensureWorkspace({ connectionId, machineId });
         if (this.#disposed) throw new Error('DaemonRegistry is disposed');
         if (revision !== this.#enrolledRevision) throw new Error('The remote device connection changed');
-        const status: DaemonEntryStatus =
-            binding.status === 'connected'
-                ? 'connected'
-                : binding.status === 'revoked'
-                  ? 'revoked'
-                  : binding.status === 'offline'
-                    ? 'offline'
-                    : 'connecting';
+        const status = entryStatus(binding.status);
         const resolvedDaemonId = binding.daemonId || daemonId;
         const previous = this.entries.get(resolvedDaemonId);
         // Reuse the existing enrolled transport while non-connected so failed probes neither leak HttpTransport listeners nor replace live peer sessions.
@@ -185,6 +184,9 @@ export class DaemonRegistry {
             ...(backendId && { backendId }),
             transport,
             status,
+            ...(binding.status === 'incompatible' && {
+                error: m.desktop_conversation_workspace_connection_requires_update(),
+            }),
         };
         if (previous && previous.kind === 'enrolled' && previous.transport !== transport) {
             previous.transport.close?.();
@@ -247,14 +249,8 @@ export class DaemonRegistry {
         if (this.#enrolledPaused) return;
         const entry = this.entries.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
-        const mapped: DaemonEntryStatus =
-            status === 'connected'
-                ? 'connected'
-                : status === 'revoked'
-                  ? 'revoked'
-                  : status === 'offline'
-                    ? 'offline'
-                    : 'connecting';
+        const mapped = entryStatus(status);
+        error ??= status === 'incompatible' ? m.desktop_conversation_workspace_connection_requires_update() : undefined;
         runInAction(() => {
             if (entry) {
                 this.entries.set(daemonId, { ...entry, status: mapped, error });

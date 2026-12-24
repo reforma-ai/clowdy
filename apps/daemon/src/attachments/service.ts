@@ -15,6 +15,7 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
     browserAnnotationSchema,
+    isNewChatDraftKey,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS_BYTES_PER_MESSAGE,
     MAX_ATTACHMENTS_PER_MESSAGE,
@@ -105,14 +106,6 @@ function validAnnotationImage(bytes: Buffer, mime: string): boolean {
                   bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
                   bytes.subarray(8, 12).toString('ascii') === 'WEBP';
     return signature && safeImageDimensions(bytes, mime as ToolImageMime, 8000);
-}
-
-function isNewAnnotationDraft(projectId: string, draftId: string): boolean {
-    const prefix = [`@new-chat:${projectId}:`, `@new-chat:ask-${projectId}:`].find(value => draftId.startsWith(value));
-    return (
-        !!prefix &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(draftId.slice(prefix.length))
-    );
 }
 
 function readAnnotationBytes(path: string, expectedSize: number): Buffer | undefined {
@@ -247,7 +240,7 @@ export class AttachmentsService {
     }
 
     private draftSweepActor(projectId: string, draftId: string): ActorContext {
-        if (isNewAnnotationDraft(projectId, draftId)) {
+        if (isNewChatDraftKey(projectId, draftId)) {
             const binding = this.store.db
                 .query(
                     'SELECT chat_id, owner_backend_id, owner_user_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?'
@@ -267,7 +260,7 @@ export class AttachmentsService {
     }
 
     private requireDraft(projectId: string, draftId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): string {
-        if (isNewAnnotationDraft(projectId, draftId)) {
+        if (isNewChatDraftKey(projectId, draftId)) {
             const binding = this.store.db
                 .query(
                     'SELECT chat_id, owner_backend_id, owner_user_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?'
@@ -303,14 +296,16 @@ export class AttachmentsService {
         projectId: string,
         draftId: string,
         actor: ActorContext = LOCAL_OWNER_ACTOR
-    ): { revision: number; annotations: BrowserAnnotation[] } {
-        draftId = this.requireDraft(projectId, draftId, actor);
+    ): { revision: number; annotations: BrowserAnnotation[]; boundChatId?: string } {
+        const owner = this.requireDraft(projectId, draftId, actor);
         const row = this.store.db
             .query('SELECT revision, annotations FROM annotation_draft_state WHERE project_id = ? AND draft_id = ?')
-            .get(projectId, draftId) as { revision: number; annotations: string } | null;
-        return row
-            ? { revision: row.revision, annotations: JSON.parse(row.annotations) }
-            : { revision: 0, annotations: [] };
+            .get(projectId, owner) as { revision: number; annotations: string } | null;
+        return {
+            revision: row?.revision ?? 0,
+            annotations: row ? JSON.parse(row.annotations) : [],
+            ...(owner !== draftId && { boundChatId: owner }),
+        };
     }
 
     /** Reject stale replacements instead of allowing a second window to overwrite newer comments. */
@@ -655,7 +650,7 @@ export class AttachmentsService {
         draftId: string,
         actor: ActorContext = LOCAL_OWNER_ACTOR
     ): AnnotationDraftBinding {
-        if (!isNewAnnotationDraft(projectId, draftId)) throw invalid('Invalid new chat draft');
+        if (!isNewChatDraftKey(projectId, draftId)) throw invalid('Invalid new chat draft');
         const binding = this.store.db
             .query(
                 'SELECT chat_id, owner_backend_id, owner_user_id FROM annotation_draft_bindings WHERE project_id = ? AND draft_id = ?'
@@ -683,7 +678,7 @@ export class AttachmentsService {
 
     /** Permanently discards an unstarted draft; the tombstone refuses late uploads and later binding. */
     discardAnnotationDraft(projectId: string, draftId: string, actor: ActorContext = LOCAL_OWNER_ACTOR): void {
-        if (!isNewAnnotationDraft(projectId, draftId)) throw invalid('Invalid new chat draft');
+        if (!isNewChatDraftKey(projectId, draftId)) throw invalid('Invalid new chat draft');
         const chatOwner = actorChatOwner(actor);
         this.store.tx(() => {
             const binding = this.store.db
@@ -747,7 +742,7 @@ export class AttachmentsService {
         actor: ActorContext = LOCAL_OWNER_ACTOR
     ): void {
         if (
-            ![`@new-chat:${projectId}:`, `@new-chat:ask-${projectId}:`].some(prefix => draftId.startsWith(prefix)) ||
+            !isNewChatDraftKey(projectId, draftId) ||
             this.requireDraft(projectId, draftId, actor) !== draftId ||
             getChat(this.store.db, chatId)?.projectId !== projectId ||
             !isOwnerVisible(getChatOwner(this.store.db, chatId), actor)

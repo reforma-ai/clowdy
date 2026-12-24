@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { installLongPressContextMenu } from '@clowdy/components/Popover';
+import { classifyBackendWorkspaceRoute } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -197,6 +198,38 @@ describe('FileChip', () => {
             { folder: FOLDER, workspace: chat.workspace },
             'src/booking/price.ts',
             { selection: { from: { line: 12, column: 1 } } }
+        );
+    });
+
+    it.each([
+        { name: 'inside a remote checkout', suffix: '/src/booking/price.ts', relative: 'src/booking/price.ts' },
+        { name: 'to the remote checkout itself', suffix: '', relative: '' },
+        { name: 'to the remote checkout with a trailing slash', suffix: '/', relative: '' },
+    ])('opens an absolute link $name without issuing a rooted request', async ({ suffix, relative }) => {
+        store.dispose();
+        const transport = Object.assign(new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) }), {
+            isLocal: false,
+        });
+        const resolve = transport.resolvePath.bind(transport);
+        vi.spyOn(transport, 'resolvePath').mockImplementation((projectId, place, path) => {
+            const query = new URLSearchParams({ folderId: place.folderId, workspaceId: place.workspaceId!, path });
+            if (!classifyBackendWorkspaceRoute('GET', `/v1/projects/${projectId}/path/resolve?${query}`, 'http'))
+                throw new Error('Unsupported workspace path');
+            return resolve(projectId, place, path);
+        });
+        store = new RootStore(transport);
+        await store.load();
+        store.selectProject(FIXTURE_PROJECT_ID);
+        const chat = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        store.projectUi(FIXTURE_PROJECT_ID).openChat(chat.id);
+        await draw(`${chat.workspace!.path}${suffix}`);
+        await press();
+
+        expect(openInFiles).toHaveBeenCalledExactlyOnceWith(
+            store,
+            FIXTURE_PROJECT_ID,
+            { folder: FOLDER, workspace: chat.workspace },
+            relative
         );
     });
 

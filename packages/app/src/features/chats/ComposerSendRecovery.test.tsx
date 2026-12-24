@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { plainTextToDoc } from '@clowdy/components/RichInput';
+import { classifyBackendWorkspaceRoute } from '@clowdy/protocol';
 import { reaction } from 'mobx';
 import { act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -49,6 +50,7 @@ let container: HTMLDivElement;
 let root: Root;
 let sent: CommandInput[];
 let started: string[];
+let opened: string[];
 let uploads: ReturnType<typeof vi.fn>;
 let reads: ReturnType<typeof vi.fn>;
 let answer: (input: CommandInput) => CommandResult | Promise<CommandResult>;
@@ -64,7 +66,7 @@ function store() {
     const transport = {
         getAnnotationDraft: vi.fn<Transport['getAnnotationDraft']>().mockResolvedValue({ state: 'unbound' }),
         getAnnotationCaptureStatus: vi.fn(async () => 'active' as const),
-        getAnnotationDraftState: vi.fn(async (_project: string, key: string) => ({
+        getAnnotationDraftState: vi.fn<Transport['getAnnotationDraftState']>(async (_project, key) => ({
             revision: 0,
             annotations: [...annotationsOf(key)],
         })),
@@ -140,6 +142,7 @@ function DraftPage({
             run={undefined}
             start={{
                 projectId: 'p',
+                draftScopeProjectId: scopeId,
                 ...(draftId && { draftKey: keyOf(draftId), draftDoc: saved?.doc, journal: journalFor(draftId) }),
                 ensureJournal: () => journalFor(open()),
                 onDraftChange: doc => {
@@ -148,6 +151,7 @@ function DraftPage({
                     drafts.updateDoc(draft, doc);
                 },
                 waiting,
+                onOpenBoundChat: chatId => opened.push(chatId),
                 onStarted: (chatId, key) => {
                     const draft = key?.slice(`@new-chat:${scopeId}:`.length) ?? draftId;
                     if (draft && !drafts.remove(draft)) return false;
@@ -159,8 +163,15 @@ function DraftPage({
     );
 }
 
-async function mountPage(drafts: NewChatDrafts, initialId?: string, waiting?: string, scopeId = 'p') {
-    const root$ = { ...store(), ...(await modelStore()), uiProjectIdFor: () => scopeId };
+async function mountPage(
+    drafts: NewChatDrafts,
+    initialId?: string,
+    waiting?: string,
+    scopeId = 'p',
+    setup?: (root: ReturnType<typeof store>) => void
+) {
+    const root$ = { ...store(), ...(await modelStore()) };
+    setup?.(root$);
     await act(async () => {
         root.render(
             <RootStoreProvider value={root$ as unknown as RootStore}>
@@ -247,6 +258,7 @@ const nextChat = (): Chat => ({
 beforeEach(() => {
     sent = [];
     started = [];
+    opened = [];
     for (const toast of Object.values(toasts)) toast.mockClear();
     uploads = vi.fn(async (_projectId: string, file: File) => fileOf(file, `a-${file.name}`));
     reads = vi.fn(async () => new Blob(['a']));
@@ -263,9 +275,17 @@ afterEach(() => {
 
 describe('the first message of a new chat, over the stored draft', () => {
     it('binds a linked Space’s draft under the destination project while keeping its local journal', async () => {
-        const drafts = new NewChatDrafts('sidebar', memory());
+        const scopeId = '["cloud","backend","user","space"]';
+        const drafts = new NewChatDrafts(scopeId, memory());
         const { id } = drafts.createOrOpen(null, null);
-        await mountPage(drafts, id, undefined, 'sidebar');
+        const { transport } = await mountPage(drafts, id, undefined, scopeId, ({ transport }) => {
+            transport.getAnnotationDraftState.mockImplementation(async (projectId, draftId) => {
+                const url = `/v1/projects/${projectId}/annotation-draft-state?draftId=${encodeURIComponent(draftId)}`;
+                if (projectId !== 'p' || !classifyBackendWorkspaceRoute('GET', url, 'http'))
+                    throw new TransportError('Unsupported remote workspace route', 400);
+                return { revision: 0, annotations: [] };
+            });
+        });
         type('First message on the other device');
         await pressEnter();
         await settle();
@@ -274,31 +294,51 @@ describe('the first message of a new chat, over the stored draft', () => {
             projectId: 'p',
             annotationDraft: { draftId: `@new-chat:p:${id}`, screenshotIds: [] },
         });
+        expect(transport.getAnnotationDraftState).toHaveBeenCalledWith('p', `@new-chat:p:${id}`);
         expect(started).toEqual(['c-new']);
         expect(drafts.get(id)).toBeUndefined();
     });
 
-    it('keeps unsent text when another window closed the draft before the first send', async () => {
+    it.each(['discarded', 'bound'] as const)('keeps unsent text when another window has %s the draft', async state => {
         const drafts = new NewChatDrafts('sidebar', memory());
         const { id } = drafts.createOrOpen(null, null);
         const { transport } = await mountPage(drafts, id, undefined, 'sidebar');
-        transport.getAnnotationDraft.mockResolvedValue({ state: 'discarded' });
+        transport.getAnnotationDraft.mockResolvedValue(state === 'bound' ? { state, chatId: 'c-other' } : { state });
         answer = request =>
             request.type === 'chat.create' && request.annotationDraft
                 ? {
                       ok: false,
                       requestId: 'request-1',
-                      error: { code: 'conflict', message: 'Draft was discarded' },
+                      error: { code: 'conflict', message: 'Draft no longer unbound' },
                   }
                 : accepted({ chat: made });
         type('Keep this unsent text');
         await pressEnter();
         await settle();
 
-        expect(transport.getAnnotationDraft).toHaveBeenCalledWith('p', `@new-chat:p:${id}`);
         expect(sent).toHaveLength(1);
+        expect(drafts.get(id)?.operation).toBeUndefined();
         expect(started).toEqual([]);
         expect(editor().getText()).toBe('Keep this unsent text');
+    });
+
+    it('opens the chat already created by another window and keeps the unsent draft', async () => {
+        const drafts = new NewChatDrafts('p', memory());
+        const { id } = drafts.createOrOpen(null, null);
+        drafts.updateDoc(id, plainTextToDoc('Still unsent'));
+        await mountPage(drafts, id, undefined, 'p', ({ transport }) => {
+            transport.getAnnotationDraftState.mockResolvedValue({
+                revision: 1,
+                annotations: [],
+                boundChatId: 'c-other',
+            });
+        });
+        await act(async () => button('Open chat')!.click());
+        expect({ opened, sent, draft: drafts.get(id)?.doc }).toEqual({
+            opened: ['c-other'],
+            sent: [],
+            draft: plainTextToDoc('Still unsent'),
+        });
     });
 
     it('sends a file with no words, makes the chat and lets go of the draft', async () => {
@@ -434,10 +474,10 @@ describe('the first message of a new chat, over the stored draft', () => {
         expect(tiles()).toHaveLength(1);
         const operation = drafts.get(id)?.operation;
         expect(operation).toMatchObject({ type: 'chat.send', chatId: 'c-new', attachmentIds: ['a-a.txt'] });
-        expect(button('Send')!.disabled).toBe(false);
+        expect(button('Try again')!.disabled).toBe(false);
 
         answer = () => accepted();
-        await act(async () => button('Send')!.click());
+        await act(async () => button('Try again')!.click());
         await settle();
 
         expect(sent.map(input => input.type)).toEqual(['chat.create', 'chat.send', 'chat.send']);

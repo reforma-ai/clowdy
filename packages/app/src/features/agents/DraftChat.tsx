@@ -12,7 +12,7 @@ import { ChatDropZone } from '../chats/ChatDropZone';
 import { ChatGreeting } from '../chats/ChatGreeting';
 import { Composer, type ComposerHandle } from '../chats/Composer';
 import { dropDraft, hasDraftWords, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
-import { useDraftSending } from '../chats/draftSending';
+import { pendingDraftSend, useDraftSending } from '../chats/draftSending';
 import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
 import { currentPlace } from '../sidePanel/currentPlace';
@@ -30,8 +30,6 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
-
-/** Why the place cannot be changed while the first message is still going out. Send already says that it is. */
 
 function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; busy?: boolean; onRetry?: () => void }) {
     if (!error) return null;
@@ -68,6 +66,7 @@ export function DraftChat({
     disableRemoteReason,
     machineChoices,
     selectedDaemonId,
+    deviceReady = true,
     ensuringMachine,
     machineStatusError,
     deferOpenDraft = false,
@@ -83,6 +82,7 @@ export function DraftChat({
     disableRemoteReason?: string;
     machineChoices?: readonly DaemonMachineChoice[];
     selectedDaemonId?: string;
+    deviceReady?: boolean;
     ensuringMachine?: string | null;
     machineStatusError?: string | null;
     deferOpenDraft?: boolean;
@@ -103,7 +103,7 @@ export function DraftChat({
     const composer = useRef<ComposerHandle>(null);
     const pending = ui.pendingFiles;
     const { folders } = project.project;
-    const placeReady = !project.backendOnly && project.status !== 'loading';
+    const placeReady = deviceReady && !project.backendOnly && project.status !== 'loading';
     const sidebarCards = worktreeCards(
         visibleChats([...project.chats.values()]),
         project.chats.values(),
@@ -145,12 +145,11 @@ export function DraftChat({
     const draftId = ui.draftId;
     const draftScopeId = ui.projectId;
     const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
-    const sending = useDraftSending(draftId ? `@new-chat:${draftScopeId}:${draftId}` : undefined);
-    const locked =
-        sending ||
-        Boolean(savedDraft?.operation || savedDraft?.createdChat || savedDraft?.firstMessage || savedDraft?.deleting);
+    const keyFor = (id: string) => `${newChatDraftKey(draftScopeId)}:${id}`;
+    const sending = useDraftSending(draftId ? keyFor(draftId) : undefined);
+    const locked = sending || Boolean(pendingDraftSend(savedDraft) || savedDraft?.createdChat || savedDraft?.deleting);
     const journalFor = (id: string) => ({
-        key: `@new-chat:${draftScopeId}:${id}`,
+        key: keyFor(id),
         get: () => ui.newChatDrafts.get(id),
         set: (
             operation: import('@clowdy/protocol').Command | undefined,
@@ -225,15 +224,15 @@ export function DraftChat({
     // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is
     // what the store hands over, so a second run of it (strict mode) finds nothing and adds nothing.
     useEffect(() => {
-        if (pending.length === 0 || !composer.current) return;
+        if (!deviceReady || pending.length === 0 || !composer.current) return;
 
         const files = ui.takePendingFiles();
 
         if (files.length > 0) composer.current.addFiles(files);
-    }, [pending, ui]);
+    }, [deviceReady, pending, ui]);
 
     return (
-        <ChatDropZone disabled={locked} onFiles={files => composer.current?.addFiles(files)}>
+        <ChatDropZone disabled={locked || !deviceReady} onFiles={files => composer.current?.addFiles(files)}>
             <div className={styles.draft}>
                 <div className={styles.center}>
                     <ChatGreeting />
@@ -251,8 +250,11 @@ export function DraftChat({
                             minLines={3}
                             start={{
                                 projectId: project.id,
+                                daemonId,
+                                deviceReady,
+                                draftScopeProjectId: draftScopeId,
                                 ...(draftId && {
-                                    draftKey: `@new-chat:${draftScopeId}:${draftId}`,
+                                    draftKey: keyFor(draftId),
                                     draftDoc: savedDraft?.doc,
                                     journal: journalFor(draftId),
                                 }),
@@ -268,7 +270,7 @@ export function DraftChat({
                                     const id = draftId ?? ui.draftId;
                                     if (!id) return;
                                     if (!draftId) dropDraft(newChatDraftKey(draftScopeId));
-                                    saveDraft(`@new-chat:${draftScopeId}:${id}`, doc);
+                                    saveDraft(keyFor(id), doc);
                                     ui.newChatDrafts.updateDoc(id, doc);
                                 },
                                 folderId,
@@ -284,13 +286,14 @@ export function DraftChat({
                                           ? m.desktop_connecting_to_devices()
                                           : undefined),
                                 onStarted: (chatId, key) => {
-                                    const id = key?.slice(`@new-chat:${draftScopeId}:`.length) ?? draftId;
+                                    const id = key?.slice(keyFor('').length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
                                     if (id && !ui.newChatDrafts.remove(id)) return false;
                                     if (id) ui.promoteDraftSidePanel(id, chatId);
                                     if (selected) ui.openChat(chatId);
                                     return true;
                                 },
+                                onOpenBoundChat: chatId => ui.openChat(chatId),
                                 defaults,
                                 onModelPick: choice => {
                                     if (draftId)
@@ -322,7 +325,7 @@ export function DraftChat({
                                                 choices={machineChoices}
                                                 selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
                                                 ensuring={Boolean(ensuringMachine)}
-                                                disabled={locked}
+                                                disabled={locked || ui.draftDeviceHasContent}
                                                 disableRemoteReason={disableRemoteReason}
                                                 onPick={choice => {
                                                     if (!ui.draft && !ui.chatId && !ui.runId) {

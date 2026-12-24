@@ -11,6 +11,7 @@ import { Github } from '@clowdy/icons/logo';
 import { useEffect, useState } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
+import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
 import { DatabaseMaintenanceRow } from './DatabaseMaintenanceRow';
 
@@ -224,38 +225,6 @@ function readingText(reading: Reading): string {
     }
     // Older and current daemons run from the checkout report this package placeholder.
     return reading.version === '0.0.1' ? m.desktop_settings_about_development_build() : reading.version;
-}
-
-/** What the app says about its updates, kept current while the page is open. Unset outside the app, or until it answers. */
-function useUpdateStatus(): UpdateStatus | undefined {
-    const [status, setStatus] = useState<UpdateStatus>();
-
-    useEffect(() => {
-        const desktop = window.desktop;
-
-        if (!desktop) return;
-
-        let current = true;
-        // A change that arrives first is newer than the answer to the question asked before it.
-        let pushed = false;
-
-        desktop.getUpdateStatus().then(
-            answer => current && !pushed && setStatus(answer),
-            () => undefined
-        );
-
-        const stop = desktop.onUpdateStatus(next => {
-            pushed = true;
-            setStatus(next);
-        });
-
-        return () => {
-            current = false;
-            stop();
-        };
-    }, []);
-
-    return status;
 }
 
 /** Reads the daemon's version when the section opens and when the daemon is replaced. */

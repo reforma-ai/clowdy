@@ -21,18 +21,30 @@ import {
 
 describe('workspace route boundary', () => {
     test.each([
-        ['GET', 'annotation-drafts-get'],
-        ['DELETE', 'annotation-drafts-delete'],
-    ])('admits %s for a new chat draft in the routed project', (method, operation) => {
+        ['GET', 'annotation-drafts', 'annotation-drafts-get', false],
+        ['DELETE', 'annotation-drafts', 'annotation-drafts-delete', false],
+        ['GET', 'annotation-draft-state', 'annotation-draft-state-get', true],
+        ['PUT', 'annotation-draft-state', 'annotation-draft-state-put', true],
+        ['GET', 'annotation-capture-pins/pin_1', 'annotation-capture-pin-get', true],
+        ['PUT', 'annotation-capture-pins/pin_1', 'annotation-capture-pin-put', true],
+        ['DELETE', 'annotation-capture-pins/pin_1', 'annotation-capture-pin-delete', true],
+        ['POST', 'annotation-images', 'annotation-image-upload', true],
+        ['GET', 'annotation-images/att_1', 'annotation-image-read', true],
+        ['DELETE', 'annotation-images/att_1', 'annotation-image-delete', true],
+    ])('admits %s %s for a new chat draft in the routed project', (method, endpoint, operation, acceptsChat) => {
         const id = 'a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
-        const route = (draftId: string) => `/v1/projects/p1/annotation-drafts?draftId=${encodeURIComponent(draftId)}`;
+        const path = `/v1/projects/p1/${endpoint}`;
+        const route = (draftId: string) => `${path}?draftId=${encodeURIComponent(draftId)}`;
         expect(classifyBackendWorkspaceRoute(method, route(`@new-chat:p1:${id}`), 'http')?.operation).toBe(operation);
         expect(classifyBackendWorkspaceRoute(method, route(`@new-chat:ask-p1:${id}`), 'http')?.operation).toBe(
             operation
         );
+        expect(classifyBackendWorkspaceRoute(method, route('cht_1'), 'http')?.operation).toBe(
+            acceptsChat ? operation : undefined
+        );
         expect(classifyBackendWorkspaceRoute(method, route(`@new-chat:p2:${id}`), 'http')).toBeNull();
         expect(classifyBackendWorkspaceRoute(method, route('@new-chat:p1:invalid'), 'http')).toBeNull();
-        expect(classifyBackendWorkspaceRoute(method, '/v1/projects/p1/annotation-drafts', 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute(method, path, 'http')).toBeNull();
     });
 
     test('admits native interactive, fs-watch-socket, server, and removal routes while refusing chat-* aliases and admin routes', () => {

@@ -182,7 +182,12 @@ export interface ResolvedPath {
     relative: string | null;
 }
 
-export type AnnotationDraftState = { revision: number; annotations: import('@clowdy/protocol').BrowserAnnotation[] };
+export type AnnotationDraftState = {
+    revision: number;
+    annotations: import('@clowdy/protocol').BrowserAnnotation[];
+    /** Present on reads through a saved draft key after it has become a chat. */
+    boundChatId?: ChatId;
+};
 export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
 
 export interface ProjectSnapshotQuery {

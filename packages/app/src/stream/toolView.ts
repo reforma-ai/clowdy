@@ -205,17 +205,23 @@ function titledFile(name: string, input: unknown): { operation: 'read' | 'edit' 
     return undefined;
 }
 
-/** Shorten paths only when they are actually inside the chat's working directory. */
-export function relativeToolPath(path: string, cwd?: string): string {
-    if (!cwd) return path;
+/** A path under the chat's working directory, including the directory itself as an empty path. */
+export function pathInWorkingDirectory(path: string, cwd?: string): string | undefined {
+    if (!cwd) return undefined;
     const target = path.replaceAll('\\', '/');
     const directory = cwd.replaceAll('\\', '/');
     const root = directory.replace(/\/+$/, '');
     const windows = /^[a-z]:\//i.test(directory);
     const a = windows ? target.toLowerCase() : target;
     const b = windows ? root.toLowerCase() : root;
-    if (!a.startsWith(`${b}/`)) return path;
-    return target.slice(root.length + 1).replace(/^\/+/, '') || path;
+    if (a === b && b !== '') return '';
+    if (!a.startsWith(`${b}/`)) return undefined;
+    return target.slice(root.length + 1).replace(/^\/+/, '');
+}
+
+/** Shorten child paths and keep the full working directory when displaying its name. */
+export function relativeToolPath(path: string, cwd?: string): string {
+    return pathInWorkingDirectory(path, cwd) || path;
 }
 
 const formatMcpTool = (tool: string) =>
