@@ -6,8 +6,8 @@ const DEFAULT_ITEM = `.${styles.item}`;
 // A row can mark the part measured by the shared plate, while keeping its full row hit area.
 const highlightTarget = (row: HTMLElement) => row.querySelector('[data-list-highlight-target]') ?? row;
 
-/** Keep the plate across the few pixels between rows. Empty space is farther than this. */
-const ROW_GAP = 16;
+/** Keep the plate across the standard 2px list gap. */
+const ROW_GAP = 2;
 const SCROLL_IDLE_MS = 150;
 
 function scrollPort(node: HTMLElement): HTMLElement {
@@ -116,7 +116,7 @@ export function useListHoverHighlight(list: ListTarget, enabled: boolean, itemSe
                 return false;
             }
 
-            const box = highlightTarget(current).getBoundingClientRect();
+            const box = current.getBoundingClientRect();
 
             return x >= box.left && x <= box.right && y >= box.top - ROW_GAP && y <= box.bottom + ROW_GAP;
         };
