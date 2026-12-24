@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { parseRemoteState } from '../../bridge/remoteState';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
@@ -1722,7 +1723,7 @@ describe('Machines page', () => {
         };
         const pairedRemote = {
             ...OTHER,
-            name: 'Docker 2',
+            name: 'Docker in Cloud',
             platform: 'linux' as const,
             online: true,
             workspace: { access: 'owner' as const },
@@ -1731,6 +1732,8 @@ describe('Machines page', () => {
             environments: [sshEnv],
             statuses: { [sshEnv.id]: { state: 'idle' } },
         });
+        const readState = ssh.state;
+        ssh.state = vi.fn(async () => parseRemoteState(await readState())!);
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
@@ -1755,13 +1758,13 @@ describe('Machines page', () => {
         const section = [...container.querySelectorAll('section')].find(
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
-        const rows = section.querySelectorAll('[role="listitem"] [aria-label="Docker 2"]');
+        const rows = section.querySelectorAll('[role="listitem"]');
         expect(rows).toHaveLength(1);
         expect(text(rows[0])).toContain('SSH/Cloud');
         expect(text(rows[0])).toContain('Online');
         expect(text(container)).not.toContain('Scoped sharing');
 
-        await press(buttonNamed(rows[0] as HTMLElement, 'Docker 2 actions'));
+        await press(buttonNamed(rows[0] as HTMLElement, 'Docker in Cloud actions'));
         await settle();
         const menuTexts = Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(el => el.textContent);
         expect(menuTexts.some(t => t?.includes(m.common_rename()))).toBe(true);
