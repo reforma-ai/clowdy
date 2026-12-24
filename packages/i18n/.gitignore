@@ -1,3 +1,4 @@
 /src/generated/
+/src/daemon-messages.generated.ts
 /project.inlang/cache/
 /project.inlang/project_id
