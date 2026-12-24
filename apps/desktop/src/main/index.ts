@@ -91,6 +91,7 @@ import { createProtocolHandler } from './protocol';
 import { readReleaseChannel, writeReleaseChannel } from './releaseChannel';
 import { releaseConfig } from './releaseConfig';
 import { createRemoteService, KnownHosts } from './remote';
+import { attachRendererRecovery } from './rendererRecovery';
 import {
     APP_ORIGIN,
     APP_SCHEME,
@@ -1284,6 +1285,7 @@ function openWindow(): BrowserWindow {
         });
     }
     attachContextMenu(window);
+    attachRendererRecovery(window);
     const releaseSpace = () => browsers.get(window.id)?.annotationSpaceReleased();
     attachAskOverlay(window);
     attachAnnotationSurface(window, releaseSpace);
