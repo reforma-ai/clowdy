@@ -149,11 +149,25 @@ export class BackendTaskClient {
         taskRef: string,
         input: { name: string; mediaType: string; bytes: Uint8Array }
     ): Promise<BackendTaskAttachment> {
+        let resolved = taskRef;
+        if (this.link.store && this.link.backendId) {
+            resolved = this.link.store.resolveCachedId(this.link.backendId, taskRef);
+            if (resolved.startsWith('pending_')) {
+                await flushWorkerOutbox(this.link.store, this.link.backendId);
+                resolved = this.link.store.resolveCachedId(this.link.backendId, taskRef);
+                if (resolved.startsWith('pending_'))
+                    throw new CommandError('unavailable', 'Wait for the task to sync before attaching files');
+            }
+        }
         const query = new URLSearchParams({ name: input.name });
-        return this.#send<BackendTaskAttachment>('POST', `/tasks/${encodeURIComponent(taskRef)}/attachments?${query}`, {
-            contentType: input.mediaType || 'application/octet-stream',
-            payload: Buffer.from(input.bytes),
-        });
+        return this.#send<BackendTaskAttachment>(
+            'POST',
+            `/tasks/${encodeURIComponent(resolved)}/attachments?${query}`,
+            {
+                contentType: input.mediaType || 'application/octet-stream',
+                payload: Buffer.from(input.bytes),
+            }
+        );
     }
 
     async #send<T>(
@@ -253,12 +267,14 @@ async function backendFetch<T>(
                 ? CODES[code]!
                 : response.status === 409
                   ? 'conflict'
-                  : response.status >= 400 &&
-                      response.status < 500 &&
-                      response.status !== 408 &&
-                      response.status !== 429
-                    ? 'invalid'
-                    : 'unavailable',
+                  : response.status === 401 || response.status === 403
+                    ? 'unauthorized'
+                    : response.status === 408 ||
+                        response.status === 426 ||
+                        response.status === 429 ||
+                        response.status >= 500
+                      ? 'unavailable'
+                      : 'invalid',
             typeof message === 'string'
                 ? message
                 : `The collaboration backend refused the request (${code ?? response.status})`,
@@ -271,10 +287,43 @@ async function backendFetch<T>(
 
 /** Short agent read/write deadline; persistent state carries an interrupted request across restarts. */
 export const WORKER_BACKEND_TIMEOUT_MS = 1500;
+/** Timeout used by background outbox draining and non-queued live mutations such as claims. */
+export const WORKER_OUTBOX_DRAIN_TIMEOUT_MS = 15_000;
 const flushing = new WeakMap<WorkerStore, Map<string, Promise<Map<string, unknown>>>>();
 const unavailableAt = new WeakMap<WorkerStore, Map<string, number>>();
 const cacheEpochs = new WeakMap<WorkerStore, Map<string, number>>();
 const writeListeners = new WeakMap<WorkerStore, Map<string, Set<(value: unknown) => void>>>();
+const idRemapHandlers = new WeakMap<
+    WorkerStore,
+    Map<
+        string,
+        (event: {
+            backendId: string;
+            oldId: string;
+            newId: string;
+            links: { spaceId: string; chatId: string }[];
+        }) => void
+    >
+>();
+
+/** Registers one keyed handler per store+key (for example per project) to forward remapped provisional task IDs. */
+export function registerWorkerIdRemapHandler(
+    store: WorkerStore,
+    key: string,
+    handler: (event: {
+        backendId: string;
+        oldId: string;
+        newId: string;
+        links: { spaceId: string; chatId: string }[];
+    }) => void
+): void {
+    let handlers = idRemapHandlers.get(store);
+    if (!handlers) {
+        handlers = new Map();
+        idRemapHandlers.set(store, handlers);
+    }
+    handlers.set(key, handler);
+}
 
 function publishWriteResult(store: WorkerStore, backendId: string, key: string, value: unknown): void {
     const listeners = writeListeners.get(store)?.get(JSON.stringify([backendId, key]));
@@ -282,7 +331,12 @@ function publishWriteResult(store: WorkerStore, backendId: string, key: string, 
 }
 
 /** An agent waits for its own acknowledgement for one deadline; the ordered backend flight continues independently. */
-function awaitWorkerWrite(store: WorkerStore, backendId: string, key: string): Promise<Map<string, unknown>> {
+function awaitWorkerWrite(
+    store: WorkerStore,
+    backendId: string,
+    key: string,
+    timeoutMs = WORKER_BACKEND_TIMEOUT_MS
+): Promise<Map<string, unknown>> {
     return new Promise((resolve, reject) => {
         let byWrite = writeListeners.get(store);
         if (!byWrite) {
@@ -305,7 +359,7 @@ function awaitWorkerWrite(store: WorkerStore, backendId: string, key: string): P
         };
         const receive = (value: unknown) => finish(new Map([[key, value]]));
         listeners.add(receive);
-        timer = setTimeout(() => finish(new Map()), WORKER_BACKEND_TIMEOUT_MS);
+        timer = setTimeout(() => finish(new Map()), timeoutMs);
         void flushWorkerOutbox(store, backendId).then(
             result => finish(result),
             error => finish(new Map(), error)
@@ -362,16 +416,18 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
         const results = new Map<string, unknown>();
         const membership = store.membership(backendId);
         if (!membership) return results;
+        let cursor = 0;
         for (;;) {
-            const write = store.queuedWrites(backendId)[0];
+            const write = store.queuedWrites(backendId).find(candidate => candidate.sequence > cursor);
             if (!write) break;
+            cursor = write.sequence;
             try {
                 const value = await backendFetch<unknown>(membership, write.path, write.execution, {
                     method: write.method,
                     contentType: 'application/json',
                     payload: write.body == null ? undefined : JSON.stringify(write.body),
                     idempotencyKey: write.idempotencyKey,
-                    timeoutMs: WORKER_BACKEND_TIMEOUT_MS,
+                    timeoutMs: WORKER_OUTBOX_DRAIN_TIMEOUT_MS,
                     unreachable: 'The collaboration backend did not answer',
                 });
                 if (store.isClosed) break;
@@ -390,9 +446,13 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
                         ? (write.optimistic as { id?: string }).id
                         : undefined;
                 const newId = value && typeof value === 'object' ? (value as { id?: string }).id : undefined;
+                let remappedLinks: { spaceId: string; chatId: string }[] = [];
                 store.db.transaction(() => {
                     cacheEpoch(store, write.scope, write.actor, true);
-                    if (oldId?.startsWith('pending_') && newId) store.remapCachedId(backendId, oldId, newId);
+                    if (oldId?.startsWith('pending_') && newId) {
+                        remappedLinks = store.localChatTaskLinks(backendId, oldId);
+                        store.remapCachedId(backendId, oldId, newId);
+                    }
                     store.completeWrite(write.sequence);
                     const prefix = write.scope === 'personal' ? '/v1' : `/v1/spaces/${encodeURIComponent(write.scope)}`;
                     const cache = { store, backendId, scope: write.scope, actor: write.actor, prefix };
@@ -450,22 +510,52 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
                         }
                     }
                 })();
+                if (oldId?.startsWith('pending_') && newId && remappedLinks.length > 0) {
+                    const handlers = idRemapHandlers.get(store);
+                    if (handlers) {
+                        for (const handler of handlers.values()) {
+                            handler({ backendId, oldId, newId, links: remappedLinks });
+                        }
+                    }
+                }
                 const resultKey = JSON.stringify([write.scope, write.actor, write.idempotencyKey]);
                 results.set(resultKey, value);
                 publishWriteResult(store, backendId, resultKey, value);
             } catch (error) {
                 if (store.isClosed) break;
-                if (!(error instanceof CommandError) || error.code === 'unavailable' || error.code === 'internal') {
+                if (
+                    !(error instanceof CommandError) ||
+                    error.code === 'unavailable' ||
+                    error.code === 'internal' ||
+                    error.code === 'unauthorized'
+                ) {
                     backendUnavailable(store, backendId);
                     break;
                 }
+                const failedProvisional =
+                    write.optimistic && typeof write.optimistic === 'object'
+                        ? (write.optimistic as { id?: string }).id
+                        : undefined;
+                const domain: 'memory' | 'tasks' = write.path.includes('/memory') ? 'memory' : 'tasks';
+                const resourceMatch = /^(\/v1(?:\/spaces\/[^/]+)?\/(?:tasks|memory)\/[^/?]+)/.exec(write.path);
+                const resourcePrefix = resourceMatch?.[1];
+                const isDependent = (next: { path: string; body: unknown; optimistic: unknown }) => {
+                    if (
+                        failedProvisional?.startsWith('pending_') &&
+                        JSON.stringify([next.path, next.body, next.optimistic]).includes(failedProvisional)
+                    )
+                        return true;
+                    if (resourcePrefix && (next.path === resourcePrefix || next.path.startsWith(`${resourcePrefix}/`)))
+                        return true;
+                    return false;
+                };
                 store.db.transaction(() => {
                     cacheEpoch(store, write.scope, write.actor, true);
                     store.failWrite(write.sequence, error.message);
-                    // A rejected optimistic change must never remain the apparent server truth.
-                    store.clearResponses(backendId, write.scope, write.actor);
+                    // Only invalidate the affected domain cache so an unrelated task/memory cache remains usable.
+                    store.clearResponses(backendId, write.scope, write.actor, domain);
                     for (const next of store.queuedWrites(backendId))
-                        if (next.scope === write.scope && next.actor === write.actor) {
+                        if (next.scope === write.scope && next.actor === write.actor && isDependent(next)) {
                             store.failWrite(
                                 next.sequence,
                                 'An earlier queued change was refused; read the backend before retrying'
@@ -478,32 +568,26 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
                                 )
                             );
                         }
-                    for (const failed of store.queuedWrites(backendId, true)) {
-                        if (failed.state !== 'failed' || failed.scope !== write.scope || failed.actor !== write.actor)
-                            continue;
-                        const provisional =
-                            failed.optimistic && typeof failed.optimistic === 'object'
-                                ? (failed.optimistic as { id?: string }).id
-                                : undefined;
-                        if (
-                            failed.method === 'POST' &&
-                            failed.path.endsWith('/tasks') &&
-                            provisional?.startsWith('pending_')
-                        ) {
-                            store.db.run('DELETE FROM local_task_chats WHERE backendId=? AND spaceId=? AND taskId=?', [
-                                backendId,
-                                write.scope,
-                                provisional,
-                            ]);
-                            store.db.run('DELETE FROM task_cache WHERE backendId=? AND spaceId=? AND id=?', [
-                                backendId,
-                                write.scope,
-                                provisional,
-                            ]);
-                        }
+                    if (
+                        failedProvisional?.startsWith('pending_') &&
+                        write.method === 'POST' &&
+                        write.path.endsWith('/tasks')
+                    ) {
+                        store.db.run('DELETE FROM local_task_chats WHERE backendId=? AND spaceId=? AND taskId=?', [
+                            backendId,
+                            write.scope,
+                            failedProvisional,
+                        ]);
+                        store.db.run('DELETE FROM task_cache WHERE backendId=? AND spaceId=? AND id=?', [
+                            backendId,
+                            write.scope,
+                            failedProvisional,
+                        ]);
                     }
+                    store.pruneFailedWrites(50);
                 })();
-                results.set(JSON.stringify([write.scope, write.actor, write.idempotencyKey]), error);
+                const resultKey = JSON.stringify([write.scope, write.actor, write.idempotencyKey]);
+                results.set(resultKey, error);
                 for (const [key, result] of results) publishWriteResult(store, backendId, key, result);
             }
         }
@@ -524,18 +608,10 @@ async function cachedBackendRequest<T>(
     method: BackendMethod,
     path: string,
     body?: unknown,
-    timeoutMs = WORKER_BACKEND_TIMEOUT_MS
+    timeoutMs?: number
 ): Promise<T> {
-    if (cache) {
-        if (cache.store.isClosed) throw new CommandError('unavailable', 'The backend worker is stopping');
-        const membership = cache.store.membership(cache.backendId);
-        if (
-            !membership ||
-            membership.token !== target.token ||
-            membership.url !== target.url ||
-            membership.ca !== (target.ca ?? null)
-        )
-            throw new CommandError('unauthorized', 'The backend pairing changed; retry with the current membership');
+    const resolveForCache = () => {
+        if (!cache) return;
         const resolve = (value: unknown): unknown => {
             if (typeof value === 'string') return cache.store.resolveCachedId(cache.backendId, value);
             if (Array.isArray(value)) return value.map(resolve);
@@ -551,17 +627,29 @@ async function cachedBackendRequest<T>(
             })
             .join('/');
         body = resolve(body);
+    };
+    if (cache) {
+        if (cache.store.isClosed) throw new CommandError('unavailable', 'The backend worker is stopping');
+        const membership = cache.store.membership(cache.backendId);
+        if (
+            !membership ||
+            membership.token !== target.token ||
+            membership.url !== target.url ||
+            membership.ca !== (target.ca ?? null)
+        )
+            throw new CommandError('unauthorized', 'The backend pairing changed; retry with the current membership');
+        resolveForCache();
     }
-    const send = (key?: string) =>
+    const send = (key?: string, overrideTimeoutMs?: number) =>
         backendFetch<T>(target, path, execution, {
             method,
             contentType: 'application/json',
             payload: body === undefined ? undefined : JSON.stringify(body),
-            timeoutMs,
+            timeoutMs: overrideTimeoutMs ?? timeoutMs ?? WORKER_BACKEND_TIMEOUT_MS,
             idempotencyKey: key,
             unreachable: 'The collaboration backend did not answer',
         });
-    if (!cache) return send();
+    if (!cache) return send(undefined, timeoutMs ?? WORKER_OUTBOX_DRAIN_TIMEOUT_MS);
     const { store, backendId, scope, actor, prefix } = cache;
     const pending = () => store.queuedWrites(backendId).some(write => write.scope === scope && write.actor === actor);
     if (method === 'GET') {
@@ -597,12 +685,24 @@ async function cachedBackendRequest<T>(
     if (!cacheMutationEligible(method, path.slice(prefix.length))) {
         if (restingBackend(store, backendId))
             throw new CommandError('unavailable', 'The collaboration backend is temporarily unreachable');
-        return send();
+        if (path.includes('pending_') || JSON.stringify(body ?? null).includes('pending_')) {
+            await flushWorkerOutbox(store, backendId);
+            resolveForCache();
+            if (path.includes('pending_'))
+                throw new CommandError('unavailable', 'Wait for the task to sync with the backend first');
+        }
+        return send(undefined, timeoutMs ?? WORKER_OUTBOX_DRAIN_TIMEOUT_MS);
     }
     const supplied =
         body && typeof body === 'object' ? (body as { idempotencyKey?: string }).idempotencyKey : undefined;
     const idempotencyKey = supplied ?? crypto.randomUUID();
-    // Persist before sending: the process may stop after the server commits but before its answer arrives.
+    const cleanedBody =
+        body && typeof body === 'object' && !Array.isArray(body) && 'idempotencyKey' in body
+            ? Object.fromEntries(
+                  Object.entries(body as Record<string, unknown>).filter(([k]) => k !== 'idempotencyKey')
+              )
+            : (body ?? null);
+    // Persist before sending: send idempotency key in the HTTP header without altering strict request bodies.
     const write = {
         backendId,
         scope,
@@ -610,11 +710,7 @@ async function cachedBackendRequest<T>(
         method: method as 'POST' | 'PATCH' | 'DELETE',
         path,
         body: JSON.parse(
-            JSON.stringify(
-                method === 'DELETE' || path.endsWith('/local-chats')
-                    ? (body ?? null)
-                    : { ...((body as object) ?? {}), idempotencyKey }
-            )
+            JSON.stringify(method === 'DELETE' || path.endsWith('/local-chats') ? (body ?? null) : cleanedBody)
         ),
         idempotencyKey,
         execution,
@@ -638,37 +734,45 @@ async function cachedBackendRequest<T>(
             throw new CommandError('conflict', 'This idempotency key already identifies a different queued change');
         if (existing.state === 'failed')
             throw new CommandError('conflict', existing.error ?? 'This queued change was refused');
+        const waitMs =
+            existing.optimistic !== null ? (timeoutMs ?? WORKER_BACKEND_TIMEOUT_MS) : WORKER_OUTBOX_DRAIN_TIMEOUT_MS;
         const results = restingBackend(store, backendId)
             ? new Map<string, unknown>()
-            : await awaitWorkerWrite(store, backendId, resultKey);
+            : await awaitWorkerWrite(store, backendId, resultKey, waitMs);
         const result = results.get(resultKey);
         if (result instanceof Error) throw result;
         if (results.has(resultKey)) return result as T;
         if (existing.optimistic !== null) return existing.optimistic as T;
-        throw new CommandError('unavailable', 'The change is queued until the backend returns');
+        throw new CommandError('conflict', 'The write may still be pending on the backend; read before retrying');
     }
     let optimistic: unknown;
     let optimisticError: unknown;
+    try {
+        optimistic = optimisticWrite(cache, write);
+    } catch (error) {
+        optimisticError = error;
+    }
+    if (optimistic === undefined && restingBackend(store, backendId)) {
+        throw optimisticError instanceof Error
+            ? optimisticError
+            : new CommandError('unavailable', 'The collaboration backend is temporarily unreachable');
+    }
     store.db.transaction(() => {
-        try {
-            optimistic = optimisticWrite(cache, write);
-        } catch (error) {
-            optimisticError = error;
-        }
         store.enqueueWrite({ ...write, optimistic: optimistic ?? null });
         cacheEpoch(store, scope, actor, true);
     })();
+    const waitMs = optimistic !== undefined ? (timeoutMs ?? WORKER_BACKEND_TIMEOUT_MS) : WORKER_OUTBOX_DRAIN_TIMEOUT_MS;
     const results = restingBackend(store, backendId)
         ? new Map<string, unknown>()
-        : await awaitWorkerWrite(store, backendId, resultKey);
+        : await awaitWorkerWrite(store, backendId, resultKey, waitMs);
     const result = results.get(resultKey);
     if (result instanceof Error) throw result;
     if (results.has(resultKey)) return result as T;
     if (optimistic === undefined) {
-        // Keep uncertain writes durable, but do not pretend a result exists without enough cached state.
+        // Keep uncertain writes durable without encouraging callers to duplicate them.
         throw new CommandError(
-            'unavailable',
-            `The change is queued until the backend returns${optimisticError instanceof Error ? `: ${optimisticError.message}` : ''}`
+            'conflict',
+            `The write may still be pending on the backend; read before retrying${optimisticError instanceof Error ? `: ${optimisticError.message}` : ''}`
         );
     }
     return optimistic as T;

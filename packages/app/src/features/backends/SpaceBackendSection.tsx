@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { reasonOf } from '../remote/remoteActions';
+import { linkProjectToBackend, prepareRemoteSpace } from './backendActions';
 import { type Backends, backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
 import { openCloudSignInDialog } from './RemoteControlDialogs';
@@ -15,7 +16,9 @@ import type { BackendSpace } from '@clowdy/protocol';
 
 /** Where the Space of `projectId` lives: on a backend that answers, on one that does not now, or nowhere yet. */
 export function spaceSyncStatus(store: Backends, projectId: string) {
-    const link = store.linkOf(projectId);
+    const rawLink = store.linkOf(projectId);
+    // Treat leftover links from the retired local backend as unlinked so users can connect them to Cloud.
+    const link = rawLink?.backendId === 'local' ? undefined : rawLink;
     const connection = link && store.connectionOfBackend(link.backendId);
     const active = store.activeRemote;
     const isSyncedRemote = Boolean(connection && isConnected(connection));
@@ -73,10 +76,18 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
     projectName: string;
 }) {
     const [retrying, setRetrying] = useState(false);
+    const [connecting, setConnecting] = useState(false);
     const { link, connection, isSyncedRemote, isAccountMismatch, needsSignIn, targetName } = spaceSyncStatus(
         backends,
         projectId
     );
+    const active = backends.activeRemote;
+    const canConnect =
+        !isSyncedRemote &&
+        !needsSignIn &&
+        !isAccountMismatch &&
+        (!link || !connection) &&
+        Boolean(active && isConnected(active));
     const spaceName = useSpaceName(
         isSyncedRemote ? connection?.id : undefined,
         isSyncedRemote ? link?.spaceId : undefined
@@ -115,6 +126,26 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
         }
     };
 
+    const connect = async () => {
+        if (!active || !isConnected(active) || connecting) return;
+
+        setConnecting(true);
+
+        try {
+            const prepared = await prepareRemoteSpace(backends, active, projectName);
+            const result = await linkProjectToBackend(backends, projectId, {
+                connection: active,
+                space: { id: prepared.spaceId },
+            });
+
+            if (!result.ok) toast.error({ message: result.message });
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setConnecting(false);
+        }
+    };
+
     return (
         <SettingsLayout.Row title={m.desktop_connections_sync_with_v0({ v0: targetName })} description={describe()}>
             {needsSignIn && (
@@ -129,6 +160,11 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
             {canRetry && (
                 <Button variant="bordered" size="sm" isPending={retrying} onPress={() => void retry()}>
                     {m.common_retry()}
+                </Button>
+            )}
+            {canConnect && !canRetry && (
+                <Button variant="bordered" size="sm" isPending={connecting} onPress={() => void connect()}>
+                    {m.desktop_connections_connect()}
                 </Button>
             )}
         </SettingsLayout.Row>

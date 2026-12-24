@@ -221,4 +221,17 @@ describe('the sign-in page', () => {
         await press(m.desktop_connections_sign_in());
         expect(bridge.signIn).toHaveBeenCalledWith({ url: 'https://server.example:8443', name: 'server.example:8443' });
     });
+
+    it('switches to Clowdy Cloud from a signed-out custom server without removing or revoking it', async () => {
+        const customSignedOut: BackendConnection = { ...TEAM_BACKEND, status: 'signedOut', user: null };
+        const { bridge } = await open([CLOUD_OUT, customSignedOut]);
+
+        expect(button(m.desktop_connections_sign_in_to_v0({ v0: customSignedOut.name }))).toBeDefined();
+
+        await press(m.desktop_connections_gate_server());
+        await press(m.desktop_connections_connect_to_clowdy_cloud());
+
+        expect(bridge.remove).not.toHaveBeenCalled();
+        expect(button(m.desktop_connections_sign_in_with_browser())).toBeDefined();
+    });
 });

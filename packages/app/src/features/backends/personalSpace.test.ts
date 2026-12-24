@@ -135,4 +135,39 @@ describe('the Personal Space of the account', () => {
 
         expect(onFailure).not.toHaveBeenCalled();
     });
+
+    it('relinks when switching back from another account to an earlier one', async () => {
+        const SECOND = { ...TEAM_BACKEND, id: 'other', backendId: 'backend_other', url: 'https://other.example' };
+        const OTHER_SPACE = { id: 's_other', teamId: 'org_other', name: 'Personal' };
+        await start([CLOUD_OUT, TEAM_BACKEND]);
+        expect(daemon.linkProjectToBackend).toHaveBeenLastCalledWith('p_personal', {
+            backendId: 'backend_team',
+            spaceId: 's_personal',
+        });
+
+        answerSpace = () => ok(OTHER_SPACE);
+        bridge.request.mockImplementation(async sent => {
+            if (sent.path === '/v1/directory')
+                return ok({ personalOrganizationId: sent.connectionId === 'other' ? 'org_other' : 'org_max' });
+            if (sent.path === '/v1/machines') return ok([]);
+            if (sent.path === '/v1/teams') return ok([]);
+            if (sent.path === '/v1/pairings') return ok({ code: 'CODE', expiresAt: Date.now() + 60_000 });
+            if (sent.path === '/v1/spaces') return ok(sent.connectionId === 'other' ? OTHER_SPACE : SPACE);
+            return refused('not_found', 'Not found', 404);
+        });
+        bridge.send([CLOUD_OUT, { ...TEAM_BACKEND, status: 'signedOut' }, SECOND]);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(daemon.linkProjectToBackend).toHaveBeenLastCalledWith('p_personal', {
+            backendId: 'backend_other',
+            spaceId: 's_other',
+        });
+
+        answerSpace = () => ok(SPACE);
+        bridge.send([CLOUD_OUT, TEAM_BACKEND, { ...SECOND, status: 'signedOut' }]);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(daemon.linkProjectToBackend).toHaveBeenLastCalledWith('p_personal', {
+            backendId: 'backend_team',
+            spaceId: 's_personal',
+        });
+    });
 });

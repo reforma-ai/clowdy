@@ -283,4 +283,24 @@ describe('Space backend section', () => {
         expect(row?.querySelector('[data-tone="success"]')).toBeNull();
         rootStore.dispose();
     });
+
+    it('offers Connect when linked to a retired unknown backend while active backend is connected', async () => {
+        await draw([TEAM_BACKEND], [{ projectId: 'p1', backendId: 'local', spaceId: 'legacy-space' }]);
+        bridge.request.mockImplementation(async sent => {
+            if (sent.path === '/v1/teams') return ok([{ id: 't1', name: 'Personal', role: 'admin' }]);
+            if (sent.path === '/v1/spaces' && sent.method === 'POST')
+                return ok({ id: 's_new', teamId: 't1', name: 'Website' });
+            if (sent.path === '/v1/machines') return ok([]);
+            if (sent.path === '/v1/pairings') return ok({ code: 'CODE', expiresAt: Date.now() + 60_000 });
+            return ok([]);
+        });
+
+        const connectButton = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Connect');
+        expect(connectButton).toBeDefined();
+        await press(connectButton);
+        expect(daemon.linkProjectToBackend).toHaveBeenCalledWith('p1', {
+            backendId: 'backend_team',
+            spaceId: 's_new',
+        });
+    });
 });

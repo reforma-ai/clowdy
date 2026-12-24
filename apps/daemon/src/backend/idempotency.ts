@@ -8,7 +8,7 @@ import { BackendError } from './errors';
 import type { BackendPrincipal } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';
 
-export const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
+export const IDEMPOTENCY_KEY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const IDEMPOTENCY_CLEANUP_INTERVAL_MS = 60_000;
 
 export const idempotencyKeySchema = z.string().regex(BACKEND_IDEMPOTENCY_KEY_PATTERN);

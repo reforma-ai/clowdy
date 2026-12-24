@@ -114,17 +114,31 @@ function ReadingFailed() {
     );
 }
 
-/** The connection the page signs in to: a server the person added, else Clowdy Cloud. */
-function signInTarget({ connections }: Backends): BackendConnection | undefined {
+/** The connection the page signs in to: explicit selection, active/recent custom server, else Clowdy Cloud. */
+function signInTarget({ connections }: Backends, preferredId: string | null): BackendConnection | undefined {
+    if (preferredId) {
+        const preferred = connections.find(connection => connection.id === preferredId && !connection.ssh);
+        if (preferred) return preferred;
+    }
+
     return (
-        connections.find(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID && !connection.ssh) ??
+        connections.find(
+            connection =>
+                connection.id !== CLOUD_BACKEND_CONNECTION_ID &&
+                !connection.ssh &&
+                (isConnected(connection) || accountOf(connection) !== undefined)
+        ) ??
+        [...connections]
+            .reverse()
+            .find(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID && !connection.ssh) ??
         connections.find(connection => connection.id === CLOUD_BACKEND_CONNECTION_ID)
     );
 }
 
 const SignInPage = observer(function SignInPage({ backends }: { backends: Backends }) {
     const { bridge } = backends;
-    const target = signInTarget(backends);
+    const [preferredId, setPreferredId] = useState<string | null>(null);
+    const target = signInTarget(backends, preferredId);
     const cloud = backends.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
     const isCloud = target === cloud;
     const pending = useSignInPending(bridge);
@@ -143,6 +157,7 @@ const SignInPage = observer(function SignInPage({ backends }: { backends: Backen
 
         try {
             const connection = await bridge.signIn(input);
+            setPreferredId(connection.id);
 
             if (!isConnected(connection) && !accountOf(connection))
                 setFailure(connection.detail ?? m.desktop_connections_can_t_reach_the_backend());
@@ -158,21 +173,20 @@ const SignInPage = observer(function SignInPage({ backends }: { backends: Backen
         void bridge?.cancelSignIn().catch(setFailure);
     };
 
-    /** A server that was signed out would stay in front of Clowdy Cloud. */
-    const useCloud = async () => {
+    /** Switch the primary action back to Clowdy Cloud without revoking any signed-out custom server. */
+    const useCloud = () => {
         setIsServerOpen(false);
         setFailure(undefined);
-
-        try {
-            if (target && !isCloud) await bridge?.remove(target.id);
-        } catch (error) {
-            setFailure(error);
-        }
+        setPreferredId(CLOUD_BACKEND_CONNECTION_ID);
     };
 
     const useServer = (url: string) => {
         setIsServerOpen(false);
-        void signIn(target?.url === url ? { connectionId: target.id } : { url, name: new URL(url).host });
+        const existing = backends.connections.find(
+            connection => !connection.ssh && normalizeBackendUrl(connection.url) === url
+        );
+        if (existing) setPreferredId(existing.id);
+        void signIn(existing ? { connectionId: existing.id } : { url, name: new URL(url).host });
     };
 
     return (

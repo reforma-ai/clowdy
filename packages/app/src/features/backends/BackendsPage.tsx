@@ -429,7 +429,9 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
 /** Unified Cloud section allowing either Clowdy Cloud or a single self-hosted server in its place. */
 export const CloudSection = observer(function CloudSection({ standalone = false }: { standalone?: boolean }) {
     const { bridge, loaded, readFailed, connections, activeRemote } = backends;
-    const custom = connections.find(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID);
+    const custom =
+        (activeRemote && activeRemote.id !== CLOUD_BACKEND_CONNECTION_ID ? activeRemote : undefined) ??
+        [...connections].reverse().find(connection => connection.id !== CLOUD_BACKEND_CONNECTION_ID);
     const cloud = connections.find(connection => connection.id === CLOUD_BACKEND_CONNECTION_ID);
     const [mode, setMode] = useState<'cloud' | 'custom'>(() => (cloud && !custom ? 'cloud' : 'custom'));
 

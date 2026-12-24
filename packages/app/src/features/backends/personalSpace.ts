@@ -38,15 +38,11 @@ function isKeptElsewhere(backends: Backends, projectId: string, connection: Back
     return accountOf(other) !== undefined && other?.status !== 'signedOut' && other?.status !== 'unauthorized';
 }
 
-/**
- * Makes this computer a machine of the backend, and the backend's Personal Space of the account the one the daemon's personal project works with. Safe to repeat:
- * the backend answers the Space it already has. Answers whether the project was linked now.
- */
-export async function setUpPersonalSpace(
+async function ensurePersonalSpace(
     backends: Backends,
     connection: BackendConnection,
     project: Pick<Project, 'id' | 'name'>
-): Promise<boolean> {
+): Promise<'linked' | 'kept' | 'no-org'> {
     const { backendId } = connection;
     const { transport } = backends;
 
@@ -65,11 +61,12 @@ export async function setUpPersonalSpace(
 
     await pairThisComputer(backends, connection);
 
-    if (!isCurrent() || isKeptElsewhere(backends, project.id, connection)) return false;
+    if (!isCurrent() || isKeptElsewhere(backends, project.id, connection)) return 'kept';
 
     const teamId = await personalOrganization(backends, connection);
 
-    if (!teamId || !isCurrent()) return false;
+    if (!isCurrent()) return 'kept';
+    if (!teamId) return 'no-org';
 
     const space = await backends.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {
         teamId,
@@ -78,24 +75,36 @@ export async function setUpPersonalSpace(
     });
     const link = backends.linkOf(project.id);
 
-    if (!isCurrent() || (link?.backendId === backendId && link.spaceId === space.id)) return false;
+    if (!isCurrent() || (link?.backendId === backendId && link.spaceId === space.id)) return 'kept';
 
     await transport.linkProjectToBackend(project.id, { backendId, spaceId: space.id });
     await backends.refreshWorker();
 
-    return true;
+    return 'linked';
 }
 
 /**
- * Sets up the Personal Space once for each account that is signed in, and tries again while it fails. `onLinked` runs after the project got its link;
- * `onFailure` once for an account, when the backend refuses rather than is away. Returns the function that stops it.
+ * Makes this computer a machine of the backend, and the backend's Personal Space of the account the one the daemon's personal project works with. Safe to repeat:
+ * the backend answers the Space it already has. Answers whether the project was linked now.
+ */
+export async function setUpPersonalSpace(
+    backends: Backends,
+    connection: BackendConnection,
+    project: Pick<Project, 'id' | 'name'>
+): Promise<boolean> {
+    return (await ensurePersonalSpace(backends, connection, project)) === 'linked';
+}
+
+/**
+ * Sets up the Personal Space when an account signs in (or switches back from another account), and tries again while it fails. `onLinked` runs after the project got its link;
+ * `onFailure` once for an account attempt, when the backend refuses rather than is away. Returns the function that stops it.
  */
 export function watchPersonalSpace(
     backends: Backends,
     personalProject: () => Project | undefined,
     { onLinked, onFailure }: { onLinked: (project: Project) => void; onFailure: (error: unknown) => void }
 ): () => void {
-    const done = new Set<string>();
+    let settledKey = '';
     const told = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let current = '';
@@ -104,16 +113,24 @@ export function watchPersonalSpace(
         const connection = backends.activeRemote;
         const project = personalProject();
 
-        if (!connection || !project || done.has(key)) return;
+        if (!connection || !project || settledKey === key) return;
 
         try {
-            const isLinked = await setUpPersonalSpace(backends, connection, project);
+            const outcome = await ensurePersonalSpace(backends, connection, project);
 
             if (current !== key) return;
 
-            done.add(key);
+            if (outcome === 'no-org') {
+                timer = setTimeout(
+                    () => void run(key, attempt + 1),
+                    Math.min(FIRST_RETRY_MS * 2 ** attempt, LAST_RETRY_MS)
+                );
+                return;
+            }
 
-            if (isLinked) onLinked(project);
+            settledKey = key;
+
+            if (outcome === 'linked') onLinked(project);
         } catch (error) {
             if (current !== key) return;
 
@@ -143,6 +160,7 @@ export function watchPersonalSpace(
         key => {
             clearTimeout(timer);
             current = key;
+            if (key !== settledKey) settledKey = '';
 
             if (key) void run(key);
         },

@@ -9,6 +9,7 @@ import { undoStack } from '../../hotkeys/undo';
 import { useRunLabel } from '../../shared';
 import { PickerPopover, type PickerRequest } from '../../shared/PickerPopover';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { stableTaskKey } from '../backends/backendOutbox';
 import { openChat } from '../chats/archiveChat';
 import { ArchivedPanel } from './ArchivedPanel';
 import { ArchiveView } from './ArchiveView';
@@ -579,7 +580,7 @@ export function Screen() {
             <div className={styles.detail} hidden={waiting || !!unavailable || !hasDetail}>
                 {!waiting && !unavailable && selected && (
                     <DetailPanel
-                        key={selected.id}
+                        key={stableTaskKey(selected.id)}
                         task={selected}
                         crumbs={crumbsOf(selected.key)}
                         taskRuns={runsOfTask.get(selected.id) ?? []}

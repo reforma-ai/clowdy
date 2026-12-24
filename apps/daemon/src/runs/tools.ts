@@ -2,7 +2,7 @@ import { deniedToolNames, resolveAutopilotPolicy } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { getChatOwner, getRunOwner } from '../actor';
-import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
+import { BackendTaskClient, backendLinkOf, registerWorkerIdRemapHandler, workerStoreFor } from '../backend/client';
 import { getDelegationSnapshot, readBrowserEnabled } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { effectiveAutopilotProfiles } from '../db/projects';
@@ -96,6 +96,29 @@ function linkedTaskTools(deps: ToolDeps, run: Run, link: BackendTaskLink): ToolD
         return backendTaskTools(client, run, undefined, onLocationPr, onTaskUpdate);
     }
     const chatId = own.id;
+    registerWorkerIdRemapHandler(workers, run.projectId, event => {
+        if (event.backendId !== membership.backendId) return;
+        const matching = event.links.filter(item => item.spaceId === link.spaceId);
+        if (matching.length === 0) return;
+        try {
+            deps.store.tx(() => {
+                for (const item of matching) {
+                    deps.store.emit(run.projectId, {
+                        type: 'link.chatTask',
+                        link: { chatId: item.chatId, taskId: event.oldId },
+                        present: false,
+                    });
+                    deps.store.emit(run.projectId, {
+                        type: 'link.chatTask',
+                        link: { chatId: item.chatId, taskId: event.newId },
+                        present: true,
+                    });
+                }
+            });
+        } catch {
+            // Best-effort event update if store is closed.
+        }
+    });
     return backendTaskTools(
         client,
         run,

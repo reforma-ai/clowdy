@@ -538,6 +538,9 @@ export class ThreadService {
                 threadId: chat.id,
                 title: requireChat(store, chat.id).title,
                 state: threadState(runs.require(runId)),
+                tasks,
+                link,
+                ownerUserId: owner?.userId,
                 ...(input.worktree &&
                     workspace && {
                         worktree: {
@@ -549,11 +552,30 @@ export class ThreadService {
             };
         };
 
+        let created: ReturnType<typeof write>;
         try {
-            return store.tx(write);
+            created = store.tx(write);
         } finally {
             fork?.release();
         }
+
+        if (created.link && created.tasks.length > 0) {
+            const threadClient = new BackendTaskClient(created.link, {
+                chatId: created.threadId,
+                ...(created.ownerUserId && { ownerUserId: created.ownerUserId }),
+            });
+            for (const task of created.tasks) {
+                void threadClient
+                    .request('POST', `/tasks/${encodeURIComponent(task.id)}/local-chats`, {
+                        localChatId: created.threadId,
+                        runStatus: 'running',
+                    })
+                    .catch(() => undefined);
+            }
+        }
+
+        const { tasks: _tasks, link: _link, ownerUserId: _ownerUserId, ...result } = created;
+        return result;
     }
 
     /**

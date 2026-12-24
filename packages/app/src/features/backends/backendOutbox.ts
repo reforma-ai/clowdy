@@ -76,6 +76,7 @@ const OWNER_LOCK_PREFIX = 'clowdy-outbox:';
 
 /** The real ids of what this window made, by the ids it gave first: whatever still holds one of those (an undo, the history) is understood. */
 const realIds = observable.map<string, string>({}, { deep: false });
+const provisionalByRealId = new Map<string, string>();
 const renameListeners = new Set<(provisionalId: string, id: string) => void>();
 const failureListeners = new Set<(failure: OutboxFailure) => void>();
 
@@ -85,6 +86,9 @@ export const isProvisionalId = (id: string): boolean => id.startsWith(PROVISIONA
 
 /** The backend's id for one this window gave, once it is known; any other id as it is. */
 export const resolveId = (id: string): string => realIds.get(id) ?? id;
+
+/** A stable React key for a task across provisional-to-server ID reconciliation. */
+export const stableTaskKey = (id: string): string => provisionalByRealId.get(id) ?? id;
 
 const PROVISIONAL_IDS = new RegExp(`${PROVISIONAL_PREFIX}[0-9a-f-]{36}`, 'g');
 
@@ -447,6 +451,7 @@ export class BackendOutbox {
         if (provisionalId && answer.id) {
             ops = rename(ops, provisionalId, answer.id);
             realIds.set(provisionalId, answer.id);
+            provisionalByRealId.set(answer.id, provisionalId);
         }
 
         const task = op.kind === 'task.create' || op.kind === 'task.update' ? (reply as BackendTask) : answer.task;
@@ -526,13 +531,16 @@ export class BackendOutbox {
         const failure: OutboxFailure = {
             op,
             status: error.status,
-            message: error.status === 409 && op.kind === 'task.update' ? CHANGED_MEANWHILE : error.message,
+            message:
+                error.status === 409 && op.kind === 'task.update' ? m.desktop_task_changed_meanwhile() : error.message,
             dropped,
         };
 
-        if (provisionalId) {
-            this.#waiters.get(provisionalId)?.forEach(({ reject }) => reject(error));
-            this.#waiters.delete(provisionalId);
+        const remaining = new Set(ops.map(held => held.id));
+        for (const failedOp of [op, ...dropped, ...later.filter(held => !remaining.has(held.id))]) {
+            if (!failedOp.provisionalId) continue;
+            this.#waiters.get(failedOp.provisionalId)?.forEach(({ reject }) => reject(error));
+            this.#waiters.delete(failedOp.provisionalId);
         }
 
         this.#tell(spaceId, listener => listener.failed(failure));

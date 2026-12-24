@@ -6,6 +6,7 @@ import { type DaemonContext, findRunning } from '../daemon';
 import { type DaemonCall, daemonCaller } from '../localProcess';
 import { KnownHosts } from '../remote/trust';
 import { BackendCache } from './cache';
+import { stopLegacyLocalBackend } from './legacyLocalBackend';
 import { BackendSecrets } from './secrets';
 import { BackendService, checkBackendUrl } from './service';
 import { BackendTunnels } from './ssh';
@@ -61,6 +62,7 @@ export async function createBackendService({
     const store = new ConnectionStore(dir, log);
 
     await store.load();
+    void stopLegacyLocalBackend(process.env, log).catch(() => undefined);
 
     // This computer's own daemon, for leaving a backend (its worker memberships).
     const daemonCall = async (): Promise<DaemonCall | undefined> => {

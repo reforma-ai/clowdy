@@ -3440,6 +3440,21 @@ export class RootStore {
                     project.folders.every(folder => input.folders.includes(folder.path))
             );
         if (this.#backends?.available && known) {
+            const link = this.#backends.linkOf(known.id);
+            const knownBackend =
+                link && link.backendId !== 'local' ? this.#backends.connectionOfBackend(link.backendId) : undefined;
+            const remote = this.#backends.activeRemote;
+            if (
+                !known.personal &&
+                (!link || link.backendId === 'local' || !knownBackend) &&
+                remote &&
+                isConnected(remote)
+            ) {
+                const name = input.name || known.name;
+                const linked = await prepareRemoteSpace(this.#backends, remote, name);
+                await this.transport.linkProjectToBackend(known.id, linked);
+                await this.#backends.refreshWorker();
+            }
             if (select) this.selectProject(known.id);
             return { ok: true, requestId: 'existing', data: { project: known, existing: true } };
         }

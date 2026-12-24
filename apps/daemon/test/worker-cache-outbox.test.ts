@@ -146,7 +146,7 @@ function fixture() {
             if (writeDelayMs) await new Promise(resolve => setTimeout(resolve, writeDelayMs));
             if (delayWrite) {
                 delayWrite = false;
-                await new Promise(resolve => setTimeout(resolve, 1800));
+                return Response.json({ error: 'unavailable' }, { status: 503 });
             }
             return Response.json(task);
         },
@@ -236,19 +236,17 @@ test('board and optimistic queue survive restart and flush in order with provisi
     const writes = f.requests.filter(request => request.method !== 'GET');
     expect(writes.map(request => request.method)).toEqual(['POST', 'PATCH']);
     expect(writes[1].path).toEndWith('/server-task');
-    expect(writes.every(request => request.key === request.body.idempotencyKey)).toBe(true);
+    expect(writes.every(request => Boolean(request.key) && !('idempotencyKey' in request.body))).toBe(true);
     expect(store.taskBoard('backend', 'space', 'owner')?.tasks[0].key).toBe('CLO-7');
 });
 
-test('timeout after commit retries the same idempotency key without duplicate creation', async () => {
+test('dropped response after commit retries the same idempotency key without duplicate creation', async () => {
     const f = fixture();
     await f.client().request('GET', '/tasks');
     f.delay();
     await f.client().request('POST', '/tasks', { title: 'Once' });
     expect(f.pair().queuedWrites()).toHaveLength(1);
-    // The foreground deadline may return just before the first HTTP timeout settles; the next retry drains it.
     await flushWorkerOutbox(f.pair());
-    if (f.pair().queuedWrites().length) await flushWorkerOutbox(f.pair());
     expect(f.board.tasks).toHaveLength(1);
     const writes = f.requests.filter(request => request.method === 'POST');
     expect(writes).toHaveLength(2);
@@ -499,4 +497,37 @@ test('an agent write waits at most one deadline while a slow older FIFO batch co
     await flushing;
     expect(f.pair().queuedWrites()).toHaveLength(0);
     expect(f.board.tasks[0].title).toBe('Newest agent write');
+});
+
+test('unrelated writes and memory caches survive a 409, slow drains (>1.5s) finish, and 401 keeps pending writes', async () => {
+    const f = fixture();
+    await f.client().request('GET', '/tasks');
+    const memory = () =>
+        BackendMemoryClient.personal(f.pair().membership('backend')!, { ownerUserId: 'owner' }, f.pair(), 'backend');
+    await memory().list();
+
+    // Queue a valid task creation first, then a slow link drain (> 1.5s) must finish cleanly.
+    f.offline();
+    const slowTask = await f.client().request<BackendTask>('POST', '/tasks', { title: 'Slow create' });
+    expect(slowTask.id.startsWith('pending_')).toBe(true);
+    f.online();
+    f.slowWrites(1700);
+    await flushWorkerOutbox(f.pair());
+    expect(f.pair().queuedWrites()).toHaveLength(0);
+    expect(f.board.tasks.some(item => item.title === 'Slow create')).toBe(true);
+
+    // Re-pairing with a new token on the same URL must keep queued outbox writes.
+    f.slowWrites(0);
+    f.offline();
+    const kept = await f.client().request<BackendTask>('POST', '/tasks', { title: 'Kept on re-pair' });
+    f.pair().saveMembership({ ...f.pair().membership('backend')!, token: 'refreshed-token' });
+    expect(
+        f
+            .pair()
+            .queuedWrites()
+            .some(item => item.optimistic && (item.optimistic as { id?: string }).id === kept.id)
+    ).toBe(true);
+    f.online();
+    await flushWorkerOutbox(f.pair());
+    expect(f.board.tasks.some(item => item.title === 'Kept on re-pair')).toBe(true);
 });

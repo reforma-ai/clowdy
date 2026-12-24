@@ -441,4 +441,22 @@ describe('sending', () => {
         backends.apply([AWAY]);
         await expect(source.uploadAttachment(await create('Later'), file)).rejects.toThrow();
     });
+
+    it('rejects settled() waiters on dropped dependent provisional writes', async () => {
+        await open();
+        backends.apply([AWAY]);
+        const parent = await create('Parent');
+        const child = await create('Child', { parentId: parent });
+
+        before = request =>
+            request.method === 'POST' &&
+            request.path.endsWith('/tasks') &&
+            (request.body as { title?: string }).title === 'Parent'
+                ? refused('invalid', 'Bad parent', 400)
+                : undefined;
+
+        backends.apply([TEAM_BACKEND]);
+        const waiter = source.realId(child);
+        await expect(waiter).rejects.toThrow('Bad parent');
+    });
 });

@@ -156,8 +156,14 @@ export class WorkerStore {
               : 'task_board_cache';
     }
 
-    clearResponses(backendId: string, scope: string, actor: string): void {
-        for (const table of ['task_board_cache', 'memory_cache', 'settings_cache'])
+    clearResponses(backendId: string, scope: string, actor: string, domain?: 'tasks' | 'memory'): void {
+        const tables =
+            domain === 'memory'
+                ? ['memory_cache']
+                : domain === 'tasks'
+                  ? ['task_board_cache']
+                  : ['task_board_cache', 'memory_cache', 'settings_cache'];
+        for (const table of tables)
             this.db.run(`DELETE FROM ${table} WHERE backendId=? AND scope=? AND actor=?`, [backendId, scope, actor]);
     }
 
@@ -202,6 +208,19 @@ export class WorkerStore {
 
     failWrite(sequence: number, message: string): void {
         this.db.run("UPDATE worker_outbox SET state='failed', error=? WHERE sequence=?", [message, sequence]);
+    }
+
+    pruneFailedWrites(maxKeep = 50): void {
+        this.db.run(
+            "DELETE FROM worker_outbox WHERE state='failed' AND sequence NOT IN (SELECT sequence FROM worker_outbox WHERE state='failed' ORDER BY sequence DESC LIMIT ?)",
+            [maxKeep]
+        );
+    }
+
+    localChatTaskLinks(backendId: string, taskId: string): { spaceId: string; chatId: string }[] {
+        return this.db
+            .query('SELECT spaceId, localChatId AS chatId FROM local_task_chats WHERE backendId=? AND taskId=?')
+            .all(backendId, taskId) as { spaceId: string; chatId: string }[];
     }
 
     resolveCachedId(backendId: string, id: string): string {
@@ -276,7 +295,7 @@ export class WorkerStore {
         return this.db.query('SELECT * FROM memberships WHERE backendId=?').get(backendId) as WorkerMembership | null;
     }
 
-    /** Pairing again with the same backend replaces the credential; project links stay. */
+    /** Pairing again with the same backend replaces the credential; project links and queued outbox writes stay. */
     saveMembership(membership: Omit<WorkerMembership, 'createdAt'>): void {
         if (!validBackendUrl(membership.url)) throw new Error('A backend URL is https, or http on this machine only');
         const existing = this.membership(membership.backendId);
@@ -288,14 +307,13 @@ export class WorkerStore {
                 existing.ca !== membership.ca)
         ) {
             this.db.run('DELETE FROM task_cache WHERE backendId=?', [membership.backendId]);
-            for (const table of [
-                'task_board_cache',
-                'memory_cache',
-                'settings_cache',
-                'worker_outbox',
-                'worker_id_aliases',
-            ])
+            for (const table of ['task_board_cache', 'memory_cache', 'settings_cache'])
                 this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
+            // Keep pending outbox mutations when re-authenticating or re-pairing against the same server URL.
+            if (existing.url !== membership.url) {
+                for (const table of ['worker_outbox', 'worker_id_aliases'])
+                    this.db.run(`DELETE FROM ${table} WHERE backendId=?`, [membership.backendId]);
+            }
         }
         this.db.run(
             `INSERT INTO memberships VALUES (?,?,?,?,?,?) ON CONFLICT(backendId) DO UPDATE SET url=excluded.url,

@@ -1236,7 +1236,7 @@ export class BackendTaskSource {
 
         if (!task) return m.desktop_task_reference();
 
-        return isProvisionalId(taskId) ? task.title : task.key;
+        return isProvisionalId(taskId) || task.key.endsWith('-new') ? task.title : task.key;
     }
 
     /** Shows the requested status over the last confirmed board while the agent waits for its write. */
@@ -1363,7 +1363,7 @@ export class BackendTaskSource {
     /** The label another one of the Space has this name, as the backend would refuse it. */
     #labelClash(name: string, labelId?: string): string | undefined {
         return this.#shown?.labels.some(label => label.name === name && label.id !== labelId)
-            ? `The Space already has a label named ${name}`
+            ? m.desktop_space_label_exists({ name })
             : undefined;
     }
 
