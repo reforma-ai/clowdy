@@ -14,6 +14,7 @@ import {
     useOptionalRootStore,
     useProjectUi,
 } from '../../stores';
+import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
@@ -77,8 +78,16 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
         return (
             <ProjectUiProvider value={ui}>
                 <ProjectProvider value={activeProject}>
-                    {activeTransport ? (
-                        <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                    {root && spaceProject ? (
+                        <WorkspaceBindingProvider
+                            value={workspaceBinding(root, spaceProject.id, binding, requestedUnavailableDaemonId)}
+                        >
+                            {activeTransport ? (
+                                <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                            ) : (
+                                content
+                            )}
+                        </WorkspaceBindingProvider>
                     ) : (
                         content
                     )}

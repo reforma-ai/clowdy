@@ -10,6 +10,7 @@ import { ScreenLoader, SidebarLayout } from '../../shared';
 import { ProjectSelect } from '../../shell/ProjectSelect';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { connectionName, isConnected } from '../backends/backendsView';
 import { portableGitUrl, resolveBackendFolderId } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
@@ -279,13 +280,12 @@ export function Screen() {
             if (!choice.connectionId || !choice.machineId || !choice.spaceId) return;
             setEnsuringMachine(choice.daemonId);
             try {
-                const ensured = await root.ensureEnrolledSpace({
-                    connectionId: choice.connectionId,
-                    machineId: choice.machineId,
-                    backendId: choice.backendId,
-                    spaceId: choice.spaceId,
-                    ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
-                });
+                const ensured = await root.ensureSpaceMachine(
+                    spaceProject.id,
+                    choice.daemonId,
+                    resolvedFolderId ? [resolvedFolderId] : undefined
+                );
+                if (!ensured) throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
                 if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
                 const ensuredNames = folderNames(ensured.project.folders);
                 const ensuredIndex = pickedName ? ensuredNames.indexOf(pickedName) : -1;
@@ -415,11 +415,20 @@ export function Screen() {
     const wrap = (content: React.ReactNode) => (
         <ProjectUiProvider value={ui}>
             <ProjectProvider value={activeProject ?? spaceProject}>
-                {activeTransport ? (
-                    <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
-                ) : (
-                    content
-                )}
+                <WorkspaceBindingProvider
+                    value={workspaceBinding(
+                        root,
+                        spaceProject.id,
+                        activeBinding,
+                        requestedUnavailableDaemonId ?? activeDaemonId
+                    )}
+                >
+                    {activeTransport ? (
+                        <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                    ) : (
+                        content
+                    )}
+                </WorkspaceBindingProvider>
             </ProjectProvider>
         </ProjectUiProvider>
     );

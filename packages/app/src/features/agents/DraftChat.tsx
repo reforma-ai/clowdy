@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { ChatDropZone } from '../chats/ChatDropZone';
 import { ChatGreeting } from '../chats/ChatGreeting';
 import { Composer, type ComposerHandle } from '../chats/Composer';
@@ -94,6 +95,7 @@ export function DraftChat({
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
+    const binding = useWorkspaceBinding();
     // What Settings > Chat asks a new chat to start with; what it leaves out starts where the last chat left off. A page opened for an
     // agent (a hand-off to another one, `ui.draftEngine`) starts on it, whatever those say; the person's own pick in the box comes before all of them.
     const defaults = {
@@ -116,7 +118,7 @@ export function DraftChat({
     // The main folder is what a chat works in when it names no folder.
     const folderId = target && !target.isMain ? target.folder.id : undefined;
     const targetFolderId = target?.folder.id;
-    const daemonId = selectedDaemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const daemonId = selectedDaemonId ?? binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
     const repository = useFolderRepository(project.id, targetFolderId, daemonId);
     const canSetUpGit =
         repository.status === 'failed' &&
@@ -143,7 +145,7 @@ export function DraftChat({
         placeReady && Boolean(targetFolderId) && Boolean(workspaceRow)
     );
     const draftId = ui.draftId;
-    const draftScopeId = ui.projectId;
+    const draftScopeId = binding?.uiProjectId ?? ui.projectId;
     const savedDraft = draftId ? ui.newChatDrafts.get(draftId) : undefined;
     const keyFor = (id: string) => `${newChatDraftKey(draftScopeId)}:${id}`;
     const sending = useDraftSending(draftId ? keyFor(draftId) : undefined);
@@ -249,7 +251,7 @@ export function DraftChat({
                             run={undefined}
                             minLines={3}
                             start={{
-                                projectId: project.id,
+                                projectId: binding?.nativeProjectId ?? project.id,
                                 daemonId,
                                 deviceReady,
                                 draftScopeProjectId: draftScopeId,

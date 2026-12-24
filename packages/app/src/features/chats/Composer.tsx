@@ -33,6 +33,7 @@ import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { ATTACHMENT_DRAG_TYPE } from '../../shared/attachmentDrag';
 import { displayError } from '../../shared/i18nDaemon';
 import { useAgents, useProjectState, useRootStore } from '../../stores';
+import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
 import { chatPlace } from '../sidePanel/currentPlace';
@@ -374,9 +375,10 @@ export function Composer({
 }: ComposerProps) {
     const root = useRootStore();
     const project = useProjectState();
+    const binding = useWorkspaceBinding();
     const transport = useOptionalPlaceTransport() ?? root.transport;
     const deviceReady = start?.deviceReady !== false;
-    const daemonId = start?.daemonId ?? root.daemonIdForTransport?.(transport);
+    const daemonId = start?.daemonId ?? binding?.daemonId ?? root.daemonIdForTransport?.(transport);
     const field = useRef<RichInputHandle>(null);
     const box = useRef<HTMLDivElement>(null);
     const fieldBox = useRef<HTMLDivElement>(null);
@@ -635,8 +637,8 @@ export function Composer({
         if (wasTyping && noteQuestionId) focusNote?.(noteQuestionId);
     }, [key, noteDraftKey, noteQuestionId, focusNote, checking, inFlight, setShown]);
 
-    const annotationProjectId = activeProjectId ?? project.id;
-    const draftScopeProjectId = start?.draftScopeProjectId ?? annotationProjectId;
+    const annotationProjectId = chat?.projectId ?? binding?.nativeProjectId ?? start?.projectId ?? project.id;
+    const draftScopeProjectId = binding?.uiProjectId ?? start?.draftScopeProjectId ?? annotationProjectId;
     const nativeDraftId = (draftKey: string) =>
         rebindNewChatDraftKey(draftKey, draftScopeProjectId, annotationProjectId);
     const [closedDraft, setClosedDraft] = useState<{

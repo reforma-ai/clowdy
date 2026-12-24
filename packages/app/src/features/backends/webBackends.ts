@@ -114,6 +114,26 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
     const changeListeners = new Set<(connections: BackendConnection[]) => void>();
     const signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     const tokenListeners = new Set<(token: string) => void>();
+    const workspaceListeners = new Set<(event: { daemonId: string; status: BackendWorkspaceStatus }) => void>();
+    const workspaceStatuses = new Map<string, BackendWorkspaceStatus>();
+
+    const notifyWorkspace = (daemonId: string, status: BackendWorkspaceStatus) => {
+        if (workspaceStatuses.get(daemonId) === status) return;
+        workspaceStatuses.set(daemonId, status);
+        for (const listener of workspaceListeners) listener({ daemonId, status });
+    };
+    const notifyTunnelFailure = (path: string, status: number) => {
+        const match = /^\/v1\/machines\/([^/?]+)\/daemon(?:\/|$)/.exec(path);
+        if (!match) return;
+        let daemonId: string;
+        try {
+            daemonId = enrolledDaemonId(connectionId, decodeURIComponent(match[1]!));
+        } catch {
+            return;
+        }
+        if (status === 403) notifyWorkspace(daemonId, 'revoked');
+        else if (status === 404 || status === 0 || status >= 500) notifyWorkspace(daemonId, 'offline');
+    };
 
     const hasInitialSession = Boolean(options.initialSession && options.getToken());
     let current: BackendConnection = hasInitialSession
@@ -168,6 +188,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
 
     const notifySignedOut = () => {
         notify({ ...defaultConnection(origin, connectionId, name), status: 'signedOut' });
+        for (const daemonId of workspaceStatuses.keys()) notifyWorkspace(daemonId, 'revoked');
     };
 
     const notifyUnauthorized = (detail?: string) => {
@@ -323,6 +344,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                     return { ok: true, status: response.status, body: parsed as T };
                 }
                 const info = errorBodyInfo(parsed);
+                notifyTunnelFailure(req.path, response.status);
                 if (response.status === 401) {
                     notifyUnauthorized(info.message);
                 }
@@ -333,6 +355,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                     ...(info.message && { message: info.message }),
                 };
             } catch (error) {
+                notifyTunnelFailure(req.path, 0);
                 if (error instanceof UnauthorizedWebError) {
                     notifySignedOut();
                     return { ok: false, status: 401, error: 'unauthorized' };
@@ -360,6 +383,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                 }
                 const parsed = await response.json().catch(() => undefined);
                 const info = errorBodyInfo(parsed);
+                notifyTunnelFailure(req.path, response.status);
                 if (response.status === 401) {
                     notifyUnauthorized(info.message);
                 }
@@ -370,6 +394,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                     ...(info.message && { message: info.message }),
                 };
             } catch (error) {
+                notifyTunnelFailure(req.path, 0);
                 if (error instanceof UnauthorizedWebError) {
                     notifySignedOut();
                     return { ok: false, status: 401, error: 'unauthorized' };
@@ -414,6 +439,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                 throw new Error('Sign in again to connect to this machine');
             }
             const daemonId = enrolledDaemonId(reqConnectionId, machineId);
+            if (workspaceStatuses.get(daemonId) !== 'connected') notifyWorkspace(daemonId, 'connecting');
             const tunnelUrl = `${origin}/v1/machines/${encodeURIComponent(machineId)}/daemon`;
             let status: BackendWorkspaceStatus = 'offline';
             let capabilities: WorkspaceCapabilities | undefined;
@@ -435,10 +461,12 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
             } catch (error) {
                 if (error instanceof UnauthorizedWebError) {
                     if (!options.getToken()) notifySignedOut();
+                    notifyWorkspace(daemonId, 'revoked');
                     throw new Error('Sign in again to connect to this machine');
                 }
                 status = 'offline';
             }
+            notifyWorkspace(daemonId, status);
             const activeToken = options.getToken() ?? token;
             return {
                 daemonId,
@@ -455,6 +483,11 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
             return () => {
                 changeListeners.delete(listener);
             };
+        },
+        onWorkspaceStatus: listener => {
+            workspaceListeners.add(listener);
+            for (const [daemonId, status] of workspaceStatuses) listener({ daemonId, status });
+            return () => workspaceListeners.delete(listener);
         },
     };
 

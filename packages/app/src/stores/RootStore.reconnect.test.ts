@@ -80,6 +80,23 @@ describe('RootStore shared Spaces on a flaky network', () => {
         };
     }
 
+    it('coalesces simultaneous directory and Space refresh triggers', async () => {
+        const { root, bridge } = await setup();
+        try {
+            bridge.request.mockClear();
+            root.scheduleSharedRefresh({ directory: true });
+            root.scheduleSharedRefresh();
+            root.scheduleSharedRefresh({ directory: true });
+            await vi.advanceTimersByTimeAsync(100);
+            await settle();
+
+            expect(bridge.request.mock.calls.filter(([request]) => request.path === '/v1/spaces')).toHaveLength(1);
+            expect(bridge.request.mock.calls.filter(([request]) => request.path === '/v1/machines')).toHaveLength(1);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('keeps the last good Spaces, organization and selection when a read fails', async () => {
         const { root, fail } = await setup();
         try {
