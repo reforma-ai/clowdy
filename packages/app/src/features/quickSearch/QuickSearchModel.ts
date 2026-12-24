@@ -3,7 +3,7 @@ import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, runInAction } from 'mobx';
 
 import type { SearchResult } from '@clowdy/file-manager/provider';
-import type { Chat, ChatId, Run } from '@clowdy/protocol';
+import type { Chat, ChatId, Run, Task, TaskStatus } from '@clowdy/protocol';
 import type { ServerRow } from '../servers/serversStore';
 
 export type QuickSearchTab = 'all' | 'commands' | 'chats' | 'files' | 'docs' | 'text';
@@ -100,10 +100,17 @@ export interface FoundLine {
     ranges: ReadonlyArray<{ start: number; end: number }>;
 }
 
-export type Found = FoundCommand | FoundChat | FoundFile | FoundDoc | FoundLine;
+export interface FoundTask {
+    kind: 'task';
+    id: string;
+    task: Task;
+    status: TaskStatus | undefined;
+}
+
+export type Found = FoundCommand | FoundChat | FoundFile | FoundDoc | FoundLine | FoundTask;
 
 export interface FoundSection {
-    id: 'commands' | 'chats' | 'archived' | 'files' | 'docs' | 'text';
+    id: 'commands' | 'chats' | 'archived' | 'files' | 'docs' | 'text' | 'tasks';
     title: string;
     items: Found[];
 }
@@ -124,6 +131,9 @@ export interface QuickSearchSource {
      * list follows the chats as they change; a blank query is the chats of the person's latest work.
      */
     chats: (query: string) => FoundChat[];
+    tasks?: (query: string) => FoundTask[];
+    tasksPending?: () => boolean;
+    tasksError?: () => string | undefined;
     /** The paths of the files whose name or folder matches `query`, the best match first. */
     files: (query: string) => Promise<string[]>;
     /** The paths, from the project folder, of the documents whose path has `query`, the best match first. */
@@ -154,6 +164,7 @@ export const ALL_RECENT_CHAT_ROWS = 8;
 export const ALL_FILE_ROWS = 6;
 export const ALL_DOC_ROWS = 4;
 export const ALL_LINE_ROWS = 12;
+const ALL_TASK_ROWS = 6;
 
 interface Done<T> {
     query: string;
@@ -210,6 +221,7 @@ export class QuickSearchModel {
     get pending(): boolean {
         return (
             (this.#wantsCommands && (this.source.commandsPending?.() ?? false)) ||
+            (this.#wantsTasks && (this.source.tasksPending?.() ?? false)) ||
             (this.#wantsFiles && this.filesPending) ||
             (this.#wantsDocs && this.docsPending) ||
             (this.#wantsLines && this.linesPending)
@@ -220,6 +232,7 @@ export class QuickSearchModel {
     get answered(): boolean {
         return (
             (!this.#wantsCommands || (!(this.source.commandsPending?.() ?? false) && !this.source.commandsError?.())) &&
+            (!this.#wantsTasks || (!(this.source.tasksPending?.() ?? false) && !this.source.tasksError?.())) &&
             (!this.#wantsFiles || this.files?.query === this.query) &&
             (!this.#wantsDocs || this.docs?.query === this.query) &&
             (!this.#wantsLines || this.lines?.query === this.query)
@@ -232,6 +245,7 @@ export class QuickSearchModel {
 
         return (
             (this.#wantsCommands && (this.source.commandsError?.() ?? null)) ||
+            (this.#wantsTasks && (this.source.tasksError?.() ?? null)) ||
             (this.#wantsFiles && this.filesError) ||
             (this.#wantsDocs && this.docsError) ||
             (this.#wantsLines && this.linesError) ||
@@ -243,6 +257,11 @@ export class QuickSearchModel {
     get sections(): FoundSection[] {
         const all = this.tab === 'all';
         const sections: FoundSection[] = [];
+
+        if (this.#wantsTasks) {
+            const items = this.source.tasks?.(this.query).slice(0, ALL_TASK_ROWS);
+            if (items?.length) sections.push({ id: 'tasks', title: m.desktop_workspace_tasks(), items });
+        }
 
         if (this.#wantsCommands && this.source.commands) {
             const commands = this.source
@@ -471,6 +490,10 @@ export class QuickSearchModel {
 
     get #wantsChats(): boolean {
         return this.tab === 'all' || this.tab === 'chats';
+    }
+
+    get #wantsTasks(): boolean {
+        return this.tab === 'all' && !this.blank;
     }
 
     get #wantsFiles(): boolean {
