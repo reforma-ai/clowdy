@@ -4113,6 +4113,7 @@
     "desktop_settings_account_sign_in_failed": "Не удалось войти",
     "desktop_settings_provider_version": "Версия {version}",
     "desktop_settings_provider_run_command": "Запускает {command}",
+    "desktop_settings_provider_command_will_be_run": "Будет выполнена команда:",
     "desktop_settings_provider_update_command": "Устанавливает версию {version} командой {command}",
     "desktop_settings_github_app_access_short": "Управление",
     "desktop_settings_github_app_disconnect_short": "Отключить",

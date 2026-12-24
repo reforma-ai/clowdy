@@ -592,7 +592,7 @@ export function Composer({
                 ? binding.isLocal
                 : daemonId === root.daemons?.primaryId;
         if (daemonId && !isLocalDaemon) {
-            const devices = root.availableCreateMachines({ ownerOnly: true });
+            const devices = root.availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId });
             if (!devices.some(device => device.daemonId === daemonId)) {
                 toast.error({ message: m.desktop_conversation_provider_settings_unavailable_on_this_device() });
                 return;

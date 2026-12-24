@@ -3970,6 +3970,7 @@
     "desktop_settings_account_sign_in_failed": "No se pudo iniciar sesión",
     "desktop_settings_provider_version": "Versión {version}",
     "desktop_settings_provider_run_command": "Ejecuta {command}",
+    "desktop_settings_provider_command_will_be_run": "Se ejecutará este comando:",
     "desktop_settings_provider_update_command": "Ejecuta {command} para instalar la versión {version}",
     "desktop_settings_github_app_access_short": "Gestionar",
     "desktop_settings_github_app_disconnect_short": "Desconectar",
