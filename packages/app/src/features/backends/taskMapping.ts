@@ -8,10 +8,12 @@ import type {
     BackendTaskBoard,
     BackendTaskClaim,
     BackendTaskComment,
+    BackendTaskEvent,
     Run,
     Task,
     TaskAttachment,
     TaskComment,
+    TaskEvent,
     TaskLabel,
     TaskStatus,
 } from '@clowdy/protocol';
@@ -23,6 +25,7 @@ export interface BackendTaskExtras {
     claim: BackendTaskClaim | null;
     /** The changes of this window that show on the task and the backend has not answered yet; absent without one. */
     pending?: string;
+    createdBy?: BackendActor;
 }
 
 export interface MappedBoard {
@@ -51,7 +54,11 @@ export function mapTask(task: BackendTask, uiProjectId: string): Task {
         dependsOn: task.dependsOn,
         ...(task.parentId !== null && { parentId: task.parentId }),
         ...(task.references.length > 0 && {
-            references: task.references.map(({ folderId, path }) => ({ folderId, path })),
+            references: task.references.map(reference =>
+                reference.kind === 'url'
+                    ? { kind: 'url', url: reference.url, ...(reference.title && { title: reference.title }) }
+                    : { folderId: reference.folderId, path: reference.path }
+            ),
         }),
         ...(task.labelIds.length > 0 && { labelIds: task.labelIds }),
         ...(task.assigneeUserId != null && { assigneeUserId: task.assigneeUserId }),
@@ -67,6 +74,7 @@ export const extrasOf = (task: BackendTask): BackendTaskExtras => ({
     revision: task.revision,
     assigneeUserId: task.assigneeUserId,
     claim: task.claim,
+    createdBy: task.createdBy,
 });
 
 export function mapBoard(board: BackendTaskBoard, uiProjectId: string): MappedBoard {
@@ -87,6 +95,19 @@ export function mapComment(comment: BackendTaskComment): TaskComment {
         body: comment.body,
         createdAt: comment.createdAt,
         ...(comment.editedAt !== undefined && { editedAt: comment.editedAt }),
+    };
+}
+
+export function mapEvent(event: BackendTaskEvent): TaskEvent {
+    return {
+        id: event.id,
+        taskId: event.taskId,
+        actor: mapActor(event.actor),
+        kind: event.kind,
+        ...(event.field !== undefined && { field: event.field }),
+        ...(event.from !== undefined && { from: event.from }),
+        ...(event.to !== undefined && { to: event.to }),
+        createdAt: event.createdAt,
     };
 }
 

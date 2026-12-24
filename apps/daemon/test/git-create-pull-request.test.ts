@@ -21,6 +21,12 @@ const git = (...args: string[]) => {
 };
 const place = () => ({ path: dir, folder: { id: 'f', name: 'f', path: dir } }) as Place;
 const target = () => ({ branch: 'feature', commit: head, base: { name: 'main', commit: base } });
+const selected = (commit = base) => ({
+    ...target(),
+    destination: true as const,
+    base: { name: 'next', commit },
+    expectedRepository: { host: 'github.com', owner: 'example', name: 'repo' },
+});
 const writer = (generate = async (_input: unknown) => ({ title: 'Change', body: 'Checks unknown' })) => ({
     generate,
     stop() {},
@@ -78,7 +84,7 @@ beforeEach(() => {
         if (path === '/repos/example/repo/git/ref/heads/main') return sha('base');
         if (path === '/repos/example/repo/git/ref/heads/next') {
             if (flag('change-on-read')) writeFileSync(join(dir, 'base-setting-changed'), '');
-            return sha('base');
+            return { body: { ref: 'refs/heads/next', ...sha('base').body } };
         }
         if (path.startsWith('/repos/example/repo/pulls?state=open')) return { body: flag('duplicate') ? [{}] : [] };
         return undefined;
@@ -279,6 +285,64 @@ describe('creating a described PR', () => {
             async () => ({ place: configured, options: { base: 'main' } })
         );
         expect(readFileSync(join(dir, 'post-args'), 'utf8')).toContain('base=next\n');
+    });
+
+    it('generates against a selected destination while the worktree comparison stays on main', async () => {
+        git('switch', '-qc', 'next', 'main');
+        git('commit', '--allow-empty', '-qm', 'Destination work');
+        const destination = git('rev-parse', 'HEAD');
+        git('switch', '-q', 'feature');
+        github.route('GET', '/repos/example/repo/git/ref/heads/next', {
+            body: { ref: 'refs/heads/next', object: { sha: destination } },
+        });
+        const configured = place();
+        configured.folder.settings = { baseBranch: 'main' };
+        const generatedFrom: string[] = [];
+        const action = service(
+            writer(async input => {
+                generatedFrom.push((input as { base: string }).base);
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await action.create(configured, selected(destination), new AbortController().signal);
+        const post = github.requests.find(request => request.method === 'POST');
+        expect({
+            base: (post?.body as { base: string }).base,
+            generatedFrom,
+            comparison: configured.folder.settings.baseBranch,
+        }).toEqual({ base: 'next', generatedFrom: [destination], comparison: 'main' });
+    });
+
+    it.each(['published', 'local'])('does not post when the %s destination moves during generation', async ref => {
+        git('branch', 'next', base);
+        const action = service(
+            writer(async () => {
+                if (ref === 'published') writeFileSync(join(dir, 'base'), head);
+                else git('update-ref', 'refs/heads/next', head);
+                return { title: 'Change', body: 'Checks unknown' };
+            })
+        );
+        await expect(action.create(place(), selected(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'conflict',
+        });
+        expect(flag('created')).toBe(false);
+    });
+
+    it('refuses an explicit destination after origin changes repository even at the same commits', async () => {
+        git('branch', 'next', base);
+        git('remote', 'set-url', 'origin', 'https://github.com/example/other.git');
+        github.grant('example/other');
+        github.route('GET', '/repos/example/other/git/ref/heads/feature', {
+            body: { ref: 'refs/heads/feature', object: { sha: head } },
+        });
+        github.route('GET', '/repos/example/other/git/ref/heads/next', {
+            body: { ref: 'refs/heads/next', object: { sha: base } },
+        });
+        github.route('GET', '/repos/example/other/pulls', { body: [] });
+        await expect(service().create(place(), selected(), new AbortController().signal)).rejects.toMatchObject({
+            code: 'conflict',
+        });
+        expect(github.requests).toEqual([]);
     });
 
     it('refuses creation when a worktree comparison changes during generation', async () => {

@@ -21,6 +21,7 @@ import type {
     Task,
     TaskAttachment,
     TaskComment,
+    TaskEvent,
     TaskId,
     TaskLabel,
     TaskLabelId,
@@ -85,6 +86,8 @@ export type EventData =
     | { type: 'task.comment.upserted'; comment: TaskComment }
     /** A comment was deleted (the person's command). A task that goes takes its comments with `task.deleted` instead. */
     | { type: 'task.comment.deleted'; taskId: TaskId; commentId: string }
+    /** A durable task timeline event was recorded. */
+    | { type: 'task.event.added'; event: TaskEvent }
     /** A file was put on a task (an upload, a chat file linked, an undo). A client that shows the task puts it in by `attachment.id`. */
     | { type: 'task.attachment.upserted'; attachment: TaskAttachment }
     /** A file was taken off a task. A task that goes takes its files with `task.deleted` instead. */

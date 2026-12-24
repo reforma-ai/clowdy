@@ -3,8 +3,9 @@ import * as m from '@clowdy/i18n/messages';
 
 import { openDocument } from '../files/openDocument';
 import { openInFiles } from '../files/openInFiles';
+import { openEffects } from '../openWith';
 import { currentPlace, isPlaceReady } from '../sidePanel/currentPlace';
-import { isFolderReference, relativeOf } from './taskReferences';
+import { isFolderReference, isUrlReference, linkView, relativeOf } from './taskReferences';
 
 import type { FolderId, TaskId, TaskReference } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
@@ -14,7 +15,7 @@ export interface TaskNav extends Pick<ProjectUi, 'taskId'> {
     openTask: (taskId: TaskId | null) => void;
     /** Opens a document of the project on the Docs tab (a path under the docs folder of `folderId`, the main folder's by default). */
     openDoc: (path: string, folderId?: FolderId | null) => void;
-    /** Opens a file or folder a task points at in the side panel (`openReference`). */
+    /** Opens a file or folder a task points at in the side panel, or a link in the browser (`openReference`). */
     openReference: (reference: TaskReference) => Promise<boolean>;
     /** Moves the open task to the one under the cursor without a step of its own in the history (`NavHistory.followTask`). */
     followTask: (taskId: TaskId) => void;
@@ -24,16 +25,24 @@ export interface TaskNav extends Pick<ProjectUi, 'taskId'> {
  * Opens a file or folder a task points at in the side panel: a document of the Docs sources on the Docs tab, any other file on the Files tab, a folder in the tree (`openInFiles`
  * says which). The panel shows the place the window works in, which is a folder's own checkout or the worktree of the open chat, so a reference in another folder of the space cannot be
  * shown and a toast says so, as it does for a worktree that is not made yet and a path that is not there. A reference follows its folder, not a worktree: in a chat that works in a worktree
- * the same path is looked for there. Resolves whether it opened.
+ * the same path is looked for there. A link opens in the browser, unless its address is not safe to open. Resolves whether it opened.
  */
 export async function openReference(
     root: RootStore,
     project: ProjectState,
-    { folderId, path }: TaskReference
+    reference: TaskReference
 ): Promise<boolean> {
-    const noun = isFolderReference({ folderId, path })
-        ? m.desktop_reference_noun_folder()
-        : m.desktop_reference_noun_file();
+    if (isUrlReference(reference)) {
+        const { href } = linkView(reference);
+
+        if (href) openEffects.openUrl(href);
+        else toast.error({ message: m.desktop_output_link_unavailable() });
+
+        return href !== undefined;
+    }
+
+    const { folderId } = reference;
+    const noun = isFolderReference(reference) ? m.desktop_reference_noun_folder() : m.desktop_reference_noun_file();
     const current = currentPlace(project, root.ui.forProject(project.id));
 
     if (!project.project.folders.some(folder => folder.id === folderId)) {
@@ -59,7 +68,7 @@ export async function openReference(
         return false;
     }
 
-    const opened = await openInFiles(root, project.id, current, relativeOf({ folderId, path }));
+    const opened = await openInFiles(root, project.id, current, relativeOf(reference));
 
     if (!opened)
         toast.error({

@@ -4,7 +4,7 @@ import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { clearTaskRetentionRestores } from '../taskRetention';
 import { currentTaskAssignee, resolveTaskAssignee } from './aiMembers';
-import { hydrateTask } from './board';
+import { hydrateTask, hydrateTasks } from './board';
 import {
     actorOf,
     eachAsync,
@@ -16,31 +16,21 @@ import {
     MAX_TITLE,
     mapAsync,
     newId,
+    queryByTaskIds,
     requireMember,
     resolveStatus,
     taskArchivedAt,
     text,
     withSpaceWrite,
 } from './context';
+import { recordTaskChanges, recordTaskEdits, recordTaskEvents } from './events';
 import { resolveLabelIds } from './labels';
+import { insertReference, parseReferences } from './references';
 
-import type {
-    BackendPrincipal,
-    BackendSpace,
-    BackendTask,
-    BackendTaskInput,
-    BackendTaskReference,
-} from '@clowdy/protocol';
+import type { BackendActor, BackendPrincipal, BackendSpace, BackendTask, BackendTaskInput } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendTaskFileEffects } from './attachments';
 import type { BackendExecution, TaskContext, TaskRow } from './context';
-
-function relativePath(value: unknown): string {
-    const path = text(value, 'A reference path', 4096).replaceAll('\\', '/');
-    if (path.startsWith('/') || /^[a-z]:/i.test(path) || path.split('/').includes('..'))
-        throw invalid('A reference path is relative to its folder and stays inside it');
-    return path.replace(/^\.\/+/, '') || '.';
-}
 
 async function resolveDependencies(
     tx: BackendTransaction,
@@ -104,15 +94,6 @@ async function resolveParent(
     if ((await taskArchivedAt(tx, parent.id)) !== null && (await taskArchivedAt(tx, taskId)) === null)
         throw invalid('The parent is archived: restore it before putting tasks inside it');
     return parent.id;
-}
-
-function parseReferences(value: unknown): BackendTaskReference[] {
-    return list(value, 'references').map(reference => {
-        if (!reference || typeof reference !== 'object') throw invalid('A reference is { folderId, path }');
-        const { folderId, path } = reference as Record<string, unknown>;
-        if (!text(folderId, 'A reference folder', 200).trim()) throw invalid('A reference needs its folder');
-        return { folderId: (folderId as string).trim(), path: relativePath(path) };
-    });
 }
 
 /** Applies the given fields inside a write: graph, labels, references and assignee are validated against the Space. */
@@ -214,11 +195,7 @@ async function applyTaskInput(
         await tx.execute('DELETE FROM task_references WHERE "taskId"=$1', [row.id]);
         await eachAsync(
             references,
-            async (reference, position) =>
-                await tx.execute(
-                    'INSERT INTO task_references ("taskId",position,"folderId",path) VALUES ($1,$2,$3,$4)',
-                    [row.id, position, reference.folderId, reference.path]
-                )
+            async (reference, position) => await insertReference(tx, row.id, position, reference)
         );
     }
 }
@@ -260,6 +237,7 @@ export async function createTask(
             revision: 1,
         };
         await applyTaskInput(ctx, tx, space, row, input, now);
+        await recordTaskEvents(tx, [{ taskId: row.id, actor, kind: 'created', createdAt: now }]);
         return await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
     });
 }
@@ -276,25 +254,30 @@ export async function updateTask(
     },
     execution?: BackendExecution
 ): Promise<BackendTask> {
-    const { space } = await actorOf(ctx, tx, principal, spaceId, execution);
+    const { space, actor } = await actorOf(ctx, tx, principal, spaceId, execution);
     if (!input || typeof input !== 'object') throw invalid('Expected task fields');
     return await withSpaceWrite(ctx, tx, spaceId, async () => {
         const row = await findTaskRow(tx, spaceId, reference);
         if (input.expectedRevision !== undefined && input.expectedRevision !== row.revision)
             throw new BackendError('conflict', `Task changed since revision ${input.expectedRevision}`);
         const now = Date.now();
+        const before = await hydrateTask(ctx, tx, row);
         row.revision += 1;
         await applyTaskInput(ctx, tx, space, row, input, now);
-        return await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
+        const after = await hydrateTask(ctx, tx, await findTaskRow(tx, spaceId, row.id));
+        await recordTaskEdits(tx, actor, before, after, now);
+        return after;
     });
 }
 
+/** `actor` is who deletes the task; the retention sweep has none, so the tasks it touches record no event. */
 export async function removeTaskRow(
     ctx: TaskContext,
     tx: BackendTransaction,
     files: BackendTaskFileEffects,
     spaceId: string,
-    row: TaskRow
+    row: TaskRow,
+    actor?: BackendActor
 ): Promise<{ taskId: string }> {
     let attachmentIds: string[] = [];
     const removed = await withSpaceWrite(ctx, tx, spaceId, async () => {
@@ -305,6 +288,20 @@ export async function removeTaskRow(
         ).map(item => item.id);
         await ctx.store.attachmentQuota.enqueueTaskDeletion(tx, spaceId, row.id);
         const now = Date.now();
+        const affected = async (ids?: readonly string[]) =>
+            hydrateTasks(
+                ctx,
+                tx,
+                spaceId,
+                ids
+                    ? await queryByTaskIds<TaskRow>(tx, ids, slots => `SELECT * FROM tasks WHERE id IN (${slots})`)
+                    : await queryAll<TaskRow>(
+                          tx,
+                          'SELECT * FROM tasks WHERE "parentId"=$1 OR id IN (SELECT "taskId" FROM task_deps WHERE "dependsOnId"=$1)',
+                          [row.id]
+                      )
+            );
+        const before = actor ? await affected() : [];
         await tx.execute(
             'UPDATE tasks SET "updatedAt"=$1, revision=revision+1 WHERE id IN (SELECT "taskId" FROM task_deps WHERE "dependsOnId"=$2)',
             [now, row.id]
@@ -315,6 +312,8 @@ export async function removeTaskRow(
             row.id,
         ]);
         await tx.execute('DELETE FROM task_deps WHERE "taskId"=$1 OR "dependsOnId"=$2', [row.id, row.id]);
+        // Recorded while the deleted task still has its row: its key is the value the others lose.
+        if (actor) await recordTaskChanges(tx, actor, before, await affected(before.map(task => task.id)), now);
         await tx.execute(
             'DELETE FROM task_comment_edits WHERE "commentId" IN (SELECT id FROM task_comments WHERE "taskId"=$1)',
             [row.id]
@@ -322,6 +321,7 @@ export async function removeTaskRow(
         for (const table of [
             'task_attachments',
             'task_comments',
+            'task_events',
             'task_label_links',
             'task_references',
             'task_locations',
@@ -343,7 +343,7 @@ export async function removeTaskRow(
 
 /**
  * Deletes the task for good: tasks that depended on it lose that dependency, the tasks inside it move to its parent, and its
- * comments, labels, references, locations, claims and chat links go with it. A live claim refuses it (`conflict`).
+ * comments, events, labels, references, locations, claims and chat links go with it. A live claim refuses it (`conflict`).
  */
 export async function removeTask(
     ctx: TaskContext,
@@ -355,6 +355,6 @@ export async function removeTask(
 ): Promise<{
     taskId: string;
 }> {
-    await requireMember(ctx, tx, principal, spaceId);
-    return removeTaskRow(ctx, tx, files, spaceId, await findTaskRow(tx, spaceId, reference));
+    const { actor } = await requireMember(ctx, tx, principal, spaceId);
+    return removeTaskRow(ctx, tx, files, spaceId, await findTaskRow(tx, spaceId, reference), actor);
 }

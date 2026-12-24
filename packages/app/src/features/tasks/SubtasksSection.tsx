@@ -96,31 +96,33 @@ export function SubtasksSection({
             title={m.desktop_workspace_sub_tasks()}
             aside={rollUp && <RollUpChip rollUp={rollUp} taskKey={task.key} />}
         >
-            <GridList aria-label={m.desktop_workspace_sub_tasks()} className={styles.list}>
-                {subtasks.map(subtask => {
-                    const status = statuses.find(candidate => candidate.id === subtask.statusId);
-                    return (
+            {(subtasks.length > 0 || !card) && (
+                <GridList aria-label={m.desktop_workspace_sub_tasks()} className={styles.list}>
+                    {subtasks.map(subtask => {
+                        const status = statuses.find(candidate => candidate.id === subtask.statusId);
+                        return (
+                            <GridListItem
+                                key={subtask.id}
+                                id={subtask.id}
+                                text={`${subtask.key}  ${subtask.title}`}
+                                icon={status && <StatusIcon category={status.category} />}
+                                onAction={() => onOpen(subtask.id)}
+                            />
+                        );
+                    })}
+                    {!card && (
                         <GridListItem
-                            key={subtask.id}
-                            id={subtask.id}
-                            text={`${subtask.key}  ${subtask.title}`}
-                            icon={status && <StatusIcon category={status.category} />}
-                            onAction={() => onOpen(subtask.id)}
+                            ref={createRow}
+                            id="create-subtask"
+                            text={m.desktop_workspace_new_sub_task()}
+                            icon={<Plus />}
+                            isDisabled={!canHaveChildren}
+                            description={!canHaveChildren ? DEPTH_LIMIT_HINT : undefined}
+                            onAction={open}
                         />
-                    );
-                })}
-                {!card && (
-                    <GridListItem
-                        ref={createRow}
-                        id="create-subtask"
-                        text={m.desktop_workspace_new_sub_task()}
-                        icon={<Plus />}
-                        isDisabled={!canHaveChildren}
-                        description={!canHaveChildren ? DEPTH_LIMIT_HINT : undefined}
-                        onAction={open}
-                    />
-                )}
-            </GridList>
+                    )}
+                </GridList>
+            )}
             {card && (
                 <SubtaskCard
                     draft={card.draft}

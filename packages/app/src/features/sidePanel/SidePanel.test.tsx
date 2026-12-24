@@ -667,7 +667,7 @@ describe('the side panel of the window', () => {
         expect(ui().sidePanelOpen).toBe(false);
     });
 
-    it('opens Tasks wide by default and allows restoring it beside the chat', async () => {
+    it('opens Tasks beside the chat by default and allows expanding it wide', async () => {
         await draw(<Frame />);
 
         await press(tab('Tasks')!);
@@ -676,11 +676,11 @@ describe('the side panel of the window', () => {
         expect(ui().sidePanelTab).toBe('tasks');
         expect(tab('Tasks')?.getAttribute('aria-current')).toBe('page');
         expect(panel()?.querySelector('[aria-label="Tasks"][class*="plate"]')?.textContent).toBe('The tasks');
-        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
-        expect(ui().sidePanelExpanded).toBe(true);
-        act(() => ui().setSidePanelSize('half'));
-        await draw(<Frame />);
         expect(panel()?.hasAttribute('data-expanded')).toBe(false);
+        expect(ui().sidePanelExpanded).toBe(false);
+        act(() => ui().setSidePanelSize('wide'));
+        await draw(<Frame />);
+        expect(panel()?.hasAttribute('data-expanded')).toBe(true);
 
         await press(tab('Files')!);
         await settle();

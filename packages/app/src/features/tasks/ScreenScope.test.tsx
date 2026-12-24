@@ -174,13 +174,27 @@ describe('the header of a scope', () => {
         expect(vi.mocked(openCreateTask).mock.calls[0][0]).toMatchObject({ project: project(), parentId: 't-31' });
     });
 
-    it('opens the detail panel of the task itself with Details, and keeps the scope', async () => {
+    it('opens the detail panel of the task itself with Details, keeps the scope, and does not duplicate its key in breadcrumbs', async () => {
         await mountScreen({ prepare: window => window.setTasksScope('t-31') });
         await click(buttonNamed('Details', scopeHeader('CAR-31')!));
 
         expect(ui().taskId).toBe('t-31');
         expect(panel('CAR-31')).not.toBeNull();
         expect(ui().tasksScope).toBe('t-31');
+        const crumbs = [...panel('CAR-31')!.querySelectorAll('nav li')].map(item => item.textContent);
+        expect(crumbs).toEqual(['Tasks', 'CAR-31']);
+    });
+
+    it('shows the real parent chain in panel breadcrumbs even from root, and clicking an ancestor crumb opens that task', async () => {
+        await mountScreen({ prepare: window => window.openTask('t-34') });
+        const crumbs = [...panel('CAR-34')!.querySelectorAll('nav li')].map(item => item.textContent);
+        expect(crumbs).toEqual(['Tasks', 'CAR-31', 'CAR-32', 'CAR-34']);
+
+        await click(buttonNamed('CAR-31', panel('CAR-34')!.querySelector('nav')!));
+
+        expect(ui().taskId).toBe('t-31');
+        expect(panel('CAR-31')).not.toBeNull();
+        expect(ui().tasksScope).toBeNull();
     });
 });
 

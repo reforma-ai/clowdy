@@ -1747,6 +1747,9 @@ export class RunDriver {
                         context = { used: event.used, size: event.size };
                         runs.setContext(run.id, context);
                         break;
+                    case 'work_plan':
+                        runs.setWorkPlan(run.id, event.plan);
+                        break;
                     case 'background':
                         this.onBackground(run, live, writer, native, event.items, event.calls);
                         break;

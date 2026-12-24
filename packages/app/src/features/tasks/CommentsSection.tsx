@@ -1,48 +1,136 @@
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Observer } from 'mobx-react-lite';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useRunLabel } from '../../shared';
+import { formatFullTime } from '../../shared/time';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { type StreamLinks, StreamLinksContext } from '../../stream/StreamLinks';
-import { Comment } from './Comment';
+import { AuthorAvatar, AuthorName, Comment } from './Comment';
 import { CommentEditor } from './CommentEditor';
 import styles from './CommentsSection.module.css';
 import { sendCommand } from './commands';
 import { InlineRetry, None, Section } from './DetailSections';
-import { createdCommentId } from './taskView';
+import {
+    buildTaskTimeline,
+    eventActionText,
+    resolveCommentAuthor,
+    resolveEventAuthor,
+    resolveRunAuthor,
+    runActionText,
+    type TimelineAuthor,
+    type TimelineAuthorContext,
+    timelineEntryCount,
+} from './taskTimeline';
+import { createdCommentId, formatAgo } from './taskView';
 import { MAX_COMMENTS, useTaskComments } from './useTaskComments';
+import { useTaskEvents } from './useTaskEvents';
 
-import type { Actor, TaskComment, TaskId } from '@clowdy/protocol';
+import type { ChatId, Run, Task, TaskComment, TaskId } from '@clowdy/protocol';
+import type { TaskChatActivityOptions } from '../backends/taskChatActivity';
 
 export interface CommentsSectionProps {
     taskId: TaskId;
-    /** Opens the run an agent's comment names, in Agents. */
+    /** The task being inspected; defaults to looking up `taskId` in the project store. */
+    task?: Task;
+    /** Assigned local runs for run lifecycle entries in the timeline. */
+    taskRuns?: readonly Run[];
+    /** Opens an agent's chat directly (preferred over `onOpenRun` when the run belongs to a chat). */
+    onOpenChat?: (chatId: ChatId) => void;
+    /** Opens the run an agent's comment or event names in Agents when no chat exists. */
     onOpenRun: (runId: string) => void;
     /** Opens a task a comment names by its key. */
     onOpenTask: (taskId: TaskId) => void;
-    /** The task is archived: its comments are read and nothing more, with no composer and no Edit or Delete on the person's own. */
+    /** Shared-Space resolvers for own local and enrolled remote agent chats. */
+    localChatOf?: TaskChatActivityOptions['localChatOf'];
+    remoteChatOf?: TaskChatActivityOptions['remoteChatOf'];
+    onOpenLocal?: (localChatId: string) => void;
+    onOpenRemote?: (machineId: string, chatId: string) => void;
+    /** The task is archived: its timeline is read only, with no composer and no Edit or Delete on comments. */
     isReadOnly?: boolean;
 }
 
+/** A minute-resolution clock for relative timestamps on compact timeline rows. */
+function useNow(): number {
+    const [now, setNow] = useState(Date.now);
+
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 30_000);
+
+        return () => clearInterval(timer);
+    }, []);
+
+    return now;
+}
+
+function TimelineEventRow({
+    id,
+    author,
+    action,
+    detail,
+    at,
+    now,
+}: {
+    id: string;
+    author: TimelineAuthor;
+    action: string;
+    detail?: string;
+    at: number;
+    now: number;
+}) {
+    const summary = detail ? `${author.name} ${action}\n${detail}` : `${author.name} ${action}`;
+
+    return (
+        <div className={styles.eventRow} data-timeline-event={id} title={summary}>
+            <span className={styles.eventIconSlot}>
+                <AuthorAvatar author={author} size="xs" />
+            </span>
+            <span className={styles.eventContent}>
+                <span className={styles.eventAuthor}>
+                    <AuthorName author={author} />
+                </span>
+                <span className={styles.eventAction}>
+                    {action}
+                    {detail && <span className={styles.eventDetail}>{` ${detail}`}</span>}
+                </span>
+            </span>
+            <time className={styles.eventTime} dateTime={new Date(at).toISOString()} title={formatFullTime(at)}>
+                {formatAgo(at, now)}
+            </time>
+        </div>
+    );
+}
+
 /**
- * The task's comments, oldest first, with a composer under them. They are read when the panel opens and again when anyone changes them (`useTaskComments`);
- * a read that fails leaves the comments on show and says so under them, with Retry. The list does not move when a comment arrives, since it grows at its end;
- * the person's own comment brings the composer back into view once it is in the list, and nothing else scrolls. The person edits and deletes their own comments,
- * and an agent's are read only; those of an archived task are all read only. What the person has typed in the composer and not sent is kept for the task
- * (`ProjectUi.commentDraft`), so it is there when the task's panel opens again.
+ * Unified GitHub-style oldest-first task timeline combining durable task events, local run lifecycle logs,
+ * and left-aligned comment bubble cards, with the comment composer anchored at the bottom.
  */
-export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = false }: CommentsSectionProps) {
+export function CommentsSection({
+    taskId,
+    task: taskProp,
+    taskRuns = [],
+    onOpenChat,
+    onOpenRun,
+    onOpenTask,
+    localChatOf,
+    remoteChatOf,
+    onOpenLocal,
+    onOpenRemote,
+    isReadOnly = false,
+}: CommentsSectionProps) {
     const root = useRootStore();
     const project = useProjectState();
     const labelOf = useRunLabel();
     const ui = useProjectUi();
     const { state, retry } = useTaskComments(taskId);
+    const { events, error: eventsError, retry: retryEvents } = useTaskEvents(taskId);
+    const now = useNow();
     const composer = useRef<HTMLDivElement>(null);
     // The comment the person has just sent, which the composer is brought into view for once it is in the list, and the one it was done for.
     const [sentId, setSentId] = useState<string>();
     const broughtIntoView = useRef<string>(undefined);
-    // A key in a comment is a chip that opens the task, as in a chat, an archived one the window knows too. One object for the section's life, which reads the latest project and handler when asked.
+    // A key in a comment is a chip that opens the task, as in a chat, an archived one the window knows too.
     const latest = useRef({ project, onOpenTask });
     const [links] = useState<StreamLinks>(() => ({
         taskOfKey: key => latest.current.project.taskOfKey(key),
@@ -66,26 +154,6 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
         }
     }, [state, sentId]);
 
-    const authorOf = (author: Actor, commentId: string) => {
-        // A Space of a backend knows who wrote a comment: a member by name, the connection's own member as You, an agent with its machine.
-        if (project.source) return project.source.authorLabel(commentId);
-
-        if (author.kind === 'user') return m.desktop_conversation_you();
-
-        if (author.kind === 'provider') return author.provider;
-
-        const run = project.runs.get(author.runId);
-
-        // The run may have been deleted since: the comment stays, and the name is only "Agent".
-        return run ? (
-            <button type="button" className={styles.agent} title={labelOf(run)} onClick={() => onOpenRun(run.id)}>
-                {labelOf(run)}
-            </button>
-        ) : (
-            'Agent'
-        );
-    };
-
     const send = async (body: string) => {
         const result = await sendCommand(root, { type: 'task.comment.add', taskId, body }, project);
 
@@ -101,58 +169,129 @@ export function CommentsSection({ taskId, onOpenRun, onOpenTask, isReadOnly = fa
         void (await sendCommand(root, { type: 'task.comment.delete', taskId, commentId: comment.id }, project));
 
     return (
-        <Section title={m.desktop_workspace_comments()} count={state.status === 'ready' ? state.total : undefined}>
-            {state.status === 'loading' && <PanelLoadingState label={m.desktop_workspace_loading_comments()} />}
+        <Observer>
+            {() => {
+                const task = taskProp ?? project.taskById(taskId);
+                const comments = state.status === 'ready' ? state.comments : [];
+                const entries = buildTaskTimeline({ task, events, taskRuns, comments });
 
-            {state.status === 'failed' && <InlineRetry message={m.desktop_task_comments_failed()} onRetry={retry} />}
+                const authorCtx: TimelineAuthorContext = {
+                    chats: project.chats,
+                    runs: project.runs,
+                    labelOf,
+                    source: project.source,
+                    taskCreator: project.backendExtras.get(taskId)?.createdBy,
+                    onOpenChat,
+                    onOpenRun,
+                    localChatOf,
+                    remoteChatOf,
+                    onOpenLocal,
+                    onOpenRemote,
+                };
 
-            {state.status === 'ready' && state.comments.length === 0 && (
-                <None>{m.desktop_workspace_no_comments_yet()}</None>
-            )}
+                const count =
+                    state.status === 'ready' ? timelineEntryCount(entries, state.total, state.isCut) : undefined;
 
-            {state.status === 'ready' && state.comments.length > 0 && (
-                <StreamLinksContext value={links}>
-                    <div className={styles.list}>
-                        {state.comments.map(comment => (
-                            <Comment
-                                key={comment.id}
-                                comment={comment}
-                                author={authorOf(comment.author, comment.id)}
-                                isOwn={
-                                    !isReadOnly &&
-                                    (project.source
-                                        ? project.source.supports('commentEdit') &&
-                                          project.source.isOwnComment(comment.id)
-                                        : comment.author.kind === 'user')
-                                }
-                                onEdit={body => edit(comment, body)}
-                                onDelete={() => remove(comment)}
+                return (
+                    <Section title={m.desktop_workspace_activity()} count={count}>
+                        {entries.length > 0 && (
+                            <StreamLinksContext value={links}>
+                                <div className={styles.timeline} data-task-timeline>
+                                    {entries.map(entry => {
+                                        if (entry.type === 'event') {
+                                            return (
+                                                <TimelineEventRow
+                                                    key={entry.id}
+                                                    id={entry.id}
+                                                    author={resolveEventAuthor(entry.event, entry.synthetic, authorCtx)}
+                                                    action={eventActionText(entry.event)}
+                                                    at={entry.at}
+                                                    now={now}
+                                                />
+                                            );
+                                        }
+
+                                        if (entry.type === 'run') {
+                                            return (
+                                                <TimelineEventRow
+                                                    key={entry.id}
+                                                    id={entry.id}
+                                                    author={resolveRunAuthor(entry.run, authorCtx)}
+                                                    action={runActionText(entry.phase)}
+                                                    detail={entry.detail}
+                                                    at={entry.at}
+                                                    now={now}
+                                                />
+                                            );
+                                        }
+
+                                        const { comment } = entry;
+
+                                        return (
+                                            <div key={comment.id} className={styles.commentItem}>
+                                                <Comment
+                                                    comment={comment}
+                                                    author={resolveCommentAuthor(comment, authorCtx)}
+                                                    isOwn={
+                                                        !isReadOnly &&
+                                                        (project.source
+                                                            ? project.source.supports('commentEdit') &&
+                                                              project.source.isOwnComment(comment.id)
+                                                            : comment.author.kind === 'user')
+                                                    }
+                                                    onEdit={body => edit(comment, body)}
+                                                    onDelete={() => remove(comment)}
+                                                />
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </StreamLinksContext>
+                        )}
+
+                        {state.status === 'loading' && (
+                            <PanelLoadingState label={m.desktop_workspace_loading_comments()} />
+                        )}
+
+                        {state.status === 'failed' && (
+                            <InlineRetry message={m.desktop_task_comments_failed()} onRetry={retry} />
+                        )}
+
+                        {state.status === 'ready' && entries.length === 0 && (
+                            <None>{m.desktop_workspace_no_comments_yet()}</None>
+                        )}
+
+                        {state.status === 'ready' && state.isCut && (
+                            <None>{m.desktop_first_comments({ count: MAX_COMMENTS })}</None>
+                        )}
+
+                        {state.status === 'ready' && state.refreshError !== undefined && (
+                            <InlineRetry
+                                message={m.desktop_task_comments_refresh_failed()}
+                                onRetry={retry}
+                                role="alert"
                             />
-                        ))}
-                    </div>
-                </StreamLinksContext>
-            )}
+                        )}
 
-            {state.status === 'ready' && state.isCut && (
-                <None>{m.desktop_first_comments({ count: MAX_COMMENTS })}</None>
-            )}
+                        {eventsError !== undefined && (
+                            <InlineRetry message={m.desktop_task_events_failed()} onRetry={retryEvents} role="alert" />
+                        )}
 
-            {state.status === 'ready' && state.refreshError !== undefined && (
-                <InlineRetry message={m.desktop_task_comments_refresh_failed()} onRetry={retry} role="alert" />
-            )}
-
-            {!isReadOnly && (
-                <div ref={composer}>
-                    <CommentEditor
-                        key={taskId}
-                        aria-label={m.desktop_workspace_write_a_comment()}
-                        submitLabel="Send"
-                        draft={ui.commentDraft(taskId)}
-                        onDraftChange={text => ui.setCommentDraft(taskId, text)}
-                        onSubmit={send}
-                    />
-                </div>
-            )}
-        </Section>
+                        {!isReadOnly && (
+                            <div ref={composer}>
+                                <CommentEditor
+                                    key={taskId}
+                                    aria-label={m.desktop_workspace_write_a_comment()}
+                                    submitLabel="Send"
+                                    draft={ui.commentDraft(taskId)}
+                                    onDraftChange={text => ui.setCommentDraft(taskId, text)}
+                                    onSubmit={send}
+                                />
+                            </div>
+                        )}
+                    </Section>
+                );
+            }}
+        </Observer>
     );
 }

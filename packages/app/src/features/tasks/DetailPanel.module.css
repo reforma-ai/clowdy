@@ -49,6 +49,19 @@
     gap: var(--spacing-lg);
 }
 
+.titleGroup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.parentRow {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
 .foot {
     display: flex;
     flex-shrink: 0;

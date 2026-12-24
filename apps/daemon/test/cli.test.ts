@@ -1129,6 +1129,33 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await json('clowdy task get REP-2')).task).not.toHaveProperty('references');
     });
 
+    test('takes URLs in --references, and does not part a titled link at its commas', async () => {
+        const { json, full } = await setup();
+        const pr = 'https://github.com/acme/app/pull/12';
+        const link = '[Notes [draft], part 1](https://example.com/a,b)';
+
+        expect(
+            (await full(`clowdy task create Ship --references 'app/[slug].md,${link},${pr}'`)).task.references
+        ).toEqual(['default:app/[slug].md', link, pr]);
+        expect(
+            (
+                await full(
+                    `clowdy task update REP-1 '--remove-references=${link},app/[slug].md' --add-references '[Fix](${pr})'`
+                )
+            ).task.references
+        ).toEqual([`[Fix](${pr})`]);
+        expect((await json('clowdy task get REP-1')).task.references).toEqual([`[Fix](${pr})`]);
+
+        // Brackets in the URL belong to it, before and around a comma, and the link ends at its own.
+        const bracketed = ['[x](https://e.com/a_(b),c)', '[y](https://e.com/a_(b,(c,d)),e)', 'z.md'];
+
+        expect((await full(`clowdy task update REP-1 --references '${bracketed.join(',')}'`)).task.references).toEqual([
+            '[x](https://e.com/a_(b),c)',
+            '[y](https://e.com/a_(b,(c,d)),e)',
+            'default:z.md',
+        ]);
+    });
+
     test('puts labels on a task, changes them by name and filters the canonical board', async () => {
         const { backend, shell, json, full } = await setup();
         const keys = (answer: { tasks: { key: string }[] }) => answer.tasks.map(row => row.key);

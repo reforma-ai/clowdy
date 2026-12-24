@@ -89,6 +89,7 @@ export const SourceControl = observer(function SourceControl({
     }, [history, generation]);
 
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, prStale);
+    const hasOpenPullRequest = rows.some(row => row.state === 'open' || row.state === 'draft');
     const { items: linked, unlink } = useChatPullRequests({ projectId, chatId, refreshKey: generation });
     const displayRows = mergeChatPullRequestRows(rows, linked, url => void unlink(url));
     const gitlab =
@@ -133,7 +134,8 @@ export const SourceControl = observer(function SourceControl({
                     archivedBranch={historyBranch}
                     pickerKey={pickerKey}
                     onProblemPress={onProblemPress}
-                    showPullRequestActions={!pr && !rows.some(row => row.state === 'open' || row.state === 'draft')}
+                    hasOpenPullRequest={hasOpenPullRequest}
+                    showPullRequestActions={!pr && !hasOpenPullRequest}
                 />
             ) : (
                 fallback

@@ -31,6 +31,7 @@ import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type {
     GitBranchMergeResult,
+    GitPullRequestInfo,
     GitPullRequestSummary,
     GitRemoteResult,
     GitSyncProgress,
@@ -45,9 +46,6 @@ import type { PlaceChanges } from './PlaceChanges';
 // The babel plugin that makes the app's components observers does not run under Vitest: the parts of the sidebar are, to follow the models they read.
 vi.mock('./RemoteMenu', async importOriginal => ({
     RemoteMenu: observer((await importOriginal<typeof import('./RemoteMenu')>()).RemoteMenu),
-}));
-vi.mock('./CreatePullRequest', async importOriginal => ({
-    CreatePullRequest: observer((await importOriginal<typeof import('./CreatePullRequest')>()).CreatePullRequest),
 }));
 vi.mock('./CommitBox', async importOriginal => ({
     CommitBox: observer((await importOriginal<typeof import('./CommitBox')>()).CommitBox),
@@ -212,6 +210,25 @@ function markPushVerified() {
             const current = model.facts.pullRequest.value;
             if (!current?.isRepository) throw new Error('Expected a repository');
             model.facts.pullRequest.value = { ...current, gitHubCreate: true };
+        })
+    );
+}
+
+type ComparisonBranch = NonNullable<Extract<GitPullRequestInfo, { isRepository: true }>['comparisonBranch']>;
+
+function setComparisonBranch(target: ComparisonBranch, ahead = 1) {
+    act(() =>
+        runInAction(() => {
+            const status = model.facts.status.value;
+            const info = model.facts.pullRequest.value;
+            if (!status?.isRepository || status.base.state !== 'ready' || !info?.isRepository)
+                throw new Error('Expected a repository with a comparison base');
+
+            model.facts.status.value = {
+                ...status,
+                base: { ...status.base, name: `origin/${target.name}`, ahead, behind: 0 },
+            };
+            model.facts.pullRequest.value = { ...info, comparisonBranch: target };
         })
     );
 }
@@ -534,7 +551,7 @@ describe('the sync button in the sidebar', () => {
     it.each([
         ['ahead', 'Push 2 commits', 2, 0, 'Last fetched 3 minutes ago'],
         ['behind', 'Pull 2 commits', 0, 2, 'Last fetched 3 minutes ago'],
-        ['diverged', 'Sync', 1, 2, '2 commits to pull and 1 commit to push'],
+        ['diverged', 'Pull & Push 1 commit', 1, 2, '2 commits to pull and 1 commit to push'],
     ] as const)(
         'recommends the upstream action before updating the base for a branch that is %s',
         async (remote, label, ahead, behind, detail) => {
@@ -849,7 +866,7 @@ describe('the sync button in the sidebar', () => {
     });
 
     it('follows Push with Update and recommends merging into an unprotected base after syncing', async () => {
-        await start({ gitWrites: { clean: true, remote: 'ahead' } });
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'ahead' } });
         await press(container.querySelector<HTMLButtonElement>('button[aria-label^="Comparison base:"]')!);
         await settle();
         await press(document.querySelector('[role="option"][data-key="dev"]')!);
@@ -896,16 +913,7 @@ describe('the sync button in the sidebar', () => {
 
         release.resolve();
         await settle();
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
         await settle();
         expect(syncButton()).toBe(primary);
         expect(primary.getAttribute('aria-label')).toBe('Merge into dev…');
@@ -1014,6 +1022,126 @@ describe('merging branches from the sync menu', () => {
         await press(item(label));
         await settle();
     };
+
+    const readPublishedDestination = (
+        protection: 'protected' | 'unprotected',
+        version?: string,
+        freshVersion?: string
+    ) => {
+        const read = transport.getGitPullRequest.bind(transport);
+        const preview = transport.branchMergeGit.bind(transport);
+        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (project, place, selection) => {
+            const result = await preview(project, place, selection);
+            if (result.state !== 'preview' || selection.action !== 'preview' || selection.direction !== 'into')
+                return result;
+            const status = await transport.getGitStatus(project, place);
+            return status.isRepository && status.head.kind === 'branch'
+                ? { ...result, sourceCommit: status.head.commit }
+                : result;
+        });
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (project, place, destination, fresh) => {
+            const info = await read(project, place);
+            if (!info.isRepository || !destination) return info;
+            const target = await preview(project, place, {
+                action: 'preview',
+                direction: 'into',
+                current: 'clowdy/ab12cd34',
+                branch: destination,
+            });
+            return target.state === 'preview'
+                ? {
+                      ...info,
+                      ...(info.provider !== 'gitlab' && { gitHubCreate: true as const }),
+                      requestDestination: {
+                          name: destination,
+                          commit: (fresh ? freshVersion : undefined) ?? version ?? target.targetCommit,
+                          protection,
+                      },
+                  }
+                : info;
+        });
+    };
+
+    it.each(['PR', 'MR'] as const)(
+        'generates a %s against the protected destination from the main button',
+        async request => {
+            await start({
+                tweak: data => {
+                    noPullRequest(data);
+                    if (request === 'MR') data.git[CAR_RENTAL]!.remoteUrl = 'git@gitlab.acme.dev:acme/car-rental.git';
+                },
+                gitWrites: { clean: true, remote: 'level' },
+            });
+            readPublishedDestination('protected');
+            const create = vi.spyOn(transport, 'createGitPullRequest');
+            const merge = vi.spyOn(transport, 'branchMergeGit');
+            await open('Merge into branch…');
+            await choose('dev');
+            await vi.waitFor(() => expect(button(`Generate ${request}`)?.disabled).toBe(false));
+            await press(button(`Generate ${request}`));
+            await vi.waitFor(() =>
+                expect(create).toHaveBeenCalledExactlyOnceWith(
+                    FIXTURE_PROJECT_ID,
+                    { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+                    expect.objectContaining({
+                        destination: true,
+                        base: { name: 'dev', commit: expect.any(String) },
+                        expectedRepository: expect.objectContaining({
+                            host: request === 'MR' ? 'gitlab.acme.dev' : 'github.com',
+                        }),
+                    }),
+                    expect.any(AbortSignal)
+                )
+            );
+            expect(merge.mock.calls.every(([, , selection]) => selection.action === 'preview')).toBe(true);
+            expect(model.facts.status.value).toMatchObject({ base: { name: 'origin/main' } });
+        }
+    );
+
+    it('offers request generation as an alternative to merging into a regular destination', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        readPublishedDestination('unprotected');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        expect(button('Generate PR')).toBeUndefined();
+        await press(modeTrigger());
+        await press(document.querySelector('[role="menuitem"][data-key="generate-request"]')!);
+        await vi.waitFor(() =>
+            expect(create).toHaveBeenCalledExactlyOnceWith(
+                FIXTURE_PROJECT_ID,
+                expect.anything(),
+                expect.objectContaining({ destination: true, base: expect.objectContaining({ name: 'dev' }) }),
+                expect.any(AbortSignal)
+            )
+        );
+    });
+
+    it('blocks generation into a protected destination when the published tip differs from the preview', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        readPublishedDestination('protected', 'f'.repeat(40));
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        await vi.waitFor(() => expect(button('Generate PR')?.disabled).toBe(true));
+        expect(modeTrigger()).toBeNull();
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it('checks the fresh target before publishing the source for an explicit request', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true } });
+        readPublishedDestination('protected', undefined, 'f'.repeat(40));
+        const push = vi.spyOn(transport, 'pushGit');
+        const create = vi.spyOn(transport, 'createGitPullRequest');
+        await open('Merge into branch…');
+        await choose('dev');
+        await press(button('Generate PR'));
+
+        await vi.waitFor(() => expect(document.body.textContent).toContain('comparison base, or destination changed'));
+        expect(push).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+    });
+
     const conflict = async () => {
         const warning = vi.spyOn(toast, 'warning');
         await open('Merge from branch…');
@@ -1271,17 +1399,8 @@ describe('merging branches from the sync menu', () => {
     });
 
     it('shows a toast when the primary base merge finds everything already merged', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
         await settle();
         const preview = await transport.branchMergeGit(FIXTURE_PROJECT_ID, WORKTREE, {
             action: 'preview',
@@ -1384,18 +1503,9 @@ describe('merging branches from the sync menu', () => {
     });
 
     it.each(['Merge into branch…', 'Merge into base'])('omits rebase from the mode menu for %s', async mode => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         if (mode === 'Merge into base') {
-            act(() =>
-                runInAction(() => {
-                    const current = model.facts.status.value;
-                    if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                    model.facts.status.value = {
-                        ...current,
-                        base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                    };
-                })
-            );
+            setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
             await settle();
             await press(syncButton());
             await settle();
@@ -1463,19 +1573,11 @@ describe('merging branches from the sync menu', () => {
         await start({
             gitWrites: { clean: true, remote: 'level' },
             tweak: data => {
+                noPullRequest(data);
                 data.git[CAR_RENTAL]!.branch = 'next';
             },
         });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/next', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        setComparisonBranch({ name: 'next', local: true, protection: 'unprotected' });
         await settle();
         const merge = vi.spyOn(transport, 'branchMergeGit');
         const branches = transport.getGitBranches.bind(transport);
@@ -1505,17 +1607,8 @@ describe('merging branches from the sync menu', () => {
     });
 
     it('offers merging into an unprotected base as the primary action when fetch is the fallback', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 1 },
-                };
-            })
-        );
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' });
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Merge into dev…');
         await openMenu();
@@ -1526,43 +1619,41 @@ describe('merging branches from the sync menu', () => {
         expect(heading()).toBe('Merge clowdy/ab12cd34 into dev');
     });
 
-    it('keeps Fetch on the primary button when the comparison base is protected on origin', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = { ...current, base: { ...current.base, name: 'origin/main', behind: 0 } };
-            })
-        );
+    it('keeps Fetch and the existing request below Sync when the comparison base is protected', async () => {
+        await start({
+            tweak: data => {
+                data.pullRequests[CAR_RENTAL] = { worktree: 'draft' };
+            },
+            gitWrites: { clean: true, remote: 'level' },
+        });
+        setComparisonBranch({ name: 'main', local: true, protection: 'protected' });
+        await settle();
+        expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
+        expect(container.querySelector('[role="row"][aria-label^="Open PR 54"]')).not.toBeNull();
+    });
+
+    it('keeps Fetch when no commits are ahead of a known unprotected base', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true, protection: 'unprotected' }, 0);
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
     });
 
-    it('keeps Fetch when no commits are ahead of the base or in the main checkout', async () => {
-        await start({ gitWrites: { clean: true, remote: 'level' } });
-        act(() =>
-            runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 0 },
-                };
-            })
-        );
+    it('keeps Fetch when protection is unknown for a nondefault comparison', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'dev', local: true }, 2);
         await settle();
         expect(syncButton().getAttribute('aria-label')).toBe('Fetch origin');
+    });
 
-        await start({ key: CHECKOUT, gitWrites: { clean: true, remote: 'level' } });
+    it('keeps Fetch when the comparison ref could not be verified even if its name matches the default', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'main', local: false });
         act(() =>
             runInAction(() => {
-                const current = model.facts.status.value;
-                if (!current?.isRepository || current.base.state !== 'ready') throw new Error('Expected a base');
-                model.facts.status.value = {
-                    ...current,
-                    base: { ...current.base, name: 'origin/dev', behind: 0, ahead: 2 },
-                };
+                const info = model.facts.pullRequest.value;
+                if (info?.isRepository)
+                    model.facts.pullRequest.value = { ...info, comparisonBranch: undefined, defaultBranch: 'main' };
             })
         );
         await settle();
@@ -1968,6 +2059,34 @@ describe('merging branches from the sync menu', () => {
 });
 
 describe('Pull request actions in Sync', () => {
+    it.each(['protected', undefined] as const)(
+        'generates against main from Sync with protection %s',
+        async protection => {
+            await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+            setComparisonBranch({ name: 'main', local: true, protection }, 2);
+            if (!protection) {
+                act(() =>
+                    runInAction(() => {
+                        const info = model.facts.pullRequest.value;
+                        if (info?.isRepository) model.facts.pullRequest.value = { ...info, defaultBranch: 'main' };
+                    })
+                );
+            }
+            const create = vi.spyOn(transport, 'createGitPullRequest');
+            await settle();
+
+            expect(syncCopy()).toBe('Generate PR2 commits → main');
+            await press(syncButton());
+
+            expect(create).toHaveBeenCalledExactlyOnceWith(
+                FIXTURE_PROJECT_ID,
+                { folderId: WORKTREE.folderId, workspaceId: WORKTREE.workspaceId },
+                expect.objectContaining({ base: expect.objectContaining({ name: 'origin/main' }) }),
+                expect.any(AbortSignal)
+            );
+        }
+    );
+
     it('uses a newly selected base for generated and browser PR creation', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const commits = m.desktop_settings_git_commit_count({ count: 2 });
@@ -3267,12 +3386,15 @@ describe('merge requests of a repository on GitLab', () => {
         expect(create).not.toHaveBeenCalled();
     });
 
-    it('creates the merge request through the daemon on Generate MR', async () => {
+    it('creates the merge request through the primary action for a protected GitLab base', async () => {
         await start({ tweak: onGitLab('none'), gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'main', local: false, protection: 'protected' }, 2);
         const create = vi.spyOn(transport, 'createGitPullRequest');
         const success = vi.spyOn(toast, 'success').mockReturnValue('');
 
-        await pressRequest('Generate MR');
+        await settle();
+        expect(syncCopy()).toBe('Generate MR2 commits → main');
+        await press(syncButton());
         await settle();
         await settle();
 

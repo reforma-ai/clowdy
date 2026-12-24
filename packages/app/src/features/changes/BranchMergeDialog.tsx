@@ -2,7 +2,7 @@ import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { Card } from '@clowdy/components/Card';
 import { FormField } from '@clowdy/components/FormField';
-import { Menu, MenuItem } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSection, MenuSeparator } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
@@ -10,17 +10,20 @@ import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle, Check, ChevronDown } from '@clowdy/icons/14';
+import { AiStar, AttentionCircle, Check, ChevronDown } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Transport, TransportError } from '../../daemon/transport';
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type PickerOption, PickerPopover } from '../../shared/PickerPopover';
 import { CommitList } from '../chats/CommitList';
 import { SummaryGroup } from '../chats/SummaryRow';
 import { refreshFolderGit } from '../openWith';
 import styles from './BranchMergeDialog.module.css';
 import { cachedBranchListing, readBranchListing } from './branchListings';
+import { usePullRequestCreation } from './CreatePullRequest';
 import { SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
 import { forgeWords } from './forgeWords';
@@ -37,6 +40,7 @@ import type {
     GitBranchMergeResult,
     GitBranchMergeSelection,
     GitBranchMergeStrategy,
+    GitPullRequestInfo,
     GitSyncProgress,
 } from '@clowdy/protocol';
 
@@ -227,7 +231,11 @@ export function openBranchMergeDialog(options: MergeOptions): void {
         width: 440,
         // A stray click outside keeps the picked branch and its preview: Escape and the close button close it.
         clickOut: false,
-        component: <BranchMergeDialog {...options} />,
+        component: (
+            <PlaceTransportProvider value={options.transport}>
+                <BranchMergeDialog {...options} />
+            </PlaceTransportProvider>
+        ),
     });
 }
 
@@ -273,7 +281,7 @@ export async function openBaseMerge(
     }
 }
 
-function BranchMergeDialog({
+const BranchMergeDialog = observer(function BranchMergeDialog({
     transport,
     remote,
     placeKey,
@@ -318,6 +326,60 @@ function BranchMergeDialog({
     }, [listing, current, includeOrigin, fetchFailed, checkoutBranch, mainBranch]);
     const { projectId } = placeKey;
     const choice = choices.find(candidate => candidate.id === selected);
+    const destinationBranch = direction === 'into' && hasOrigin && !result ? choice?.branch : undefined;
+    const [requestRead, setRequestRead] = useState<{ branch: string; info?: GitPullRequestInfo }>();
+    useEffect(() => {
+        if (!destinationBranch) return;
+        let active = true;
+        setRequestRead(undefined);
+        void transport.getGitPullRequest(projectId, placeRef(placeKey), destinationBranch).then(
+            info => {
+                if (active) setRequestRead({ branch: destinationBranch, info });
+            },
+            () => {
+                if (active) setRequestRead({ branch: destinationBranch });
+            }
+        );
+        return () => {
+            active = false;
+        };
+    }, [destinationBranch, transport, projectId, placeKey]);
+    const destinationInfo = requestRead?.branch === destinationBranch ? requestRead?.info : undefined;
+    const requestInfo = destinationInfo?.isRepository ? destinationInfo : undefined;
+    const requestTarget = requestInfo?.requestDestination;
+    const checkingDestination = destinationBranch !== undefined && requestRead?.branch !== destinationBranch;
+    const protectedDestination =
+        !!requestTarget &&
+        requestTarget.name === destinationBranch &&
+        (requestTarget.protection === 'protected' ||
+            (!requestTarget.protection &&
+                !!requestTarget.commit &&
+                requestInfo?.access === 'ready' &&
+                requestInfo.defaultBranch === destinationBranch));
+    const requestSelection =
+        requestInfo?.repo &&
+        requestTarget?.commit &&
+        requestTarget.name === destinationBranch &&
+        preview &&
+        preview.target === destinationBranch &&
+        preview.targetCommit === requestTarget.commit &&
+        preview.commits > 0
+            ? {
+                  info: { ...requestInfo, repo: requestInfo.repo },
+                  base: { name: requestTarget.name, commit: requestTarget.commit },
+                  source: current,
+                  sourceCommit: preview.sourceCommit,
+              }
+            : undefined;
+    const { generation } = usePullRequestCreation({ facts: remote.facts, selected: requestSelection });
+    const requestWords = forgeWords(requestInfo?.provider);
+    const existing = requestInfo?.pullRequest?.state;
+    const canGenerate = requestSelection && generation && !generation.disabled && !generation.generating;
+    const generate = () => {
+        if (!canGenerate) return;
+        generation.run();
+        modal.cancel();
+    };
     const selection = choice && {
         direction,
         current,
@@ -532,12 +594,19 @@ function BranchMergeDialog({
         }
     };
 
-    const blocked = preview
-        ? mergeBlock(preview, direction, hasOrigin ? forgeWords(remote.facts.provider).request : undefined)
-        : undefined;
+    const blocked =
+        preview && !protectedDestination
+            ? mergeBlock(preview, direction, hasOrigin ? forgeWords(remote.facts.provider).request : undefined)
+            : undefined;
     const upToDate = preview?.mode === 'up-to-date';
     const canMerge =
-        selection !== undefined && preview !== undefined && preview.commitList !== undefined && !upToDate && !blocked;
+        selection !== undefined &&
+        preview !== undefined &&
+        preview.commitList !== undefined &&
+        !upToDate &&
+        !blocked &&
+        !checkingDestination &&
+        !protectedDestination;
 
     const merge = () => {
         if (!selection || !preview || !canMerge) return;
@@ -740,7 +809,7 @@ function BranchMergeDialog({
         ? m.desktop_workspace_select_a_branch()
         : upToDate
           ? m.desktop_workspace_already_up_to_date()
-          : !preview && !failure
+          : checkingDestination || (!preview && !failure)
             ? m.desktop_workspace_comparing_branches_action()
             : undefined;
     const done = result?.state === 'done';
@@ -750,9 +819,9 @@ function BranchMergeDialog({
         !result ||
         (result.state === 'conflicts' && (result.conflicts > 0 || result.operation === 'rebase')) ||
         result.state === 'done';
-    const modeDisabled = !selection || upToDate || (!preview && !failure);
+    const modeDisabled = !selection || upToDate || checkingDestination || (!preview && !failure);
     // The mode menu is part of the merge button alone: while the merge and the sync after it run, one full-width button carries the spinner, so nothing is dimmed, hidden or resized halfway.
-    const showMode = !result && !isWorking;
+    const showMode = !result && !isWorking && !protectedDestination;
     const syncLabel = syncPhase ? SYNC_WORDS[syncPhase] : m.desktop_workspace_syncing();
     // While the merge and the sync after it run, the dialog stays: Escape, an outside click and the close button wait for them.
     useEffect(() => {
@@ -760,31 +829,46 @@ function BranchMergeDialog({
     }, [modal, isWorking]);
 
     const mergeMenu = (
-        <Menu
-            size="sm"
-            aria-label={m.desktop_workspace_merge_mode()}
-            selectionMode="single"
-            selectedKeys={[strategy]}
-            disallowEmptySelection
-            onAction={key => {
-                const next = key as DialogStrategy;
-                if (next === strategy) return;
-                setStrategy(next);
-                if (choice) void compare(choice, next);
-            }}
-        >
-            {(Object.keys(STRATEGIES) as DialogStrategy[])
-                .filter(id => direction === 'from' || id !== 'rebase')
-                .map(id => (
+        <Menu size="sm" aria-label={m.desktop_workspace_merge_mode()}>
+            <MenuSection
+                aria-label={m.desktop_workspace_merge_mode()}
+                selectionMode="single"
+                selectedKeys={[strategy]}
+                disallowEmptySelection
+                onSelectionChange={keys => {
+                    if (keys === 'all') return;
+                    const [next] = keys as Set<DialogStrategy>;
+                    if (!next || next === strategy) return;
+                    setStrategy(next);
+                    if (choice) void compare(choice, next);
+                }}
+            >
+                {(Object.keys(STRATEGIES) as DialogStrategy[])
+                    .filter(id => direction === 'from' || id !== 'rebase')
+                    .map(id => (
+                        <MenuItem
+                            key={id}
+                            id={id}
+                            text={STRATEGIES[id].label}
+                            description={STRATEGIES[id].description}
+                            endAffix={strategy === id ? <Check aria-hidden="true" /> : undefined}
+                            stacked
+                        />
+                    ))}
+            </MenuSection>
+            {requestSelection && generation && (
+                <>
+                    <MenuSeparator />
                     <MenuItem
-                        key={id}
-                        id={id}
-                        text={STRATEGIES[id].label}
-                        description={STRATEGIES[id].description}
-                        endAffix={strategy === id ? <Check aria-hidden="true" /> : undefined}
-                        stacked
+                        id="generate-request"
+                        icon={<AiStar aria-hidden="true" />}
+                        text={generation.label}
+                        description={generation.detail}
+                        isDisabled={!canGenerate}
+                        onAction={generate}
                     />
-                ))}
+                </>
+            )}
         </Menu>
     );
     // The merge, or Sync once a merge is done; it is not shown for a merge that stopped on conflicts.
@@ -792,13 +876,26 @@ function BranchMergeDialog({
         size: 'md',
         color: 'contrast',
         fullWidth: true,
-        isDisabled: !result && !canMerge,
+        isDisabled: !result && (protectedDestination ? !canGenerate : !canMerge),
+        disabledReason:
+            protectedDestination && !upToDate && !canGenerate
+                ? existing === 'open' || existing === 'draft'
+                    ? m.desktop_git_request_existing({ request: requestWords.request })
+                    : (generation?.detail ?? m.desktop_git_request_target_changed())
+                : undefined,
         isPending: pending === 'sync',
         onPress:
             result?.state === 'done'
                 ? () => void run({ action: 'sync', target: result.target, commit: result.commit })
-                : merge,
-        children: result ? (pending === 'sync' ? syncLabel : `Sync ${result.target}`) : (actionStatus ?? actionLabel),
+                : protectedDestination
+                  ? generate
+                  : merge,
+        children: result
+            ? pending === 'sync'
+                ? syncLabel
+                : `Sync ${result.target}`
+            : (actionStatus ??
+              (protectedDestination ? m.desktop_git_request_generate({ request: requestWords.short }) : actionLabel)),
     } as const;
 
     return (
@@ -961,7 +1058,7 @@ function BranchMergeDialog({
                             />
                         ) : (
                             // The button that carries the spinner takes the split button's place; it takes the focus the pressed half had.
-                            <Button {...primary} truncate autoFocus />
+                            <Button {...primary} truncate autoFocus={!protectedDestination} />
                         ))}
                     {result?.state === 'conflicts' && (result.conflicts > 0 || result.operation === 'rebase') && (
                         <Button
@@ -994,4 +1091,4 @@ function BranchMergeDialog({
             )}
         </DialogLayout>
     );
-}
+});

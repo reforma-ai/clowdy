@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 .row {
     display: flex;
     align-items: center;
@@ -27,17 +29,19 @@
     min-width: 0;
 }
 
-.servers {
-    display: flex;
-    flex: 0 1 50%;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--spacing-xs);
-    min-width: 0;
+.serverCount:focus-visible {
+    @ruleset focus-ring;
 }
 
-.serverMeta {
-    color: var(--color-secondary-muted-text);
-    font-weight: 400;
+.serverTooltip {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.serverList {
+    display: grid;
+    gap: var(--spacing-xs);
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }

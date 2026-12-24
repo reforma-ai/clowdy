@@ -6,6 +6,7 @@ import { baseDisplayName } from './baseName';
 import type {
     GitBase,
     GitHubRepo,
+    GitPullRequestInfo,
     GitRemoteResult,
     GitStatus,
     GitSyncProgress,
@@ -153,6 +154,8 @@ export type SyncKind =
     | 'sync'
     | 'pull'
     | 'push'
+    | 'generate'
+    | 'merge'
     | 'update'
     | 'fetch';
 
@@ -355,7 +358,7 @@ export function syncButton(
         const kind = ahead > 0 ? (behind > 0 ? 'sync' : 'push') : 'pull';
         const label =
             kind === 'sync'
-                ? m.desktop_workspace_sync()
+                ? m.desktop_workspace_pull_and_push_commits({ commits: commitsWords(ahead) })
                 : kind === 'push'
                   ? m.desktop_workspace_push_commits({ commits: commitsWords(ahead) })
                   : m.desktop_workspace_pull_commits({ commits: commitsWords(behind) });
@@ -383,6 +386,32 @@ export function syncButton(
             action: 'fetch',
         }
     );
+}
+
+/** Incoming changes take precedence. An unknown nondefault target keeps the normal Sync action. */
+export function syncIntegration(
+    status: GitStatus | undefined,
+    info: Extract<GitPullRequestInfo, { isRepository: true }> | undefined,
+    view: SyncView | undefined,
+    canGenerate: boolean
+): { action: 'generate' | 'merge'; branch: string } | undefined {
+    if (view?.kind !== 'fetch' && view?.kind !== 'push' && view?.kind !== 'publish') return undefined;
+    if (status?.isRepository !== true || status.head.kind !== 'branch') return undefined;
+
+    const { base } = status;
+    const branch = githubBaseName(base);
+    if (!branch || branch === status.head.name || base.state !== 'ready' || base.ahead === 0 || base.behind > 0)
+        return undefined;
+
+    const comparison = info?.comparisonBranch;
+    if (comparison?.name !== branch) return undefined;
+
+    if (comparison.protection === 'unprotected' || comparison.protection === 'local') {
+        return comparison.local ? { action: 'merge', branch } : undefined;
+    }
+    if (canGenerate && (comparison.protection === 'protected' || info?.defaultBranch === branch)) {
+        return { action: 'generate', branch };
+    }
 }
 
 /** A conflict can be reported before the refreshed status reaches the commit section. Successful actions need no separate line. */

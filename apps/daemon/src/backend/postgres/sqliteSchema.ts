@@ -1,4 +1,4 @@
-/** Schema 37 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 39 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -179,6 +179,12 @@ export const SQLITE_SCHEMA = [
         name: 'task_claims_live',
         tbl_name: 'task_claims',
         sql: "CREATE UNIQUE INDEX task_claims_live ON task_claims(taskId) WHERE state IN ('pending','accepted')",
+    },
+    {
+        type: 'index',
+        name: 'task_events_task',
+        tbl_name: 'task_events',
+        sql: 'CREATE INDEX task_events_task ON task_events(taskId, createdAt)',
     },
     {
         type: 'index',
@@ -500,6 +506,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'task_events',
+        tbl_name: 'task_events',
+        sql: "CREATE TABLE task_events (id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), actor TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('created','edited','archived','restored')), field TEXT, fromValue TEXT, toValue TEXT, createdAt INTEGER NOT NULL)",
+    },
+    {
+        type: 'table',
         name: 'task_label_links',
         tbl_name: 'task_label_links',
         sql: 'CREATE TABLE task_label_links (taskId TEXT NOT NULL REFERENCES tasks(id), labelId TEXT NOT NULL REFERENCES task_labels(id), position INTEGER NOT NULL, PRIMARY KEY(taskId, labelId))',
@@ -526,7 +538,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'task_references',
         tbl_name: 'task_references',
-        sql: 'CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(taskId, position))',
+        sql: "CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT, path TEXT, kind TEXT NOT NULL DEFAULT 'file' CHECK(kind IN ('file','url')), url TEXT, title TEXT, PRIMARY KEY(taskId, position), CHECK((kind='file' AND folderId IS NOT NULL AND path IS NOT NULL AND url IS NULL AND title IS NULL) OR (kind='url' AND folderId IS NULL AND path IS NULL AND url IS NOT NULL)))",
     },
     {
         type: 'table',
@@ -2125,6 +2137,51 @@ export const TABLES: {
         ],
     },
     {
+        name: 'task_events',
+        columns: [
+            {
+                name: 'id',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'taskId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'actor',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'kind',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'field',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'fromValue',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'toValue',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'task_label_links',
         columns: [
             {
@@ -2277,6 +2334,9 @@ export const TABLES: {
                 type: 'TEXT',
                 pk: 0,
             },
+            { name: 'kind', type: 'TEXT', pk: 0 },
+            { name: 'url', type: 'TEXT', pk: 0 },
+            { name: 'title', type: 'TEXT', pk: 0 },
         ],
     },
     {

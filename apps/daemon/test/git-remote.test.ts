@@ -1621,6 +1621,31 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(committed);
         });
 
+        test.each(['fetch URL', 'second push URL'])(
+            'refuses publication when the %s names a different repository',
+            async kind => {
+                const h = await start();
+                const { path, origin } = repository();
+                const { failure } = await open(path, h);
+                const original = git(origin, 'rev-parse', 'refs/heads/main');
+                const commit = commitFile(path, 'mine.txt');
+                if (kind === 'second push URL') {
+                    git(path, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git');
+                    git(path, 'config', '--add', 'remote.origin.pushurl', 'https://github.com/acme/app.git');
+                    git(path, 'config', '--add', 'remote.origin.pushurl', origin);
+                }
+                const refusal = await failure('push', 409, {
+                    expectedHead: { branch: 'main', commit },
+                    expectedRepository: { host: 'github.com', owner: 'acme', name: 'app' },
+                });
+                expect(refusal).toMatchObject({
+                    code: 'conflict',
+                    message: 'The origin repository changed; refresh and try again',
+                });
+                expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(original);
+            }
+        );
+
         test('reports a failing pre-push hook by its own line', async () => {
             const h = await start();
             const { path, origin } = repository();
@@ -2001,6 +2026,39 @@ withScripts('GitRemote', () => {
             remote: new GitRemote({ store: h.store, environment: isolated(), ...options }),
         };
     }
+
+    test('publishes only the checked commit when the source advances while the repository connection starts', async () => {
+        const h = await start();
+        const { path, origin } = repository();
+        const place: Place = { folder: { id: 'fld_test', path }, path };
+        git(path, 'remote', 'set-url', 'origin', 'git@github.com:acme/app.git');
+        git(path, 'switch', '-qc', 'feature');
+        const published = commitFile(path, 'published.txt');
+        const ssh = join(tempDir('git-remote-ssh'), 'ssh');
+        writeFileSync(ssh, `#!/bin/sh\nexec '${REAL_GIT}' receive-pack '${origin}'\n`, { mode: 0o755 });
+        const action = new GitRemote({
+            store: h.store,
+            environment: isolated({ GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'ssh' }),
+            network: {
+                run: async (_target, _kind, env, invoke) => {
+                    commitFile(path, 'later.txt');
+                    return invoke([], env, 'origin');
+                },
+            },
+        });
+        try {
+            await action.push(
+                place,
+                { branch: 'feature', commit: published },
+                { host: 'github.com', owner: 'acme', name: 'app' }
+            );
+            expect(git(origin, 'rev-parse', 'refs/heads/feature')).toBe(published);
+            expect(git(path, 'rev-parse', 'HEAD')).not.toBe(published);
+            expect(git(path, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('origin/feature');
+        } finally {
+            action.stop();
+        }
+    });
 
     test('refuses an update if its comparison changes before the merge', async () => {
         const { path, origin, place, remote: action } = await remote();

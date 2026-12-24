@@ -88,7 +88,7 @@ const pathOf = (found: Found | undefined) =>
         ? undefined
         : found.kind === 'chat'
           ? found.chatId
-          : found.kind === 'command'
+          : found.kind === 'command' || found.kind === 'task'
             ? found.id
             : found.path;
 

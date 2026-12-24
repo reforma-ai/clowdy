@@ -6,6 +6,7 @@ import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport, isStandIn } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } from './commit';
+import { isGitHubComRemote, parseRemote, sameGitRepository } from './githubRemote';
 import { rememberFetch } from './lastFetch';
 import { checkoutOf, defaultBranchOf, workingTreeRoot } from './state';
 import { commitAt, mergeBaseOf, parseStatus } from './status';
@@ -14,6 +15,7 @@ import { namesSigningKey, SIGNING_HINT, WriteEnvironment } from './writeEnv';
 
 import type {
     GitErrorDetails,
+    GitHubRepo,
     GitPushRequest,
     GitRemoteAction,
     GitRemoteResult,
@@ -24,6 +26,7 @@ import type {
 } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { GitNetwork, GitNetworkKind } from '../github/gitTransport';
+import type { GitLabHosts } from '../gitlab/hosts';
 import type { RunOptions, RunResult } from '../process/run';
 import type { Store } from '../store';
 import type { GitWritesOptions } from './commit';
@@ -203,6 +206,7 @@ export class GitRemote {
     readonly #store: Store;
     readonly #timeoutMs: number;
     readonly #network: GitNetwork;
+    readonly #gitLabHosts?: Pick<GitLabHosts, 'holds'>;
     readonly #stopper = new AbortController();
 
     constructor({
@@ -210,11 +214,13 @@ export class GitRemote {
         environment = new WriteEnvironment(),
         timeoutMs = REMOTE_TIMEOUT_MS,
         network = disconnectedTransport(),
-    }: GitWritesOptions & { network?: GitNetwork }) {
+        gitLabHosts,
+    }: GitWritesOptions & { network?: GitNetwork; gitLabHosts?: Pick<GitLabHosts, 'holds'> }) {
         this.#store = store;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
         this.#network = network;
+        this.#gitLabHosts = gitLabHosts;
     }
 
     /** Ends the git that is running, and refuses new actions. */
@@ -468,8 +474,12 @@ export class GitRemote {
     }
 
     /** `POST .../git/push`: the branch to its upstream, or published to `origin` with an upstream when it has none. */
-    push(place: Place, expectedHead?: GitPushRequest['expectedHead']): Promise<GitRemoteResult> {
-        return this.#alone(place, () => this.#push(place, expectedHead));
+    push(
+        place: Place,
+        expectedHead?: GitPushRequest['expectedHead'],
+        expectedRepository?: GitHubRepo
+    ): Promise<GitRemoteResult> {
+        return this.#alone(place, () => this.#push(place, expectedHead, expectedRepository));
     }
 
     /**
@@ -480,7 +490,12 @@ export class GitRemote {
         return this.#push(place);
     }
 
-    async #push(place: Place, expectedHead?: GitPushRequest['expectedHead']): Promise<GitRemoteResult> {
+    async #push(
+        place: Place,
+        expectedHead?: GitPushRequest['expectedHead'],
+        expectedRepository?: GitHubRepo
+    ): Promise<GitRemoteResult> {
+        if (expectedRepository && !expectedHead) throw invalid('Choose a source commit before publishing');
         const { branch, tracking } = await this.#branchOf(place, 'push');
 
         if (expectedHead && branch !== expectedHead.branch)
@@ -502,14 +517,22 @@ export class GitRemote {
         )
             throw conflict(`${branch} changed after the commit`);
 
-        await this.#runRemote(place, 'push', 'write', [
+        const pinned = expectedRepository && expectedHead?.commit;
+        await this.#runRemote(
+            place,
             'push',
-            '--no-follow-tags',
-            '--no-recurse-submodules',
-            ...(published ? [] : ['-u']),
-            ORIGIN,
-            `${own}:${own}`,
-        ]);
+            'write',
+            [
+                'push',
+                '--no-follow-tags',
+                '--no-recurse-submodules',
+                ...(published || pinned ? [] : ['-u']),
+                ORIGIN,
+                `${pinned || own}:${own}`,
+            ],
+            expectedRepository
+        );
+        if (pinned && !published) await this.#setSyncUpstream(place, branch, own);
 
         const upstream = await this.#upstream(place);
 
@@ -909,17 +932,37 @@ export class GitRemote {
      * `git <args>` that talks to `origin`, through the network transport: a GitHub.com origin runs with the GitHub App's access to that repository only, and
      * fails without it; any other origin runs as `#git` does.
      */
-    async #remoteGit(place: Place, kind: GitNetworkKind, args: string[]): Promise<RunResult> {
+    async #remoteGit(
+        place: Place,
+        kind: GitNetworkKind,
+        args: string[],
+        expectedRepository?: GitHubRepo
+    ): Promise<RunResult> {
         const env = await this.environment.of(place.path);
+        if (expectedRepository) await this.#checkPushRepository(place, env, expectedRepository);
         let upstream: string | undefined;
 
         const run = await this.#network.run(
             { cwd: place.path, remote: ORIGIN },
             kind,
             env,
-            (config, scoped, remote) => {
+            async (config, scoped, remote) => {
                 // `origin` stands where the remote goes; the transport may name a remote of its own there (a GitHub.com origin), which `-u` must not record.
                 const standIn = isStandIn(remote);
+                if (expectedRepository) {
+                    await this.#checkPushRepository(place, standIn ? env : scoped, expectedRepository);
+                    if (standIn) {
+                        const [address, ...others] = await this.#remoteAddresses(place, scoped, [
+                            ...config,
+                            'ls-remote',
+                            '--get-url',
+                            '--',
+                            remote,
+                        ]);
+                        if (!address || others.length || !sameGitRepository(parseRemote(address), expectedRepository))
+                            throw conflict('The origin repository changed; refresh and try again');
+                    }
+                }
                 const named = args
                     .filter(arg => !(standIn && arg === '-u'))
                     .map(arg => (arg === ORIGIN ? remote : arg));
@@ -937,9 +980,41 @@ export class GitRemote {
         return run;
     }
 
+    /** Read effective URLs with the same environment as the write, without contacting a remote. */
+    async #remoteAddresses(place: Place, env: Record<string, string>, args: string[]): Promise<string[]> {
+        const run = await runProgram('git', args, {
+            cwd: place.path,
+            env,
+            timeoutMs: 5000,
+            maxChars: 64 * 1024,
+            signal: this.#stopper.signal,
+        });
+        if (run.error !== undefined || run.timedOut || run.code !== 0 || !run.stdout.endsWith('\n')) return [];
+        return run.stdout.slice(0, -1).split('\n');
+    }
+
+    async #checkPushRepository(place: Place, env: Record<string, string>, expected: GitHubRepo) {
+        const [fetch, push] = await Promise.all([
+            this.#remoteAddresses(place, env, ['remote', 'get-url', '--all', '--', ORIGIN]),
+            this.#remoteAddresses(place, env, ['remote', 'get-url', '--push', '--all', '--', ORIGIN]),
+        ]);
+        const gitlab = expected.host === 'gitlab.com' || this.#gitLabHosts?.holds(expected);
+        const matches = (address: string) =>
+            sameGitRepository(parseRemote(address), expected) &&
+            (expected.host === 'github.com' ? isGitHubComRemote(address) : gitlab || address === fetch[0]);
+        if (!fetch.length || !push.length || ![...fetch, ...push].every(matches))
+            throw conflict('The origin repository changed; refresh and try again');
+    }
+
     /** `#remoteGit`, throwing what a run that did not succeed came to. */
-    async #runRemote(place: Place, action: GitRemoteAction, kind: GitNetworkKind, args: string[]): Promise<void> {
-        this.#check(await this.#remoteGit(place, kind, args), action);
+    async #runRemote(
+        place: Place,
+        action: GitRemoteAction,
+        kind: GitNetworkKind,
+        args: string[],
+        expectedRepository?: GitHubRepo
+    ): Promise<void> {
+        this.#check(await this.#remoteGit(place, kind, args, expectedRepository), action);
     }
 
     /** `git <args>` in the place; throws what a run that did not succeed came to. */

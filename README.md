@@ -118,6 +118,8 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
 
+**Live work progress** (awaiting integration): When an agent reports a structured checklist, the message box shows the current step, completion count and recent child-agent activity. Expand the panel to see all the steps. Short requests without a checklist show the regular working indicator.
+
 ![Demo of answering an interactive agent question and enabling Autopilot](./assets/readme-autopilot.gif)
 
 ### A workspace built for parallel development
@@ -136,6 +138,8 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 The main Git action adapts to your branch. Start a sync, fetch and integrate upstream changes, or merge a finished feature into the main worktree with a single action. Merge from your base branch and optionally sync the result. No need to remember a chain of terminal commands.
 
 Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Managed branch stashes preserve unfinished changes while you switch branches.
+
+Sync can recommend a pull or merge request for a protected comparison branch and a local merge preview for an unprotected branch. Merge into also offers request generation against the published branch selected in the dialog (awaiting integration).
 
 Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Clowdy discovers existing authenticated `glab` hosts, and you can also register a host manually.
 
@@ -174,7 +178,7 @@ Make Clowdy yours: customize the Space switcher, side rails, panel sizes, theme,
 Clowdy brings the developer tools and the conversation together:
 
 - **Context-rich prompts:** Mention files, documents, tasks and chats; quote terminal output, selected code or messages; attach images, Git diffs and browser context. Recall and edit earlier prompts with the arrow keys.
-- **Quick Search:** Jump to chats, documents, files or matching lines of code. Browse and edit files and run terminals in the chat's worktree.
+- **Quick Search:** Jump to tasks, chats, documents, files or matching lines of code. Find tasks on the current Space's board by key, title or description. Browse and edit files and run terminals in the chat's worktree.
 - **Syntax highlighting:** Edit files and review diffs with support for Bash, YAML, SCSS, Python, Go, Rust, SQL and dozens of other languages.
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
 - **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. Background use of tabs the agent already controls while you switch Spaces is awaiting integration. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. Manage app approvals in Computer Use settings.

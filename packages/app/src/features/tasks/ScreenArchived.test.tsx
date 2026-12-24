@@ -314,16 +314,29 @@ describe('the panel of an archived task', () => {
         expect(panel('CAR-38')!.hasAttribute('data-archived')).toBe(true);
     });
 
-    it('reads its comments, and has no composer and no Edit or Delete on them', async () => {
+    it('reads its timeline, and has no composer and no Edit or Delete on comments', async () => {
         await mountScreen({ prepare: window => window.openTask('t-38'), transport: recording });
         await wait(0);
         await draw();
 
-        const comments = sectionOf('CAR-38', 'Comments');
+        const activity = sectionOf('CAR-38', 'Activity');
 
-        expect(comments).toBeDefined();
-        expect(comments.querySelector('[contenteditable="true"]')).toBeNull();
-        expect(buttonNamed('Send', comments)).toBeUndefined();
+        expect(activity).toBeDefined();
+        expect(activity.querySelector('[contenteditable="true"]')).toBeNull();
+        expect(buttonNamed('Send', activity)).toBeUndefined();
+    });
+
+    it('includes associated run lifecycle activity in the archived timeline', async () => {
+        const data = createFixtureData();
+        data.runTaskLinks.push({ runId: 'r-orch-1', taskId: 't-38', relation: 'assigned' });
+
+        await mountScreen({ data, prepare: window => window.openTask('t-38') });
+        await wait(250);
+        await draw();
+
+        const activity = sectionOf('CAR-38', 'Activity');
+        expect(activity.textContent).toContain('Simplify booking');
+        expect(activity.textContent).toContain('started working');
     });
 
     it('shows declared locations on an archived task', async () => {
@@ -340,27 +353,69 @@ describe('the panel of an archived task', () => {
         expect(section.querySelector('a')?.getAttribute('href')).toBe('https://example.com/pr/2');
     });
 
-    it('lists the files and folders it points at, which open, with no way to add or remove one', async () => {
+    it('lists its outputs, with the documents its runs produced, and no way to add or remove one', async () => {
         const data = createFixtureData();
 
         (data.tasks.find(task => task.id === 't-38') as Task).references = [
             { folderId: 'fld_car_rental', path: 'src/booking/price.ts' },
             { folderId: 'fld_car_rental', path: 'docs/' },
         ];
+        data.artifacts.push({
+            id: 'a-doc',
+            projectId: 'p-car',
+            taskId: 't-38',
+            kind: 'doc',
+            title: 'Report layout',
+            ref: { path: 'specs/booking.md' },
+            createdAt: 1,
+        });
         await mountScreen({ data, prepare: window => window.openTask('t-38') });
-        await wait(0);
+        await wait(250);
         await draw();
 
-        const references = sectionOf('CAR-38', 'References');
+        const references = sectionOf('CAR-38', 'Outputs');
 
         expect(references.textContent).toContain('price.ts');
         expect(references.textContent).toContain('docs');
+        expect(references.textContent).toContain('Report layout');
         expect(references.querySelector('[title="src/booking/price.ts"]')).not.toBeNull();
         expect(buttonNamed('Add file or folder', references)).toBeUndefined();
-        expect(buttonNamed(/^Remove reference/, references)).toBeUndefined();
+        expect(buttonNamed(/^Remove output/, references)).toBeUndefined();
     });
 
-    it('opens the agent that wrote one of its comments in Agents, as the panel of a task on the board does', async () => {
+    it('says when what its runs produced did not load, and reads it again', async () => {
+        let isDown = false;
+
+        await mountScreen({
+            prepare: window => window.openTask('t-38'),
+            transport: base =>
+                overrideTransport(base, {
+                    getTaskDetail: async id => {
+                        if (isDown) throw new Error('The daemon cannot be reached');
+
+                        return base.getTaskDetail(id);
+                    },
+                }),
+        });
+        await wait(0);
+        await draw();
+        // The task itself is read by now; what its runs produced is read after a pause.
+        isDown = true;
+        await wait(250);
+        await draw();
+
+        const outputs = sectionOf('CAR-38', 'Outputs');
+
+        expect(outputs.textContent).toContain('Outputs did not load');
+        isDown = false;
+        await click(buttonNamed('Retry', outputs));
+        await wait(250);
+        await draw();
+
+        expect(sectionOf('CAR-38', 'Outputs')).toBeUndefined();
+    });
+
+    it('opens the chat of the agent that wrote one of its comments, as the panel of a task on the board does', async () => {
         const agent: TaskComment = {
             id: 'cmt_agent',
             taskId: 't-38',
@@ -377,12 +432,12 @@ describe('the panel of an archived task', () => {
         await wait(250);
         await draw();
 
-        const link = sectionOf('CAR-38', 'Comments').querySelector<HTMLElement>('header button')!;
+        const link = sectionOf('CAR-38', 'Activity').querySelector<HTMLElement>('article header button')!;
 
         expect(link.textContent).toBe('Simplify booking');
 
         await click(link);
-        expect(ui().runId).toBe('r-orch-1');
+        expect(ui().chatId).toBe('c-1');
     });
 
     it('goes when the task is deleted from elsewhere, and nothing stands in its place', async () => {

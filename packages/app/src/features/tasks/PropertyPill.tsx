@@ -29,6 +29,8 @@ export interface PropertyPillProps {
     isPending?: boolean;
     /** The pill keeps its text when the row is too narrow for the others' (the status): see `PropertyPills`. */
     keepsText?: boolean;
+    /** Renders without a pill border or pill width cap (used above the task title for Parent). */
+    isBorderless?: boolean;
 }
 
 /**
@@ -49,6 +51,7 @@ export function PropertyPill({
     disabledReason,
     isPending,
     keepsText,
+    isBorderless = false,
 }: PropertyPillProps) {
     const label = `${name}, ${spoken ?? text}`;
     const content = (
@@ -72,6 +75,7 @@ export function PropertyPill({
                     className={styles.static}
                     data-empty={isEmpty || undefined}
                     data-keeps-text={keepsText || undefined}
+                    data-borderless={isBorderless || undefined}
                 >
                     {content}
                 </span>
@@ -81,14 +85,15 @@ export function PropertyPill({
     return (
         <Button
             ref={ref}
-            variant="bordered"
+            variant={isBorderless ? 'filling' : 'bordered'}
             size="sm"
-            rounded
+            rounded={!isBorderless}
             truncate
             color={color}
             className={styles.pill}
             data-empty={isEmpty || undefined}
             data-keeps-text={keepsText || undefined}
+            data-borderless={isBorderless || undefined}
             aria-label={label}
             tooltip={name}
             isDisabled={isDisabled}

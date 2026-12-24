@@ -307,6 +307,16 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 36, to: 37, backup: expect.stringMatching(/^backend\.v36-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 37, to: 38, backup: expect.stringMatching(/^backend\.v37-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 38, to: 39, backup: expect.stringMatching(/^backend\.v38-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -761,7 +771,7 @@ test('v22 migration failure leaves v21 intact', async () => {
     unchanged.close();
 });
 
-test('v36 upgrades cleanly to v37 with persistent idempotency_keys table and matches SQLITE_SCHEMA', async () => {
+test('v36 upgrades cleanly through v37 with persistent idempotency_keys table and matches SQLITE_SCHEMA', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'clowdy-backend-v37-upgrade-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
     const initial = await BackendStore.openSqlite(directory);
@@ -775,9 +785,13 @@ test('v36 upgrades cleanly to v37 with persistent idempotency_keys table and mat
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(
         withSqlite(upgraded, db =>
-            db.query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1").get()
+            db.query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq").all()
         )
-    ).toMatchObject({ detail: expect.stringContaining('"from":36,"to":37') });
+    ).toMatchObject([
+        { detail: expect.stringContaining('"from":36,"to":37') },
+        { detail: expect.stringContaining('"from":37,"to":38') },
+        { detail: expect.stringContaining('"from":38,"to":39') },
+    ]);
 
     const actual = withSqlite(
         upgraded,
@@ -790,4 +804,63 @@ test('v36 upgrades cleanly to v37 with persistent idempotency_keys table and mat
         .map(({ type, name, tbl_name }) => ({ type, name, tbl_name }))
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     expect(actual).toEqual(expected);
+});
+
+test('v37 gains an empty task history and keeps its tasks', async () => {
+    const { directory } = v9Fixture();
+    const current = await BackendStore.openSqlite(directory);
+    withSqlite(current, db => db.exec('DROP TABLE task_events; PRAGMA user_version=37;'));
+    await current.close();
+
+    const upgraded = await BackendStore.openSqlite(directory);
+    cleanup.push(() => upgraded.close());
+    expect(versionOf(join(directory, 'backend.sqlite'))).toBe(SCHEMA_VERSION);
+    expect(versionOf(upgraded.upgradeBackup!)).toBe(37);
+    const ada = await upgraded.db.read(tx => upgraded.authenticate(tx, 'ada-token'));
+    const tasks = new BackendTasks(upgraded);
+    const [task] = (await upgraded.db.read(tx => tasks.board(tx, ada, 'space_web'))).tasks;
+    expect((await upgraded.db.read(tx => tasks.detail(tx, ada, 'space_web', task!.id))).events).toEqual([]);
+    await upgraded.db.write(tx => tasks.update(tx, ada, 'space_web', task!.id, { priority: 'high' }));
+    expect((await upgraded.db.read(tx => tasks.detail(tx, ada, 'space_web', task!.id))).events).toMatchObject([
+        { kind: 'edited', field: 'priority', to: 'high', actor: { kind: 'user', userId: 'usr_ada' } },
+    ]);
+});
+
+test('v38 preserves ordered file outputs and accepts URL outputs after reopening', async () => {
+    const { directory } = v9Fixture();
+    const current = await BackendStore.openSqlite(directory);
+    withSqlite(current, db =>
+        db.exec(`
+        DROP TABLE task_references;
+        CREATE TABLE task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL,
+            folderId TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(taskId, position));
+        INSERT INTO task_references VALUES ('tsk_1',0,'app','src/'), ('tsk_1',1,'app','README.md');
+        PRAGMA user_version=38;
+    `)
+    );
+    await current.close();
+    const upgraded = await BackendStore.openSqlite(directory);
+    expect(versionOf(upgraded.upgradeBackup!)).toBe(38);
+    const ada = await upgraded.db.read(tx => upgraded.authenticate(tx, 'ada-token'));
+    const tasks = new BackendTasks(upgraded);
+    const before = await upgraded.db.read(tx => tasks.detail(tx, ada, 'space_web', 'tsk_1'));
+    expect(before.task.references).toEqual([
+        { folderId: 'app', path: 'src/' },
+        { folderId: 'app', path: 'README.md' },
+    ]);
+    await upgraded.db.write(tx =>
+        tasks.update(tx, ada, 'space_web', 'tsk_1', {
+            references: [...before.task.references, { kind: 'url', url: 'https://example.com/build', title: 'Build' }],
+        })
+    );
+    await upgraded.close();
+    const reopened = await BackendStore.openSqlite(directory);
+    cleanup.push(() => reopened.close());
+    expect(
+        (await reopened.db.read(tx => new BackendTasks(reopened).detail(tx, ada, 'space_web', 'tsk_1'))).task.references
+    ).toEqual([
+        { folderId: 'app', path: 'src/' },
+        { folderId: 'app', path: 'README.md' },
+        { kind: 'url', url: 'https://example.com/build', title: 'Build' },
+    ]);
 });

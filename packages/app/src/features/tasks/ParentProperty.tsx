@@ -25,6 +25,8 @@ export interface ParentPropertyProps {
     onChange?: (parentId: TaskId | null) => void;
     /** What the pill says for a parent that is set but not known: it is not on the board, it is being read. */
     unknownText?: string;
+    /** Render without a pill border (used when placed directly above the task title). */
+    isBorderless?: boolean;
 }
 
 /**
@@ -40,6 +42,7 @@ export function ParentProperty({
     candidates = [],
     onChange,
     unknownText = 'Parent is not on the board',
+    isBorderless = false,
 }: ParentPropertyProps) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [anchor, setAnchor] = useState<Element | null>(null);
@@ -82,6 +85,7 @@ export function ParentProperty({
                     isDisabled={candidates.length === 0}
                     disabledReason={hasParent ? undefined : m.desktop_workspace_no_task_to_put_it_under()}
                     isStatic={!onChange}
+                    isBorderless={isBorderless}
                     onPress={openPicker}
                 />
                 {picker}
@@ -96,6 +100,7 @@ export function ParentProperty({
                 name={m.desktop_workspace_parent()}
                 text={text}
                 icon={icon}
+                isBorderless={isBorderless}
                 onPress={() => onOpen?.(parent.id)}
             />
         );
@@ -109,6 +114,7 @@ export function ParentProperty({
                     name={m.desktop_workspace_parent()}
                     text={text}
                     icon={icon}
+                    isBorderless={isBorderless}
                     onPress={openPicker}
                 />
                 {picker}
@@ -118,7 +124,13 @@ export function ParentProperty({
     return (
         <>
             <MenuTrigger>
-                <PropertyPill ref={trigger} name={m.desktop_workspace_parent()} text={text} icon={icon} />
+                <PropertyPill
+                    ref={trigger}
+                    name={m.desktop_workspace_parent()}
+                    text={text}
+                    icon={icon}
+                    isBorderless={isBorderless}
+                />
                 <Popover placement="bottom start" spacing="xs">
                     <Menu aria-label={m.desktop_workspace_parent()} size="sm">
                         <MenuItem

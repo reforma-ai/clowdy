@@ -13,18 +13,17 @@ import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
 import { openEffects } from '../openWith';
 import { branchMergeOptions, openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
-import { cachedBranchListing } from './branchListings';
-import { CreatePullRequest } from './CreatePullRequest';
+import { CreatePullRequest, usePullRequestCreation } from './CreatePullRequest';
 import {
     commitsWords,
     createRepositoryButton,
     githubBaseName,
     isFetchFirst,
-    isProtectedBranch,
     lastFetchedWords,
     remoteActions,
     type SyncView,
     syncButton,
+    syncIntegration,
 } from './changesActions';
 import { forgeWords } from './forgeWords';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
@@ -99,18 +98,18 @@ function SyncWords({ label, line, tone }: SyncCopy) {
 export function RemoteMenu({
     facts,
     checkoutBranch,
-    protectedBranch,
     folderPath,
     github,
     showPullRequestActions,
+    hasOpenPullRequest,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
-    protectedBranch?: string;
     /** The folder's path, whose last part is the name Publish repository offers for the repository. */
     folderPath: string;
     github?: { url: string; access: GitHubAccessController };
     showPullRequestActions?: boolean;
+    hasOpenPullRequest?: boolean;
 }) {
     const root = useRootStore();
     const transport = usePlaceTransport();
@@ -122,52 +121,60 @@ export function RemoteMenu({
     const githubPopoverId = useId();
     const status = facts.status.value;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
-    const switching = facts.switching;
-    useEffect(() => () => mergeRequest.current?.abort(), [facts, current, switching, transport]);
+    const baseName = status?.isRepository ? githubBaseName(status.base) : undefined;
+    const { changingBase, switching } = facts;
+    useEffect(
+        () => () => mergeRequest.current?.abort(),
+        [facts, current, baseName, changingBase, switching, transport]
+    );
     const normalView =
         createRepositoryButton(status, facts.key.workspaceId, repository.creating) ??
         syncButton(status, remote.running, now, remote.syncPhase);
-    const hasOrigin = status?.isRepository === true && status.origin;
-    const baseStatus = status?.isRepository === true ? status.base : undefined;
-    const baseName = baseStatus ? githubBaseName(baseStatus) : undefined;
-    const cachedListing = cachedBranchListing(transport, facts.key);
-    const hasLocalTargetBase =
-        baseName !== undefined &&
-        (!cachedListing?.isRepository ||
-            Boolean(cachedListing.truncated) ||
-            cachedListing.local.some(branch => branch.name === baseName));
-    const targetBase =
-        facts.key.workspaceId &&
-        hasLocalTargetBase &&
-        baseName !== current &&
-        baseStatus?.state === 'ready' &&
-        baseStatus.name !== current
-            ? baseName
-            : undefined;
-    const baseProtected = isProtectedBranch({
-        branch: targetBase,
-        protectedBranch,
-        hasOrigin,
+    const githubRepository = status?.isRepository === true && status.origin ? github : undefined;
+    const accessSwitching = githubRepository?.access.switching !== undefined;
+    const requestActions = usePullRequestCreation({
+        facts,
+        inline: !!githubRepository,
+        accessSwitching,
     });
-    const mergePrimary =
-        normalView?.kind === 'fetch' &&
-        targetBase !== undefined &&
-        !baseProtected &&
-        baseStatus?.state === 'ready' &&
-        baseStatus.ahead > 0 &&
+    const { generation } = requestActions;
+    const recommendation =
+        !hasOpenPullRequest &&
+        !accessSwitching &&
+        !remote.busy &&
+        !switching &&
         !facts.status.stale &&
-        !facts.status.loading;
+        !facts.status.loading &&
+        !facts.pullRequest.stale &&
+        !facts.pullRequest.loading
+            ? syncIntegration(
+                  status,
+                  facts.github,
+                  normalView,
+                  !!showPullRequestActions && !!generation && !generation.disabled
+              )
+            : undefined;
     const view: SyncView | undefined =
-        facts.changingBase && normalView
+        changingBase && normalView
             ? {
                   kind: 'running',
                   get label() {
                       return m.desktop_conversation_changing_base();
                   },
               }
-            : mergePrimary && normalView && targetBase
-              ? { ...normalView, label: m.desktop_git_merge_into_target({ branch: targetBase }), action: undefined }
-              : normalView;
+            : recommendation?.action === 'generate' && generation?.count
+              ? {
+                    kind: 'generate',
+                    label: generation.label,
+                    line: m.desktop_git_commits_into_base({ commits: generation.count, branch: recommendation.branch }),
+                }
+              : recommendation?.action === 'merge'
+                ? {
+                      kind: 'merge',
+                      label: m.desktop_git_merge_into_target({ branch: recommendation.branch }),
+                      line: status?.isRepository ? lastFetchedWords(status.lastFetchedAt, now) : undefined,
+                  }
+                : normalView;
 
     const failure = remote.failure;
     useEffect(() => {
@@ -186,13 +193,8 @@ export function RemoteMenu({
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
-    const githubRepository = hasOrigin ? github : undefined;
     const pullRequest = showPullRequestActions && (
-        <CreatePullRequest
-            facts={facts}
-            inline={!!githubRepository}
-            accessSwitching={githubRepository?.access.switching !== undefined}
-        />
+        <CreatePullRequest actions={requestActions} inline={!!githubRepository} />
     );
     const { running, notice } = remote;
     const creating = facts.creatingPullRequest;
@@ -201,7 +203,7 @@ export function RemoteMenu({
         running === undefined &&
         !initializing &&
         !facts.changingBase &&
-        (creating || (!mergePrimary && view.action === undefined) || facts.switching);
+        (creating || (!recommendation && view.action === undefined) || facts.switching);
     const offHint = creating
         ? m.desktop_git_request_creating({ request: forgeWords(facts.provider).request })
         : facts.switching
@@ -219,16 +221,11 @@ export function RemoteMenu({
     };
 
     const run = (key: string) => {
-        if (key === 'merge-from' || key === 'merge-into' || key === 'merge-into-base') {
-            if (key === 'merge-into-base' && !targetBase) return;
+        if (key === 'merge-from' || key === 'merge-into') {
             const options = branchMergeOptions(facts, transport, checkoutBranch);
             if (options && !facts.switching && !facts.creatingPullRequest) {
                 mergeRequest.current?.abort();
-                if (key === 'merge-into-base' && targetBase) {
-                    const request = new AbortController();
-                    mergeRequest.current = request;
-                    void openBaseMerge(options, targetBase, request.signal);
-                } else openBranchMergeDialog({ ...options, direction: key === 'merge-from' ? 'from' : 'into' });
+                openBranchMergeDialog({ ...options, direction: key === 'merge-from' ? 'from' : 'into' });
             }
         } else if (key === 'push') {
             if (
@@ -263,7 +260,7 @@ export function RemoteMenu({
                 aria-describedby={detail ? detailId : undefined}
                 // Keep the tooltip wrapper mounted so changing the action does not drop button focus.
                 tooltip={tooltip}
-                tooltipDisabled={(!mergePrimary && !diverged) || facts.changingBase || running !== undefined}
+                tooltipDisabled={(!recommendation && !diverged) || facts.changingBase || running !== undefined}
                 tooltipPlacement="bottom"
                 onPress={() => {
                     if (creating || facts.switching || facts.changingBase) return;
@@ -275,8 +272,15 @@ export function RemoteMenu({
                             folderPath,
                             openSettings: () => root.ui.openSettings('source-control'),
                         });
-                    else if (mergePrimary) run('merge-into-base');
-                    else if (view.action === 'sync') sync();
+                    else if (view.kind === 'generate') generation?.run();
+                    else if (view.kind === 'merge' && recommendation) {
+                        const options = branchMergeOptions(facts, transport, checkoutBranch);
+                        if (!options) return;
+                        mergeRequest.current?.abort();
+                        const request = new AbortController();
+                        mergeRequest.current = request;
+                        void openBaseMerge(options, recommendation.branch, request.signal);
+                    } else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
                 // Everything in the menu is of a repository: the folder that is none has the one button.

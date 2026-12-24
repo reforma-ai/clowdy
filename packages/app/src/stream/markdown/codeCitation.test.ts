@@ -74,6 +74,13 @@ describe('isFilePathLike', () => {
         expect(isFilePathLike('.next/dev/types/**/*.ts')).toBe(false);
         expect(isFilePathLike('src/**/*.{ts,tsx}')).toBe(false);
     });
+
+    it('leaves paths with omitted segments as code', () => {
+        expect(isFilePathLike('/_s/build/js/theme/...')).toBe(false);
+        expect(isFilePathLike('C:\\work\\…')).toBe(false);
+        expect(isFilePathLike('src/.../index.ts')).toBe(false);
+        expect(isFilePathLike('/_s/build/js/theme/logo...svg')).toBe(true);
+    });
 });
 
 describe('parseCodeFenceInfo', () => {

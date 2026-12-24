@@ -3,7 +3,7 @@ import { STOPPED_TOOL } from '@clowdy/protocol';
 
 import { couldBeQuotaBannerPrefix, parseQuotaBanner } from './failure';
 
-import type { CacheUsage, ToolImageData } from '@clowdy/protocol';
+import type { CacheUsage, ToolImageData, WorkPlanStep } from '@clowdy/protocol';
 import type { EngineEvent } from '../types';
 
 /*
@@ -889,4 +889,33 @@ export class Gauges {
 
         return [event];
     }
+}
+
+/** Keep provider checklist snapshots compact in the run and event feed. */
+export function workPlanOf(
+    entries: readonly { content: string; status: string }[],
+    id?: string
+): Extract<EngineEvent, { type: 'work_plan' }> {
+    const key =
+        id !== undefined && (id.length > 256 || id.startsWith('sha256:'))
+            ? `sha256:${createHash('sha256').update(id).digest('hex')}`
+            : id;
+    return {
+        type: 'work_plan',
+        plan: {
+            ...(key !== undefined && { id: key }),
+            steps: entries.slice(0, 32).flatMap<WorkPlanStep>(({ content, status }) => {
+                const title = content.trim().slice(0, 500);
+                if (!title) return [];
+                switch (status) {
+                    case 'completed':
+                    case 'in_progress':
+                    case 'cancelled':
+                        return [{ title, status }];
+                    default:
+                        return [{ title, status: 'pending' }];
+                }
+            }),
+        },
+    };
 }

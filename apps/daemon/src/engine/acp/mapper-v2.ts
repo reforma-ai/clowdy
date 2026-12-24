@@ -1,6 +1,7 @@
 import {
     BackgroundWork,
     ContentBlock,
+    PlanUpdateContent,
     SessionUpdate,
     ToolCallContent,
 } from '@agentclientprotocol/sdk/experimental/v2/unstable';
@@ -19,6 +20,7 @@ import {
     QuotaBannerFilter,
     Thought,
     ToolLedger,
+    workPlanOf,
 } from './mapper-core';
 import { TIMED_TOOLS, timingOf } from './timed';
 
@@ -219,6 +221,15 @@ export class UpdateMapperV2 {
             return this.tool({ toolCallId: update.toolCallId }, update.content);
         }
 
+        if (SessionUpdate.isPlanUpdate(update)) {
+            const { plan } = update;
+            return [workPlanOf(PlanUpdateContent.isItems(plan) ? plan.entries : [], plan.planId)];
+        }
+
+        if (SessionUpdate.isPlanRemoved(update)) {
+            return [workPlanOf([], update.planId)];
+        }
+
         if (SessionUpdate.isTerminalUpdate(update)) {
             if (update.command) {
                 this.commands.set(update.terminalId, update.command);
@@ -240,7 +251,6 @@ export class UpdateMapperV2 {
             this.gauges.setConfigOptions(update.configOptions);
         }
 
-        // Plans, commands, modes, titles and notices: nothing the runtime shows. The background work of the session is `background`'s.
         return [];
     }
 

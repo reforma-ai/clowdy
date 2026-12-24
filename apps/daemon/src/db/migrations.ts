@@ -1274,4 +1274,28 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 73,
+        up(db) {
+            db.run(`
+                CREATE TABLE task_events (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                    actor TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    field TEXT,
+                    from_value TEXT,
+                    to_value TEXT,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX task_events_task_time ON task_events(task_id, created_at);
+            `);
+        },
+    },
+    {
+        version: 74,
+        up(db) {
+            db.run('ALTER TABLE runs ADD COLUMN work_plan TEXT');
+        },
+    },
 ];

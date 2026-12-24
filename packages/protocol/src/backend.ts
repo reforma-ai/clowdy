@@ -6,7 +6,16 @@ import type {
     BackendTaskRetentionPreview,
     BackendTaskRetentionSettings,
 } from './backendSettings';
-import type { AiMember, Run, TaskAssignee, TaskEstimate, TaskPriority, TaskStatusCategory } from './domain';
+import type {
+    AiMember,
+    Run,
+    TaskAssignee,
+    TaskEstimate,
+    TaskEventField,
+    TaskEventKind,
+    TaskPriority,
+    TaskStatusCategory,
+} from './domain';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -369,11 +378,20 @@ export interface BackendTaskLabel {
     name: string;
     color: string;
 }
-/** A path relative to a logical Space folder; workers map the folder to a checkout. */
-export interface BackendTaskReference {
-    folderId: BackendFolderId;
-    path: string;
-}
+/** A task output on a Space: a path relative to a logical Space folder, or an HTTP(S) URL (PR/link). */
+export type BackendTaskReference =
+    | {
+          kind?: 'file';
+          folderId: BackendFolderId;
+          path: string;
+      }
+    | {
+          kind: 'url';
+          url: string;
+          title?: string;
+      };
+
+export type BackendTaskOutput = BackendTaskReference;
 /** A machine-qualified place where the task's work lives. */
 export interface BackendTaskLocation extends BackendExecutionRef {
     id: string;
@@ -449,11 +467,22 @@ export interface BackendTaskAttachment {
     createdAt: number;
     createdBy: BackendActor;
 }
+export interface BackendTaskEvent {
+    id: string;
+    taskId: string;
+    actor: BackendActor;
+    kind: TaskEventKind;
+    field?: TaskEventField;
+    from?: string;
+    to?: string;
+    createdAt: number;
+}
 export interface BackendTaskDetail {
     task: BackendTask;
     statusCategory?: TaskStatusCategory;
     comments: BackendTaskComment[];
     attachments?: BackendTaskAttachment[];
+    events?: BackendTaskEvent[];
     children: string[];
     dependents: string[];
 }

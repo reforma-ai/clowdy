@@ -1,3 +1,4 @@
+import { reaction } from 'mobx';
 import { useEffect, useRef, useState } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -77,7 +78,25 @@ export function useTaskComments(taskId: TaskId): { state: TaskComments; retry: (
     const root = useRootStore();
     const project = useProjectState();
     const transport = useOptionalPlaceTransport({ projectId: project.id }) ?? root.transport;
-    const revision = project.commentsRevision(taskId);
+    const directRevision =
+        project.commentsRevision(taskId) +
+        (project.source && typeof project.eventsRevision === 'function' ? project.eventsRevision(taskId) : 0);
+    const [observedRevision, setObservedRevision] = useState(0);
+
+    useEffect(
+        () =>
+            reaction(
+                () =>
+                    project.commentsRevision(taskId) +
+                    (project.source && typeof project.eventsRevision === 'function'
+                        ? project.eventsRevision(taskId)
+                        : 0),
+                () => setObservedRevision(value => value + 1)
+            ),
+        [project, taskId]
+    );
+
+    const revision = directRevision + observedRevision;
     const [result, setResult] = useState<{ taskId: TaskId; state: TaskComments }>();
     const [attempt, setAttempt] = useState(0);
     // The task whose comments are on show: a read for another change of its comments waits less than the first read.

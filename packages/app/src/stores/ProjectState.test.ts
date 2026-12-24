@@ -741,6 +741,41 @@ describe('ProjectState', () => {
             expect(state.commentsRevision('t-25')).toBe(before + 1);
         });
 
+        it('bumps eventsRevision on task.event.added, task.upserted, task.deleted, and snapshot reloads', async () => {
+            const { state, transport } = await loadedProject();
+            const before24 = state.eventsRevision('t-24');
+            const before25 = state.eventsRevision('t-25');
+
+            state.applyEvent(
+                event(1001, {
+                    type: 'task.event.added',
+                    event: {
+                        id: 'evt_1',
+                        taskId: 't-24',
+                        actor: { kind: 'user' },
+                        kind: 'edited',
+                        field: 'description',
+                        createdAt: 1,
+                    },
+                })
+            );
+            expect(state.eventsRevision('t-24')).toBe(before24 + 1);
+            expect(state.eventsRevision('t-25')).toBe(before25);
+
+            state.applyEvent(
+                event(1002, { type: 'task.upserted', task: { ...state.tasks.get('t-24')!, title: 'Updated' } })
+            );
+            expect(state.eventsRevision('t-24')).toBe(before24 + 2);
+            expect(state.eventsRevision('t-25')).toBe(before25);
+
+            state.applyEvent(event(1003, { type: 'task.deleted', taskId: 't-25' }));
+            expect(state.eventsRevision('t-25')).toBe(before25 + 1);
+
+            const beforeReload = state.eventsRevision('t-24');
+            state.applySnapshot(await transport.getProjectSnapshot(state.id));
+            expect(state.eventsRevision('t-24')).toBeGreaterThan(beforeReload);
+        });
+
         it('does not count an event the snapshot already holds', async () => {
             const { state } = await loadedProject();
             const before = state.commentsRevision('t-24');

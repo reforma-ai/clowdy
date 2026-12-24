@@ -237,6 +237,28 @@ const PAGE = (project: string, page: number, state = 'all', size = 100) =>
 const NESTED = 'acme%2Fplatform%2Fapp';
 
 withStandIns('GitLab merge request of a branch', () => {
+    test('reads protection for a comparison branch in a nested project', async () => {
+        const machine = new GitLabStandIn();
+        const { path, place } = repoOn('git@gitlab.com:acme/platform/app.git');
+        git(path, 'branch', 'release/next', 'main');
+        const tip = git(path, 'rev-parse', 'release/next');
+        place.folder.settings = { baseBranch: 'release/next' };
+        machine.signIn('gitlab.com');
+        machine.reply('gitlab.com', LIST(NESTED), []);
+        machine.reply('gitlab.com', `projects/${NESTED}`, { default_branch: 'main' });
+        machine.reply('gitlab.com', `projects/${NESTED}/repository/branches/release%2Fnext`, {
+            name: 'release/next',
+            protected: true,
+            commit: { id: tip },
+        });
+
+        expect(await machine.pullRequests.read(place, true, 'release/next')).toMatchObject({
+            provider: 'gitlab',
+            defaultBranch: 'main',
+            requestDestination: { name: 'release/next', commit: tip, protection: 'protected' },
+        });
+    });
+
     test('reads a nested group project on GitLab.com with its target branch, approvals, mergeability and jobs', async () => {
         const gitlab = new GitLabStandIn();
         const { place, head } = repoOn('git@gitlab.com:acme/platform/app.git');

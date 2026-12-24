@@ -7,7 +7,7 @@ import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, AttentionCircle, Broom } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { reaction, runInAction } from 'mobx';
-import { use, useEffect, useMemo, useState } from 'react';
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
@@ -40,14 +40,17 @@ export function FolderWorktreesList({
     const projectId = project.id;
     const [tidy, setTidy] = useState(false);
     const [selected, setSelected] = useState<ReadonlySet<string>>();
+    const footer = useRef<HTMLDivElement>(null);
+    const footerFocused = useRef(false);
     const root = useRootStore();
     const modal = use(ModalContext)?.modal;
     const resolvedDaemonId = root.resolveDaemonId({ projectId });
     const read = useProjectWorktrees(projectId, true, resolvedDaemonId);
     const [cleanupRead, setCleanupRead] = useState<ProjectWorktrees>();
     // Hold the preview the person selected from. A background refresh must not replace a selected checkout.
-    const { folders, snapshot, failed } = cleanupRead ?? read;
-    const { reload } = read;
+    const { folders } = cleanupRead ?? read;
+    const snapshot = cleanupRead?.snapshot;
+    const { failed, refreshing, reload } = read;
     const listedFolders = read.folders;
     useEffect(() => {
         const ids = new Set(
@@ -70,6 +73,7 @@ export function FolderWorktreesList({
         );
     }, [listedFolders, projectId, reload, root]);
     const exitTidy = () => {
+        footerFocused.current = false;
         setTidy(false);
         setCleanupRead(undefined);
         setSelected(undefined);
@@ -108,6 +112,23 @@ export function FolderWorktreesList({
                 safe: !!snapshot && eligible(row, group.folderId, snapshot),
             }))
     );
+    let cleanupDisabledReason: string | undefined;
+    if (tidy) {
+        if (refreshing) cleanupDisabledReason = m.desktop_workspace_tidy_checking();
+        else if (failed) cleanupDisabledReason = m.desktop_workspace_tidy_check_failed();
+        else if (!cleanupRead) cleanupDisabledReason = m.desktop_workspace_tidy_checking();
+        else if (choices.length === 0) {
+            cleanupDisabledReason = groups?.some(({ group }) => group.worktrees.some(canRemove))
+                ? m.desktop_workspace_tidy_select_worktrees()
+                : m.desktop_workspace_tidy_no_removable_worktrees();
+        }
+    }
+    useLayoutEffect(() => {
+        if (footerFocused.current && document.activeElement === document.body) {
+            // Button swaps its focusable tooltip trigger and native button when availability changes.
+            footer.current?.querySelector<HTMLElement>('[role="button"], button')?.focus();
+        }
+    }, [cleanupDisabledReason]);
 
     const leaveSettings = () => {
         // The destination chat takes focus, so Settings must not restore focus to its trigger after closing.
@@ -215,7 +236,7 @@ export function FolderWorktreesList({
                                               })
                                 }
                                 selection={
-                                    tidy
+                                    cleanupRead
                                         ? {
                                               isSelected: row => selection.has(keyOf(group.folderId, row.path)),
                                               onChange: (row, checked) => {
@@ -236,20 +257,7 @@ export function FolderWorktreesList({
             </div>
             {headerTarget &&
                 createPortal(
-                    <Button
-                        color="contrast"
-                        size="sm"
-                        isDisabled={!tidy && (!groups || !snapshot || failed || read.refreshing)}
-                        onPress={() => {
-                            if (tidy) {
-                                exitTidy();
-                            } else {
-                                setCleanupRead(read);
-                                setSelected(defaults);
-                                setTidy(true);
-                            }
-                        }}
-                    >
+                    <Button color="contrast" size="sm" onPress={() => (tidy ? exitTidy() : setTidy(true))}>
                         {tidy ? <ArrowLeft aria-hidden="true" /> : <Broom aria-hidden="true" />}
                         {tidy ? m.desktop_workspace_exit_tidy_up() : m.desktop_workspace_tidy_up()}
                     </Button>,
@@ -258,13 +266,23 @@ export function FolderWorktreesList({
             {tidy &&
                 footerTarget &&
                 createPortal(
-                    <div className={styles.footer}>
+                    <div
+                        ref={footer}
+                        className={styles.footer}
+                        onFocusCapture={() => {
+                            footerFocused.current = true;
+                        }}
+                        onBlurCapture={() => {
+                            footerFocused.current = false;
+                        }}
+                    >
                         <Button
                             color="danger"
                             fullWidth
-                            isDisabled={!choices.length || !snapshot || failed || read.refreshing}
+                            isDisabled={cleanupDisabledReason !== undefined}
+                            disabledReason={cleanupDisabledReason}
                             onPress={() => {
-                                if (!snapshot) return;
+                                if (!snapshot || cleanupDisabledReason) return;
                                 confirmTidyWorktrees({
                                     root,
                                     project,
@@ -275,7 +293,7 @@ export function FolderWorktreesList({
                                 });
                             }}
                         >
-                            {m.desktop_workspace_remove_worktree_count({ count: choices.length })}…
+                            {`${m.desktop_workspace_remove_worktree_count({ count: choices.length })}…`}
                         </Button>
                     </div>,
                     footerTarget

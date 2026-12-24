@@ -1092,17 +1092,46 @@ export const MAX_TASK_REFERENCES = 50;
 /** How long the path of one reference is, at most. */
 export const MAX_TASK_REFERENCE_PATH = 1000;
 
-/**
- * A file or folder of the space that a task points at: the plan or research the work starts from, a spec, the code it changes. The task panel lists them and a press
- * opens each, and an agent started on the task is told where they are. It names the folder, not a machine path, so it keeps working when the space is opened on another
- * machine.
- */
-export interface TaskReference {
-    /** The folder of the space that holds it. */
-    folderId: FolderId;
-    /** Where it is inside the folder: `/`-separated, with no leading slash and no `.` or `..` part; a trailing `/` marks a folder. */
-    path: string;
+/** How long a URL output or its title is, at most. */
+export const MAX_TASK_OUTPUT_URL = 2048;
+export const MAX_TASK_OUTPUT_TITLE = 200;
+
+/** Checks that a task output URL is HTTP(S), has a hostname, and embeds no credentials. */
+export function isSafeTaskOutputUrl(value: string): boolean {
+    try {
+        const parsed = new URL(value);
+        return (
+            (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+            Boolean(parsed.hostname) &&
+            !parsed.username &&
+            !parsed.password
+        );
+    } catch {
+        return false;
+    }
 }
+
+/**
+ * A deliverable or pointer attached to a task (`Outputs`): either a repo-relative file/folder in a Space folder,
+ * or an HTTP(S) URL (such as a pull request or external link).
+ */
+export type TaskReference =
+    | {
+          kind?: 'file';
+          /** The folder of the space that holds it. */
+          folderId: FolderId;
+          /** Where it is inside the folder: `/`-separated, with no leading slash and no `.` or `..` part; a trailing `/` marks a folder. */
+          path: string;
+      }
+    | {
+          kind: 'url';
+          /** An HTTP(S) URL (such as a pull request or external link) without embedded credentials. */
+          url: string;
+          /** Optional display title for the link. */
+          title?: string;
+      };
+
+export type TaskOutput = TaskReference;
 
 /**
  * The name of the label that says a task is not finished and waits for a decision or input only the person can give. Every project has it: the daemon makes it
@@ -1220,6 +1249,35 @@ export interface TaskComment {
     editedAt?: number;
 }
 
+export type TaskEventField =
+    | 'title'
+    | 'description'
+    | 'status'
+    | 'priority'
+    | 'estimate'
+    | 'assignee'
+    | 'parent'
+    | 'labels'
+    | 'dependencies'
+    | 'references';
+
+export type TaskEventKind = 'created' | 'edited' | 'archived' | 'restored';
+
+/** A durable, attributed entry in a task's chronological timeline (creation, field edits, archive/restore). */
+export interface TaskEvent {
+    id: string;
+    taskId: TaskId;
+    actor: Actor;
+    kind: TaskEventKind;
+    /** Which field changed when `kind === 'edited'`. */
+    field?: TaskEventField;
+    /** Human-readable previous value when applicable (status name, priority, assignee, etc.). */
+    from?: string;
+    /** Human-readable new value when applicable. */
+    to?: string;
+    createdAt: number;
+}
+
 /**
  * A file a task keeps: the bytes are the daemon's, the task is the owner of the link. Attachments are not on `Task` and not in the project snapshot:
  * a client reads them from `TaskDetail.attachments` and follows `task.attachment.upserted` and `task.attachment.deleted` after that.
@@ -1305,6 +1363,17 @@ export function shownRunReason(run: Pick<Run, 'status' | 'awaitingUser' | 'statu
     return shownRunStatus(run) === run.status ? run.statusReason : 'Waiting for you';
 }
 
+export interface WorkPlanStep {
+    title: string;
+    status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+}
+
+export interface WorkPlan {
+    /** The provider's checklist ID, when it distinguishes checklists within a session. */
+    id?: string;
+    steps: WorkPlanStep[];
+}
+
 export interface Run {
     id: RunId;
     projectId: ProjectId;
@@ -1372,6 +1441,8 @@ export interface Run {
      * list. Absent when nothing is open, which is how most runs stay.
      */
     background?: BackgroundItem[];
+    /** Latest structured checklist reported by the run's own agent while working. */
+    workPlan?: WorkPlan;
     /**
      * Set while a question or a request for permission of the run is open to the person, whatever the run's status: a run that works is parked in
      * `waiting_user` for it, but one whose agent asks while the session rests for its background work (a turn the agent started by itself, a sub-agent

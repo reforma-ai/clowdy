@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -219,6 +220,71 @@ describe('ConversationView, the states of the stream', () => {
 describe('ConversationView, the live line', () => {
     const resting = (): Run => ({ ...runOf('r-na-02'), status: 'waiting_background' });
     const line = 'Waiting for background work…';
+
+    it('replaces the working line with a live checklist and restores it when the checklist clears', async () => {
+        const run = runOf('r-orch-1');
+        const stream = await streamOf(run.id);
+        runInAction(() => stream.truncate(0));
+        const group = () =>
+            container.querySelector(`[role="group"][aria-label="${m.desktop_conversation_work_progress()}"]`);
+        const working = () =>
+            container.querySelector(`[role="status"][aria-label="${m.desktop_conversation_working()}"]`);
+        const first = { title: 'Implement the change', status: 'in_progress' } as const;
+        const second = { title: 'Verify the change', status: 'pending' } as const;
+
+        await draw({ run, stream });
+        expect(working()).not.toBeNull();
+
+        await draw({ run: { ...run, workPlan: { steps: [first, second] } }, stream });
+        const toggle = group()?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+        expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+        expect(toggle?.textContent).toContain(first.title);
+        expect(working()).toBeNull();
+        await act(async () => toggle?.click());
+        expect(group()?.querySelector('[role="grid"]')?.textContent).toContain(second.title);
+
+        await draw({
+            run: {
+                ...run,
+                workPlan: {
+                    steps: [
+                        { ...first, status: 'completed' },
+                        { ...second, status: 'in_progress' },
+                    ],
+                },
+            },
+            stream,
+        });
+        expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+        expect(group()?.querySelector('[aria-current="step"]')?.textContent).toContain(second.title);
+
+        await draw({ run: { ...run, workPlan: { steps: [] } }, stream });
+        expect(group()).toBeNull();
+        expect(working()).not.toBeNull();
+    });
+
+    it('updates the latest child-agent status while the parent checklist stays the same', async () => {
+        const run: Run = {
+            ...runOf('r-orch-1'),
+            workPlan: { steps: [{ title: 'Run the integration checks', status: 'in_progress' }] },
+        };
+        const stream = await streamOf(run.id);
+        const review = {
+            ...runOf('r-na-02'),
+            summary: 'Review the integration changes',
+            activeSince: Date.now(),
+        };
+        const group = () =>
+            container.querySelector(`[role="group"][aria-label="${m.desktop_conversation_work_progress()}"]`);
+        const setRun = (run: Run) => act(async () => runInAction(() => store.selectedProject!.runs.set(run.id, run)));
+
+        await setRun(review);
+        await draw({ run, stream });
+        expect(group()?.textContent).toContain(`${review.summary}${m.desktop_status_working()}`);
+
+        await setRun({ ...review, status: 'succeeded', finishedAt: Date.now() });
+        expect(group()?.textContent).toContain(`${review.summary}${m.desktop_conversation_done()}`);
+    });
 
     it('says that a run rests for its background work when the page was given the words, and does not when it was not', async () => {
         await draw({ run: resting(), stream: await streamOf('r-na-02'), backgroundLine: line });

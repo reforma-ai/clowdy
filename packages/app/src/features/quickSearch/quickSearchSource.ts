@@ -5,13 +5,14 @@ import { compareDocs } from '../files/docsScope';
 import { filesManagerOf as managerOf, showFilesTab, tabOf } from '../files/openInFiles';
 import { type ServerPlaceKey, serversOf } from '../servers/serversStore';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
+import { filterTasks, NO_FILTER } from '../tasks/taskView';
 import { foundChats } from './quickSearchChats';
 import { foundCommands } from './quickSearchServers';
 
 import type { FileManager } from '@clowdy/file-manager';
 import type { DocsTree, ProjectId } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
-import type { Found, FoundChat, FoundCommand, FoundDoc, QuickSearchSource } from './QuickSearchModel';
+import type { Found, FoundChat, FoundCommand, FoundDoc, FoundTask, QuickSearchSource } from './QuickSearchModel';
 
 /** The most files the daemon is asked for by the project's list: its own cap. */
 const FILE_LIMIT = 100;
@@ -65,7 +66,7 @@ export async function openFound(
     root: RootStore,
     projectId: ProjectId,
     place: Place,
-    found: Exclude<Found, FoundCommand | FoundChat | FoundDoc>
+    found: Exclude<Found, FoundCommand | FoundChat | FoundDoc | FoundTask>
 ): Promise<void> {
     // A worktree that is not made yet has no file to open (the palette lists none of it either).
     if (!isPlaceReady(place)) return;
@@ -118,7 +119,12 @@ const isNoise = (path: string) =>
  * tracks (`.briefback/acp/plan.md`, `.github/workflows/ci.yml`, `.eslintrc`) is found by its name though the tree does not show it, after the files that are not hidden where they match
  * alike: it is part of the project. The hidden files that only the tree knows (git ignores them: caches, `.DS_Store`, a local `.env`) are left out unless the tree shows them.
  */
-export function quickSearchSource(root: RootStore, project: ProjectState, place: Place): QuickSearchSource {
+export function quickSearchSource(
+    root: RootStore,
+    project: ProjectState,
+    place: Place,
+    spaceProject = project
+): QuickSearchSource {
     const projectId = project.id;
     const { folder } = place;
     const workspaceId = place.workspace?.id;
@@ -142,7 +148,7 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
 
     const placeServers = () => {
         if (!serverStore || !serverKey) return undefined;
-        // Callers such as `ReferencePicker` use `quickSearchSource(...).files(...)` without calling `dispose()`.
+        // File-only callers may invoke `quickSearchSource(...).files(...)` without calling `dispose()`.
         // Observe `ServersStore` lazily only when commands are actually queried so file-only callers never leak polling.
         if (!disposed && !releaseServers) releaseServers = serverStore.observe(serverKey);
 
@@ -150,6 +156,31 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
     };
 
     return {
+        tasks: query => {
+            const key = query.trim().toLowerCase();
+            const tasks = filterTasks([...spaceProject.tasks.values()], { ...NO_FILTER, query });
+
+            return tasks
+                .sort(
+                    (a, b) =>
+                        Number(b.key.toLowerCase() === key) - Number(a.key.toLowerCase() === key) ||
+                        b.updatedAt - a.updatedAt
+                )
+                .map(task => ({
+                    kind: 'task',
+                    id: `task:${task.id}`,
+                    task,
+                    status: spaceProject.statuses.find(status => status.id === task.statusId),
+                }));
+        },
+        tasksPending: () => {
+            const source = spaceProject.source;
+            return source ? !source.loaded && !source.unavailable : spaceProject.status === 'loading';
+        },
+        tasksError: () => {
+            const source = spaceProject.source;
+            return source && !source.loaded ? source.unavailable : undefined;
+        },
         commands: query => {
             const servers = placeServers();
 
@@ -274,7 +305,8 @@ export function quickSearchSource(root: RootStore, project: ProjectState, place:
                 }
             }
 
-            if (found.kind === 'chat') void openChat(root, project, root.projectUi(projectId), found.chatId);
+            if (found.kind === 'task') root.projectUi(spaceProject.id).openTask(found.task.id);
+            else if (found.kind === 'chat') void openChat(root, project, root.projectUi(projectId), found.chatId);
             else if (found.kind === 'doc')
                 void openFound(root, projectId, place, { kind: 'file', id: found.id, path: found.path });
             else void openFound(root, projectId, place, found);

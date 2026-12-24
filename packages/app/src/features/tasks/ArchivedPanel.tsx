@@ -8,7 +8,7 @@ import { type ReactNode, useState } from 'react';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { Markdown } from '../../stream/Markdown';
 import { type StreamLinks, StreamLinksContext } from '../../stream/StreamLinks';
-import { openRun as openRunInAgents } from '../chats/archiveChat';
+import { openChat, openRun as openRunInAgents } from '../chats/archiveChat';
 import styles from './ArchivedPanel.module.css';
 import { AssigneeProperty } from './AssigneeProperty';
 import { restoreTask } from './archiveActions';
@@ -23,10 +23,12 @@ import { EstimateProperty, PriorityProperty } from './PriorityProperty';
 import { PropertyPills } from './PropertyPill';
 import { ReferencesSection } from './ReferencesSection';
 import { StatusProperty } from './StatusProperty';
+import { buildSharedChatResolvers } from './sharedChatResolvers';
 import { ChecklistChip } from './TaskChips';
 import { taskNav } from './taskNav';
 import { checklistOf } from './taskTree';
-import { formatAgo } from './taskView';
+import { formatAgo, runsByTask } from './taskView';
+import { useTaskArtifacts } from './useTaskArtifacts';
 import { useTaskById, useTaskReadings } from './useTaskReadings';
 
 import type { Task } from '@clowdy/protocol';
@@ -58,6 +60,7 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
     const nav = taskNav(root, project, ui, { reveal: true });
     const { reading: parent } = useTaskById(task.parentId ?? null);
     const { readings: dependencies } = useTaskReadings(task.dependsOn);
+    const { state: artifacts, retry: retryArtifacts } = useTaskArtifacts(project.source ? null : task.id);
     const [isRestoring, setIsRestoring] = useState(false);
 
     const checklist = checklistOf(task);
@@ -67,8 +70,11 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
     // A key in the description is a chip that opens the task, as in a comment.
     const links: StreamLinks = { taskOfKey: key => project.taskOfKey(key), onOpenTask: id => nav.openTask(id) };
 
-    // The agent that wrote a comment opens in Agents, as it does from the panel of a task on the board.
+    // An agent that wrote a comment or event opens its chat (falling back to Agents when no chat exists).
     const openRun = (runId: string) => void openRunInAgents(root, project, ui, runId);
+    const openChatById = (chatId: string) => void openChat(root, project, ui, chatId);
+    const sharedChats = buildSharedChatResolvers(root, project, ui, project.source);
+    const taskRuns = runsByTask(project.runTaskLinks.values(), project.runs).get(task.id) ?? [];
 
     const restore = async () => {
         setIsRestoring(true);
@@ -94,9 +100,21 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
 
             <div className={panelStyles.body}>
                 <div className={panelStyles.top}>
-                    <Text variant="heading-3" className={styles.title}>
-                        {task.title}
-                    </Text>
+                    <div className={panelStyles.titleGroup}>
+                        <div className={panelStyles.parentRow}>
+                            <ParentProperty
+                                task={task}
+                                parent={above}
+                                statuses={project.statuses}
+                                isBorderless
+                                onOpen={id => nav.openTask(id)}
+                                unknownText={parentText(parent.status)}
+                            />
+                        </div>
+                        <Text variant="heading-3" className={styles.title}>
+                            {task.title}
+                        </Text>
+                    </div>
                     <div className={styles.state}>
                         <Chip shape="pill" tone="neutral">
                             {task.archivedAt === undefined
@@ -111,13 +129,6 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                         <AssigneeProperty task={task} source={project.source} />
                         <EstimateProperty estimate={task.estimate} />
                         <LabelsProperty task={task} />
-                        <ParentProperty
-                            task={task}
-                            parent={above}
-                            statuses={project.statuses}
-                            onOpen={id => nav.openTask(id)}
-                            unknownText={parentText(parent.status)}
-                        />
                         <DependenciesProperty
                             ids={task.dependsOn}
                             tasks={project.tasks}
@@ -142,14 +153,23 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                 <ReferencesSection
                     references={task.references ?? []}
                     folders={project.source ? project.referenceFolders : project.project.folders}
-                    canOpen={!project.source}
-                    isReadOnly
+                    artifacts={!project.source && artifacts.status === 'ready' ? artifacts.artifacts : undefined}
+                    onRetryArtifacts={!project.source && artifacts.status === 'failed' ? retryArtifacts : undefined}
+                    canOpenFiles={!project.source}
                     onOpen={reference => void nav.openReference(reference)}
-                    onAdd={() => undefined}
-                    onRemove={() => undefined}
+                    onOpenDoc={path => nav.openDoc(path)}
                 />
 
-                <CommentsSection taskId={task.id} isReadOnly onOpenRun={openRun} onOpenTask={id => nav.openTask(id)} />
+                <CommentsSection
+                    taskId={task.id}
+                    task={task}
+                    taskRuns={taskRuns}
+                    isReadOnly
+                    onOpenChat={openChatById}
+                    onOpenRun={openRun}
+                    onOpenTask={id => nav.openTask(id)}
+                    {...sharedChats}
+                />
             </div>
 
             <div className={panelStyles.foot}>

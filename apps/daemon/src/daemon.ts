@@ -353,7 +353,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 });
             }
         };
-        gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork });
+        gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork, gitLabHosts });
         const gitPublish = new NativeGitPublish({
             store,
             pullRequests: nativePullRequests,

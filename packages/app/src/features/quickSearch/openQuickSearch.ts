@@ -52,7 +52,16 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
     if (!byPlace) searches.set(root, (byPlace = new Map()));
 
     const saved = byPlace.get(key);
-    const model = new QuickSearchModel(quickSearchSource(root, project, place), tab, saved?.query, saved?.history);
+    const taskSource = spaceProject.source;
+    const stopWatchingTasks = taskSource?.watch();
+    if (taskSource?.loaded) void taskSource.poll();
+    else void taskSource?.ensureLoaded();
+    const model = new QuickSearchModel(
+        quickSearchSource(root, project, place, spaceProject),
+        tab,
+        saved?.query,
+        saved?.history
+    );
 
     current = model;
     showQuickSearch(
@@ -66,6 +75,7 @@ export function openQuickSearch(root: RootStore, tab: QuickSearchTab = 'all'): v
             onClose: () => {
                 if (current !== model) return;
 
+                stopWatchingTasks?.();
                 model.dispose();
                 if (!model.blank || model.history.length > 0) {
                     byPlace.set(key, { query: model.query, history: model.history });

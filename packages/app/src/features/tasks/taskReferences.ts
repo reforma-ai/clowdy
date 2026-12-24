@@ -1,41 +1,72 @@
-import type { FolderId, TaskReference } from '@clowdy/protocol';
+import { isSafeTaskOutputUrl } from '@clowdy/protocol';
+
+import { forgeWords } from '../changes/forgeWords';
+
+import type { TaskReference } from '@clowdy/protocol';
+
+export type UrlReference = Extract<TaskReference, { kind: 'url' }>;
+export type FileReference = Exclude<TaskReference, UrlReference>;
+
+export const isUrlReference = (reference: TaskReference): reference is UrlReference => reference.kind === 'url';
 
 /** Whether the reference is a folder: its path ends with a slash. */
-export const isFolderReference = (reference: TaskReference): boolean => reference.path.endsWith('/');
+export const isFolderReference = (reference: FileReference): boolean => reference.path.endsWith('/');
 
 /** The path as the file tree and the side panel call it: a folder has no trailing slash there. */
-export const relativeOf = (reference: TaskReference): string => reference.path.replace(/\/+$/, '');
+export const relativeOf = (reference: FileReference): string => reference.path.replace(/\/+$/, '');
 
 /** The name of the file or folder: the last part of its path. */
-export function referenceName(reference: TaskReference): string {
+export function referenceName(reference: FileReference): string {
     const relative = relativeOf(reference);
 
     return relative.slice(relative.lastIndexOf('/') + 1);
 }
 
 /** The folders above the name, with a trailing slash (`apps/desktop/`), or nothing for a name at the folder's root. */
-export function referenceDirectory(reference: TaskReference): string {
+export function referenceDirectory(reference: FileReference): string {
     const relative = relativeOf(reference);
 
     return relative.slice(0, relative.lastIndexOf('/') + 1);
 }
 
-export const sameReference = (a: TaskReference, b: TaskReference): boolean =>
-    a.folderId === b.folderId && a.path === b.path;
+/** The paths of a pull request on GitHub and Azure DevOps, a merge request on GitLab, and a pull request on Bitbucket. */
+const PULL_REQUEST_PATH = /^\/(.+?)\/(?:-\/)?(pull|merge_requests|pull-requests|pullrequest)\/(\d+)(?:\/|$)/;
 
-/** What a person picked, as the task holds it: a folder keeps a slash at the end of its path. */
-export const referenceOf = (folderId: FolderId, relative: string, isFolder: boolean): TaskReference => ({
-    folderId,
-    path: isFolder ? `${relative.replace(/\/+$/, '')}/` : relative,
-});
-
-/** The list with the reference at its end, or `undefined` when it is there already: the same file is never listed twice. */
-export function withReference(
-    references: readonly TaskReference[],
-    reference: TaskReference
-): TaskReference[] | undefined {
-    return references.some(candidate => sameReference(candidate, reference)) ? undefined : [...references, reference];
+export interface LinkView {
+    /** The address to open, or nothing for one that is not safe to open. */
+    href?: string;
+    isPullRequest: boolean;
+    name: string;
+    /** Where the link leads, when the name does not say it. */
+    description?: string;
 }
+
+/** What the row of a URL says. The address alone tells a pull request, which is only a matter of its icon and its name: nothing is asked of the site. */
+export function linkView({ url, title }: UrlReference): LinkView {
+    if (!isSafeTaskOutputUrl(url)) return { isPullRequest: false, name: title || url };
+
+    const { href, host, pathname, search, hash } = new URL(url);
+    const site = host.replace(/^www\./, '');
+    const request = PULL_REQUEST_PATH.exec(pathname);
+
+    if (request) {
+        const [, repository, kind, number] = request;
+        const words = forgeWords(kind === 'merge_requests' ? 'gitlab' : undefined);
+        const label = `${repository} ${words.reference(Number(number))}`;
+
+        return { href, isPullRequest: true, name: title || label, description: title ? `${label} (${site})` : site };
+    }
+
+    const address = `${site}${pathname.replace(/\/+$/, '')}${search}${hash}`;
+
+    return { href, isPullRequest: false, name: title || address, description: title ? address : undefined };
+}
+
+/** What a reference points at, as one string: a URL is the same one whatever its title. */
+export const referenceKey = (reference: TaskReference): string =>
+    isUrlReference(reference) ? `url:${reference.url}` : `file:${reference.folderId}:${reference.path}`;
+
+export const sameReference = (a: TaskReference, b: TaskReference): boolean => referenceKey(a) === referenceKey(b);
 
 /** The list without the reference. */
 export const withoutReference = (references: readonly TaskReference[], reference: TaskReference): TaskReference[] =>

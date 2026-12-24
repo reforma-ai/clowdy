@@ -9,6 +9,7 @@ import type {
     MessageDescriptor,
     ToolImageData,
     ToolState,
+    WorkPlan,
 } from '@clowdy/protocol';
 import type { z } from 'zod';
 import type { AgentFile } from '../attachments/message';
@@ -248,6 +249,7 @@ export interface EngineSession extends AsyncIterable<EngineEvent> {
  */
 export type EngineEvent =
     | { type: 'session'; sessionId: string }
+    | { type: 'work_plan'; plan: WorkPlan }
     /**
      * A piece of the assistant's message. `done: true` ends the message; the next text starts a new one. `messageId`, on the event that ends one of the
      * session's own messages, is the agent's id of it (ACP v2 gives every message one): a point its session can be cut at (see `AgentEngine.fork`),

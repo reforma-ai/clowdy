@@ -634,7 +634,11 @@ const OPERATION_SPECS = [
         operation: 'git-pull-request',
         method: 'GET',
         path: `${P}/git/pull-request`,
-        query: place.checks,
+        query: {
+            ...place.checks,
+            destination: value => value.length >= 1 && text(250)(value),
+            destinationFresh: value => value === '1',
+        },
         required: place.required,
         deadlineMs: SLOW_DEADLINE_MS,
     }),

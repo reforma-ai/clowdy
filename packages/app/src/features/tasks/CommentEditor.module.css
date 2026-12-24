@@ -1,14 +1,7 @@
-.editor {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-
-.editor:focus-within {
-    --clowdy-markdown-page-padding: var(--spacing-lg);
-}
-
-/* Room to write once the composer has the keyboard, as a comment box opens up. */
-.editor:focus-within > * {
-    min-height: 6rem;
+@layer components {
+    .editor {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
 }

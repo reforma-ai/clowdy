@@ -59,10 +59,15 @@ export function headCommit(cwd: string): Promise<string | undefined> {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: a ref name may not have control characters
 const NOT_A_REF_NAME = /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/;
 
-/** What a branch name resolves to: the ref's short name and the commit it is at. */
+/** What a base resolves to: its short name, exact ref when present, and commit. */
 interface ResolvedRef {
     name: string;
     commit: string;
+    ref?: string;
+}
+
+function resolvedRef(ref: string, commit: string): ResolvedRef {
+    return { name: shortRef(ref), commit, ref };
 }
 
 /**
@@ -78,25 +83,28 @@ export async function resolveRef(cwd: string, name: string): Promise<ResolvedRef
     if (name.startsWith('refs/')) {
         const commit = await commitAt(cwd, name);
 
-        return commit ? { name: shortRef(name), commit } : undefined;
+        return commit ? resolvedRef(name, commit) : undefined;
     }
 
+    const localRef = `refs/heads/${name}`;
+    const remoteRef = `refs/remotes/${name}`;
+    const trackedRef = `refs/remotes/origin/${name}`;
     const [local, remote, tracked] = await Promise.all([
-        commitAt(cwd, `refs/heads/${name}`),
-        commitAt(cwd, `refs/remotes/${name}`),
-        commitAt(cwd, `refs/remotes/origin/${name}`),
+        commitAt(cwd, localRef),
+        commitAt(cwd, remoteRef),
+        commitAt(cwd, trackedRef),
     ]);
 
     if (local) {
         if (tracked && (tracked === local || (await isAncestor(cwd, local, tracked))))
-            return { name: `origin/${name}`, commit: tracked };
+            return resolvedRef(trackedRef, tracked);
 
-        return { name, commit: local };
+        return resolvedRef(localRef, local);
     }
 
-    if (remote) return { name, commit: remote };
+    if (remote) return resolvedRef(remoteRef, remote);
 
-    if (tracked) return { name: `origin/${name}`, commit: tracked };
+    if (tracked) return resolvedRef(trackedRef, tracked);
 
     if (/^[0-9a-f]{7,40}$/i.test(name)) {
         const commit = await commitAt(cwd, name);
@@ -109,7 +117,7 @@ export async function resolveRef(cwd: string, name: string): Promise<ResolvedRef
 
 /** What the comparison of HEAD with the base comes to before anything is counted: the merge base, or why there is none. */
 export type MergeBase =
-    | { state: 'ready'; name: string; commit: string; mergeBase: string; head: string }
+    | (ResolvedRef & { state: 'ready'; mergeBase: string; head: string })
     | Exclude<GitBase, { state: 'ready' }>;
 
 /**
@@ -140,7 +148,7 @@ export async function mergeBaseOf(
         if (!base) return { state: 'no_base', name: explicit };
         const mergeBase = await sharedCommit(base.commit);
         return mergeBase
-            ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
+            ? { state: 'ready', ...base, mergeBase, head }
             : { state: 'no_merge_base', name: base.name, commit: base.commit };
     }
     const asked = [options.base, place.workspace?.base].filter(
@@ -170,7 +178,7 @@ export async function mergeBaseOf(
     const mergeBase = await sharedCommit(base.commit);
 
     return mergeBase
-        ? { state: 'ready', name: base.name, commit: base.commit, mergeBase, head }
+        ? { state: 'ready', ...base, mergeBase, head }
         : { state: 'no_merge_base', name: base.name, commit: base.commit };
 }
 

@@ -1,4 +1,12 @@
-import { aiMemberSchema, TASK_RETENTION_DAYS, taskEstimate, taskPriority } from '@clowdy/protocol';
+import {
+    aiMemberSchema,
+    isSafeTaskOutputUrl,
+    MAX_TASK_OUTPUT_TITLE,
+    MAX_TASK_OUTPUT_URL,
+    TASK_RETENTION_DAYS,
+    taskEstimate,
+    taskPriority,
+} from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from '../../errors';
@@ -38,10 +46,19 @@ const updateFolderSchema = z.strictObject({
     gitUrl: z.string().nullable().optional(),
 });
 
-const taskReferenceSchema = z.strictObject({
-    folderId: z.string(),
-    path: z.string(),
-});
+const taskReferenceSchema = z.union([
+    z.strictObject({ kind: z.literal('file').optional(), folderId: z.string(), path: z.string() }),
+    z.strictObject({
+        kind: z.literal('url'),
+        url: z
+            .string()
+            .trim()
+            .min(1)
+            .max(MAX_TASK_OUTPUT_URL)
+            .refine(isSafeTaskOutputUrl, 'The output URL must use HTTP or HTTPS without credentials'),
+        title: z.string().trim().min(1).max(MAX_TASK_OUTPUT_TITLE).optional(),
+    }),
+]);
 
 const taskBaseFields = {
     priority: taskPriority.nullable().optional(),
@@ -484,7 +501,7 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'POST',
             /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/unarchive$/,
-            ({ tx, actor, machines, params: [space, task], body, idempotencyKey }) => {
+            ({ tx, actor, machines, params: [space, task], body, execution, idempotencyKey }) => {
                 const { idempotencyKey: bodyKey } = parseJson(body, optionalIdempotencyBodySchema);
                 return runSpaceIdempotent({
                     tx,
@@ -492,11 +509,12 @@ export function taskRoutes(services: BackendRouteServices): RouteEntry[] {
                     machines,
                     space: space!,
                     access: 'actor',
+                    execution,
                     headerKey: idempotencyKey,
                     bodyKey,
                     route: `POST /v1/spaces/${space!}/tasks/${task!}/unarchive`,
                     payload: {},
-                    work: () => tasks.unarchive(tx, actor, space!, task!),
+                    work: () => tasks.unarchive(tx, actor, space!, task!, execution),
                 });
             },
         ],

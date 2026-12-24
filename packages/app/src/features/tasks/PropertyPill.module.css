@@ -16,6 +16,20 @@
     min-width: 0;
 }
 
+.pill[data-borderless],
+.static[data-borderless] {
+    --clowdy-button-padding-inline: var(--spacing-4);
+
+    max-width: 100%;
+    margin-inline-start: calc(var(--spacing-4) * -1);
+}
+
+.static[data-borderless] {
+    border: none;
+    padding-inline: 0;
+    margin-inline-start: 0;
+}
+
 .icon {
     display: inline-flex;
     flex-shrink: 0;
