@@ -41,7 +41,8 @@ import { addressOf, failureAdvice, type StatusView, statusView } from '../remote
 import styles from './Backends.module.css';
 import { renameMachine, unpairMachine } from './backendActions';
 import { backends } from './backendsStore';
-import { openRenameMachineDialog } from './RenameMachineDialog';
+import { DeviceName } from './DeviceName';
+import { openRenameDeviceDialog, openRenameMachineDialog } from './RenameMachineDialog';
 import { ServerAutoUpdateMenuSection, type ServerAutoUpdateRequest } from './ServerAutoUpdateMenu';
 
 import type { BackendMachineView } from '@clowdy/protocol';
@@ -130,7 +131,7 @@ function sshStatusDisplay(
 function isSshConnected(status: RemoteStatus, environment: RemoteEnvironment): boolean {
     if (environment.transport === 'direct') return false;
     if (status.state === 'connected') return true;
-    return status.state === 'failed' && (status.failure === 'no-daemon' || status.failure === 'protocol-mismatch');
+    return status.state === 'failed' && status.failure === 'no-daemon';
 }
 
 function RemoveMachineModal({
@@ -412,6 +413,23 @@ export function RemoteMachineSshRow({
     };
 
     const displayName = paired?.machine.name ?? environment.name;
+    const rename = () => {
+        const saveName = async (name: string) => {
+            const current = useSharedCache
+                ? remoteEnvironments.environments.find(item => item.id === environment.id)
+                : environment;
+            if (!current) throw new Error(m.desktop_connections_couldn_t_read_saved_ssh_machines());
+            await bridge.save({ ...inputOf(fieldsOf(current), current.id), name });
+        };
+        if (paired) {
+            openRenameMachineDialog(backends, paired.connection, paired.machine, {
+                maxLength: NAME_MAX_LENGTH,
+                onRenamed: saveName,
+            });
+        } else {
+            openRenameDeviceDialog(environment.name, saveName, NAME_MAX_LENGTH);
+        }
+    };
     const confirmInstallServer = () => {
         openConfirmModal({
             title: m.desktop_connections_install_clowdy_server_on_v0({ v0: displayName }),
@@ -522,10 +540,17 @@ export function RemoteMachineSshRow({
         checkingUpdate,
         Boolean(paired?.machine.online)
     );
-    const sshConnected = isSshConnected(status, environment) || updating;
-    const subtitle = [addressOf(environment), paired?.needsCode ? m.web_confirm_this_client() : undefined]
-        .filter(Boolean)
-        .join(', ');
+    const sshConnected = isSshConnected(status, environment);
+    const address = { v0: addressOf(environment) };
+    const viaCloud = paired && !paired.needsCode;
+    const route = viaCloud
+        ? sshConnected && paired.machine.online
+            ? m.desktop_connections_connected_with_cloud_and_ssh_v0(address)
+            : m.desktop_connections_cloud_and_ssh_v0(address)
+        : sshConnected
+          ? m.desktop_connections_connected_with_ssh_v0(address)
+          : m.desktop_connections_ssh_address_v0(address);
+    const subtitle = [route, paired?.needsCode ? m.web_confirm_this_client() : undefined].filter(Boolean).join(', ');
     const showNotInstalled = Boolean(
         needsInstallCheck && !installing && !isUninstalling && !checkingInstall && installChecked
     );
@@ -571,14 +596,10 @@ export function RemoteMachineSshRow({
                         <RowIcon size={16} />
                     </div>
                     <div className={styles.pairedIdentity}>
-                        <div className={styles.pairedNameRow}>
-                            <Text variant="sm" weight="medium" truncate>
-                                {displayName}
-                            </Text>
-                            <Chip size="xs" tone={sshConnected ? 'success' : undefined}>
-                                {paired && !paired.needsCode ? 'SSH/Cloud' : 'SSH'}
-                            </Chip>
-                        </div>
+                        <DeviceName
+                            name={displayName}
+                            onRename={!paired || (paired.isOwner && !paired.needsCode) ? rename : undefined}
+                        />
                         <Text variant="xs" color="secondary" truncate>
                             {subtitle}
                         </Text>
@@ -639,17 +660,7 @@ export function RemoteMachineSshRow({
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'auto-update') return;
-                                    else if (key === 'rename' && paired) {
-                                        openRenameMachineDialog(backends, paired.connection, paired.machine, {
-                                            maxLength: NAME_MAX_LENGTH,
-                                            onRenamed: async nextName => {
-                                                await bridge.save({
-                                                    ...inputOf(fieldsOf(environment), environment.id),
-                                                    name: nextName,
-                                                });
-                                            },
-                                        });
-                                    } else if (key === 'edit') {
+                                    else if (key === 'edit') {
                                         openEnvironmentDialog({
                                             bridge,
                                             environment,
@@ -721,9 +732,6 @@ export function RemoteMachineSshRow({
                                     description={editBlocked}
                                     isDisabled={Boolean(editBlocked)}
                                 />
-                                {paired && paired.isOwner && !paired.needsCode && (
-                                    <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />
-                                )}
                                 <MenuSeparator />
                                 <MenuItem
                                     id="remove"

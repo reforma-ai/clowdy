@@ -10,7 +10,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, EditPen, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
+import { Desktop, More, Mug, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { OsLinux, OsWindows } from '@clowdy/icons/assets';
 import { Apple } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -34,14 +34,15 @@ import {
 } from './backendActions';
 import { BackendRequestError, backends } from './backendsStore';
 import {
+    cloudMachineDescription,
     isConnected,
     isThisComputer,
     localPlatform,
-    machineDescription,
     membershipOn,
     platformLabel,
 } from './backendsView';
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
+import { DeviceName } from './DeviceName';
 import { deviceOrder } from './deviceOrder';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import {
@@ -580,25 +581,14 @@ export const MachinesPage = observer(function MachinesPage() {
                                 <PlatformIcon size={16} />
                             </div>
                             <div className={styles.computerIdentity}>
-                                <div className={styles.computerNameRow}>
-                                    <Text variant="heading-4" truncate>
-                                        {headline}
-                                    </Text>
-                                    {canRenameThisDevice && thisDeviceTarget && (
-                                        <Button
-                                            variant="filling"
-                                            color="secondary"
-                                            size="xs"
-                                            iconOnly
-                                            className={styles.renameDeviceButton}
-                                            aria-label={m.common_rename()}
-                                            tooltip={m.common_rename()}
-                                            onPress={() => renameThisDevice(thisDeviceTarget)}
-                                        >
-                                            <EditPen size={14} aria-hidden />
-                                        </Button>
-                                    )}
-                                </div>
+                                <DeviceName
+                                    name={headline}
+                                    onRename={
+                                        canRenameThisDevice && thisDeviceTarget
+                                            ? () => renameThisDevice(thisDeviceTarget)
+                                            : undefined
+                                    }
+                                />
                                 <Text variant="xs" color="secondary">
                                     {subtitle}
                                 </Text>
@@ -813,7 +803,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             const autoUpdate = canManageCloudUpdates(target) ? cloudAutoUpdate(target) : undefined;
                             const needsCode = Boolean(isOwner && item.controllerRequired && !canControl);
                             const details = [
-                                machineDescription(item, now),
+                                cloudMachineDescription(item, now),
                                 needsCode ? m.web_confirm_this_client() : undefined,
                             ]
                                 .filter(Boolean)
@@ -830,12 +820,14 @@ export const MachinesPage = observer(function MachinesPage() {
                                             <ItemIcon size={16} />
                                         </div>
                                         <div className={styles.pairedIdentity}>
-                                            <div className={styles.pairedNameRow}>
-                                                <Text variant="sm" weight="medium" truncate>
-                                                    {item.name}
-                                                </Text>
-                                                {!needsCode && <Chip size="xs">Cloud</Chip>}
-                                            </div>
+                                            <DeviceName
+                                                name={item.name}
+                                                onRename={
+                                                    isOwner
+                                                        ? () => openRenameMachineDialog(backends, connection, item)
+                                                        : undefined
+                                                }
+                                            />
                                             <Text variant="xs" color="secondary" truncate>
                                                 {details}
                                             </Text>
@@ -874,25 +866,20 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         size="md"
                                                         selectionAppearance="control"
                                                         onAction={key => {
-                                                            if (key === 'rename') {
-                                                                openRenameMachineDialog(backends, connection, item);
-                                                            } else if (key === 'remove') {
+                                                            if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
                                                             }
                                                         }}
                                                     >
-                                                        <MenuItem
-                                                            id="rename"
-                                                            text={m.common_rename()}
-                                                            icon={<EditPen />}
-                                                        />
                                                         {autoUpdate && (
-                                                            <ServerAutoUpdateMenuSection
-                                                                targetKey={`${connection.id}:${item.id}`}
-                                                                request={autoUpdate}
-                                                            />
+                                                            <>
+                                                                <ServerAutoUpdateMenuSection
+                                                                    targetKey={`${connection.id}:${item.id}`}
+                                                                    request={autoUpdate}
+                                                                />
+                                                                <MenuSeparator />
+                                                            </>
                                                         )}
-                                                        <MenuSeparator />
                                                         <MenuItem
                                                             id="remove"
                                                             text={m.common_remove()}

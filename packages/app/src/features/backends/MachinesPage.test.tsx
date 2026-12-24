@@ -534,8 +534,7 @@ describe('Machines page', () => {
         const remoteRow = container.querySelector('[role="listitem"] [aria-label="Build box"]');
         expect(text(remoteRow)).toContain('Build box');
         expect(text(remoteRow)).toContain('Online');
-        expect(text(remoteRow)).toContain('Linux');
-        expect(text(remoteRow)).toContain('Cloud');
+        expect(text(remoteRow)).toContain(m.desktop_connections_connected_with_cloud());
     });
 
     it('requires Cloud sign-in before adding a direct SSH connection and opens the form after sign-in', async () => {
@@ -731,8 +730,9 @@ describe('Machines page', () => {
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
         const sshRow = section.querySelector('[role="listitem"] [aria-label="Build server"]')!;
-        expect(text(sshRow)).toContain('deploy@build.example.com:22');
-        expect(text(sshRow)).toContain('SSH');
+        expect(text(sshRow)).toContain(
+            m.desktop_connections_connected_with_ssh_v0({ v0: 'deploy@build.example.com:22' })
+        );
         expect(text(sshRow)).toContain('Online');
 
         const remoteRow = section.querySelector('[role="listitem"] [aria-label="Office Mac"]')!;
@@ -915,6 +915,7 @@ describe('Machines page', () => {
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Teammate box"]')!;
         expect(row).not.toBeNull();
         expect(buttonNamed(row, 'Teammate box actions')).toBeUndefined();
+        expect(buttonNamed(row, m.common_rename())).toBeUndefined();
     });
 
     it('lets the owner rename a paired remote machine and handles validation, pending state, and errors', async () => {
@@ -951,12 +952,7 @@ describe('Machines page', () => {
 
         const openRename = async () => {
             const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="clowdy-linux-2"]')!;
-            await press(buttonNamed(row, 'clowdy-linux-2 actions'));
-            await settle();
-            const renameItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find(node =>
-                node.textContent?.includes(m.common_rename())
-            );
-            await press(renameItem);
+            await press(buttonNamed(row, m.common_rename()));
             await settle();
             return document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         };
@@ -1319,8 +1315,9 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
-        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
-        expect(sshChip?.getAttribute('data-tone')).toBe('success');
+        expect(text(sshRow)).toContain(
+            m.desktop_connections_connected_with_ssh_v0({ v0: 'deploy@build.example.com:22' })
+        );
         const connected = [...sshRow.querySelectorAll('[data-shape]')].find(node => text(node) === 'Connected');
         expect(connected?.getAttribute('data-tone')).toBe('success');
         expect(text(sshRow)).toContain('Install Clowdy server to run Spaces and agents on this machine');
@@ -1361,8 +1358,7 @@ describe('Machines page', () => {
         await draw([LOCAL, CLOUD_IN], [MINE]);
 
         const sshRow = container.querySelector('[role="listitem"] [aria-label="Build server"]')!;
-        const sshChip = Array.from(sshRow.querySelectorAll('[data-shape]')).find(node => node.textContent === 'SSH');
-        expect(sshChip?.getAttribute('data-tone')).toBeNull();
+        expect(text(sshRow)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
         expect(text(sshRow)).toContain('Key refused');
         expect(sshRow.querySelectorAll('[role="alert"]')).toHaveLength(1);
         expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
@@ -1763,6 +1759,25 @@ describe('Machines page', () => {
         expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
     });
 
+    it('renames an SSH-only device without editing its connection', async () => {
+        const ssh = mockBridge({ environments: [BUILD], statuses: {} });
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_IN], [MINE]);
+
+        const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Build server"]')!;
+        expect(text(row)).toContain(m.desktop_connections_ssh_address_v0({ v0: 'deploy@build.example.com:22' }));
+        await press(buttonNamed(row, m.common_rename()));
+        await settle();
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        type(dialog.querySelector<HTMLInputElement>('input[type="text"]')!, 'Compiler');
+        await press(buttonNamed(dialog, m.common_save()));
+        await settle();
+        expect(ssh.save).toHaveBeenCalledExactlyOnceWith({ ...BUILD, name: 'Compiler' });
+        expect(ssh.connect).not.toHaveBeenCalled();
+    });
+
     it('merges SSH and Paired rows via remoteMachineIds, hides Scoped sharing, renames both, and removes all paired registrations', async () => {
         const sshEnv = {
             ...BUILD,
@@ -1809,17 +1824,11 @@ describe('Machines page', () => {
         )!;
         const rows = section.querySelectorAll('[role="listitem"]');
         expect(rows).toHaveLength(1);
-        expect(text(rows[0])).toContain('SSH/Cloud');
+        expect(text(rows[0])).toContain(m.desktop_connections_cloud_and_ssh_v0({ v0: 'deploy@build.example.com:22' }));
         expect(text(rows[0])).toContain('Online');
         expect(text(container)).not.toContain('Scoped sharing');
 
-        await press(buttonNamed(rows[0] as HTMLElement, 'Docker in Cloud actions'));
-        await settle();
-        const menuTexts = Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(el => el.textContent);
-        expect(menuTexts.some(t => t?.includes(m.common_rename()))).toBe(true);
-        expect(menuTexts.some(t => t?.includes('Scoped sharing'))).toBe(false);
-
-        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="rename"]'));
+        await press(buttonNamed(rows[0]!, m.common_rename()));
         await settle();
         const renameDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         const input = renameDialog.querySelector<HTMLInputElement>('input[type="text"]')!;
@@ -1839,6 +1848,7 @@ describe('Machines page', () => {
 
         await press(buttonNamed(section.querySelector('[role="listitem"]')!, 'Docker 2 Renamed actions'));
         await settle();
+        expect(document.body.querySelector('[role="menuitem"][data-key="rename"]')).toBeNull();
         await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
         await settle();
         const dialog = document.body.querySelector('[role="alertdialog"]')!;
@@ -1895,8 +1905,8 @@ describe('Machines page', () => {
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker 2"]')!;
         expect(row).not.toBeNull();
         expect(text(row)).toContain('SSH');
-        expect(text(row)).not.toContain('SSH/Cloud');
         expect(text(row)).not.toContain('Cloud');
+        expect(buttonNamed(row, m.common_rename())).toBeUndefined();
         expect(buttonNamed(row, m.web_enter_confirmation_code())).toBeDefined();
 
         await press(buttonNamed(row, 'Docker 2 actions'));
@@ -1956,7 +1966,6 @@ describe('Machines page', () => {
         );
 
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Docker Locked"]')!;
-        expect(text(row)).not.toContain('SSH/Cloud');
         expect(text(row)).not.toContain('Cloud');
         await press(buttonNamed(row, 'Docker Locked actions'));
         await settle();
