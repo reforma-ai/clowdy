@@ -73,19 +73,21 @@ async function comparisonAhead(
     context: WorktreeContext,
     head: string,
     branch: string,
-    workspace?: WorkspaceRecord
+    owner: WorktreeOwner
 ): Promise<WorktreeInfo['comparisonAhead']> {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || /^0+$/.test(head)) return undefined;
 
     try {
+        const workspace = owner.record;
         const place = { path: context.folder.path, folder: context.folder, workspace };
-        const options = workspace?.ready
-            ? await context.comparisonOptions({ ...place, path: workspace.path }).catch(error => {
-                  if (error instanceof CommandError && (error.code === 'conflict' || error.code === 'unavailable'))
-                      return {};
-                  throw error;
-              })
-            : {};
+        const options =
+            owner.main || workspace?.ready
+                ? await context.comparisonOptions({ ...place, path: workspace?.path ?? place.path }).catch(error => {
+                      if (error instanceof CommandError && (error.code === 'conflict' || error.code === 'unavailable'))
+                          return {};
+                      throw error;
+                  })
+                : {};
         const base = await mergeBaseOf(place, options, {
             head,
             defaultBase: context.sharedBase ?? branch,
@@ -250,8 +252,8 @@ export async function inspectWorktree(
               ]);
     const [merged, ahead] = await Promise.all([
         base === undefined ? undefined : isInBase(context, entry, base.commit),
-        !owner.main && present !== undefined && entry.branch !== undefined
-            ? comparisonAhead(context, entry.head, entry.branch, owner.record)
+        present !== undefined && entry.branch !== undefined
+            ? comparisonAhead(context, entry.head, entry.branch, owner)
             : undefined,
     ]);
     const chats = owner.chats ?? [];
