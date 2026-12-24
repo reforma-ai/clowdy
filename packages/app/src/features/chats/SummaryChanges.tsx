@@ -35,7 +35,6 @@ export function SummaryChanges({ git, chatId, pickerKey }: { git: SummaryGit; ch
             git={folderGit}
             projectId={project.id}
             chatId={chatId}
-            className={styles.sourceControl}
             fallback={note && <div className={styles.note}>{note}</div>}
             pickerKey={pickerKey}
             onPullRequestOpen={close}

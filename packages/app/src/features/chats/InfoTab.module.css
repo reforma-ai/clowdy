@@ -14,19 +14,18 @@
     min-height: 0;
 }
 
-/* The rows sit 4px in from the column's edges. */
+/* Each section supplies its own horizontal inset. */
 .content {
-    --info-section-gap: var(--spacing-10);
-    --source-control-outer-inset: var(--spacing-xs);
+    --info-section-gap: var(--spacing-8);
 
-    padding: var(--info-section-gap) var(--source-control-outer-inset) var(--spacing-lg);
+    padding-block: var(--info-section-gap) var(--spacing-lg);
 }
 
 .footer {
     flex: none;
     max-height: 50%;
     overflow-y: auto;
-    padding: var(--spacing-md) var(--spacing-xs) var(--spacing-lg);
+    padding-block: var(--spacing-md) var(--spacing-lg);
     border-block-start: 1px solid var(--color-surface-border);
 }
 
