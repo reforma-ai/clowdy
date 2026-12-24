@@ -128,7 +128,9 @@ export async function auth<T>(path: string, body?: object, csrf?: string): Promi
     const response = await fetch(`/auth/${path}`, {
         method: body ? 'POST' : 'GET',
         credentials: 'same-origin',
-        mode: 'same-origin',
+        // Keep `mode: 'cors'` so POST requests under `Referrer-Policy: no-referrer` send the real `Origin`
+        // instead of `Origin: null` in Safari and Firefox (WHATWG Fetch "append a request `Origin` header").
+        mode: 'cors',
         cache: 'no-store',
         redirect: 'error',
         signal: AbortSignal.timeout(15000),

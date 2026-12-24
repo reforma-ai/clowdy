@@ -30,7 +30,7 @@ it('sends session mutations only to same-origin auth with CSRF and no URL secret
         '/auth/setup',
         expect.objectContaining({
             method: 'POST',
-            mode: 'same-origin',
+            mode: 'cors',
             credentials: 'same-origin',
             redirect: 'error',
             headers: {

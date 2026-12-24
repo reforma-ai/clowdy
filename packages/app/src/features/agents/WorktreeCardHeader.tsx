@@ -17,15 +17,18 @@ import { terminalsStoreOf, useBusyTerminalCount } from '../terminal/useTerminals
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
+import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 import { beginCheckoutPanelNavigation } from './checkoutPanelNavigation';
+import { FolderCheckoutBadge } from './FolderCheckoutBadge';
 import { GroupHeader } from './GroupHeader';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { samePath, worktreeLabel } from './workspaceChoice';
 
 import type { Chat, ChatWorkspace } from '@clowdy/protocol';
-import type { DragEvent, MouseEvent, ReactNode } from 'react';
+import type { DragEvent, MouseEvent } from 'react';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
+import type { BranchPullRequestKey } from '../changes/branchPullRequests';
 import type { Place } from '../sidePanel/currentPlace';
 import type { ThreadsActivity } from './agentTree';
 import type { WorktreeCard } from './worktreeCards';
@@ -67,7 +70,7 @@ async function resolveCardPlace(
 
 export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     card,
-    pullRequestStatus,
+    branchKey,
     collapsed,
     activity,
     onToggle,
@@ -79,7 +82,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     isChatMoveTarget,
 }: {
     card: WorktreeCard;
-    pullRequestStatus?: ReactNode;
+    branchKey?: BranchPullRequestKey;
     collapsed: boolean;
     activity?: ThreadsActivity;
     onToggle: () => void;
@@ -270,7 +273,25 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             />
                         </span>
                     )}
-                    {pullRequestStatus}
+                    {card.main && cardAvailable && daemonConnected && secondaryReady ? (
+                        <FolderCheckoutBadge
+                            key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
+                            branchKey={branchKey}
+                            className={styles.pullRequests}
+                            projectId={project.id}
+                            folder={card.folder}
+                            transport={cardTransport}
+                            worktree={card.actual}
+                        />
+                    ) : (
+                        <BranchPullRequestBadge
+                            branchKey={branchKey}
+                            className={styles.pullRequests}
+                            visible
+                            crossWorktree={false}
+                            worktree={card.missing ? undefined : card.actual}
+                        />
+                    )}
                 </RowControls>
             }
         />

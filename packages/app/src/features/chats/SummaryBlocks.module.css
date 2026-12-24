@@ -1,18 +1,15 @@
 @reference '@clowdy/styles/rulesets';
 
 .compact {
+    display: inline-flex;
+    width: var(--spacing-24);
     margin-inline-end: calc(-1 * var(--spacing-sm));
-}
-
-.note {
-    color: var(--color-secondary-muted-text);
 }
 
 /* The context reading's bar, under its row: in the width of the row's text. */
 .context {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
     padding-block-end: var(--spacing-xs);
 }
 

@@ -113,7 +113,7 @@ const TOOL_ICONS: Record<ToolIcon, ComponentType<SVGProps<SVGSVGElement>>> = {
     mcp: Mcp,
     terminal: Terminal,
     tool: Tool,
-    workspace: Version,
+    workspace: WorktreeFolder,
     clock: Oclock,
     skill: Book,
     stop: Block,

@@ -254,7 +254,11 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                         checkoutBranch={git?.checkoutBranch}
                         protectedBranch={place.folder.settings?.baseBranch}
                         folderPath={place.folder.path}
-                        github={provider === 'GitHub' ? controls.github : undefined}
+                        github={
+                            provider === 'GitHub' && repository
+                                ? { url: repository, access: controls.github }
+                                : undefined
+                        }
                         showPullRequestActions={showPullRequestActions}
                     />
                     {problem &&

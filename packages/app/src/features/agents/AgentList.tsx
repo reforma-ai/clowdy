@@ -663,6 +663,9 @@ export function AgentList({
                       missing: bMissing.has(group.folder.id),
                       pending: false,
                       used: true,
+                      actual: bWorktrees
+                          ?.find(entry => entry.folderId === group.folder.id)
+                          ?.worktrees.find(tree => tree.main && !tree.missing),
                       roots: group.roots.filter(chat => !chat.workspace),
                       linkedChats: [...bState.chats.values()].filter(
                           chat =>
@@ -1670,21 +1673,13 @@ export function AgentList({
                             folderBoundary={folderBoundaries.has(entry.domKey)}
                             isChatMoveTarget={order.placeDrop === entry.domKey}
                             archivedChats={archived}
-                            pullRequestStatus={
-                                <BranchPullRequestBadge
-                                    className={styles.pullRequests}
-                                    branchKey={cardBranchKey(
-                                        entry.card.isLocal === false
-                                            ? infoByDaemon?.get(entry.card.daemonId ?? '')
-                                            : (infoByDaemon?.get(entry.card.daemonId ?? '') ?? projectInfo),
-                                        entry.card,
-                                        branchPullRequestsOf(entry.card.transport ?? transport)
-                                    )}
-                                    visible
-                                    crossWorktree={false}
-                                    worktree={entry.card.actual}
-                                />
-                            }
+                            branchKey={cardBranchKey(
+                                entry.card.isLocal === false
+                                    ? infoByDaemon?.get(entry.card.daemonId ?? '')
+                                    : (infoByDaemon?.get(entry.card.daemonId ?? '') ?? projectInfo),
+                                entry.card,
+                                branchPullRequestsOf(entry.card.transport ?? transport)
+                            )}
                             collapsed={entry.isCollapsed}
                             activity={cardActivity(entry.card)}
                             onToggle={() => ui.toggleWorktreeCollapsed(entry.card.key)}

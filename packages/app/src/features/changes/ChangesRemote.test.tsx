@@ -381,7 +381,9 @@ describe('the sync button in the sidebar', () => {
         const popup = document.getElementById(github.getAttribute('aria-controls')!)!;
         expect(github.getAttribute('aria-haspopup')).toBe('dialog');
         expect(popup.getAttribute('role')).toBe('dialog');
-        expect(popup.querySelector('[role="menu"]')).toBeNull();
+        expect([...popup.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual([
+            m.desktop_connections_open_in_github(),
+        ]);
         expect(document.activeElement).toBe(popup);
         const choice = (label: string) =>
             popup.querySelector<HTMLElement>(`[role="radiogroup"] [role="radio"][aria-label="${label}"]`)!;
@@ -410,6 +412,8 @@ describe('the sync button in the sidebar', () => {
         expect(item('GitHub').getAttribute('aria-expanded')).toBe('true');
         expect(choice('GitHub App').getAttribute('aria-checked')).toBe('true');
         expect(container.textContent).toContain('Connect GitHub App');
+        await press(item(m.desktop_connections_open_in_github()));
+        expect(opened).toEqual(['https://github.com/acme/car-rental']);
     });
 
     it('holds PR actions during a GitHub access change and shows a failure in the menu', async () => {

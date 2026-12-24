@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
 import { useRootStore } from '../../stores';
+import { openEffects } from '../openWith';
 import { branchMergeOptions, openBaseMerge, openBranchMergeDialog } from './BranchMergeDialog';
 import { cachedBranchListing } from './branchListings';
 import { CreatePullRequest } from './CreatePullRequest';
@@ -108,7 +109,7 @@ export function RemoteMenu({
     protectedBranch?: string;
     /** The folder's path, whose last part is the name Publish repository offers for the repository. */
     folderPath: string;
-    github?: GitHubAccessController;
+    github?: { url: string; access: GitHubAccessController };
     showPullRequestActions?: boolean;
 }) {
     const root = useRootStore();
@@ -185,12 +186,12 @@ export function RemoteMenu({
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
-    const githubAccess = hasOrigin ? github : undefined;
+    const githubRepository = hasOrigin ? github : undefined;
     const pullRequest = showPullRequestActions && (
         <CreatePullRequest
             facts={facts}
-            inline={!!githubAccess}
-            accessSwitching={githubAccess?.switching !== undefined}
+            inline={!!githubRepository}
+            accessSwitching={githubRepository?.access.switching !== undefined}
         />
     );
     const { running, notice } = remote;
@@ -312,7 +313,7 @@ export function RemoteMenu({
                                 }
                             />
                         ))}
-                        {githubAccess ? (
+                        {githubRepository ? (
                             <SubmenuTrigger>
                                 <MenuItem
                                     id="github"
@@ -339,8 +340,19 @@ export function RemoteMenu({
                                     width={260}
                                     render={props => <div {...props} id={githubPopoverId} />}
                                 >
-                                    <GitHubModeMenu controller={githubAccess} disabled={remote.busy || creating} />
-                                    {pullRequest}
+                                    <GitHubModeMenu
+                                        controller={githubRepository.access}
+                                        disabled={remote.busy || creating}
+                                    />
+                                    <Menu aria-label="GitHub" size="sm" autoFocus={false}>
+                                        <MenuItem
+                                            id="open-github-repository"
+                                            text={m.desktop_connections_open_in_github()}
+                                            icon={<Github size={14} aria-hidden="true" />}
+                                            onAction={() => openEffects.openUrl(githubRepository.url)}
+                                        />
+                                        {pullRequest}
+                                    </Menu>
                                 </Popover>
                             </SubmenuTrigger>
                         ) : (

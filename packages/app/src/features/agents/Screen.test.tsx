@@ -3175,6 +3175,59 @@ describe('worktree cards', () => {
             rowOf(key).dispatchEvent(new KeyboardEvent('keydown', { key: direction, bubbles: true, cancelable: true }));
         });
 
+    it('shows the main checkout comparison in both grouped layouts when the worktree list omits it', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        data.branchPullRequests = { '/Users/dev/car-rental': { 'feature/local': [] } };
+        await restart(data);
+        const readStatus = store.transport.getGitStatus.bind(store.transport);
+        const firstStatus = Promise.withResolvers<void>();
+        let matchingReads = 0;
+        vi.spyOn(store.transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const status = await readStatus(projectId, place);
+            if (
+                projectId === FIXTURE_PROJECT_ID &&
+                place.folderId === 'fld_car_rental' &&
+                !place.workspaceId &&
+                status.isRepository &&
+                status.head.kind === 'branch' &&
+                status.base.state === 'ready'
+            ) {
+                const first = ++matchingReads === 1;
+                if (first) await firstStatus.promise;
+                return {
+                    ...status,
+                    head: { ...status.head, name: 'feature/local' },
+                    base: { ...status.base, name: 'origin/main', ahead: first ? 4 : 5 },
+                };
+            }
+            return status;
+        });
+        try {
+            await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental'));
+            await vi.waitFor(() => expect(matchingReads).toBe(1));
+            await act(async () => {
+                await store.command({
+                    type: 'project.updateFolder',
+                    projectId: FIXTURE_PROJECT_ID,
+                    folderId: 'fld_car_rental',
+                    settings: { baseBranch: 'dev' },
+                });
+                refreshFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental');
+            });
+            expect(matchingReads).toBe(1);
+        } finally {
+            await act(async () => firstStatus.resolve());
+        }
+        await vi.waitFor(() =>
+            expect(rowOf('@folder:fld_car_rental').querySelector('[data-commit-count="up"]')?.textContent).toBe('5')
+        );
+
+        await draw(() => ui().setChatListLayout('worktree'));
+        await vi.waitFor(() =>
+            expect(rowOf(mainKey()).querySelector('[data-commit-count="up"]')?.textContent).toBe('5')
+        );
+    });
+
     it.each(['car-rental/feature', 'custom/team/very-long-feature-branch-name'])(
         'keeps the full branch %s distinct from its folder in the header and actions',
         async branch => {

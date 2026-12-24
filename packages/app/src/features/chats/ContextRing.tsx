@@ -41,7 +41,7 @@ function ContextRingReadout({
     agents: readonly AgentInfo[];
 }) {
     const cache = cacheReadout(run.usage);
-    const { available, queued } = compactState(chat, run, agents);
+    const { available, queued, disabledReason } = compactState(chat, run, agents);
     const { compact, isPending } = useCompact(chat.id);
     const trigger = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
@@ -88,7 +88,9 @@ function ContextRingReadout({
                 onKeyDown={event => {
                     if (event.key === 'Escape') close();
                     if (event.key === 'Tab' && !event.shiftKey && open) {
-                        const action = panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+                        const action = panel.current?.querySelector<HTMLElement>(
+                            'button:not(:disabled), [role="button"][aria-disabled="true"][tabindex="0"]'
+                        );
                         if (action) {
                             event.preventDefault();
                             action.focus();
@@ -143,12 +145,15 @@ function ContextRingReadout({
                             <Button
                                 variant="ghost"
                                 size="xs"
+                                fullWidth
                                 className={styles.summarize}
                                 isDisabled={queued}
+                                disabledReason={disabledReason}
+                                tooltipPlacement="bottom"
                                 isPending={isPending}
                                 onPress={() => void compact()}
                             >
-                                {queued ? m.desktop_conversation_summary_queued() : m.desktop_conversation_summarize()}
+                                {m.desktop_conversation_summarize()}
                             </Button>
                         )}
                     </ContextReadout>

@@ -36,6 +36,7 @@ const refused: CommandResult = {
 };
 
 const transport = {
+    getAnnotationDraftState: vi.fn(async () => ({ revision: 0, annotations: [] })),
     getDocsTree: vi.fn(async () => []),
     getProjectFiles: vi.fn(async () => []),
     getSkills: vi.fn(async () => ({ entries: [], tokens: 0, warnings: [] })),
@@ -462,9 +463,16 @@ describe('compaction from the readout', () => {
         expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 21% full');
         expect(arc()).not.toBeNull();
         expect(meter()?.getAttribute('aria-valuenow')).toBe('21');
-        expect(tooltip()!.textContent).toContain('Summary queued');
+        expect(summarize()!.textContent).toBe('Summarize');
+        expect(tooltip()!.textContent).not.toContain('Summary queued');
 
-        await press(ring());
+        await act(async () => {
+            ring()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+        });
+        const action = tooltip()!.querySelector('[role="button"][aria-disabled="true"]');
+        expect(document.activeElement).toBe(action);
+        await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Summary queued'));
+        await press(action);
         expect(sent).toEqual([]);
     });
 });

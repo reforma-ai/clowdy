@@ -60,12 +60,8 @@ export function SummaryBranchLists({
     };
     return (
         <>
-            {(base.state === 'ready' || uncommitted) && (
-                <CommitList
-                    commits={base.state === 'ready' ? base.commits : []}
-                    onCommit={openChanges}
-                    uncommitted={uncommitted}
-                />
+            {base.state === 'ready' && base.commits.length > 0 && (
+                <CommitList commits={base.commits} onCommit={openChanges} uncommitted={uncommitted} />
             )}
             <div>
                 <SummaryGroup
