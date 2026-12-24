@@ -663,6 +663,9 @@ export function AgentList({
                       missing: bMissing.has(group.folder.id),
                       pending: false,
                       used: true,
+                      actual: bWorktrees
+                          ?.find(entry => entry.folderId === group.folder.id)
+                          ?.worktrees.find(tree => tree.main && !tree.missing),
                       roots: group.roots.filter(chat => !chat.workspace),
                       linkedChats: [...bState.chats.values()].filter(
                           chat =>
@@ -1682,7 +1685,7 @@ export function AgentList({
                                     )}
                                     visible
                                     crossWorktree={false}
-                                    worktree={entry.card.actual}
+                                    worktree={entry.card.missing ? undefined : entry.card.actual}
                                 />
                             }
                             collapsed={entry.isCollapsed}

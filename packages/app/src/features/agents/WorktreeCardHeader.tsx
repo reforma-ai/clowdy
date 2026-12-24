@@ -18,6 +18,7 @@ import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
 import { beginCheckoutPanelNavigation } from './checkoutPanelNavigation';
+import { FolderCheckoutBadge } from './FolderCheckoutBadge';
 import { GroupHeader } from './GroupHeader';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { samePath, worktreeLabel } from './workspaceChoice';
@@ -270,7 +271,16 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             />
                         </span>
                     )}
-                    {pullRequestStatus}
+                    {pullRequestStatus ??
+                        (card.main && cardAvailable && daemonConnected && secondaryReady && (
+                            <FolderCheckoutBadge
+                                key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
+                                className={styles.pullRequests}
+                                projectId={project.id}
+                                folder={card.folder}
+                                transport={cardTransport}
+                            />
+                        ))}
                 </RowControls>
             }
         />

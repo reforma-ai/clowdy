@@ -427,6 +427,24 @@ describe('GET /v1/projects/:id/worktrees', () => {
         expect((await rows())[0]).toMatchObject({ main: true, changes: 2, blocked: 'main' });
     });
 
+    test('counts commits ahead of the comparison base in the folder checkout', async () => {
+        const { at, folder } = await setup();
+        git(folder, 'branch', 'feature');
+        commit(folder, 'base.txt', 'Advance the base');
+        git(folder, 'checkout', '-q', 'feature');
+        commit(folder);
+
+        expect(await at(folder)).toMatchObject({
+            main: true,
+            branch: 'feature',
+            comparisonAhead: { base: 'main', count: 1 },
+            blocked: 'main',
+        });
+
+        git(folder, 'checkout', '-q', 'main');
+        expect((await at(folder)).comparisonAhead).toBeUndefined();
+    });
+
     test('lists a worktree somebody made by hand, with no record and no chats, and not blocked', async () => {
         const { at, found, project, h } = await setup();
         const path = found('by-hand');
@@ -749,11 +767,15 @@ describe('GET /v1/projects/:id/worktrees', () => {
         // Made from `dev`, so its work is in `dev` and not in `main`, the default.
         expect(row).toMatchObject({ merged: true, base: 'dev' });
 
-        const hint = spyOn(h.daemon.services.pullRequests, 'baseHint').mockResolvedValue('main');
+        const hint = spyOn(h.daemon.services.pullRequests, 'baseHint').mockImplementation(async place =>
+            place.workspace ? 'main' : undefined
+        );
         try {
             expect(await at(chat.workspace!.path)).toMatchObject({ comparisonAhead: { base: 'main', count: 1 } });
-            expect(hint.mock.calls[0]?.[0].path).toBe(chat.workspace!.path);
-            hint.mockRejectedValueOnce(conflict('Cannot route this remote'));
+            expect(hint.mock.calls.map(([place]) => place.path)).toContain(chat.workspace!.path);
+            hint.mockImplementation(async place => {
+                if (place.workspace) throw conflict('Cannot route this remote');
+            });
             expect((await at(chat.workspace!.path)).comparisonAhead).toBeUndefined();
         } finally {
             hint.mockRestore();

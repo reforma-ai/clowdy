@@ -3175,6 +3175,30 @@ describe('worktree cards', () => {
             rowOf(key).dispatchEvent(new KeyboardEvent('keydown', { key: direction, bubbles: true, cancelable: true }));
         });
 
+    it('shows the main checkout comparison count in both grouped layouts', async () => {
+        await restart();
+        const readWorktrees = store.transport.getProjectWorktrees.bind(store.transport);
+        vi.spyOn(store.transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(folder => ({
+                ...folder,
+                worktrees: folder.worktrees.map(tree =>
+                    folder.folderId === 'fld_car_rental' && tree.main
+                        ? { ...tree, branch: 'main', comparisonAhead: { base: 'origin/main', count: 1 } }
+                        : tree
+                ),
+            }))
+        );
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, 'fld_car_rental'));
+        await vi.waitFor(() =>
+            expect(rowOf('@folder:fld_car_rental').querySelector('[data-commit-count="up"]')?.textContent).toBe('1')
+        );
+
+        await draw(() => ui().setChatListLayout('worktree'));
+        await vi.waitFor(() =>
+            expect(rowOf(mainKey()).querySelector('[data-commit-count="up"]')?.textContent).toBe('1')
+        );
+    });
+
     it.each(['car-rental/feature', 'custom/team/very-long-feature-branch-name'])(
         'keeps the full branch %s distinct from its folder in the header and actions',
         async branch => {
