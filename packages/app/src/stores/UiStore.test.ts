@@ -256,7 +256,12 @@ describe('UiStore', () => {
         const ui = new UiStore().forProject('p1');
 
         ui.openTask('t1');
-        expect([ui.taskId, ui.sidePanelOpen, ui.sidePanelTab]).toEqual(['t1', true, 'tasks']);
+        expect([ui.taskId, ui.sidePanelOpen, ui.sidePanelTab, ui.sidePanelExpanded]).toEqual([
+            't1',
+            true,
+            'tasks',
+            false,
+        ]);
         ui.openTask(null);
         expect([ui.taskId, ui.sidePanelOpen, ui.sidePanelTab]).toEqual([null, true, 'tasks']);
         ui.openRun('r1');
@@ -1172,7 +1177,7 @@ describe('UiStore', () => {
         expect([ui.sidePanelNoHalf, ui.sidePanelCoversChat]).toEqual([null, false]);
     });
 
-    it('opens the Tasks tab wide with no choice of its own, and beside the chat once the person makes it half', () => {
+    it('opens the Tasks tab beside the chat by default, and covers the chat when expanded or when the window is too narrow', () => {
         const store = new UiStore(memoryStorage());
         const ui = store.forProject('p1');
 
@@ -1180,6 +1185,9 @@ describe('UiStore', () => {
         expect(ui.sidePanelCoversChat).toBe(false);
 
         ui.toggleSidePanel();
+        expect([ui.sidePanelCoversChat, ui.sidePanelExpanded]).toEqual([false, false]);
+
+        ui.toggleSidePanelExpanded();
         expect([ui.sidePanelCoversChat, ui.sidePanelExpanded]).toEqual([true, true]);
 
         ui.toggleSidePanelExpanded();
@@ -1197,21 +1205,26 @@ describe('UiStore', () => {
         expect(ui.sidePanelCoversChat).toBe(true);
     });
 
-    it('shuts a panel that shows the Tasks tab when a chat is chosen, and leaves the expanded choice as it was', () => {
+    it('shuts an expanded Tasks panel when a chat is chosen while leaving a half one open', () => {
         const ui = new UiStore(memoryStorage()).forProject('p1');
 
         ui.openSidePanelTab('tasks');
         ui.openChat('c1');
+        expect([ui.sidePanelOpen, ui.sidePanelTab, ui.sidePanelExpanded]).toEqual([true, 'tasks', false]);
+
+        ui.setSidePanelSize('wide');
+        ui.openChat('c2');
         expect([ui.sidePanelOpen, ui.sidePanelTab, ui.sidePanelExpanded]).toEqual([false, 'tasks', true]);
 
         // Another tab, beside the chat, is left alone by a chat choice.
         ui.openSidePanelTab('files');
-        ui.openChat('c2');
+        ui.openChat('c3');
         expect([ui.sidePanelOpen, ui.sidePanelTab]).toEqual([true, 'files']);
     });
 
     it('keeps a size of its own for the Tasks tab, as for the other tabs', () => {
-        const ui = new UiStore(memoryStorage()).forProject('p1');
+        const storage = memoryStorage();
+        const ui = new UiStore(storage).forProject('p1');
 
         ui.showSidePanelTab('tasks');
         ui.setSidePanelSize('half');
@@ -1224,6 +1237,7 @@ describe('UiStore', () => {
         ui.setSidePanelSize('wide');
         ui.setSidePanelSize('hide');
         expect([ui.sidePanelOpen, ui.sidePanelExpanded]).toEqual([false, true]);
+        expect(new UiStore(storage).forProject('p1').sidePanelExpanded).toBe(true);
     });
 
     it('opens the side panel on a tab, and shuts it when that tab is already shown', () => {
@@ -1832,6 +1846,7 @@ describe('UiStore', () => {
             const ui = store.forProject('p1');
 
             ui.openSidePanelTab('tasks');
+            ui.setSidePanelSize('wide');
             expect(ui.sidePanelCoversChat).toBe(true);
 
             place = 'wks_1';

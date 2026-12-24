@@ -36,8 +36,8 @@ export const WINDOW_MIN_WIDTH_WITH_LEADING_RAIL = WINDOW_MIN_WIDTH - 4;
 export const TREE_PANEL_MIN_WIDTH = Math.max(FILE_MANAGER_MIN_WIDTH, CHANGES_MIN_WIDTH) + PANEL_FRAME_WIDTH;
 
 /**
- * The window's width from which the panel with a tree fits beside the chat: the rail, the left part and the panel, each at its least. Under it Files and Docs
- * are in the chat's place, as the Tasks tab always is (`ProjectUi.sidePanelTabIsFull`), and so is Changes. The other tabs are narrow enough to fit beside the chat in any window: the window
+ * The window's width from which the panel with a tree fits beside the chat: the rail, the left part and the panel, each at its least. Under it Files, Docs, Changes,
+ * and Tasks are in the chat's place (`ProjectUi.sidePanelTabIsFull`). The other tabs are narrow enough to fit beside the chat in any window: the window
  * itself is not narrower than the rail, the left part and `SIDE_PANEL_MIN_WIDTH`.
  */
 export const HALF_MIN_WINDOW_WIDTH = SIDE_RAIL_WIDTH + WINDOW_MIN_WIDTH + TREE_PANEL_MIN_WIDTH;
