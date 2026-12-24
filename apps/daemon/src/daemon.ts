@@ -56,7 +56,7 @@ import { WorktreeCleanup, type WorktreeCleanupOptions } from './maintenance/work
 import { McpService } from './mcp/service';
 import { PowerService, type SleepBlocker } from './power';
 import { inheritedEnv } from './process/env';
-import { announceAgentsChanged } from './providers/announce';
+import { announceAgentsChanged, announceModelsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
 import { ModelCatalog } from './providers/models';
 import { PullRequestDescriptions } from './providers/prDescription';
@@ -288,7 +288,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             return runTerminalOperation(terminals, project, command, signal, onStart);
         };
         const models =
-            options.models ?? new ModelCatalog({ registry: agents, providers: agents.providerDeclarations() });
+            options.models ??
+            new ModelCatalog({
+                registry: agents,
+                providers: agents.providerDeclarations(),
+                db: store.db,
+                onChanged: id => announceModelsChanged(store, id),
+            });
         const providers =
             options.providers ??
             new ProvidersService({
@@ -297,6 +303,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 dataDir: config.dataDir,
                 operationRunner,
                 onSignedIn: id => models.forget(id),
+                onModelsStale: id => models.forget(id),
                 onUsage: (id, usage, startedAt) => runs.limits.reconcile(id, usage, startedAt),
                 announce: () => announceAgentsChanged(store),
             });
