@@ -15,6 +15,7 @@ import { Show } from '@clowdy/components/Show';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import {
     Archive,
@@ -1075,7 +1076,7 @@ export function AgentList({
     );
     const showsSyncCard =
         !root.remoteDevicesPaused &&
-        (Boolean(devicesLoading) ||
+        (Boolean(devicesLoading && !root.bannerVisible) ||
             Boolean(ensuringMachine) ||
             remoteSyncItems.some(item => item.state === 'loading' && !item.reconnecting) ||
             reconnectingLasts);
@@ -2015,18 +2016,24 @@ export function AgentList({
                                     >
                                         <span className={styles.deviceLabel}>
                                             <DeviceIcon size={12} className={styles.deviceIcon} aria-hidden="true" />
-                                            <span className={styles.deviceName} title={device.machineName}>
-                                                {device.machineName}
-                                            </span>
-                                            {statusLabel && (
-                                                <span
-                                                    className={styles.deviceStatus}
-                                                    data-status={badgeStatus}
-                                                    title={device.error ?? statusLabel}
-                                                >
-                                                    {statusLabel}
-                                                </span>
-                                            )}
+                                            <span className={styles.deviceName}>{device.machineName}</span>
+                                            {statusLabel &&
+                                                (device.error && device.error !== statusLabel ? (
+                                                    <Tooltip content={device.error} nonInteractiveTrigger>
+                                                        <span
+                                                            className={styles.deviceStatus}
+                                                            data-status={badgeStatus}
+                                                            // biome-ignore lint/a11y/noNoninteractiveTabindex: The status badge has a keyboard-accessible tooltip.
+                                                            tabIndex={0}
+                                                        >
+                                                            {statusLabel}
+                                                        </span>
+                                                    </Tooltip>
+                                                ) : (
+                                                    <span className={styles.deviceStatus} data-status={badgeStatus}>
+                                                        {statusLabel}
+                                                    </span>
+                                                ))}
                                         </span>
                                     </GridListHeader>
                                     {device.entries.map(renderEntry)}

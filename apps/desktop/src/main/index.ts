@@ -919,7 +919,6 @@ function start(): void {
         let remoteDevicesPaused = existsSync(remotePauseFile);
         backends.setRemoteWorkspacesPaused(remoteDevicesPaused);
         remote.setPaused(remoteDevicesPaused);
-        void remote.connectAuto();
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const trustedAppWindows = () =>
@@ -1175,7 +1174,12 @@ function start(): void {
         app.on('will-quit', () => powerMonitor.off('resume', onResume));
 
         // Pair the local backend after the initial daemon startup or replacement, without delaying the window.
+        // Wait for local backend readiness before auto-connecting SSH tunnels so `-R` is included on the first connect.
+        const localBackendReady = backends.prepareLocalWorkspace().catch(() => undefined);
         void backends.start();
+        void localBackendReady.finally(() => {
+            void remote.connectAuto();
+        });
 
         const window = openWindow();
 

@@ -6,6 +6,7 @@ import { createUnavailableTransport } from './config';
 import { HttpTransport } from './httpTransport';
 
 import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
+import type { DaemonSession } from '../stores/DaemonSession';
 import type { Transport } from './transport';
 
 export type DaemonEntryKind = 'local' | 'enrolled';
@@ -24,6 +25,7 @@ export interface DaemonEntry {
 
 export interface DaemonRegistryOptions {
     primaryId?: string;
+    registerPrimary?: boolean;
     ensureWorkspace?: (input: { connectionId: string; machineId: string }) => Promise<BackendWorkspaceBinding>;
     wrapTransport?: (transport: Transport) => Transport;
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
@@ -56,6 +58,7 @@ function entryStatus(status: BackendWorkspaceStatus): DaemonEntryStatus {
  */
 export class DaemonRegistry {
     readonly entries = observable.map<string, DaemonEntry>({}, { deep: false });
+    readonly sessions = observable.map<string, DaemonSession>({}, { deep: false });
     readonly primaryId: string;
     readonly primary: Transport;
     readonly #ensureWorkspace?: DaemonRegistryOptions['ensureWorkspace'];
@@ -82,17 +85,21 @@ export class DaemonRegistry {
                     token: binding.token,
                     isLocal: false,
                     ...(binding.backendTunnel && { backendTunnel: true }),
+                    ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
                 }));
-        this.entries.set(primaryId, {
-            daemonId: primaryId,
-            kind: 'local',
-            transport: primary,
-            status: 'connected',
-        });
+        if (options.registerPrimary !== false) {
+            this.entries.set(primaryId, {
+                daemonId: primaryId,
+                kind: 'local',
+                transport: primary,
+                status: 'connected',
+            });
+        }
         makeAutoObservable<DaemonRegistry, 'primary' | 'primaryId'>(this, {
             primary: false,
             primaryId: false,
             entries: observable,
+            sessions: observable,
         });
     }
 
@@ -118,10 +125,25 @@ export class DaemonRegistry {
     daemonIdOf(transport: Transport | undefined): string | undefined {
         if (!transport) return undefined;
         if (transport === this.primary) return this.primaryId;
+        for (const session of this.sessions.values()) {
+            if (session.gatedTransport === transport) return session.daemonId;
+        }
         for (const [daemonId, entry] of this.entries) {
             if (entry.transport === transport) return daemonId;
         }
         return this.#unavailableOwners.get(transport);
+    }
+
+    registerSession(session: DaemonSession): void {
+        this.sessions.set(session.daemonId, session);
+    }
+
+    unregisterSession(session: DaemonSession): void {
+        if (this.sessions.get(session.daemonId) === session) this.sessions.delete(session.daemonId);
+    }
+
+    sessionForTransport(transport: Transport | undefined): DaemonSession | undefined {
+        return this.sessions.get(transport ? (this.daemonIdOf(transport) ?? '') : this.primaryId);
     }
 
     register(entry: DaemonEntry): DaemonEntry {
@@ -216,9 +238,12 @@ export class DaemonRegistry {
         const key = payload.daemonId ?? this.primaryId;
         const entry = this.entries.get(key);
         if (!entry) return;
-        const raw = entry.transport;
-        if (raw instanceof HttpTransport) {
+        const raw = entry.transport as Transport & { setUrl?: (url: string) => void };
+        if (typeof raw.setAddress === 'function') {
             raw.setAddress({ url: payload.url, token: payload.token });
+        } else {
+            if (typeof raw.setUrl === 'function') raw.setUrl(payload.url);
+            if (typeof raw.setToken === 'function') raw.setToken(payload.token);
         }
         if (entry.status !== 'connected') {
             runInAction(() => {
@@ -232,7 +257,7 @@ export class DaemonRegistry {
         if (!token) return;
         for (const entry of this.entries.values()) {
             if (entry.kind !== 'enrolled' || entry.connectionId !== connectionId) continue;
-            if (entry.transport instanceof HttpTransport) entry.transport.setToken(token);
+            if (typeof entry.transport.setToken === 'function') entry.transport.setToken(token);
         }
     }
 
@@ -287,5 +312,6 @@ export class DaemonRegistry {
         }
         this.#pending.clear();
         this.#unavailable.clear();
+        this.sessions.clear();
     }
 }

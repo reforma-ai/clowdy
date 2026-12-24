@@ -7,7 +7,6 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { ProjectProvider, RootStoreProvider } from '../../stores';
-import { UNSUPPORTED_REASON } from '../backends/taskSource';
 import { LabelForm } from './LabelForm';
 import styles from './ManageLabelsDialog.module.css';
 import { countCarrying, SWATCH_COLORS } from './taskLabels';
@@ -48,7 +47,7 @@ const ManageLabels = observer(function ManageLabels({ project }: { project: Proj
     return (
         <DialogLayout
             title={m.desktop_workspace_manage_labels()}
-            description={readOnly ? UNSUPPORTED_REASON.labelAdmin : m.desktop_labels_shared_space()}
+            description={project.source?.whyNot('labelAdmin') ?? m.desktop_labels_shared_space()}
         >
             {editing && !readOnly ? (
                 <LabelForm

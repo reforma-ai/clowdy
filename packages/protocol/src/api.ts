@@ -1,4 +1,5 @@
 import type { ArchiveRetention } from './archiveRetention';
+import type { ErrorCode } from './commands';
 import type {
     ChatId,
     FolderId,
@@ -11,6 +12,7 @@ import type {
     WorkspaceId,
 } from './domain';
 import type { GitRemoteAction } from './git';
+import type { MessageDescriptor } from './messages';
 
 /** Version of this contract. The daemon refuses clients that send a different major in `x-clowdy-protocol`. */
 export const PROTOCOL_VERSION = 2;
@@ -628,4 +630,37 @@ export interface TaskCommentsPage {
     total: number;
     /** Passed as `cursor` it gives the next page; absent on the last one. */
     nextCursor?: string;
+}
+
+export interface DaemonErrorBody {
+    code: ErrorCode;
+    message: string;
+    messageDescriptor?: MessageDescriptor;
+    details?: unknown;
+}
+
+/** Shared JSON error body used by native daemon routes, worker tunnel rejections, and relay error responses. */
+export interface DaemonErrorEnvelope {
+    ok: false;
+    requestId?: string;
+    error: DaemonErrorBody;
+}
+
+export function daemonFailureEnvelope(
+    code: ErrorCode,
+    message: string,
+    messageDescriptor?: MessageDescriptor,
+    details?: unknown,
+    requestId?: string
+): DaemonErrorEnvelope {
+    return {
+        ok: false,
+        ...(requestId !== undefined && { requestId }),
+        error: {
+            code,
+            message,
+            ...(messageDescriptor && { messageDescriptor }),
+            ...(details !== undefined && { details }),
+        },
+    };
 }

@@ -10,56 +10,40 @@ export function useTargetTransport(): Transport {
     return useOptionalPlaceTransport() ?? root.transport;
 }
 
-/** Sends a command to `transport`, routing local calls through `root.command` so local UI and spies observe them. */
+/** Sends a command to the session owning `transport`, keeping local UI commands visible to root observers. */
 export function daemonCommand(root: RootStore, transport: Transport, input: CommandInput) {
-    return transport !== root.transport && typeof root.commandFor === 'function'
-        ? root.commandFor(transport, input)
-        : root.command(input);
+    return root.sessionForTransport(transport)?.kind === 'local'
+        ? root.command(input)
+        : root.commandFor(transport, input);
 }
 
 /** Refreshes agents on `transport`, routing local calls through `root.refreshAgents`. */
 export function daemonRefreshAgents(root: RootStore, transport: Transport) {
-    return transport !== root.transport && typeof root.refreshAgentsFor === 'function'
-        ? root.refreshAgentsFor(transport)
-        : root.refreshAgents();
+    const session = root.sessionForTransport(transport);
+    return session?.kind === 'local' ? root.refreshAgents() : root.refreshAgentsFor(transport);
 }
 
 /** Reads the reactive agents list and status for `transport`. */
 export function daemonAgentsState(root: RootStore, transport: Transport) {
-    if (transport !== root.transport && typeof root.agentsFor === 'function') return root.agentsFor({ transport });
-
-    return {
-        agents: root.agents,
-        status: root.agentsStatus,
-        error: root.agentsError,
-        refresh: () => root.refreshAgents(),
-    };
+    return root.agentsFor({ transport });
 }
 
 /** Reads the model list store for `transport`. */
 export function daemonModels(root: RootStore, transport: Transport) {
-    return transport !== root.transport && typeof root.modelsFor === 'function'
-        ? root.modelsFor({ transport })
-        : root.models;
+    return root.sessionForTransport(transport)?.models ?? root.modelsFor({ transport });
 }
 
 /** Reads the GitHub setup store for `transport`. */
 export function daemonGitHub(root: RootStore, transport: Transport) {
-    return transport !== root.transport && typeof root.githubFor === 'function'
-        ? root.githubFor(transport)
-        : root.github;
+    return root.sessionForTransport(transport)?.github ?? root.githubFor(transport);
 }
 
 /** Reads the GitLab setup store for `transport`. */
 export function daemonGitLab(root: RootStore, transport: Transport) {
-    return transport !== root.transport && typeof root.gitlabFor === 'function'
-        ? root.gitlabFor(transport)
-        : root.gitlab;
+    return root.sessionForTransport(transport)?.gitlab ?? root.gitlabFor(transport);
 }
 
 /** Reads the project list for `transport`. */
 export function daemonProjects(root: RootStore, transport: Transport) {
-    return transport !== root.transport && typeof root.projectsFor === 'function'
-        ? root.projectsFor(transport)
-        : root.projects;
+    return root.sessionForTransport(transport)?.projects ?? root.projectsFor(transport);
 }

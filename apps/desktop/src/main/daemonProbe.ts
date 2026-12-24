@@ -1,19 +1,8 @@
-import { request } from 'node:http';
 import { type DaemonInfo, type Health, ROUTES, sanitizeLinuxDistro } from '@clowdy/protocol';
 
+import { parseJsonObject, probeLoopbackJson } from './localProcess';
+
 const MAX_HEALTH_BYTES = 4096;
-
-function parseJson(text: string): Record<string, unknown> | undefined {
-    try {
-        const value: unknown = JSON.parse(text);
-
-        return typeof value === 'object' && value !== null && !Array.isArray(value)
-            ? (value as Record<string, unknown>)
-            : undefined;
-    } catch {
-        return undefined;
-    }
-}
 
 const isPid = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0;
 const isPort = (value: unknown): value is number =>
@@ -22,7 +11,7 @@ const isCount = (value: unknown): value is number => Number.isInteger(value) && 
 
 /** The contents of a `daemon.json`, or `undefined` when the text is not what the daemon writes. */
 export function parseDaemonInfo(text: string): DaemonInfo | undefined {
-    const raw = parseJson(text);
+    const raw = parseJsonObject(text);
 
     if (!raw) return undefined;
 
@@ -44,7 +33,7 @@ export function parseDaemonInfo(text: string): DaemonInfo | undefined {
 
 /** An answer of `GET /v1/health`, or `undefined` when something else answered. */
 export function parseHealth(text: string): Health | undefined {
-    const raw = parseJson(text);
+    const raw = parseJsonObject(text);
 
     if (!raw) return undefined;
 
@@ -73,42 +62,11 @@ export function parseHealth(text: string): Health | undefined {
  * The protocol header is left out on purpose: a daemon of another major still answers, and the caller compares.
  */
 export function probeHealth(port: number, timeoutMs: number): Promise<Health | undefined> {
-    return new Promise(resolve => {
-        const req = request(
-            {
-                host: '127.0.0.1',
-                port,
-                path: ROUTES.health,
-                agent: false,
-                signal: AbortSignal.timeout(timeoutMs),
-            },
-            response => {
-                if (response.statusCode !== 200) {
-                    response.resume();
-                    resolve(undefined);
-
-                    return;
-                }
-
-                let body = '';
-
-                response.setEncoding('utf8');
-                response.on('data', (chunk: string) => {
-                    body += chunk;
-
-                    // A body that came in one chunk would still reach 'end' after the destroy: settle first.
-                    if (body.length > MAX_HEALTH_BYTES) {
-                        resolve(undefined);
-                        req.destroy();
-                    }
-                });
-                response.on('end', () => resolve(parseHealth(body)));
-                // After a normal 'end' the promise is settled already; this covers a response cut off in flight.
-                response.on('close', () => resolve(undefined));
-            }
-        );
-
-        req.on('error', () => resolve(undefined));
-        req.end();
+    return probeLoopbackJson({
+        port,
+        path: ROUTES.health,
+        timeoutMs,
+        maxBytes: MAX_HEALTH_BYTES,
+        parse: (_raw, text) => parseHealth(text),
     });
 }

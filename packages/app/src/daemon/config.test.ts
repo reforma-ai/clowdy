@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTransport, resolveDaemonConfig } from './config';
+import { createTransport, createUnavailableTransport, resolveDaemonConfig } from './config';
 import { createFixtureTransport, fixtureOptions } from './fixtures';
 import { FixtureTransport } from './fixtureTransport';
 import { HttpTransport } from './httpTransport';
@@ -225,5 +225,44 @@ describe('fixtureOptions and the words of &branches=', () => {
             timeline: false,
             branches: ['held', 'refused', 'slow'],
         });
+    });
+});
+
+describe('unavailable transport', () => {
+    it('rejects requests while keeping synchronous stream and filesystem contracts', async () => {
+        const transport = createUnavailableTransport('Offline', false);
+        await expect(transport.getHealth()).rejects.toThrow('Offline');
+        await expect(transport.fileSystem('project', 'folder').list('')).rejects.toMatchObject({ code: 'Unavailable' });
+        expect(transport.isLocal).toBe(false);
+        expect(transport.capabilities?.localClientTrust).toBe(false);
+        expect(
+            typeof transport.subscribe(
+                0,
+                () => undefined,
+                () => undefined
+            )
+        ).toBe('function');
+        let gone = false;
+        const stream = transport.openTerminal('terminal', {
+            onGone: () => {
+                gone = true;
+            },
+            onScreen: () => undefined,
+            onOutput: () => undefined,
+            onExit: () => undefined,
+            onStatus: () => undefined,
+        });
+        expect(gone).toBe(true);
+        expect(stream.write('input')).toBe(false);
+        expect(await Promise.resolve(transport)).toBe(transport);
+        const inspect = transport as unknown as Record<string, unknown>;
+        expect(inspect.toJSON).toBeUndefined();
+        expect(inspect.$$typeof).toBeUndefined();
+        expect(inspect.asymmetricMatch).toBeUndefined();
+        expect(inspect.nodeType).toBeUndefined();
+        expect(inspect.setToken).toBeUndefined();
+        expect(inspect.setAddress).toBeUndefined();
+        expect(inspect.setUrl).toBeUndefined();
+        expect(() => JSON.stringify(transport)).not.toThrow();
     });
 });

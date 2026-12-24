@@ -144,6 +144,8 @@ export interface BackendWorkspaceBinding {
     status: BackendWorkspaceStatus;
     backendTunnel?: boolean;
     capabilities?: WorkspaceCapabilities;
+    /** Single-flight bearer refresh for direct backend-tunneled sessions (Web). */
+    refreshToken?: () => Promise<string | null>;
 }
 
 /** `window.desktop.backends`. */

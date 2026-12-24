@@ -107,6 +107,7 @@ import type {
     WorkerPhysicalClientTrustRequests,
     WorkspaceId,
 } from '@clowdy/protocol';
+import type { TransportCapabilities } from './channelConfig';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
 /** What git said of a clone while it runs: its own line (`Receiving objects`) with its percent when it gave one. */
@@ -196,12 +197,17 @@ export interface ProjectSnapshotQuery {
 
 /** The only way the UI talks to a daemon. */
 export interface Transport {
+    readonly capabilities?: TransportCapabilities;
     /** Whether this transport talks to the daemon running on this computer (false for SSH and enrolled remote daemons). Defaults to true when omitted. */
     readonly isLocal?: boolean;
     /** Optional diagnostics for a live HTTP connection. */
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
     wake?: () => void;
+    /** Updates the in-memory bearer token without dropping open sockets. */
+    setToken?: (token: string) => void;
+    /** Updates the target daemon address and bearer token after a move or restart. */
+    setAddress?: (address: { url: string; token: string; isLocal?: boolean; backendTunnel?: boolean }) => void;
     /** Closes underlying sockets and releases global wake listeners. */
     close?: () => void;
     getRootSnapshot: () => Promise<RootSnapshot>;

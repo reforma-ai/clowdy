@@ -75,7 +75,7 @@ export function socketOverFetch(fetchImpl: typeof fetch): OpenSocket {
                                 type: 'error',
                                 id: frame.id,
                                 code: 'unsupported_response',
-                                message: 'The route answered with something that is not JSON',
+                                message: `The route answered with something that is not JSON (${response.status})`,
                                 outcome: 'completed',
                             });
                         }

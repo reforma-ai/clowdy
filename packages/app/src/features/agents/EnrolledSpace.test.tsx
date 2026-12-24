@@ -1178,7 +1178,10 @@ describe('Enrolled machines in one Space', () => {
         await root.load();
 
         const choices = root.spaceMachineChoices(FIXTURE_PROJECT_ID);
-        expect(choices.map(c => c.name)).toEqual(['This Mac', 'Mac Mini', 'Docker 1', 'Homelab SSH']);
+        expect(choices.map(c => c.name)).toEqual(['This Mac', 'Mac Mini', 'Docker 1', 'Docker 1', 'Homelab SSH']);
+        expect(choices.map(c => c.machineId)).toEqual(
+            expect.arrayContaining(['machine_ssh_cloud', 'machine_ssh_local'])
+        );
 
         const host = document.createElement('div');
         document.body.append(host);
