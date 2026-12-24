@@ -2,6 +2,7 @@ import { decodeUtf8 } from '@clowdy/file-manager/paths';
 import { FileSystemError } from '@clowdy/file-manager/provider';
 import { FS_VERSION_HEADER, terminalTokenProtocol } from '@clowdy/protocol';
 
+import { ReconnectingSocket } from './reconnectingSocket';
 import { readSse } from './sse';
 
 import type {
@@ -23,6 +24,9 @@ export interface HttpFileSystemOptions {
     /** The daemon's address and the headers that go with every request, asked for each request: the daemon may be replaced while the app runs. */
     target: () => { base: string; headers: Record<string, string> };
     fetch: FetchRequest;
+    rpc?: <T>(method: string, path: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
+    diagnose?: () => Promise<number | undefined>;
+    refreshToken?: () => Promise<boolean>;
     /** `/v1/projects/:id/fs`. */
     route: string;
     folderId: FolderId;
@@ -42,8 +46,6 @@ const WATCH_RECONNECT_MAX_MS = 10_000;
 const WATCH_STABLE_MS = 3_000;
 /** Twice the daemon's heartbeat (15 s): a watch silent for this long is taken as hung and opened again. */
 const WATCH_IDLE_MS = 30_000;
-
-const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 /** File watches use WebSockets so they cannot occupy Chromium's HTTP request pool. */
 function openWatchSocket(
@@ -153,6 +155,7 @@ export class HttpFileSystem implements FileSystemProvider {
 
     readonly #options: HttpFileSystemOptions;
     readonly #resyncId = Symbol('file resync');
+    readonly #watches = new Set<ReconnectingSocket>();
 
     constructor(options: HttpFileSystemOptions) {
         this.#options = options;
@@ -166,19 +169,11 @@ export class HttpFileSystem implements FileSystemProvider {
     }
 
     async list(path = '', depth = Number.POSITIVE_INFINITY): Promise<FileEntry[]> {
-        const response = await this.#request(
-            'list',
-            { path, ...(Number.isFinite(depth) ? { depth: String(depth) } : {}) },
-            path
-        );
-
-        return (await (this.#options.observeResponse?.(response) ?? response).json()) as FileEntry[];
+        return this.#json('list', { path, ...(Number.isFinite(depth) ? { depth: String(depth) } : {}) }, path);
     }
 
     async findFiles(query: string): Promise<readonly string[]> {
-        const response = await this.#request('find', { query }, '');
-
-        return (await (this.#options.observeResponse?.(response) ?? response).json()) as string[];
+        return this.#json('find', { query }, '');
     }
 
     async read(path: string, signal?: AbortSignal): Promise<FileContent> {
@@ -222,30 +217,98 @@ export class HttpFileSystem implements FileSystemProvider {
         { query, matchCase, wholeWord, exclude }: SearchQuery,
         signal: AbortSignal
     ): Promise<SearchResult> => {
-        const response = await this.#post('search', { query, matchCase, wholeWord, exclude }, '', signal);
-
-        return (await (this.#options.observeResponse?.(response) ?? response).json()) as SearchResult;
+        return this.#json('search', undefined, '', { query, matchCase, wholeWord, exclude }, signal);
     };
 
     watch(listener: (event: WatchEvent) => void): () => void {
-        const controller = new AbortController();
         const id = Symbol('file watch');
-
-        void this.#follow(listener, controller.signal, id);
-
+        const lifecycle = new ReconnectingSocket({
+            connect: signal => this.#follow(listener, signal, id),
+            disconnected: () => this.#options.watchStatus?.(id, 'unavailable'),
+            diagnose: this.#options.diagnose,
+            refreshToken: this.#options.refreshToken,
+            minDelay: WATCH_RECONNECT_MIN_MS,
+            maxDelay: WATCH_RECONNECT_MAX_MS,
+            sleep: this.#options.sleep,
+        });
+        this.#watches.add(lifecycle);
+        void lifecycle.run();
         return () => {
-            controller.abort();
+            lifecycle.close();
+            this.#watches.delete(lifecycle);
             this.#options.watchStatus?.(id, 'stopped');
         };
     }
 
-    #post(action: string, body: Record<string, unknown>, path: string, signal?: AbortSignal): Promise<Response> {
+    wake(): void {
+        for (const watch of this.#watches) watch.wake();
+    }
+
+    setToken(): void {
+        for (const watch of this.#watches) watch.setToken();
+    }
+
+    close(): void {
+        for (const watch of this.#watches) watch.close();
+        this.#watches.clear();
+    }
+
+    #post(action: string, body: Record<string, unknown>, path: string, signal?: AbortSignal): Promise<unknown> {
+        if (this.#options.rpc) return this.#json(action, undefined, path, body, signal);
         return this.#request(action, undefined, path, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ ...this.#place(), ...body }),
             signal,
         });
+    }
+
+    async #json<T>(
+        action: string,
+        query: Record<string, string> | undefined,
+        path: string,
+        body?: Record<string, unknown>,
+        signal?: AbortSignal
+    ): Promise<T> {
+        if (this.#options.rpc) {
+            const search = query ? `?${new URLSearchParams({ ...this.#place(), ...query })}` : '';
+            try {
+                return await this.#options.rpc<T>(
+                    body ? 'POST' : 'GET',
+                    `${this.#options.route}/${action}${search}`,
+                    body ? { ...this.#place(), ...body } : undefined,
+                    signal
+                );
+            } catch (error) {
+                if (signal?.aborted) throw error;
+                const failure = error as {
+                    status?: number;
+                    code?: string;
+                    message?: string;
+                    details?: { reason?: unknown; path?: unknown; currentVersion?: unknown };
+                };
+                throw refusal(
+                    failure.status ?? 503,
+                    { error: { code: failure.code, message: failure.message, details: failure.details } },
+                    path
+                );
+            }
+        }
+        const response = await this.#request(
+            action,
+            query,
+            path,
+            body
+                ? {
+                      method: 'POST',
+                      headers: { 'content-type': 'application/json' },
+                      body: JSON.stringify({ ...this.#place(), ...body }),
+                      signal,
+                  }
+                : { signal }
+        );
+        if (response.status === 204) return undefined as T;
+        return (await (this.#options.observeResponse?.(response) ?? response).json()) as T;
     }
 
     /** What names the folder, and the worktree of it when there is one: in the address of a read, a write, a list or the watch, in the body of the other writes. */
@@ -294,50 +357,30 @@ export class HttpFileSystem implements FileSystemProvider {
      * Follows the change stream, and again after it drops. Every stream starts with a `resync`: the daemon reads the folder's state when a stream opens, so
      * what changed between the manager's listing (made as the stream was being opened) and that moment, or while an earlier stream was down, is told by no change.
      */
-    async #follow(listener: (event: WatchEvent) => void, signal: AbortSignal, id: symbol): Promise<void> {
-        const sleep = this.#options.sleep ?? sleepFor;
-        let backoff = WATCH_RECONNECT_MIN_MS;
-
-        while (!signal.aborted) {
-            let stableTimer: ReturnType<typeof setTimeout> | undefined;
-            try {
-                const { base, headers } = this.#options.target();
-                const token = /^Bearer (.*)$/i.exec(headers.authorization ?? '')?.[1] ?? '';
-                const address = `${base.replace(/^http/, 'ws')}${this.#options.route}/watch-socket?${new URLSearchParams(this.#place())}`;
-                const body = await openWatchSocket(address, token, signal, this.#options.WebSocket ?? WebSocket);
-                if (signal.aborted) {
-                    await body.cancel();
-                    return;
-                }
-                stableTimer = setTimeout(() => this.#options.watchStatus?.(id, 'connected'), WATCH_STABLE_MS);
-
-                try {
-                    listener({ type: 'resync' });
-                } catch (error) {
-                    void body.cancel().catch(() => undefined);
-
-                    throw error;
-                }
-
-                backoff = WATCH_RECONNECT_MIN_MS;
-
-                for await (const frame of readSse(body, WATCH_IDLE_MS, signal)) {
-                    if (signal.aborted) break;
-                    const event = watchEvent(frame.data);
-
-                    if (event) listener(event);
-                }
-            } catch {
-                // Dropped or refused: the retry below.
-            } finally {
-                clearTimeout(stableTimer);
+    async #follow(listener: (event: WatchEvent) => void, signal: AbortSignal, id: symbol): Promise<boolean> {
+        let stableTimer: ReturnType<typeof setTimeout> | undefined;
+        let opened = false;
+        let body: ReadableStream<Uint8Array> | undefined;
+        try {
+            const { base, headers } = this.#options.target();
+            const token = /^Bearer (.*)$/i.exec(headers.authorization ?? '')?.[1] ?? '';
+            const address = `${base.replace(/^http/, 'ws')}${this.#options.route}/watch-socket?${new URLSearchParams(this.#place())}`;
+            body = await openWatchSocket(address, token, signal, this.#options.WebSocket ?? WebSocket);
+            opened = true;
+            if (signal.aborted) return opened;
+            stableTimer = setTimeout(() => this.#options.watchStatus?.(id, 'connected'), WATCH_STABLE_MS);
+            listener({ type: 'resync' });
+            for await (const frame of readSse(body, WATCH_IDLE_MS, signal)) {
+                if (signal.aborted) break;
+                const event = watchEvent(frame.data);
+                if (event) listener(event);
             }
-
-            if (signal.aborted) return;
-
-            this.#options.watchStatus?.(id, 'unavailable');
-            await sleep(backoff);
-            backoff = Math.min(backoff * 2, WATCH_RECONNECT_MAX_MS);
+        } catch {
+            // The lifecycle decides whether to retry or wait for new credentials.
+        } finally {
+            clearTimeout(stableTimer);
+            await body?.cancel().catch(() => undefined);
         }
+        return opened;
     }
 }

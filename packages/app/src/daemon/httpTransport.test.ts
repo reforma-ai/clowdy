@@ -878,10 +878,18 @@ describe('HttpTransport event feed', () => {
         const changes = transport.getGitChanges('p', place, 'all');
 
         try {
-            expect(sockets).toHaveLength(3);
+            expect(sockets).toHaveLength(2);
             for (const socket of sockets) socket.ready();
-            const [background, foreground, git] = sockets as [ScriptedSocket, ScriptedSocket, ScriptedSocket];
-            expect(background.sent.map(frame => [frame.type, frame.lane, frame.path])).toEqual([
+            const [background, foreground] = sockets as [ScriptedSocket, ScriptedSocket];
+            const git = {
+                sent: background.sent.filter(frame => frame.path?.includes('/git/')),
+                reply: background.reply.bind(background),
+            };
+            expect(
+                background.sent
+                    .filter(frame => !frame.path?.includes('/git/'))
+                    .map(frame => [frame.type, frame.lane, frame.path])
+            ).toEqual([
                 ['subscribe', undefined, undefined],
                 ['request', 'background', '/v1/servers?folderId=f&workspaceId=w&projectId=p'],
                 ['request', 'background', '/v1/projects/p/fs/list?folderId=f&workspaceId=w&path=.clowdy&depth=1'],
@@ -907,11 +915,16 @@ describe('HttpTransport event feed', () => {
             git.reply({ type: 'response', id: git.sent[1]!.id, status: 200, body: { isRepository: false } });
             background.reply({
                 type: 'response',
-                id: background.sent[1]!.id,
+                id: background.sent.find(frame => frame.path?.startsWith('/v1/servers?'))!.id,
                 status: 200,
                 body: { servers: [], problems: [] },
             });
-            background.reply({ type: 'response', id: background.sent[2]!.id, status: 200, body: [] });
+            background.reply({
+                type: 'response',
+                id: background.sent.find(frame => frame.path?.includes('/fs/list?'))!.id,
+                status: 200,
+                body: [],
+            });
             expect(await Promise.all([snapshot, status, changes, servers, files])).toEqual([
                 { cursor: 3, projects: [] },
                 { isRepository: false },
@@ -1204,16 +1217,15 @@ describe('HttpTransport over backend tunnel', () => {
             // Existing background socket stays open instead of being reset on token rotation.
             expect(sockets[0]!.closedWith).toBeUndefined();
             const gitPromise = transport.getGitStatus('p1', { folderId: 'f1' });
-            expect(sockets).toHaveLength(2);
-            expect(sockets[1]!.protocols).toEqual(['clowdy.interactive.v1', terminalTokenProtocol('session-token-2')]);
-            sockets[1]!.ready();
-            expect(sockets[1]!.sent[0]).toMatchObject({
+            expect(sockets).toHaveLength(1);
+            expect(sockets[0]!.closedWith).toBeUndefined();
+            expect(sockets[0]!.sent[1]).toMatchObject({
                 lane: 'interactive',
                 path: '/v1/projects/p1/git/status?folderId=f1',
             });
-            sockets[1]!.reply({
+            sockets[0]!.reply({
                 type: 'response',
-                id: sockets[1]!.sent[0]!.id,
+                id: sockets[0]!.sent[1]!.id,
                 status: 200,
                 body: { isRepository: false },
             });

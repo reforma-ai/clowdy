@@ -1,0 +1,34 @@
+import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
+
+export interface TransportCapabilities {
+    localFilesystem: boolean;
+    localClientTrust: boolean;
+    healthRequiresAuth: boolean;
+    protocolHeader: string;
+    protocolVersion: number;
+}
+
+export interface ChannelConfig {
+    kind: 'local' | 'desktop-proxy' | 'cloud-web';
+    capabilities: TransportCapabilities;
+}
+
+/** Normalize legacy options at the boundary; request code only uses capabilities. */
+export function resolveChannelConfig(options: {
+    channel?: ChannelConfig;
+    isLocal?: boolean;
+    backendTunnel?: boolean;
+}): ChannelConfig {
+    if (options.channel) return options.channel;
+    const kind = options.backendTunnel ? 'cloud-web' : options.isLocal === false ? 'desktop-proxy' : 'local';
+    return {
+        kind,
+        capabilities: {
+            localFilesystem: kind === 'local',
+            localClientTrust: kind === 'local',
+            healthRequiresAuth: kind === 'cloud-web',
+            protocolHeader: kind === 'cloud-web' ? 'x-clowdy-backend-protocol' : PROTOCOL_HEADER,
+            protocolVersion: kind === 'cloud-web' ? BACKEND_PROTOCOL_VERSION : PROTOCOL_VERSION,
+        },
+    };
+}
