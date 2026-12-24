@@ -127,12 +127,79 @@ describe('the description field', () => {
         expect(saves).toEqual([]);
     });
 
-    it('does not save when the focus only moves to the toolbar inside the field', async () => {
+    it('renders as an inline canvas without a static toolbar, and shows the floating toolbar only on text selection', async () => {
         await mount('Steps.');
+
+        expect(container.querySelector('[data-variant="inline"]')).not.toBeNull();
+        expect(container.querySelector('[role="toolbar"]')).toBeNull();
+        expect(document.body.querySelector('[data-markdown-floating-toolbar]')).toBeNull();
+
         await type(' More.');
-        await leave(container.querySelector('[role="toolbar"] button'));
+        await act(async () => void editor().chain().focus().selectAll().run());
+        await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+
+        const toolbarButton = document.body.querySelector<HTMLElement>(
+            '[data-markdown-floating-toolbar] [role="toolbar"] button'
+        );
+
+        expect(toolbarButton).not.toBeNull();
+
+        await act(async () => toolbarButton!.focus());
 
         expect(saves).toEqual([]);
+    });
+
+    it('does not save early when opening a toolbar popover and saves once focus leaves it', async () => {
+        await mount('Steps.');
+        await type(' More.');
+        await act(async () => void editor().chain().focus().selectAll().run());
+        await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+
+        const floating = document.body.querySelector<HTMLElement>('[data-markdown-floating-toolbar]')!;
+        const styleButton = floating.querySelector<HTMLButtonElement>('[role="toolbar"] button[aria-haspopup]')!;
+
+        await act(async () => styleButton.click());
+
+        const overlay = document.body.querySelector<HTMLElement>('[data-markdown-toolbar-overlay]')!;
+
+        expect(overlay).not.toBeNull();
+        expect(saves).toEqual([]);
+
+        const outside = document.createElement('button');
+        document.body.append(outside);
+
+        try {
+            await act(async () => outside.focus());
+            expect(saves).toEqual(['Steps. More.']);
+        } finally {
+            outside.remove();
+        }
+    });
+
+    it('saves unsaved text when focus leaves the floating toolbar without returning to the editor', async () => {
+        await mount('Steps.');
+        await type(' More.');
+        await act(async () => void editor().chain().focus().selectAll().run());
+        await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+
+        const floating = document.body.querySelector<HTMLElement>('[data-markdown-floating-toolbar]')!;
+        const toolbarButton = floating.querySelector<HTMLElement>('[role="toolbar"] button')!;
+        const outside = document.createElement('button');
+        document.body.append(outside);
+
+        try {
+            await act(async () => toolbarButton.focus());
+            expect(saves).toEqual([]);
+
+            await act(async () => {
+                outside.focus();
+                await new Promise(resolve => setTimeout(resolve, 20));
+            });
+
+            expect(saves).toEqual(['Steps. More.']);
+        } finally {
+            outside.remove();
+        }
     });
 
     it('saves a tick at once, with the checkbox ticked in the text', async () => {
