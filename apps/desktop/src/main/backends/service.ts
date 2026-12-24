@@ -711,7 +711,7 @@ export class BackendService implements BackendsBridge {
         const key = enrolledDaemonId(input.connectionId, input.machineId);
         const existing = this.#workspaces.get(key);
         if (existing?.address && existing.status !== 'revoked') {
-            if (existing.status === 'offline' || existing.status === 'connecting') {
+            if (existing.status !== 'connected') {
                 await existing.reconnect();
                 assertEnabled();
             }
@@ -721,6 +721,7 @@ export class BackendService implements BackendsBridge {
                     url: existing.address.url,
                     token: existing.address.token,
                     status: existing.status,
+                    ...(existing.capabilities && { capabilities: existing.capabilities }),
                 };
             }
             this.#assertOpen();
@@ -758,6 +759,7 @@ export class BackendService implements BackendsBridge {
                 url: address.url,
                 token: address.token,
                 status: connection.status,
+                ...(connection.capabilities && { capabilities: connection.capabilities }),
             };
         })().finally(() => {
             if (this.#ensuringWorkspaces.get(key) === opening) this.#ensuringWorkspaces.delete(key);

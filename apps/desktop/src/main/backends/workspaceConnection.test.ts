@@ -10,7 +10,14 @@ afterEach(async () => {
     cleanup.length = 0;
 });
 
-async function fixture(options: { delayMs?: number; requiredOperations?: readonly string[] } = {}) {
+async function fixture(
+    options: {
+        delayMs?: number;
+        requiredOperations?: readonly string[];
+        workspace?: unknown;
+        incompatibleHealth?: boolean;
+    } = {}
+) {
     let file = 'original';
     let authorized = true;
     let removed = false;
@@ -40,7 +47,8 @@ async function fixture(options: { delayMs?: number; requiredOperations?: readonl
             return;
         }
         if (req.url?.endsWith('/health')) {
-            res.end('{"ok":true}');
+            if (options.incompatibleHealth) res.writeHead(409).end(JSON.stringify({ error: 'incompatible' }));
+            else res.end(JSON.stringify({ ok: true, workspace: options.workspace }));
         } else if (req.url?.includes('/events')) {
             res.writeHead(200, { 'content-type': 'text/event-stream', 'set-cookie': 'private=secret' });
             res.write(`id: 5\ndata: ${req.headers['last-event-id'] ?? 'none'}\n\n`);
@@ -330,9 +338,37 @@ it('forwards native terminal management through the main-only authenticated tunn
 
 it('refuses a mixed peer missing the required core capabilities', async () => {
     const f = await fixture({
-        requiredOperations: ['health', 'non-existent-future-op'],
+        requiredOperations: ['path-resolve'],
+        workspace: { operations: ['health', 'snapshot', 'interactive', 'workspace-command'], revision: 1 },
     });
-    expect([f.connection.status, (await f.request('/v1/health')).status]).toEqual(['revoked', 503]);
+    expect([f.connection.status, (await f.request('/v1/health')).status]).toEqual(['incompatible', 503]);
+});
+
+it('reports an old worker as incompatible even when it advertises the required operation names', async () => {
+    const f = await fixture({
+        workspace: { operations: ['health', 'snapshot', 'interactive', 'workspace-command'], revision: 0 },
+    });
+    expect([f.connection.status, f.connection.capabilities?.revision]).toEqual(['incompatible', 0]);
+});
+
+it('reports a worker missing health support as incompatible', async () => {
+    const f = await fixture({ incompatibleHealth: true });
+    expect(f.connection.status).toBe('incompatible');
+});
+
+it('admits only the relay capabilities known to both peers', async () => {
+    const f = await fixture({
+        workspace: {
+            operations: ['health', 'snapshot', 'interactive', 'workspace-command', 'future-workspace-op'],
+            revision: 2,
+        },
+    });
+    expect(f.connection.status).toBe('connected');
+    expect(f.connection.capabilities).toEqual({
+        operations: ['health', 'snapshot', 'interactive', 'workspace-command'],
+        revision: 1,
+    });
+    expect((await f.request('/v1/projects/project/path/resolve?folderId=folder&path=a')).status).toBe(501);
 });
 
 it('admits SSE preflight for git sync and git clone routes', async () => {

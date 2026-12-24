@@ -8,7 +8,7 @@
  * it on this computer only: data on the backend stays where it is. Leaving revokes this computer's machine on the backend
  * first (`leave`); Remove does that too when this computer is enrolled there.
  */
-import type { BackendId, BackendUser } from '@clowdy/protocol';
+import type { BackendId, BackendUser, WorkspaceCapabilities } from '@clowdy/protocol';
 
 /** `local` is the backend this app starts on this computer; there is exactly one, and it cannot be removed. */
 export type BackendConnectionKind = 'local' | 'remote';
@@ -135,7 +135,7 @@ export type BackendBinaryResponse =
     | { ok: true; status: number; mediaType: string; bytes: ArrayBuffer }
     | { ok: false; status: number; error: string; message?: string };
 
-export type BackendWorkspaceStatus = 'idle' | 'connecting' | 'connected' | 'offline' | 'revoked';
+export type BackendWorkspaceStatus = 'idle' | 'connecting' | 'connected' | 'offline' | 'revoked' | 'incompatible';
 
 export interface BackendWorkspaceBinding {
     daemonId: string;
@@ -143,6 +143,7 @@ export interface BackendWorkspaceBinding {
     token: string;
     status: BackendWorkspaceStatus;
     backendTunnel?: boolean;
+    capabilities?: WorkspaceCapabilities;
 }
 
 /** `window.desktop.backends`. */
@@ -201,7 +202,7 @@ export interface BackendsBridge {
     remoteDevicesPaused?: () => Promise<boolean>;
     setRemoteDevicesPaused?: (paused: boolean) => Promise<void>;
     onRemoteDevicesPausedChange?: (listener: (paused: boolean) => void) => () => void;
-    /** Reports status updates for open enrolled workspace proxies (`connected`, `offline`, `revoked`). */
+    /** Reports status updates for open enrolled workspace proxies. */
     onWorkspaceStatus?: (listener: (event: { daemonId: string; status: BackendWorkspaceStatus }) => void) => () => void;
     /** The list or a status changed. Returns a function that stops listening. */
     onChange: (listener: (connections: BackendConnection[]) => void) => () => void;

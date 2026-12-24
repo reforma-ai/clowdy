@@ -589,15 +589,25 @@ test('BackendDaemonTunnel errors response stream on mid-stream worker error inst
                 type: 'ready',
                 backendId: f.backendId,
                 machineId: f.machine.id,
-                operations: ['health'],
+                operations: ['snapshot', 'future-workspace-op'],
             })
         );
         await waitFor(() => peer.data.ready, 'tunnel ready');
-        const reqPromise = tunnel.request(
+        expect(peer.data.operations).toEqual(['snapshot']);
+        const health = await tunnel.request(
             f.client.token,
             f.machine.id,
             new Request('http://127.0.0.1/v1/health'),
             'health',
+            '',
+            () => {}
+        );
+        expect([health.status, await health.json()]).toEqual([409, { error: 'incompatible' }]);
+        const reqPromise = tunnel.request(
+            f.client.token,
+            f.machine.id,
+            new Request('http://127.0.0.1/v1/snapshot'),
+            'snapshot',
             '',
             () => {}
         );

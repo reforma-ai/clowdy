@@ -3381,7 +3381,8 @@ export class RootStore {
                 if (revision !== this.#remoteDevicesRevision) throw error;
                 const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
                 if (ensureSucceeded || isMachineConnectivityError(error)) {
-                    if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
+                    const status = this.daemons.entryOf(daemonId)?.status;
+                    if (status !== 'revoked' && status !== 'failed') {
                         this.daemons.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
                     }
                 } else if (this.daemons.entryOf(daemonId)?.status === 'connecting') {
@@ -3432,7 +3433,7 @@ export class RootStore {
             if (revision !== this.#remoteDevicesRevision) return;
             if (peer.phase !== 'ready') {
                 const status = this.daemons.entryOf(daemonId)?.status;
-                if (status !== 'revoked' && status !== 'connecting') {
+                if (status !== 'revoked' && status !== 'connecting' && status !== 'failed') {
                     this.applyWorkspaceStatus({
                         daemonId,
                         status: 'offline',
@@ -3445,7 +3446,8 @@ export class RootStore {
         } catch (error) {
             if (revision !== this.#remoteDevicesRevision) return;
             const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
-            if (this.daemons.entryOf(daemonId)?.status !== 'revoked') {
+            const status = this.daemons.entryOf(daemonId)?.status;
+            if (status !== 'revoked' && status !== 'failed') {
                 this.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
             }
         }
@@ -3743,7 +3745,7 @@ export class RootStore {
                 const uiProjectId = this.#resolveUiProjectForPending(peer, pending.projectId);
                 if (uiProjectId) {
                     this.selectProject(uiProjectId, { instant: true, daemonId: peer.daemonId });
-                } else {
+                } else if (this.daemons.entryOf(pending.daemonId)?.status !== 'failed') {
                     this.daemons.applyWorkspaceStatus({
                         daemonId: pending.daemonId,
                         status: 'offline',
@@ -4290,7 +4292,7 @@ export class RootStore {
             }
             return;
         }
-        if (payload.status === 'revoked' || payload.status === 'offline') {
+        if (payload.status === 'revoked' || payload.status === 'offline' || payload.status === 'incompatible') {
             this.#peerResyncSeq.set(peer.daemonId, (this.#peerResyncSeq.get(peer.daemonId) ?? 0) + 1);
             peer.unsubscribe?.();
             clearTimeout(peer.resyncTimer);
@@ -4313,6 +4315,7 @@ export class RootStore {
                 peer.phase = 'unreachable';
                 peer.loadError =
                     payload.error ??
+                    this.daemons.entryOf(peer.daemonId)?.error ??
                     (payload.status === 'revoked' ? 'Workspace access was revoked' : 'This machine is offline');
                 this.activity.dropPeer(peer.daemonId);
             });

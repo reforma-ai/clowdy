@@ -596,6 +596,7 @@
     "desktop_conversation_this_folder_no_longer_exists": "Esta carpeta ya no existe",
     "desktop_conversation_open_folder": "Abrir carpeta",
     "desktop_conversation_workspace_access_was_revoked": "Se revocó el acceso al espacio de trabajo",
+    "desktop_conversation_workspace_connection_requires_update": "Actualiza Clowdy en ambos dispositivos y vuelve a intentarlo",
     "desktop_conversation_offline": "Sin conexión",
     "desktop_conversation_couldn_t_prepare_this_machine": "No se pudo preparar este equipo",
     "desktop_conversation_sub_agent": "Subagente",

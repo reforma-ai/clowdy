@@ -8,6 +8,7 @@ import {
     classifyBackendWorkspaceRoute,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
+    WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 
 import {
@@ -228,7 +229,15 @@ export function connectWorkspace(
                 bound = true;
                 delay = baseDelay;
                 operations = negotiateBackendWorkspaceOperations(msg.operations);
-                send(JSON.stringify({ type: 'ready', backendId: m.backendId, machineId: m.machineId, operations }));
+                send(
+                    JSON.stringify({
+                        type: 'ready',
+                        backendId: m.backendId,
+                        machineId: m.machineId,
+                        operations,
+                        workspaceRevision: WORKSPACE_CONTRACT_REVISION,
+                    })
+                );
                 return;
             }
             if (!bound || !isRequestId(msg.id)) throw new Error();

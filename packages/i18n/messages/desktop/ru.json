@@ -609,6 +609,7 @@
     "desktop_conversation_this_folder_no_longer_exists": "Эта папка больше не существует",
     "desktop_conversation_open_folder": "Открыть папку",
     "desktop_conversation_workspace_access_was_revoked": "Доступ к рабочей области отозван",
+    "desktop_conversation_workspace_connection_requires_update": "Обновите Clowdy на обоих устройствах и попробуйте снова",
     "desktop_conversation_offline": "Не в сети",
     "desktop_conversation_couldn_t_prepare_this_machine": "Не удалось подготовить эту машину",
     "desktop_conversation_sub_agent": "Субагент",

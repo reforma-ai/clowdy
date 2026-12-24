@@ -27,7 +27,7 @@ import {
 import { currentPlace, placeOf, placePath } from '../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { StreamLinksContext } from '../StreamLinks';
-import { relativeToolPath } from '../toolView';
+import { pathInWorkingDirectory, relativeToolPath } from '../toolView';
 import { findChipFiles, useFoundFiles } from './chipFind';
 import { chipLabelFromPath, isDirectoryPath, normalizeChipPath } from './chipPath';
 import { useSelectionPress } from './selectionPress';
@@ -52,9 +52,15 @@ export interface FileChipProps {
 type Resolution = Awaited<ReturnType<RootStore['transport']['resolvePath']>>;
 
 async function resolve(root: RootStore, projectId: OpenTarget['projectId'], place: Place, path: string) {
-    return root
-        .transportFor({ projectId, workspaceId: place.workspace?.id })
-        .resolvePath(projectId, { folderId: place.folder.id, workspaceId: place.workspace?.id }, path);
+    const transport = root.transportFor({ projectId, workspaceId: place.workspace?.id });
+    const checkout = placePath(place);
+    // The remote path route accepts workspace-relative paths. Preserve literal backslashes on POSIX.
+    const windows = /^[a-z]:[\\/]|^\\\\/i.test(checkout);
+    const relative =
+        transport.isLocal === false && (windows || !path.includes('\\'))
+            ? (pathInWorkingDirectory(path, checkout) ?? path)
+            : path;
+    return transport.resolvePath(projectId, { folderId: place.folder.id, workspaceId: place.workspace?.id }, relative);
 }
 
 /** Search relative paths, but never reinterpret an explicitly rooted path. */

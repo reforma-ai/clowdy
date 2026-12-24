@@ -1,4 +1,11 @@
-import { BACKEND_PROTOCOL_VERSION, type BackendIdentity } from '@clowdy/protocol';
+import {
+    BACKEND_PROTOCOL_VERSION,
+    type BackendIdentity,
+    supportsWorkspace,
+    WORKSPACE_INCOMPATIBLE_ERROR,
+    type WorkspaceCapabilities,
+    workspaceCapabilitiesOf,
+} from '@clowdy/protocol';
 
 import {
     type BackendBinaryResponse,
@@ -409,23 +416,22 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
             const daemonId = enrolledDaemonId(reqConnectionId, machineId);
             const tunnelUrl = `${origin}/v1/machines/${encodeURIComponent(machineId)}/daemon`;
             let status: BackendWorkspaceStatus = 'offline';
+            let capabilities: WorkspaceCapabilities | undefined;
             try {
                 const probe = await fetchWithAuth(`/v1/machines/${encodeURIComponent(machineId)}/daemon/v1/health`, {
                     method: 'GET',
                 });
+                const body: unknown = await probe.json().catch(() => undefined);
+                const info = errorBodyInfo(body);
                 if (probe.ok) {
-                    status = 'connected';
+                    capabilities = workspaceCapabilitiesOf(body);
+                    status = supportsWorkspace(body, undefined, capabilities) ? 'connected' : 'incompatible';
                 } else if (probe.status === 401) {
-                    const parsed = await probe.json().catch(() => undefined);
-                    notifyUnauthorized(errorBodyInfo(parsed).message);
+                    notifyUnauthorized(info.message);
                     throw new UnauthorizedWebError();
                 } else if (probe.status === 403 || probe.status === 404) {
-                    const parsed = await probe.json().catch(() => undefined);
-                    const info = errorBodyInfo(parsed);
                     status = info.error === 'revoked' || probe.status === 403 ? 'revoked' : 'offline';
-                } else {
-                    status = 'offline';
-                }
+                } else if (info.error === WORKSPACE_INCOMPATIBLE_ERROR) status = 'incompatible';
             } catch (error) {
                 if (error instanceof UnauthorizedWebError) {
                     if (!options.getToken()) notifySignedOut();
@@ -440,6 +446,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                 token: activeToken,
                 status,
                 backendTunnel: true,
+                ...(capabilities && { capabilities }),
             };
         },
         onChange: listener => {

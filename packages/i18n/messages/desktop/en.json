@@ -602,6 +602,7 @@
     "desktop_conversation_this_folder_no_longer_exists": "This folder no longer exists",
     "desktop_conversation_open_folder": "Open folder",
     "desktop_conversation_workspace_access_was_revoked": "Workspace access was revoked",
+    "desktop_conversation_workspace_connection_requires_update": "Update Clowdy on both devices, then try again",
     "desktop_conversation_offline": "Offline",
     "desktop_conversation_couldn_t_prepare_this_machine": "Couldn’t prepare this machine",
     "desktop_conversation_sub_agent": "Sub-agent",

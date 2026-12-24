@@ -15,13 +15,18 @@ import {
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
     PROTOCOL_VERSION,
+    supportsWorkspace,
     TERMINAL_SUBPROTOCOL,
     tokenFromTerminalProtocols,
+    WORKSPACE_INCOMPATIBLE_ERROR,
+    type WorkspaceCapabilities,
+    workspaceCapabilitiesOf,
 } from '@clowdy/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { type BackendTarget, callBackend } from './client';
 
+import type { BackendResponse, BackendWorkspaceStatus } from '../../shared/backends';
 import type { DaemonAddress } from '../remote/connection';
 
 export interface WorkspaceSelection {
@@ -31,7 +36,7 @@ export interface WorkspaceSelection {
     machineId: string;
 }
 
-export type WorkspaceConnectionStatus = 'idle' | 'connecting' | 'connected' | 'offline' | 'revoked';
+export type WorkspaceConnectionStatus = BackendWorkspaceStatus;
 
 /** Main-only dependency: resolves the selected saved account and its current credential, never renderer input. */
 export interface WorkspaceConnectionOptions {
@@ -121,6 +126,7 @@ export class WorkspaceConnection {
     readonly #abort = new AbortController();
     #maintenance?: Promise<void>;
     #operations = new Set<string>();
+    #capabilities?: WorkspaceCapabilities;
     #server?: Server;
     #address?: DaemonAddress;
     #target?: BackendTarget;
@@ -152,6 +158,10 @@ export class WorkspaceConnection {
 
     get status(): WorkspaceConnectionStatus {
         return this.#status;
+    }
+
+    get capabilities(): WorkspaceCapabilities | undefined {
+        return this.#capabilities;
     }
 
     #set(status: WorkspaceConnectionStatus): void {
@@ -242,8 +252,35 @@ export class WorkspaceConnection {
         return `/v1/machines/${this.#selection.machineId}/daemon/v1/${rest}`;
     }
 
+    /** Apply one authenticated probe, returning null when requests cannot proceed. */
+    #applyHealth(result: BackendResponse): boolean | null {
+        if (!result.ok) {
+            this.#capabilities = undefined;
+            this.#lose(
+                [401, 403, 404].includes(result.status)
+                    ? 'revoked'
+                    : result.error === WORKSPACE_INCOMPATIBLE_ERROR
+                      ? 'incompatible'
+                      : 'offline'
+            );
+            return null;
+        }
+        const capabilities = workspaceCapabilitiesOf(result.body);
+        const revisionChanged = this.#capabilities?.revision !== capabilities?.revision;
+        this.#capabilities = capabilities;
+        if (!supportsWorkspace(result.body, this.options.requiredOperations, capabilities)) {
+            this.#lose('incompatible');
+            return null;
+        }
+        const operations = capabilities?.operations ?? BACKEND_WORKSPACE_LIVE_OPERATIONS;
+        const operationsChanged =
+            this.#operations.size !== operations.length || operations.some(op => !this.#operations.has(op));
+        if (operationsChanged) this.#operations = new Set(operations);
+        return revisionChanged || operationsChanged;
+    }
+
     async #open(): Promise<void> {
-        this.#set('connecting');
+        if (this.#status !== 'incompatible') this.#set('connecting');
         try {
             const target = await this.options.resolve(this.#selection);
             if (this.#stopped) return;
@@ -259,24 +296,11 @@ export class WorkspaceConnection {
                 { ...target, signal: this.#abort.signal },
                 { method: 'GET', path: this.#tunnelPath('health') }
             );
-            if (!result.ok) {
-                this.#lose([401, 403, 404].includes(result.status) ? 'revoked' : 'offline');
-                return;
-            }
-            if (this.#stopped) return;
-            if (
-                (this.options.requiredOperations ?? []).some(
-                    op => !(BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly string[]).includes(op)
-                )
-            ) {
-                this.#lose('revoked');
-                return;
-            }
+            if (this.#stopped || this.#applyHealth(result) === null) return;
             const nextDirect = await this.#probeDirect(this.options.resolveDirect?.(this.#selection));
             if (this.#stopped) return;
             this.#target = { ...target };
             this.#direct = nextDirect;
-            this.#operations = new Set(BACKEND_WORKSPACE_LIVE_OPERATIONS);
             this.#offlineAttempts = 0;
             this.#set('connected');
             this.#schedule();
@@ -340,13 +364,11 @@ export class WorkspaceConnection {
                 { method: 'GET', path: this.#tunnelPath('health') }
             );
             if (this.#stopped || this.#target !== target) return;
-            if (!result.ok) {
-                this.#lose([401, 403, 404].includes(result.status) ? 'revoked' : 'offline');
-                return;
-            }
+            const changed = this.#applyHealth(result);
+            if (changed === null) return;
             const nextDirect = await this.#probeDirect(this.options.resolveDirect?.(this.#selection));
             if (this.#stopped || this.#target !== target) return;
-            if (active !== target || !sameDirect(this.#direct, nextDirect)) {
+            if (changed || active !== target || !sameDirect(this.#direct, nextDirect)) {
                 this.#target = active;
                 this.#direct = nextDirect;
                 for (const stream of this.#streams) stream.abort();
@@ -357,10 +379,11 @@ export class WorkspaceConnection {
         }
     }
 
-    #lose(status: 'offline' | 'revoked'): void {
+    #lose(status: 'offline' | 'revoked' | 'incompatible'): void {
         this.#target = undefined;
         this.#direct = undefined;
         this.#operations = new Set();
+        if (status !== 'incompatible') this.#capabilities = undefined;
         for (const stream of this.#streams) stream.abort();
         this.#set(status);
         this.#schedule();
@@ -699,6 +722,7 @@ export class WorkspaceConnection {
         this.#target = undefined;
         this.#direct = undefined;
         this.#operations = new Set();
+        this.#capabilities = undefined;
         this.#address = undefined;
         this.#server?.closeAllConnections();
         await Promise.all([
