@@ -88,7 +88,6 @@
 }
 
 .checkoutButton {
-    --clowdy-button-justify: flex-start;
     --clowdy-button-padding-inline: calc(var(--spacing-lg) - var(--clowdy-button-border-width));
     --clowdy-button-radius: var(--radius-md);
 }
@@ -101,14 +100,6 @@
 .checkoutButton svg,
 .checkoutPath svg {
     flex: none;
-}
-
-.checkoutArchiveContent {
-    width: 100%;
-}
-
-.checkoutArchiveContent > svg:last-child {
-    margin-inline-start: auto;
 }
 
 @container (max-width: 21rem) {

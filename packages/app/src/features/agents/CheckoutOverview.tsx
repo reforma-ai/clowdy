@@ -233,13 +233,7 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                         <Text truncate>{m.desktop_conversation_new_chat()}</Text>
                     </Button>
                     <PopoverTrigger isOpen={archiveOpen} onOpenChange={setArchiveOpen}>
-                        <Button
-                            className={styles.checkoutButton}
-                            contentClassName={styles.checkoutArchiveContent}
-                            variant="bordered"
-                            fullWidth
-                            truncate
-                        >
+                        <Button className={styles.checkoutButton} variant="bordered" fullWidth truncate>
                             <Archive aria-hidden="true" />
                             <Text truncate>{m.desktop_settings_copy_archived_chats()}</Text>
                             <ChevronRight aria-hidden="true" />
