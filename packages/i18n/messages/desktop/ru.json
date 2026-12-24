@@ -2847,7 +2847,18 @@
     "desktop_installing": "Установка",
     "desktop_providers_searching": "Поиск агентов…",
     "desktop_providers_update_all": "Обновить всё",
-    "desktop_mcp_empty": "Нет MCP",
+    "desktop_mcp_server_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} MCP-сервер",
+                "category=few": "{count} MCP-сервера",
+                "category=many": "{count} MCP-серверов",
+                "category=*": "{count} MCP-сервера"
+            }
+        }
+    ],
     "desktop_briefback_desc": "Агенты изучают задачу, составляют план, выполняют работу и проверяют результат",
     "desktop_briefback_restore_steps": "Чтобы восстановить копию, сначала переместите текущую папку briefback. Затем перенесите копию в папку со Skills под именем briefback, ничего не перезаписывая. После этого повторите проверку.",
     "desktop_briefback_restart": "Дождитесь завершения работы и перезапустите Clowdy, чтобы использовать установленный Briefback",

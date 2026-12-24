@@ -2764,7 +2764,16 @@
     "desktop_installing": "Installing",
     "desktop_providers_searching": "Looking for agents…",
     "desktop_providers_update_all": "Update all",
-    "desktop_mcp_empty": "No MCPs",
+    "desktop_mcp_server_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} MCP server",
+                "category=*": "{count} MCP servers"
+            }
+        }
+    ],
     "desktop_briefback_desc": "Agents research the work, plan it, build it and review it before they call it done",
     "desktop_briefback_restore_steps": "To restore each backup, first move any current briefback folder aside. Then move the backup into its skill folder under the name briefback, without overwriting anything. Check again when finished",
     "desktop_briefback_restart": "After active work finishes, restart Clowdy to use Briefback installation",

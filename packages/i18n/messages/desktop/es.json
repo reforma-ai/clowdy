@@ -2765,7 +2765,16 @@
     "desktop_installing": "Instalando",
     "desktop_providers_searching": "Buscando agentes…",
     "desktop_providers_update_all": "Actualizar todos",
-    "desktop_mcp_empty": "Sin MCP",
+    "desktop_mcp_server_count": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} servidor MCP",
+                "category=*": "{count} servidores MCP"
+            }
+        }
+    ],
     "desktop_briefback_desc": "Los agentes investigan, planifican, ejecutan y revisan el trabajo antes de darlo por terminado",
     "desktop_briefback_restore_steps": "Para restaurar una copia de seguridad, mueve primero la carpeta briefback actual. Después, mueve la copia a la carpeta de Skills con el nombre briefback sin sobrescribir nada. Vuelve a comprobar cuando termines.",
     "desktop_briefback_restart": "Cuando termine el trabajo en curso, reinicia Clowdy para usar la instalación de Briefback",

@@ -433,9 +433,20 @@ describe('McpSection', () => {
         expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open .mcp.json"]')).not.toBeNull();
         expect(container.textContent).toContain('repo-mcp');
         expect(container.textContent).toContain('car-rental/.clowdy/.mcp.json');
-        expect(container.textContent).toContain('playwright');
-        expect(container.textContent).toContain('npx');
-        expect(container.textContent).toContain('supabase');
+        expect(container.textContent).not.toContain('playwright');
+        expect(container.textContent).not.toContain('supabase');
+        const count = [...container.querySelectorAll<HTMLElement>('span[tabindex="0"]')].find(
+            element => element.textContent === '2 MCP servers'
+        )!;
+        await act(async () => count.focus());
+        await vi.waitFor(() => {
+            const tooltip = document.getElementById(count.getAttribute('aria-describedby') ?? '');
+            expect(tooltip?.getAttribute('role')).toBe('tooltip');
+            expect([...tooltip!.querySelectorAll('li')].map(item => item.textContent)).toEqual([
+                'playwright',
+                'supabase',
+            ]);
+        });
         const openRepoBtn = container.querySelector<HTMLButtonElement>(
             'button[aria-label="Open car-rental/.clowdy/.mcp.json"]'
         )!;
