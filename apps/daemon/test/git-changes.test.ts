@@ -697,9 +697,21 @@ describe('the base', () => {
         const origin = git(path, 'rev-parse', 'origin/main');
 
         // Equal, and a name that is only the remote's.
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'origin/main', commit: origin });
-        expect(await resolveRef(path, 'dev')).toEqual({ name: 'origin/dev', commit: origin });
-        expect(await resolveRef(path, 'origin/dev')).toEqual({ name: 'origin/dev', commit: origin });
+        expect(await resolveRef(path, 'main')).toEqual({
+            name: 'origin/main',
+            commit: origin,
+            ref: 'refs/remotes/origin/main',
+        });
+        expect(await resolveRef(path, 'dev')).toEqual({
+            name: 'origin/dev',
+            commit: origin,
+            ref: 'refs/remotes/origin/dev',
+        });
+        expect(await resolveRef(path, 'origin/dev')).toEqual({
+            name: 'origin/dev',
+            commit: origin,
+            ref: 'refs/remotes/origin/dev',
+        });
 
         // Behind: the person has not pulled.
         put(seed, { 'later.txt': lines('later') });
@@ -708,7 +720,11 @@ describe('the base', () => {
 
         git(seed, 'push', '-q', 'origin', 'main');
         git(path, 'fetch', '-q');
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'origin/main', commit: later });
+        expect(await resolveRef(path, 'main')).toEqual({
+            name: 'origin/main',
+            commit: later,
+            ref: 'refs/remotes/origin/main',
+        });
 
         // Ahead.
         git(path, 'merge', '-q', '--ff-only', 'origin/main');
@@ -716,14 +732,14 @@ describe('the base', () => {
 
         const mine = commit(path, 'Mine');
 
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine });
+        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine, ref: 'refs/heads/main' });
 
         // Diverged.
         put(seed, { 'even-later.txt': lines('even later') });
         commit(seed, 'Even later');
         git(seed, 'push', '-q', 'origin', 'main');
         git(path, 'fetch', '-q');
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine });
+        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: mine, ref: 'refs/heads/main' });
     });
 
     test("is a ref as it is spelled when it is a full ref or a hash, and never a tag that has a branch's name", async () => {
@@ -738,12 +754,24 @@ describe('the base', () => {
         // A tag that has the local branch's name, on the commit before its own work: the branch is what `main` means.
         git(path, 'tag', 'main', head);
 
-        expect(await resolveRef(path, 'refs/remotes/origin/dev')).toEqual({ name: 'origin/dev', commit: head });
-        expect(await resolveRef(path, 'refs/heads/main')).toEqual({ name: 'main', commit: more });
+        expect(await resolveRef(path, 'refs/remotes/origin/dev')).toEqual({
+            name: 'origin/dev',
+            commit: head,
+            ref: 'refs/remotes/origin/dev',
+        });
+        expect(await resolveRef(path, 'refs/heads/main')).toEqual({
+            name: 'main',
+            commit: more,
+            ref: 'refs/heads/main',
+        });
         expect(await resolveRef(path, head.slice(0, 10))).toEqual({ name: head.slice(0, 7), commit: head });
         // The tag is called `dev`, and so is the branch the remote has.
-        expect(await resolveRef(path, 'dev')).toEqual({ name: 'origin/dev', commit: head });
-        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: more });
+        expect(await resolveRef(path, 'dev')).toEqual({
+            name: 'origin/dev',
+            commit: head,
+            ref: 'refs/remotes/origin/dev',
+        });
+        expect(await resolveRef(path, 'main')).toEqual({ name: 'main', commit: more, ref: 'refs/heads/main' });
         expect(await resolveRef(path, 'nope')).toBeUndefined();
         // What is not a ref's name is not a ref, whatever a revision would make of it.
         for (const name of ['main~1', 'main^', 'main@{1}', 'HEAD:lib.ts', 'refs/heads/main~1', '--all', 'a b', ''])

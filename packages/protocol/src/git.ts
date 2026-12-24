@@ -525,6 +525,14 @@ export type GitPullRequestInfo =
           access: GitHubAccess;
           repo?: GitHubRepo;
           pullRequest?: GitPullRequest;
+          /** The forge's default branch, or the default last seen in origin/HEAD. */
+          defaultBranch?: string;
+          /** Branch compared in Git status. Missing protection means the forge could not verify it. */
+          comparisonBranch?: {
+              name: string;
+              local: boolean;
+              protection?: 'protected' | 'unprotected' | 'local';
+          };
           /** All effective origin push URLs name the same GitLab project as its fetch URL: the app may push before it opens GitLab's form or creates the merge request. */
           gitLabCreate?: true;
           /** `origin` is on a GitLab host (GitLab.com or a self-managed host the user added): the pull request is a merge request, read through `glab`. Absent: GitHub. */

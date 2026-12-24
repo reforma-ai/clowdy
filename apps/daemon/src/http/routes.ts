@@ -1151,7 +1151,7 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request$/,
             handle: async (request, url, [id]) =>
-                json(await services.pullRequests.read(gitPlaceOf(id, url, actorOf(request)))),
+                json(await services.pullRequests.read(gitPlaceOf(id, url, actorOf(request)), true)),
         },
         {
             method: 'GET',

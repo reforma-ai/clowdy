@@ -2,6 +2,7 @@ import { MAX_GIT_CHECKS } from '@clowdy/protocol';
 
 import { unavailable } from '../errors';
 import { readRecentBranchPullRequests, summarizeHistory } from '../git/branchPullRequestHistory';
+import { branchProtectionOf, PROTECTION_TIMEOUT_MS } from '../git/comparisonBranch';
 import { asObject, asString, choosePullRequest, readPullRequest } from '../git/pullRequestRollup';
 import { failureWords, GITLAB_WORDS } from './glab';
 import { hostnameOf } from './hosts';
@@ -174,6 +175,13 @@ export class GitLabMergeRequests {
     /** Forgets that `glab` was signed in on the repository's host: a read found the login no good. */
     forgetLogin(repo: GitHubRepo): void {
         this.glab.forget(hostnameOf(repo));
+    }
+
+    /** The protection of a particular target through the same glab account as merge requests. */
+    async branchProtection(repo: GitHubRepo, branch: string) {
+        const path = `projects/${projectId(repo)}/repository/branches/${encodeURIComponent(branch)}`;
+        const answer = await this.glab.api(hostnameOf(repo), [path], PROTECTION_TIMEOUT_MS);
+        return branchProtectionOf(branch, answer.ok ? 200 : answer.status, answer.body);
     }
 
     /** The newest merge requests of the branch and the project's default branch; for the one that is the branch's own and open, its approvals, mergeability and pipeline jobs. */

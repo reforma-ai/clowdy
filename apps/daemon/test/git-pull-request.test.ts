@@ -641,6 +641,32 @@ withStandIn('PullRequests', () => {
     });
 
     describe('the read', () => {
+        test.each([
+            ['refs/remotes/upstream/release', 'refs/heads/upstream/release', 'upstream%2Frelease'],
+            ['refs/heads/origin/dev', 'refs/remotes/origin/dev', 'dev'],
+        ])('does not substitute a different target with the same short name for %s', async (base, other, webName) => {
+            const { main, path, place } = repoOn();
+            git(path, 'update-ref', base, main);
+            git(path, 'update-ref', other, main);
+            gh.reply('feature', { body: graphql([]) });
+            gh.route('GET', `/repos/acme/app/branches/${webName}`, {
+                body: { name: decodeURIComponent(webName), protected: true },
+            });
+            place.workspace = {
+                id: 'workspace',
+                projectId: 'project',
+                folderId: place.folder.id,
+                path,
+                comparisonBase: base,
+                managed: false,
+                ready: true,
+                createdAt: 0,
+            };
+
+            expect(ready(await pullRequests.read(place, true)).comparisonBranch).toBeUndefined();
+            expect(gh.requests.map(request => request.path)).toEqual(['/graphql']);
+        });
+
         test('asks GitHub once for the branch with the repository and the branch as variables', async () => {
             const { place } = repoOn('https://github.com/acme/app.git');
 
@@ -1893,6 +1919,56 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
 
     const json = async <T>(response: Response) => (await response.json()) as T;
 
+    test('reads protection for the current comparison branch, separately from the PR for HEAD', async () => {
+        const { path, main } = repoOn();
+        git(path, 'branch', 'release/next', main);
+        const { project } = h.ok('project.add', { folders: [path] });
+        const folderId = project.folders[0].id;
+        const selectBase = (baseBranch: string) =>
+            h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch } });
+        const read = async () =>
+            json(await h.fetch(`/v1/projects/${project.id}/git/pull-request?folderId=${folderId}`));
+        gh.reply('feature', { body: graphql([], 'main') });
+        gh.route('GET', '/repos/acme/app/branches/main', { body: { name: 'main', protected: true } });
+        gh.route('GET', '/repos/acme/app/branches/release%2Fnext', {
+            body: { name: 'release/next', protected: false },
+        });
+
+        selectBase('main');
+        expect(await read()).toMatchObject({
+            defaultBranch: 'main',
+            comparisonBranch: { name: 'main', local: true, protection: 'protected' },
+        });
+        selectBase('release/next');
+        expect(await read()).toMatchObject({
+            defaultBranch: 'main',
+            comparisonBranch: { name: 'release/next', local: true, protection: 'unprotected' },
+        });
+    });
+
+    test('leaves an obscured comparison target unknown and recognizes a verified local-only branch', async () => {
+        const { path, main } = repoOn();
+        git(path, 'branch', 'obscured', main);
+        git(path, 'branch', 'local-only', main);
+        const { project } = h.ok('project.add', { folders: [path] });
+        const folderId = project.folders[0].id;
+        const read = async (baseBranch: string) => {
+            h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch } });
+            return json<Extract<GitPullRequestInfo, { isRepository: true }>>(
+                await h.fetch(`/v1/projects/${project.id}/git/pull-request?folderId=${folderId}`)
+            );
+        };
+        gh.reply('feature', { body: graphql([]) });
+        gh.route('GET', '/repos/acme/app/branches/local-only', { status: 404, body: { message: 'Branch not found' } });
+
+        expect((await read('obscured')).comparisonBranch).toEqual({ name: 'obscured', local: true });
+        expect((await read('local-only')).comparisonBranch).toEqual({
+            name: 'local-only',
+            local: true,
+            protection: 'local',
+        });
+    });
+
     test('an automatic shutdown waits for pull request creation to finish', async () => {
         const { path, head } = repoOn();
         const { project } = h.ok('project.add', { folders: [path] });
@@ -2240,6 +2316,8 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             access: 'ready',
             repo: { host: 'github.com', owner: 'acme', name: 'app' },
             gitHubCreate: true,
+            defaultBranch: 'main',
+            comparisonBranch: { name: 'main', local: true },
         });
         expect(await baseOf()).toMatchObject({ name: 'main', ahead: 3 });
         expect(await json(await h.fetch(`${base}/file${query}&scope=all&path=dev.txt`))).toMatchObject({
