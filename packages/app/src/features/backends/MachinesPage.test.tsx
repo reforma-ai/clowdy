@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { parseRemoteState } from '../../bridge/remoteState';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
@@ -1543,26 +1544,26 @@ describe('Machines page', () => {
         expect(ssh.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
 
-    it('loads and saves automatic updates through the selected Cloud device', async () => {
+    it('loads and saves automatic updates in the menu for the selected Cloud device', async () => {
         const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverAutoUpdate}`;
         await draw([CLOUD_IN], [{ ...OTHER, workspace: { access: 'owner' } }], [], {
             [`GET ${path}`]: ok({ enabled: true }),
             [`POST ${path}`]: request => ok(request.body),
         });
 
+        expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ path }));
+
         await press(buttonNamed(container, `${OTHER.name} actions`));
-        await press(
-            [...document.body.querySelectorAll('[role="menuitem"]')].find(
-                item => item.textContent?.trim() === m.desktop_connections_automatic_updates()
-            )
-        );
         await settle();
 
-        const control = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[role="switch"]')!;
-        expect(control.checked).toBe(true);
-        await press(control);
+        const item = () =>
+            document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="auto-update"]')!;
+        expect(item()).not.toBeNull();
+        expect(item().getAttribute('aria-checked')).toBe('true');
+
+        await press(item());
         await settle();
-        expect(control.checked).toBe(false);
+        expect(item().getAttribute('aria-checked')).toBe('false');
         expect(bridge.request).toHaveBeenCalledWith({
             connectionId: CLOUD_IN.id,
             method: 'POST',
@@ -1571,7 +1572,67 @@ describe('Machines page', () => {
         });
     });
 
-    it('loads and saves automatic updates over SSH without a Cloud enrollment', async () => {
+    it('maps Cloud 404 automatic update responses to unavailable in the menu', async () => {
+        const path = `/v1/machines/${OTHER.id}/daemon${ROUTES.serverAutoUpdate}`;
+        await draw([CLOUD_IN], [{ ...OTHER, workspace: { access: 'owner' } }], [], {
+            [`GET ${path}`]: { ok: false, status: 404, error: 'not_found' },
+        });
+
+        await press(buttonNamed(container, `${OTHER.name} actions`));
+        await settle();
+
+        const unavailable = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(unavailable.getAttribute('aria-disabled')).toBe('true');
+        expect(unavailable.textContent).toContain(m.desktop_connections_automatic_updates_unavailable());
+    });
+
+    it('shows a loading spinner and an in-flight pending switch while saving automatic updates', async () => {
+        let resolveRead!: (value: { enabled: boolean }) => void;
+        let resolveSave!: (value: { enabled: boolean }) => void;
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
+        });
+        ssh.serverAutoUpdate
+            .mockImplementationOnce(
+                () =>
+                    new Promise(resolve => {
+                        resolveRead = resolve;
+                    })
+            )
+            .mockImplementationOnce(
+                () =>
+                    new Promise(resolve => {
+                        resolveSave = resolve;
+                    })
+            );
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        await press(buttonNamed(container, `${BUILD.name} actions`));
+        const loading = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(loading.querySelector('[role="status"]')).not.toBeNull();
+
+        resolveRead({ enabled: false });
+        await settle();
+
+        const item = () =>
+            document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="auto-update"]')!;
+        await press(item());
+        expect(item().querySelector('[data-switch-indicator][data-pending="true"]')).not.toBeNull();
+
+        await press(item());
+        expect(ssh.serverAutoUpdate).toHaveBeenCalledTimes(2);
+
+        resolveSave({ enabled: true });
+        await settle();
+        expect(item().getAttribute('aria-checked')).toBe('true');
+        expect(item().querySelector('[data-switch-indicator][data-pending="true"]')).toBeNull();
+    });
+
+    it('loads and saves automatic updates in the menu over SSH without a Cloud enrollment', async () => {
         const ssh = mockBridge({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
@@ -1585,24 +1646,49 @@ describe('Machines page', () => {
         await startedRemote.loaded;
         await draw([LOCAL, CLOUD_OUT], [MINE]);
 
+        expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
+
         await press(buttonNamed(container, `${BUILD.name} actions`));
-        await press(
-            [...document.body.querySelectorAll('[role="menuitem"]')].find(
-                item => item.textContent?.trim() === m.desktop_connections_automatic_updates()
-            )
-        );
         await settle();
 
-        const control = () => document.body.querySelector<HTMLInputElement>('[role="dialog"] input[role="switch"]')!;
-        expect(control().checked).toBe(false);
-        await press(control());
+        const item = () =>
+            document.body.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="auto-update"]')!;
+        expect(item()).not.toBeNull();
+        expect(item().getAttribute('aria-checked')).toBe('false');
+
+        await press(item());
         await settle();
-        expect(control().checked).toBe(true);
+        expect(item().getAttribute('aria-checked')).toBe('true');
         expect(ssh.serverAutoUpdate.mock.calls).toEqual([
             [BUILD.id, undefined],
             [BUILD.id, true],
             [BUILD.id, undefined],
         ]);
+    });
+
+    it('shows unavailable or retries on error when automatic updates cannot load in the menu', async () => {
+        const ssh = mockBridge({
+            environments: [BUILD],
+            statuses: { [BUILD.id]: { state: 'connected', serverVersion: '42', protocol: 2 } },
+        });
+        ssh.serverAutoUpdate.mockRejectedValueOnce(new Error('Daemon offline')).mockResolvedValueOnce(null);
+        const startedRemote = remoteEnvironments.start(ssh);
+        stopRemote = startedRemote.stop;
+        await startedRemote.loaded;
+        await draw([LOCAL, CLOUD_OUT], [MINE]);
+
+        await press(buttonNamed(container, `${BUILD.name} actions`));
+        await settle();
+
+        const errored = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(errored.textContent).toContain('Daemon offline');
+
+        await press(errored);
+        await settle();
+
+        const unavailable = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
+        expect(unavailable.getAttribute('aria-disabled')).toBe('true');
+        expect(unavailable.textContent).toContain(m.desktop_connections_automatic_updates_unavailable());
     });
 
     it('uses an authorized Cloud registration for auto-updates when a merged device has no SSH tunnel', async () => {
@@ -1623,7 +1709,6 @@ describe('Machines page', () => {
         });
 
         await press(buttonNamed(container, `${primary.name} actions`));
-        await press(document.body.querySelector('[role="menuitem"][data-key="auto-update"]'));
         await settle();
         expect(bridge.request).toHaveBeenCalledWith({ connectionId: TEAM_BACKEND.id, method: 'GET', path });
         expect(ssh.serverAutoUpdate).not.toHaveBeenCalled();
@@ -1638,7 +1723,7 @@ describe('Machines page', () => {
         };
         const pairedRemote = {
             ...OTHER,
-            name: 'Docker 2',
+            name: 'Docker in Cloud',
             platform: 'linux' as const,
             online: true,
             workspace: { access: 'owner' as const },
@@ -1647,6 +1732,8 @@ describe('Machines page', () => {
             environments: [sshEnv],
             statuses: { [sshEnv.id]: { state: 'idle' } },
         });
+        const readState = ssh.state;
+        ssh.state = vi.fn(async () => parseRemoteState(await readState())!);
         const startedRemote = remoteEnvironments.start(ssh);
         stopRemote = startedRemote.stop;
         await startedRemote.loaded;
@@ -1671,13 +1758,13 @@ describe('Machines page', () => {
         const section = [...container.querySelectorAll('section')].find(
             el => el.querySelector('h2')?.textContent === 'Remote devices'
         )!;
-        const rows = section.querySelectorAll('[role="listitem"] [aria-label="Docker 2"]');
+        const rows = section.querySelectorAll('[role="listitem"]');
         expect(rows).toHaveLength(1);
         expect(text(rows[0])).toContain('SSH/Cloud');
         expect(text(rows[0])).toContain('Online');
         expect(text(container)).not.toContain('Scoped sharing');
 
-        await press(buttonNamed(rows[0] as HTMLElement, 'Docker 2 actions'));
+        await press(buttonNamed(rows[0] as HTMLElement, 'Docker in Cloud actions'));
         await settle();
         const menuTexts = Array.from(document.body.querySelectorAll('[role="menuitem"]')).map(el => el.textContent);
         expect(menuTexts.some(t => t?.includes(m.common_rename()))).toBe(true);

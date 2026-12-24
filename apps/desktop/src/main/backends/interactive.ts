@@ -289,12 +289,14 @@ export class InteractiveBackendPool extends BackendPool {
             return callBackend(target, { ...call, timeoutMs: call.timeoutMs ?? 165_000 });
         }
         const isSpaceImport = call.method === 'POST' && /^\/v1\/spaces\/[^/]+\/import(?:\?|$)/.test(call.path);
+        const isMachineDaemonTunnel = /^\/v1\/machines\/[^/]+\/daemon(?:\/|\?|$)/.test(call.path);
         if (
             call.binary ||
             !target.token ||
             call.path.startsWith('/auth/') ||
             call.path === '/v1/session/revoke' ||
-            isSpaceImport
+            isSpaceImport ||
+            isMachineDaemonTunnel
         ) {
             return callBackend(target, isSpaceImport ? { ...call, timeoutMs: call.timeoutMs ?? 120_000 } : call);
         }

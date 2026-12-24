@@ -16,7 +16,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 function parseEnvironment(value: unknown): RemoteEnvironment | undefined {
     if (!isObject(value)) return undefined;
 
-    const { id, name, host, user, port, identityFile, dataDir, transport } = value;
+    const { id, name, host, user, port, identityFile, dataDir, transport, remoteMachineIds } = value;
 
     if (typeof id !== 'string' || typeof name !== 'string' || typeof host !== 'string') return undefined;
 
@@ -30,6 +30,12 @@ function parseEnvironment(value: unknown): RemoteEnvironment | undefined {
 
     if (dataDir !== undefined && typeof dataDir !== 'string') return undefined;
 
+    if (
+        remoteMachineIds !== undefined &&
+        (!isObject(remoteMachineIds) || Object.values(remoteMachineIds).some(id => typeof id !== 'string'))
+    )
+        return undefined;
+
     return {
         id,
         name,
@@ -39,6 +45,7 @@ function parseEnvironment(value: unknown): RemoteEnvironment | undefined {
         ...(port !== undefined && { port }),
         ...(identityFile !== undefined && { identityFile }),
         ...(dataDir !== undefined && { dataDir }),
+        ...(remoteMachineIds !== undefined && { remoteMachineIds: remoteMachineIds as Record<string, string> }),
     };
 }
 

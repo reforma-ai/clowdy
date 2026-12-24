@@ -25,6 +25,11 @@ describe('parseRemoteState', () => {
         expect(parseRemoteState(state)).toEqual(state);
         expect(parseRemoteState({ ...state, installations: { op: 'other' } })).toBeUndefined();
     });
+    test('keeps Cloud bindings for SSH devices', () => {
+        const environment = { ...ENVIRONMENT, remoteMachineIds: { backend_cloud: 'machine_build' } };
+        const state = { environments: [environment], statuses: {} };
+        expect(parseRemoteState(state)).toEqual(state);
+    });
     test.each([
         { state: 'idle' },
         { state: 'connecting' },
@@ -75,6 +80,7 @@ describe('parseRemoteState', () => {
         { environments: [], statuses: { env_a: { state: 'failed', failure: 'made-up', message: 'x' } } },
         { environments: [], statuses: { env_a: { state: 'connected', serverVersion: 1, protocol: 1 } } },
         { environments: [{ id: 5 }], statuses: {} },
+        { environments: [{ ...ENVIRONMENT, remoteMachineIds: { backend_cloud: 5 } }], statuses: {} },
         { environments: [ENVIRONMENT], statuses: 'bad' },
     ])('refuses %j', value => {
         expect(parseRemoteState(value)).toBeUndefined();

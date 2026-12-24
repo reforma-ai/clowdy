@@ -6,7 +6,7 @@ process.on('unhandledRejection', error => {
     console.error(error);
     process.exit(1);
 });
-const { app, BrowserWindow, dialog, nativeImage, screen, session } = require('electron');
+const { app, BaseWindow, BrowserWindow, dialog, nativeImage, screen, session } = require('electron');
 dialog.showMessageBoxSync = () => {
     throw new Error('Fixture refused a native message box');
 };
@@ -74,6 +74,52 @@ app.whenReady().then(async () => {
     await new Promise(resolve => setTimeout(resolve, 300));
     const tabId = views.state().selectedId;
     const tab = views.agentTab('p', tabId);
+    if (process.env.CLOWDY_AGENT_FIXTURE === 'background') {
+        const previousProcess = tab.contents.getOSProcessId();
+        const otherUrl = `http://[::1]:${otherServer.address().port}/`;
+        views.execute({ type: 'space', space: 'background-check' });
+        views.execute({ type: 'new' });
+        const foregroundTab = views.state().selectedId;
+        const moved = await agent.execute(request('l', { type: 'navigate', url: otherUrl }), views);
+        assert(moved.url === otherUrl && moved.title === 'Other origin', 'cross-origin navigation failed');
+        assert(tab.contents.getOSProcessId() !== previousProcess, 'navigation did not cross renderer processes');
+        const observed = await agent.execute(request('l', { type: 'observe', full: true }), views);
+        const button = observed.text.match(/(\d+) button "Cross frame button"/);
+        assert(button, 'the background page did not expose its current button');
+        await agent.execute(request('l', { type: 'click', target: { ref: Number(button[1]) } }), views);
+        const capture = await agent.execute(request('l', { type: 'screenshot' }), views);
+        assert(
+            (await tab.contents.executeJavaScript('window.inputEvents.filter(type => type === "click").length')) ===
+                1 &&
+                !nativeImage.createFromBuffer(Buffer.from(capture.image.data, 'base64')).isEmpty() &&
+                views.state().selectedId === foregroundTab &&
+                !views.agentVisible(tabId, 'p'),
+            'background interaction did not reach the hidden page without changing the foreground tab'
+        );
+        agent.end('l');
+        await waitForDebuggerRelease(tab.contents);
+        assert(BaseWindow.getAllWindows().length === 1, 'the background window survived the lease ending');
+        await agent.execute(request('resumed', { type: 'open', url: otherUrl, resume: true }), views, false);
+        assert(views.state().selectedId === foregroundTab, 'resuming a background lease changed the foreground tab');
+        views.execute({ type: 'space', space: 'p' });
+        assert(views.state().selectedId === tabId, 'returning to the space did not restore the controlled tab');
+        assert(BaseWindow.getAllWindows().length === 1, 'the background window survived return to the space');
+        views.onAgentCommand(tabId, 'pause');
+        const paused = await agent
+            .execute(request('resumed', { type: 'observe', full: true }), views)
+            .catch(error => error);
+        assert(paused instanceof Error, 'the agent still controlled the tab after Stop');
+        views.onAgentCommand(tabId, 'resume');
+        views.execute({ type: 'space', space: 'background-check' });
+        await agent.execute(request('resumed', { type: 'click', target: { x: 20, y: 20 } }), views);
+        await agent.execute(request('resumed', { type: 'handoff', reason: 'other' }), views);
+        agent.end('resumed');
+        await waitForDebuggerRelease(tab.contents);
+        assert(BaseWindow.getAllWindows().length === 1, 'the background window survived handoff cleanup');
+        console.log('PASS background tab across spaces');
+        app.exit(0);
+        return;
+    }
     tab.contents.setBackgroundThrottling(false);
     // Chromium may need more time to make an off-screen HTTP view interactive.
     await new Promise(resolve => setTimeout(resolve, 1500));

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import * as m from '@clowdy/i18n/messages';
 import { BROWSER_ERROR } from '@clowdy/protocol';
 import {
+    BaseWindow,
     clipboard,
     dialog,
     Menu,
@@ -29,7 +30,7 @@ import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
 
-import type { BaseWindow, BrowserWindow, Session, WebContents } from 'electron';
+import type { BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
 import type { BrowserAnnotationCommand } from '../../shared/browserAnnotation';
 import type { BrowserViewport } from '../../shared/browserDevices';
@@ -64,6 +65,15 @@ interface Tab {
     findRequests: number;
     /** The size the page is drawn at, which belongs to the tab and is not saved. Its debugger session is kept here for as long as a size is set. */
     emulation: TabEmulation;
+    /** The last on-screen surface, kept while the agent is working in another space. */
+    surface?: TabSurface;
+    backgroundWindow?: BaseWindow;
+}
+
+interface TabSurface {
+    area: BrowserBounds;
+    preview?: PreviewSurface;
+    previewViewport?: BrowserViewport;
 }
 
 interface PreviewSurface {
@@ -155,6 +165,7 @@ export class BrowserViews {
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
     agentState?: (id: string) => BrowserTabState['control'];
+    agentHasBackgroundLease?: (id: string) => boolean;
 
     registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
         return registerControlledPage(contents, callbacks);
@@ -194,14 +205,20 @@ export class BrowserViews {
         for (const notify of [...this.#visibilityWaiters]) notify();
     }
 
-    #agentReadyWithoutBounds(id: string, space: string): boolean {
+    #agentWindowReady(): boolean {
         return (
-            this.#space === space &&
             !this.#closingAll &&
             !this.#window.isDestroyed() &&
             this.#window.isVisible() &&
             !this.#window.isMinimized() &&
-            this.#window.webContents.mainFrame.visibilityState === 'visible' &&
+            this.#window.webContents.mainFrame.visibilityState === 'visible'
+        );
+    }
+
+    #agentReadyWithoutBounds(id: string, space: string): boolean {
+        return (
+            this.#space === space &&
+            this.#agentWindowReady() &&
             this.#tabs.some(
                 tab => tab.id === id && tab.space === space && !tab.view.webContents.isDestroyed() && tab.error === null
             )
@@ -211,7 +228,38 @@ export class BrowserViews {
     agentVisible(id: string, space: string): boolean {
         return (
             this.#agentReadyWithoutBounds(id, space) &&
-            this.#tabs.some(tab => tab.id === id && tab.container.getVisible())
+            this.#tabs.some(tab => tab.id === id && !tab.backgroundWindow && tab.container.getVisible())
+        );
+    }
+
+    #backgroundSurface(tab: Tab): TabSurface | undefined {
+        if (tab.error !== null || (this.#closingAll && !tab.backgroundWindow)) return undefined;
+        const state = this.agentState?.(tab.id);
+        if (
+            this.agentHasBackgroundLease?.(tab.id) &&
+            (tab.backgroundWindow || (tab.space !== this.#space && state?.phase === 'active'))
+        )
+            return tab.surface;
+        // Pending cleanup needs frames to remove the cursor and dismiss dialogs, even if the pane is still closed on return.
+        if (!tab.backgroundWindow) return undefined;
+        return state?.phase === 'isolated' && state.isolation !== 'cleanup' ? tab.surface : undefined;
+    }
+
+    agentInBackground(id: string, space: string): boolean {
+        return (
+            this.#agentWindowReady() &&
+            space !== this.#space &&
+            this.agentHasBackgroundLease?.(id) === true &&
+            this.agentState?.(id)?.phase === 'active' &&
+            this.#tabs.some(
+                tab =>
+                    tab.id === id &&
+                    tab.space === space &&
+                    !tab.view.webContents.isDestroyed() &&
+                    !!tab.backgroundWindow &&
+                    !tab.backgroundWindow.isDestroyed() &&
+                    tab.backgroundWindow.isVisible()
+            )
         );
     }
 
@@ -339,14 +387,14 @@ export class BrowserViews {
         const tab = this.#tabs.find(item => item.id === id);
         const viewport = tab?.emulation.viewport;
         // A preview is the page drawn small: the page itself keeps the panel's size.
-        const drawn = tab && this.#drawnFor(viewport, this.#previewFor(tab));
+        const drawn = tab && this.#layout(tab, viewport)?.drawn;
         const area = tab?.view.getBounds();
+        const window = tab?.backgroundWindow ?? this.#window;
         return {
             ...(viewport && { viewport }),
             width: drawn?.width ?? area?.width ?? 0,
             height: drawn?.height ?? area?.height ?? 0,
-            deviceScaleFactor:
-                viewport?.deviceScaleFactor ?? screen.getDisplayMatching(this.#window.getBounds()).scaleFactor,
+            deviceScaleFactor: viewport?.deviceScaleFactor ?? screen.getDisplayMatching(window.getBounds()).scaleFactor,
         };
     }
 
@@ -378,11 +426,21 @@ export class BrowserViews {
         return undefined;
     }
 
-    #layout(tab: Tab, viewport: BrowserViewport | undefined) {
+    #visibleSurface(tab: Tab): TabSurface | undefined {
         const preview = this.#previewFor(tab);
         const area = preview?.bounds ?? (tab.id === this.#selected ? this.#bounds : null);
         if (!area || tab.space !== this.#space || tab.error !== null) return undefined;
-        const drawn = this.#drawnFor(viewport, preview);
+        return { area, preview, previewViewport: preview && this.#previewViewport() };
+    }
+
+    #layout(
+        tab: Tab,
+        viewport: BrowserViewport | undefined,
+        surface = this.#visibleSurface(tab) ?? this.#backgroundSurface(tab)
+    ) {
+        if (!surface) return undefined;
+        const { area, preview, previewViewport } = surface;
+        const drawn = viewport ?? previewViewport;
         const fit: (ReturnType<typeof fitViewport> & { viewHeight?: number }) | undefined =
             drawn && (preview?.fillWidth && !viewport ? fitPreviewWidth(drawn, area) : fitViewport(drawn, area));
         return {
@@ -399,15 +457,20 @@ export class BrowserViews {
 
     /** The compact preview has an area to draw the page into at the panel's size. */
     get previewShown(): boolean {
-        return !!this.#preview && this.#tabs.some(tab => this.#previewFor(tab) && tab.container.getVisible());
+        return (
+            !!this.#preview &&
+            this.#tabs.some(
+                tab =>
+                    tab.space === this.#space &&
+                    !tab.backgroundWindow &&
+                    this.#previewFor(tab) &&
+                    tab.container.getVisible()
+            )
+        );
     }
 
-    /**
-     * What a tab's page is drawn at: the size the person or the agent chose, or, while it is the compact preview, the panel's page area (a size it had a moment ago, at this
-     * display's ratio), so the page is scaled down as a whole instead of laid out again for a box a few pixels wide. Nothing for a page that fills its area.
-     */
-    #drawnFor(viewport: BrowserViewport | undefined, preview?: PreviewSurface): BrowserViewport | undefined {
-        if (viewport || !preview) return viewport;
+    /** The default preview keeps the panel's page size so its smaller bounds do not reflow the page. */
+    #previewViewport(): BrowserViewport {
         const area = this.#panelArea ?? PREVIEW_FALLBACK_AREA;
         return {
             width: area.width,
@@ -558,19 +621,65 @@ export class BrowserViews {
         void tab.view.webContents.loadURL(tab.savedUrl ?? 'about:blank').catch(() => undefined);
     }
 
+    #hostBackgroundTab(tab: Tab, width: number, height: number): void {
+        if (tab.backgroundWindow && !tab.backgroundWindow.isDestroyed()) {
+            const bounds = tab.container.getBounds();
+            if (bounds.width !== width || bounds.height !== height) tab.backgroundWindow.setContentSize(width, height);
+            return;
+        }
+        // A hidden native view does not submit frames. Keep this tab's compositor in an input-transparent window.
+        const { x, y } = screen.getDisplayMatching(this.#window.getBounds()).workArea;
+        const window = new BaseWindow({
+            x,
+            y,
+            width,
+            height,
+            show: false,
+            frame: false,
+            focusable: false,
+            skipTaskbar: true,
+        });
+        window.setOpacity(0);
+        window.setIgnoreMouseEvents(true);
+        window.contentView.addChildView(tab.container);
+        tab.backgroundWindow = window;
+        window.showInactive();
+    }
+
+    #releaseBackgroundTab(tab: Tab): void {
+        const window = tab.backgroundWindow;
+        if (!window) return;
+        tab.backgroundWindow = undefined;
+        tab.container.setVisible(false);
+        if (!window.isDestroyed()) window.contentView.removeChildView(tab.container);
+        if (!this.#window.isDestroyed() && !tab.view.webContents.isDestroyed())
+            this.#window.contentView.addChildView(tab.container);
+        if (!window.isDestroyed()) window.destroy();
+    }
+
     #show(): void {
         let pageVisible = false;
         this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         for (const tab of this.#tabs) {
             // The search belongs to the page that is selected: another tab, or another space, ends it.
             if (tab.find && (tab.id !== this.#selected || tab.space !== this.#space)) this.#endFind(tab);
-            const rect = this.#layout(tab, tab.emulation.viewport);
+            const visible = this.#visibleSurface(tab);
+            if (visible) tab.surface = visible;
+            const background = visible ? undefined : this.#backgroundSurface(tab);
+            const rect = this.#layout(tab, tab.emulation.viewport, visible ?? background);
+            if (!background) this.#releaseBackgroundTab(tab);
             if (rect) {
+                if (background) this.#hostBackgroundTab(tab, rect.width, rect.height);
                 // Emulated pages have square corners; the compact preview stays rounded, and the normal page meets the toolbar with square top corners.
                 const radius = tab.emulation.viewport && !rect.preview ? 0 : BROWSER_RADIUS;
-                const above = rect.y === this.#bounds?.y && !rect.preview ? radius : 0;
+                const above = visible && rect.y === this.#bounds?.y && !rect.preview ? radius : 0;
                 tab.mask.setBorderRadius(radius);
-                tab.container.setBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+                tab.container.setBounds({
+                    x: background ? 0 : rect.x,
+                    y: background ? 0 : rect.y,
+                    width: rect.width,
+                    height: rect.height,
+                });
                 tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
                 tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.viewHeight });
                 tab.emulation.set(tab.emulation.viewport, rect.scale, rect.drawn);
@@ -578,7 +687,7 @@ export class BrowserViews {
                 // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
                 tab.emulation.set(undefined, 1);
             tab.container.setVisible(!!rect);
-            if (rect && !this.agentState?.(tab.id)) pageVisible = true;
+            if (visible && !this.agentState?.(tab.id)) pageVisible = true;
         }
         setAnnotationSurfacePageVisible(this.#window, pageVisible);
         this.#notifyVisibilityWaiters();
@@ -636,6 +745,7 @@ export class BrowserViews {
             }
             this.#annotations.resetDocument(contents);
             tab.faviconRequest?.abort();
+            this.#releaseBackgroundTab(tab);
             const index = this.#tabs.indexOf(tab);
             if (index < 0) return;
             // Its neighbor in its own space takes the selection.
@@ -1381,12 +1491,12 @@ export class BrowserViews {
         const task = run().then(
             result => {
                 this.#closeAllTask = undefined;
-                if (!result) this.#closingAll = false;
+                if (!result) this.resumeAfterClose();
                 return result;
             },
             error => {
                 this.#closeAllTask = undefined;
-                this.#closingAll = false;
+                this.resumeAfterClose();
                 throw error;
             }
         );
@@ -1403,6 +1513,7 @@ export class BrowserViews {
 
     resumeAfterClose(): void {
         this.#closingAll = false;
+        if (!this.#window.isDestroyed()) this.#show();
     }
 
     windowFor(contentsId: number): BaseWindow | undefined {
@@ -1423,7 +1534,10 @@ export class BrowserViews {
         this.#userClosing.clear();
         this.#annotations.stop();
         this.#closingAll = true;
-        for (const tab of this.#tabs.splice(0)) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+        for (const tab of this.#tabs.splice(0)) {
+            this.#releaseBackgroundTab(tab);
+            if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+        }
         this.#selected = null;
         this.#notifyVisibilityWaiters();
     }
