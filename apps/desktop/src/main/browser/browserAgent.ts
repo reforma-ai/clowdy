@@ -30,6 +30,7 @@ type SavedBrowserTab = {
     space: string;
     cleanup: () => void;
     created: boolean;
+    backgroundReady?: boolean;
     handoff?: 'pending' | 'done';
     marker?: 'deliverable' | 'handoff';
     local?: { url: string; frame: string; generation: number };
@@ -171,6 +172,14 @@ export class BrowserAgent {
     }
 
     bind(view: BrowserViews): void {
+        view.agentHasBackgroundLease = id =>
+            [...this.#leases.values()].some(
+                lease =>
+                    lease.view === view &&
+                    lease.tab === id &&
+                    !lease.ended &&
+                    this.#savedTab(lease.chat, id)?.backgroundReady
+            );
         view.onAgentInput = contents => {
             for (const lease of this.#leases.values())
                 if (lease.contents === contents && !lease.input) {
@@ -456,9 +465,15 @@ export class BrowserAgent {
             // A page that cannot answer has nothing to wait for.
         }
     }
+    #canAct(lease: Lease): boolean {
+        return (
+            lease.view.agentVisible(lease.tab, lease.space) || !!lease.view.agentInBackground?.(lease.tab, lease.space)
+        );
+    }
+
     #check(lease: Lease, epoch: number): void {
         if (lease.ended || lease.epoch !== epoch || lease.phase !== 'active') throw new Error(BROWSER_ERROR.paused);
-        if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
+        if (!this.#canAct(lease)) throw new Error(BROWSER_ERROR.tabHidden);
     }
 
     /** Give the panel and compact preview time to hand over the same native page. */
@@ -568,7 +583,7 @@ export class BrowserAgent {
             )
                 throw new Error('Browser lease is unavailable');
             this.setCallTitle(lease.id, request.callTitle);
-            if (request.action.type !== 'open' && !view.agentVisible(lease.tab, lease.space)) {
+            if (request.action.type !== 'open' && !this.#canAct(lease)) {
                 const epoch = lease.epoch;
                 await this.#waitForVisibility(lease, epoch, 1000);
                 this.#check(lease, epoch);
@@ -687,7 +702,7 @@ export class BrowserAgent {
             await inputAcknowledgement(answer);
             if (lease.ended || lease.phase !== 'active' || lease.controlEpoch !== epoch)
                 throw new Error(BROWSER_ERROR.paused);
-            if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
+            if (!this.#canAct(lease)) throw new Error(BROWSER_ERROR.tabHidden);
             return this.#result(lease);
         }
         if (lease?.dialog) {
@@ -970,6 +985,7 @@ export class BrowserAgent {
                 space: request.spaceId,
                 cleanup: () => tab.contents.off('destroyed', forget),
                 created: !!request.action.newTab || !!saved?.created,
+                ...(saved?.backgroundReady && { backgroundReady: true }),
                 ...(saved?.local && { local: saved.local }),
                 ...(saved?.marker && { marker: saved.marker }),
             });
@@ -995,9 +1011,11 @@ export class BrowserAgent {
         }
         const epoch = lease.epoch;
         try {
-            if (request.action.type === 'open' && !lease.view.agentVisible(lease.tab, lease.space))
+            if (request.action.type === 'open' && !this.#canAct(lease))
                 await this.#waitForVisibility(lease, epoch, 3000);
             this.#check(lease, epoch);
+            const saved = this.#savedTab(lease.chat, lease.tab);
+            if (saved && lease.view.agentVisible(lease.tab, lease.space)) saved.backgroundReady = true;
         } catch (error) {
             if (createdLease) this.end(lease.id);
             throw error;
@@ -1148,6 +1166,7 @@ export class BrowserAgent {
                     break;
                 }
                 case 'drag': {
+                    if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
                     const serial = lease.userSerial;
                     const generation = lease.snapshot.generation;
                     const from = await this.#point(lease, epoch, action.from);
@@ -1165,6 +1184,7 @@ export class BrowserAgent {
                     }
                     const check = () => {
                         this.#check(lease, epoch);
+                        if (!lease.view.agentVisible(lease.tab, lease.space)) throw new Error(BROWSER_ERROR.tabHidden);
                         if (lease.userSerial !== serial) throw new Error(BROWSER_ERROR.userIntervened);
                         if (lease.snapshot.generation !== generation) {
                             const ref = 'ref' in action.from ? action.from.ref : 'ref' in action.to ? action.to.ref : 0;
@@ -1322,13 +1342,22 @@ export class BrowserAgent {
                             void cancellation?.catch(() => undefined);
                         } finally {
                             try {
-                                if (pressed)
-                                    mouse({
-                                        type: 'mouseUp',
+                                if (pressed) {
+                                    const release = {
                                         ...integerPoint(position),
-                                        button: 'left',
+                                        button: 'left' as const,
                                         clickCount: 1,
-                                    });
+                                    };
+                                    if (lease.view.agentVisible(lease.tab, lease.space))
+                                        mouse({ ...release, type: 'mouseUp' });
+                                    else
+                                        await inputAcknowledgement(
+                                            this.#send(lease, 'Input.dispatchMouseEvent', {
+                                                ...release,
+                                                type: 'mouseReleased',
+                                            })
+                                        );
+                                }
                             } catch (error) {
                                 if (!contents.isDestroyed()) contents.close();
                                 this.state(lease.id, 'ended');

@@ -176,74 +176,83 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
     20_000
 );
 
-test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
-    'the isolated Electron page supports element actions and rejects unsafe refs',
-    async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'clowdy-agent-elements-'));
-        let child: ReturnType<typeof Bun.spawn> | undefined;
-        try {
-            const build = await Bun.build({
-                entrypoints: [
-                    join(desktop, 'src/main/browser/browserAgent.ts'),
-                    join(desktop, 'scripts/check-browser-views-entry.ts'),
-                ],
-                outdir: dir,
-                naming: '[name].cjs',
-                target: 'node',
-                format: 'cjs',
-                external: ['electron'],
-            });
-            if (!build.success) throw new Error(`Browser fixture build failed: ${build.logs.join(', ')}`);
-            const reactEntry = join(dir, 'react-entry.js');
-            writeFileSync(
-                reactEntry,
-                `import React, {useState} from ${JSON.stringify(resolve(desktop, '../../node_modules/react/index.js'))};
+async function runAgentFixture(scenario: 'elements' | 'background', success: string): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), 'clowdy-agent-elements-'));
+    let child: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+        const build = await Bun.build({
+            entrypoints: [
+                join(desktop, 'src/main/browser/browserAgent.ts'),
+                join(desktop, 'scripts/check-browser-views-entry.ts'),
+            ],
+            outdir: dir,
+            naming: '[name].cjs',
+            target: 'node',
+            format: 'cjs',
+            external: ['electron'],
+        });
+        if (!build.success) throw new Error(`Browser fixture build failed: ${build.logs.join(', ')}`);
+        const reactEntry = join(dir, 'react-entry.js');
+        writeFileSync(
+            reactEntry,
+            `import React, {useState} from ${JSON.stringify(resolve(desktop, '../../node_modules/react/index.js'))};
                  import {createRoot} from ${JSON.stringify(resolve(desktop, '../../node_modules/react-dom/client.js'))};
                  function Fixture(){const [value,setValue]=useState(''); return React.createElement(React.Fragment,null,
                     React.createElement('input',{'aria-label':'React input',value,onChange:e=>setValue(e.target.value)}),
                     React.createElement('output',null,value));}
                  createRoot(document.getElementById('react')).render(React.createElement(Fixture));`
-            );
-            const reactBuild = await Bun.build({
-                entrypoints: [reactEntry],
-                outdir: dir,
-                naming: 'react-fixture.js',
-                target: 'browser',
-            });
-            if (!reactBuild.success) throw new Error(`React fixture build failed: ${reactBuild.logs.join(', ')}`);
-            const env: NodeJS.ProcessEnv = {
-                ...process.env,
-                CLOWDY_AGENT_BUNDLE: join(dir, 'browserAgent.cjs'),
-                CLOWDY_VIEWS_BUNDLE: join(dir, 'check-browser-views-entry.cjs'),
-                CLOWDY_REACT_FIXTURE: join(dir, 'react-fixture.js'),
-            };
-            delete env.ELECTRON_RUN_AS_NODE;
-            const fixture = Bun.spawn(
-                [
-                    electron,
-                    join(desktop, 'scripts/check-browser-agent-main.cjs'),
-                    `--user-data-dir=${join(dir, 'profile')}`,
-                ],
-                {
-                    env,
-                    stdout: 'pipe',
-                    stderr: 'pipe',
-                }
-            );
-            child = fixture;
-            const [stdout, stderr, exit] = await Promise.all([
-                new Response(fixture.stdout).text(),
-                new Response(fixture.stderr).text(),
-                fixture.exited,
-            ]);
-            if (exit !== 0) throw new Error(`Isolated Electron exited ${exit}: ${stdout}\n${stderr}`);
-            expect(stdout).toContain('PASS Stage 5 element actions');
-        } finally {
-            child?.kill();
-            if (child) await child.exited;
-            rmSync(dir, { recursive: true, force: true });
-        }
-    },
+        );
+        const reactBuild = await Bun.build({
+            entrypoints: [reactEntry],
+            outdir: dir,
+            naming: 'react-fixture.js',
+            target: 'browser',
+        });
+        if (!reactBuild.success) throw new Error(`React fixture build failed: ${reactBuild.logs.join(', ')}`);
+        const env: NodeJS.ProcessEnv = {
+            ...process.env,
+            CLOWDY_AGENT_FIXTURE: scenario,
+            CLOWDY_AGENT_BUNDLE: join(dir, 'browserAgent.cjs'),
+            CLOWDY_VIEWS_BUNDLE: join(dir, 'check-browser-views-entry.cjs'),
+            CLOWDY_REACT_FIXTURE: join(dir, 'react-fixture.js'),
+        };
+        delete env.ELECTRON_RUN_AS_NODE;
+        const fixture = Bun.spawn(
+            [
+                electron,
+                join(desktop, 'scripts/check-browser-agent-main.cjs'),
+                `--user-data-dir=${join(dir, 'profile')}`,
+            ],
+            {
+                env,
+                stdout: 'pipe',
+                stderr: 'pipe',
+            }
+        );
+        child = fixture;
+        const [stdout, stderr, exit] = await Promise.all([
+            new Response(fixture.stdout).text(),
+            new Response(fixture.stderr).text(),
+            fixture.exited,
+        ]);
+        if (exit !== 0) throw new Error(`Isolated Electron exited ${exit}: ${stdout}\n${stderr}`);
+        expect(stdout).toContain(success);
+    } finally {
+        child?.kill();
+        if (child) await child.exited;
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
+    'the isolated Electron page supports element actions and rejects unsafe refs',
+    () => runAgentFixture('elements', 'PASS Stage 5 element actions'),
     // A native mouse event can pause a synthetic drag on an interactive test machine.
     { timeout: 60_000, retry: 2 }
+);
+
+test.skipIf(process.platform !== 'darwin' || !existsSync(electron))(
+    'an agent keeps its browser tab when the user switches spaces',
+    () => runAgentFixture('background', 'PASS background tab across spaces'),
+    20_000
 );
