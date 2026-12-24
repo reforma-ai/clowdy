@@ -526,7 +526,7 @@ export function RemoteMachineSshRow({
         !installing && !isUninstalling && !checkingInstall && !showNotInstalled && status.state === 'failed'
     );
     const showUpdateAvailable = Boolean(
-        (status.state === 'connected' || updating) && !isUninstalling && updateCheck?.available
+        status.state === 'connected' && !updating && !isUninstalling && updateCheck?.available
     );
     const showNotice = Boolean(
         !installing &&
@@ -733,7 +733,7 @@ export function RemoteMachineSshRow({
             </div>
             {showDetails && (
                 <div className={styles.sshDetails}>
-                    {showUpdateAvailable && updateCheck && (
+                    {showUpdateAvailable && (
                         <div className={styles.sshInstallRow}>
                             <Text variant="sm" color="secondary" className={styles.sshDetailText}>
                                 {m.desktop_settings_ssh_update_available()}
@@ -742,12 +742,10 @@ export function RemoteMachineSshRow({
                                 variant="filled"
                                 color="contrast"
                                 size="sm"
-                                spinnerPlacement="start"
-                                isPending={updating}
-                                isDisabled={isInstallationRunning && !updating}
+                                isDisabled={isInstallationRunning}
                                 onPress={triggerUpdate}
                             >
-                                {updating ? m.desktop_updating() : m.desktop_connections_update_server()}
+                                {m.desktop_connections_update_server()}
                             </Button>
                         </div>
                     )}

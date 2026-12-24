@@ -1455,6 +1455,8 @@ describe('Machines page', () => {
                 })
         );
         await press(buttonNamed(sshRow, 'Update server'));
+        expect(text(sshRow)).toContain(m.desktop_updating());
+        expect(buttonNamed(sshRow, m.desktop_updating())).toBeUndefined();
         ssh.send({
             environments: [BUILD],
             statuses: { [BUILD.id]: { state: 'reconnecting', since: 1000, reason: 'Daemon restarted' } },
@@ -1463,8 +1465,8 @@ describe('Machines page', () => {
         await settle();
         expect(text(sshRow)).toContain(m.desktop_updating());
         expect(text(sshRow)).not.toContain('Online');
-        expect(text(sshRow)).toContain('A new server version is available');
-        expect(buttonNamed(sshRow, 'Updating')?.hasAttribute('data-pending')).toBe(true);
+        expect(text(sshRow)).not.toContain('A new server version is available');
+        expect(buttonNamed(sshRow, m.desktop_updating())).toBeUndefined();
 
         // Connected/reconnecting row explains why Edit is disabled and allows Remove while updating without Uninstall.
         await press(buttonNamed(sshRow, 'Build server actions'));
