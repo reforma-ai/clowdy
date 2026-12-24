@@ -1,13 +1,16 @@
 import { describe, expect, test } from 'vitest';
 
-import { MAX_ATTACHMENT_BYTES } from './api';
+import { daemonFailureEnvelope, MAX_ATTACHMENT_BYTES } from './api';
 import {
     BACKEND_WORKSPACE_BASE_OPERATIONS,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
+    BACKEND_WORKSPACE_OPERATIONS,
     backendWorkspaceBody,
     backendWorkspaceDeadlineMs,
     backendWorkspaceMaxBodyBytes,
+    classifyBackendWorkspaceHttpRoute,
     classifyBackendWorkspaceRoute,
+    getBackendWorkspaceOperation,
     isOwnerOnlyWorkspaceCommand,
     isOwnerOnlyWorkspaceMutation,
     MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES,
@@ -17,6 +20,7 @@ import {
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
+    validateBackendWorkspaceJsonBody,
 } from './backendWorkspace';
 
 describe('workspace route boundary', () => {
@@ -862,4 +866,77 @@ test('server update apply accepts only a selected numeric version', () => {
         parseBackendWorkspaceBody('server-update-apply', '{"version":42,"url":"https://example.com/package"}')
     ).toBeNull();
     expect(parseBackendWorkspaceBody('server-update-apply', '{"version":-1}')).toBeNull();
+});
+
+describe('declarative operation registry and failure envelope', () => {
+    test('derives live operations, git-history, body specs, and deadlines from one registry', () => {
+        expect(BACKEND_WORKSPACE_OPERATIONS.map(spec => spec.operation)).toEqual([
+            ...BACKEND_WORKSPACE_LIVE_OPERATIONS,
+        ]);
+        expect(BACKEND_WORKSPACE_LIVE_OPERATIONS).toContain('git-history');
+        expect(backendWorkspaceDeadlineMs('git-history')).toBe(75_000);
+        expect(getBackendWorkspaceOperation('git-history')).toMatchObject({
+            operation: 'git-history',
+            method: 'GET',
+            transport: 'http',
+            body: 'none',
+            maxBodyBytes: 0,
+            deadlineMs: 75_000,
+            ownerOnly: false,
+        });
+        expect(classifyBackendWorkspaceHttpRoute('GET', '/v1/events?cursor=1')?.operation).toBe('events');
+        expect(classifyBackendWorkspaceHttpRoute('GET', '/v1/health')?.operation).toBe('health');
+        expect(classifyBackendWorkspaceHttpRoute('GET', '/v1/interactive')).toBeNull();
+    });
+
+    test('validates JSON body and owner-only predicate in one pass', () => {
+        const ownerCmd = JSON.stringify({ requestId: 'req-owner-1', type: 'project.add', name: 'Space' });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', ownerCmd, true)).toEqual({
+            ok: true,
+            canonical: ownerCmd,
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', ownerCmd, false)).toEqual({
+            ok: false,
+            reason: 'owner_only',
+        });
+        expect(validateBackendWorkspaceJsonBody('workspace-command', '{bad', false)).toEqual({
+            ok: false,
+            reason: 'invalid',
+        });
+
+        const remoteDelete = JSON.stringify({ folderId: 'fld_1', action: 'preview', branch: 'old', remote: true });
+        expect(validateBackendWorkspaceJsonBody('git-branch-delete', remoteDelete, false)).toEqual({
+            ok: false,
+            reason: 'owner_only',
+        });
+        expect(validateBackendWorkspaceJsonBody('git-branch-delete', remoteDelete, true)).toEqual({
+            ok: true,
+            canonical: remoteDelete,
+        });
+    });
+
+    test('builds consistent daemonFailureEnvelope payloads', () => {
+        expect(daemonFailureEnvelope('unavailable', 'Offline')).toEqual({
+            ok: false,
+            error: { code: 'unavailable', message: 'Offline' },
+        });
+        expect(
+            daemonFailureEnvelope(
+                'invalid',
+                'Bad input',
+                { key: 'daemon_test', values: { field: 'name' } },
+                { field: 'name' },
+                'req_1'
+            )
+        ).toEqual({
+            ok: false,
+            requestId: 'req_1',
+            error: {
+                code: 'invalid',
+                message: 'Bad input',
+                messageDescriptor: { key: 'daemon_test', values: { field: 'name' } },
+                details: { field: 'name' },
+            },
+        });
+    });
 });

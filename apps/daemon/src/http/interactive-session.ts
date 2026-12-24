@@ -101,6 +101,8 @@ interface Subscription {
 const SLOW_REQUEST_MS = 5000;
 const FEED_BATCH = 200;
 const FEED_IDLE_MS = 15_000;
+/** Background requests and event batches pause at half the high-water mark so control and interactive frames keep headroom. */
+const BACKGROUND_HIGH_WATER_BYTES = INTERACTIVE_HIGH_WATER_BYTES / 2;
 
 /** Reads a route's answer up to `limit` bytes; `undefined` when it is longer. */
 async function readCapped(response: Response, limit: number): Promise<string | undefined> {
@@ -248,6 +250,10 @@ export class InteractiveSession {
         return !this.backpressured && this.socket.bufferedAmount() <= INTERACTIVE_HIGH_WATER_BYTES;
     }
 
+    private canSendBackground(): boolean {
+        return !this.backpressured && this.socket.bufferedAmount() <= BACKGROUND_HIGH_WATER_BYTES;
+    }
+
     private send(text: string): boolean {
         if (this.closed) return false;
         const sent = this.socket.send(text);
@@ -352,10 +358,14 @@ export class InteractiveSession {
         }
         this.requests.set(frame.id, pending);
         this.queues[frame.lane].push(pending);
-        if (
-            !this.send(JSON.stringify({ v: INTERACTIVE_VERSION, type: 'request-state', id: frame.id, state: 'queued' }))
-        )
-            return;
+        if (this.canSendBackground()) {
+            if (
+                !this.send(
+                    JSON.stringify({ v: INTERACTIVE_VERSION, type: 'request-state', id: frame.id, state: 'queued' })
+                )
+            )
+                return;
+        }
         this.pump();
     }
 
@@ -452,19 +462,20 @@ export class InteractiveSession {
         this.send(text);
     }
 
-    private next(): Pending | undefined {
+    private next(allowBackground: boolean): Pending | undefined {
         if (this.running.foreground < this.limits.maxForeground) {
             const pending = this.queues.control.shift() ?? this.queues.interactive.shift();
             if (pending) return pending;
         }
-        if (this.running.background < this.limits.maxBackground) return this.queues.background.shift();
+        if (allowBackground && this.running.background < this.limits.maxBackground)
+            return this.queues.background.shift();
         return undefined;
     }
 
     /** Starts what the permits allow, while the client keeps reading what it was sent. */
     private pump(): void {
         while (!this.closed && this.canSend()) {
-            const pending = this.next();
+            const pending = this.next(this.canSendBackground());
             if (!pending) return;
             void this.run(pending);
         }
@@ -623,7 +634,7 @@ export class InteractiveSession {
         const prefix = `{"v":${INTERACTIVE_VERSION},"type":"event","id":${JSON.stringify(subscription.id)},"event":`;
         try {
             while (!signal.aborted && !this.closed) {
-                if (!this.canSend()) {
+                if (!this.canSendBackground()) {
                     await this.waitForDrain(signal);
                     continue;
                 }
@@ -656,7 +667,7 @@ export class InteractiveSession {
                     if (signal.aborted || !this.send(`${prefix}${row.json}}`)) return;
                     subscription.position = Math.max(subscription.position, row.cursor);
                     // Stop mid-batch when the client falls behind; the loop waits for the drain and goes on from this cursor.
-                    if (!this.canSend()) break;
+                    if (!this.canSendBackground()) break;
                 }
                 // Let requests and other subscriptions run between batches.
                 await new Promise(resolve => setImmediate(resolve));

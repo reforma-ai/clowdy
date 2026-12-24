@@ -16,308 +16,9 @@ import { GITHUB_TOOL_IDS } from './github';
 import { serverInputSubmissionSchema } from './servers';
 import { isTerminalSize } from './terminals';
 
-import type { Chat, ChatWorkspace, ProjectFolder } from './domain';
-
-/** Explicit native daemon tunnel surface. Adding a route requires policy review on both peers. */
-export type BackendWorkspaceOperation =
-    | 'workspace-command'
-    | 'projects-info'
-    | 'chat-workspace'
-    | 'agent-inventory'
-    | 'agent-models'
-    | 'skills-list'
-    | 'health'
-    | 'snapshot'
-    | 'events'
-    | 'interactive'
-    | 'fs-list'
-    | 'fs-read'
-    | 'fs-write'
-    | 'fs-watch'
-    | 'fs-watch-socket'
-    | 'fs-find'
-    | 'fs-search'
-    | 'fs-folder'
-    | 'fs-move'
-    | 'fs-copy'
-    | 'fs-delete'
-    | 'fs-directories'
-    | 'path-resolve'
-    | 'project-snapshot'
-    | 'project-folder-removal'
-    | 'project-worktrees'
-    | 'project-docs'
-    | 'project-files'
-    | 'project-icon'
-    | 'project-workflow-runs'
-    | 'workflow-run'
-    | 'chat-items'
-    | 'run-items'
-    | 'run-item-image'
-    | 'run-prompt-suggestion'
-    | 'project-attachments-upload'
-    | 'project-attachment-read'
-    | 'project-attachment-delete'
-    | 'task-attachments-upload'
-    | 'task-attachment-read'
-    | 'annotation-draft-state-get'
-    | 'annotation-draft-state-put'
-    | 'annotation-drafts-get'
-    | 'annotation-drafts-delete'
-    | 'annotation-capture-pin-get'
-    | 'annotation-capture-pin-put'
-    | 'annotation-capture-pin-delete'
-    | 'annotation-image-upload'
-    | 'annotation-image-read'
-    | 'annotation-image-delete'
-    | 'chat-read-put'
-    | 'composer-draft-put'
-    | 'composer-draft-delete'
-    | 'new-chat-draft-put'
-    | 'new-chat-draft-delete'
-    | 'project-ui-order-put'
-    | 'task-detail'
-    | 'task-comments'
-    | 'archived-tasks'
-    | 'git-folder'
-    | 'git-head'
-    | 'git-status'
-    | 'git-history'
-    | 'git-changes'
-    | 'git-branches'
-    | 'git-file'
-    | 'git-viewed'
-    | 'git-viewed-set'
-    | 'git-viewed-clear'
-    | 'git-pull-request'
-    | 'git-pull-requests'
-    | 'git-pull-requests-archive'
-    | 'chat-pull-requests-list'
-    | 'chat-pull-requests-link'
-    | 'chat-pull-requests-unlink'
-    | 'git-commit'
-    | 'git-discard'
-    | 'git-init'
-    | 'git-switch'
-    | 'git-branch-create'
-    | 'git-branch-delete'
-    | 'git-stash'
-    | 'git-github-access-get'
-    | 'git-github-access-set'
-    | 'git-github-account'
-    | 'git-gitlab-account'
-    | 'git-publish'
-    | 'git-sync'
-    | 'git-remote'
-    | 'git-pull-request-create'
-    | 'git-message'
-    | 'git-clone-target'
-    | 'git-clone'
-    | 'server-list'
-    | 'server-start'
-    | 'server-stop'
-    | 'terminal-list'
-    | 'terminal-create'
-    | 'terminal-close'
-    | 'terminal-stream'
-    | 'worktree-removal-options'
-    | 'worktree-removal-operation'
-    | 'agent-sign-in-terminal'
-    | 'git-auto-sync-get'
-    | 'git-auto-sync-set'
-    | 'server-update-get'
-    | 'server-update-apply'
-    | 'server-auto-update-get'
-    | 'server-auto-update-set'
-    | 'pull-request-attribution-get'
-    | 'pull-request-attribution-set'
-    | 'github-get'
-    | 'github-install'
-    | 'github-sign-in'
-    | 'github-sign-in-cancel'
-    | 'github-app-get'
-    | 'github-app-authorize'
-    | 'github-app-authorize-cancel'
-    | 'github-app-disconnect'
-    | 'gitlab-get'
-    | 'gitlab-install'
-    | 'gitlab-sign-in'
-    | 'gitlab-sign-in-cancel'
-    | 'gitlab-hosts-add'
-    | 'gitlab-hosts-remove'
-    | 'skills-briefback-get'
-    | 'skills-briefback-update-get'
-    | 'skills-briefback-install'
-    | 'mcp-list'
-    | 'mcp-provider-config'
-    | 'mcp-probe'
-    | 'mcp-oauth-start'
-    | 'mcp-oauth-finish'
-    | 'mcp-oauth-sign-out';
-
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
 export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
-
-export interface BackendWorkspaceRoute {
-    operation: BackendWorkspaceOperation;
-    transport: BackendWorkspaceTransport;
-    method: BackendWorkspaceMethod;
-    /** Canonical relative native daemon target, never a destination URL. */
-    target: string;
-    /** True when only the machine owner (`access === 'owner'`) may execute this route through the tunnel. */
-    ownerOnly?: boolean;
-}
-
-export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
-    'health',
-    'snapshot',
-    'events',
-    'fs-list',
-    'fs-read',
-    'fs-write',
-    'fs-watch',
-] as const satisfies readonly BackendWorkspaceOperation[];
-
-/** Operations advertised by this daemon tunnel worker. */
-export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
-    ...BACKEND_WORKSPACE_BASE_OPERATIONS,
-    'interactive',
-    'fs-watch-socket',
-    'workspace-command',
-    'projects-info',
-    'chat-workspace',
-    'agent-inventory',
-    'agent-models',
-    'skills-list',
-    'fs-find',
-    'fs-search',
-    'fs-folder',
-    'fs-move',
-    'fs-copy',
-    'fs-delete',
-    'fs-directories',
-    'path-resolve',
-    'project-snapshot',
-    'project-folder-removal',
-    'project-worktrees',
-    'project-docs',
-    'project-files',
-    'project-icon',
-    'project-workflow-runs',
-    'workflow-run',
-    'chat-items',
-    'run-items',
-    'run-item-image',
-    'run-prompt-suggestion',
-    'project-attachments-upload',
-    'project-attachment-read',
-    'project-attachment-delete',
-    'task-attachments-upload',
-    'task-attachment-read',
-    'annotation-draft-state-get',
-    'annotation-draft-state-put',
-    'annotation-drafts-get',
-    'annotation-drafts-delete',
-    'annotation-capture-pin-get',
-    'annotation-capture-pin-put',
-    'annotation-capture-pin-delete',
-    'annotation-image-upload',
-    'annotation-image-read',
-    'annotation-image-delete',
-    'chat-read-put',
-    'composer-draft-put',
-    'composer-draft-delete',
-    'new-chat-draft-put',
-    'new-chat-draft-delete',
-    'project-ui-order-put',
-    'task-detail',
-    'task-comments',
-    'archived-tasks',
-    'git-folder',
-    'git-head',
-    'git-status',
-    'git-changes',
-    'git-branches',
-    'git-file',
-    'git-viewed',
-    'git-pull-request',
-    'git-pull-requests',
-    'git-pull-requests-archive',
-    'chat-pull-requests-list',
-    'chat-pull-requests-link',
-    'chat-pull-requests-unlink',
-    'git-github-access-get',
-    'git-github-access-set',
-    'git-github-account',
-    'git-gitlab-account',
-    'git-publish',
-    'git-sync',
-    'git-remote',
-    'git-pull-request-create',
-    'git-message',
-    'git-clone-target',
-    'git-clone',
-    'server-list',
-    'server-start',
-    'server-stop',
-    'terminal-list',
-    'terminal-create',
-    'terminal-close',
-    'terminal-stream',
-    'git-viewed-set',
-    'git-viewed-clear',
-    'git-commit',
-    'git-discard',
-    'git-init',
-    'git-switch',
-    'git-branch-create',
-    'git-branch-delete',
-    'git-stash',
-    'worktree-removal-options',
-    'worktree-removal-operation',
-    'agent-sign-in-terminal',
-    'git-auto-sync-get',
-    'git-auto-sync-set',
-    'server-update-get',
-    'server-update-apply',
-    'server-auto-update-get',
-    'server-auto-update-set',
-    'pull-request-attribution-get',
-    'pull-request-attribution-set',
-    'github-get',
-    'github-install',
-    'github-sign-in',
-    'github-sign-in-cancel',
-    'github-app-get',
-    'github-app-authorize',
-    'github-app-authorize-cancel',
-    'github-app-disconnect',
-    'gitlab-get',
-    'gitlab-install',
-    'gitlab-sign-in',
-    'gitlab-sign-in-cancel',
-    'gitlab-hosts-add',
-    'gitlab-hosts-remove',
-    'skills-briefback-get',
-    'skills-briefback-update-get',
-    'skills-briefback-install',
-    'mcp-list',
-    'mcp-provider-config',
-    'mcp-probe',
-    'mcp-oauth-start',
-    'mcp-oauth-finish',
-    'mcp-oauth-sign-out',
-] as const satisfies readonly BackendWorkspaceOperation[];
-
-export type BackendWorkspaceLiveOperation = (typeof BACKEND_WORKSPACE_LIVE_OPERATIONS)[number];
-
-export const isBackendWorkspaceLiveOperation = (value: unknown): value is BackendWorkspaceLiveOperation =>
-    (BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly unknown[]).includes(value);
-
-export function negotiateBackendWorkspaceOperations(offered: unknown): BackendWorkspaceLiveOperation[] {
-    if (!Array.isArray(offered) || offered.length > 256) return [...BACKEND_WORKSPACE_BASE_OPERATIONS];
-    return BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => offered.includes(op));
-}
+export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
 
 /** The largest file body a remote `fs-write` carries. */
 export const MAX_BACKEND_WORKSPACE_WRITE_BYTES = 8 * 1024 * 1024;
@@ -330,153 +31,10 @@ export const MAX_BACKEND_WORKSPACE_JSON_BYTES = 1024 * 1024;
 /** The most entries a remote move, copy or delete names, matching native daemon limits. */
 export const MAX_BACKEND_WORKSPACE_BATCH = 10_000;
 
-export type BackendWorkspaceBody = 'none' | 'bytes' | 'json';
-
-const BYTE_BODIES = new Set<BackendWorkspaceOperation>([
-    'fs-write',
-    'terminal-stream',
-    'interactive',
-    'fs-watch-socket',
-    'project-attachments-upload',
-    'task-attachments-upload',
-    'annotation-image-upload',
-]);
-
-const JSON_BODIES = [
-    'server-update-apply',
-    'workspace-command',
-    'fs-folder',
-    'fs-move',
-    'fs-copy',
-    'fs-delete',
-    'fs-search',
-    'terminal-create',
-    'server-start',
-    'server-stop',
-    'annotation-draft-state-put',
-    'chat-read-put',
-    'composer-draft-put',
-    'new-chat-draft-put',
-    'project-ui-order-put',
-    'git-viewed-set',
-    'git-pull-requests-archive',
-    'chat-pull-requests-link',
-    'git-commit',
-    'git-discard',
-    'git-init',
-    'git-switch',
-    'git-branch-create',
-    'git-branch-delete',
-    'git-stash',
-    'git-publish',
-    'git-sync',
-    'git-remote',
-    'git-pull-request-create',
-    'git-message',
-    'git-github-access-set',
-    'git-clone',
-    'agent-sign-in-terminal',
-    'git-auto-sync-set',
-    'server-auto-update-set',
-    'pull-request-attribution-set',
-    'github-install',
-    'github-sign-in',
-    'github-sign-in-cancel',
-    'github-app-authorize',
-    'github-app-authorize-cancel',
-    'github-app-disconnect',
-    'gitlab-install',
-    'gitlab-sign-in',
-    'gitlab-sign-in-cancel',
-    'gitlab-hosts-add',
-    'skills-briefback-install',
-    'mcp-provider-config',
-    'mcp-probe',
-    'mcp-oauth-start',
-    'mcp-oauth-finish',
-    'mcp-oauth-sign-out',
-] as const;
-
-export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
-    if (BYTE_BODIES.has(operation)) return 'bytes';
-    return (JSON_BODIES as readonly string[]).includes(operation) ? 'json' : 'none';
-}
-
-export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperation): number {
-    if (operation === 'project-attachments-upload' || operation === 'task-attachments-upload')
-        return MAX_BACKEND_TUNNEL_UPLOAD_BYTES;
-    if (operation === 'annotation-image-upload') return MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES;
-    const kind = backendWorkspaceBody(operation);
-    if (kind === 'json') return MAX_BACKEND_WORKSPACE_JSON_BYTES;
-    if (kind === 'bytes') return MAX_BACKEND_WORKSPACE_WRITE_BYTES;
-    return 0;
-}
-
-const SLOW = new Set<BackendWorkspaceOperation>([
-    'server-update-get',
-    'server-update-apply',
-    'server-start',
-    'server-stop',
-    'agent-models',
-    'fs-write',
-    'fs-search',
-    'fs-find',
-    'project-attachments-upload',
-    'task-attachments-upload',
-    'annotation-image-upload',
-    'project-worktrees',
-    'project-files',
-    'project-docs',
-    'git-folder',
-    'git-head',
-    'git-status',
-    'git-changes',
-    'git-branches',
-    'git-file',
-    'git-viewed',
-    'git-viewed-set',
-    'git-viewed-clear',
-    'git-pull-request',
-    'git-pull-requests',
-    'git-pull-requests-archive',
-    'chat-pull-requests-list',
-    'git-github-access-get',
-    'git-github-account',
-    'git-gitlab-account',
-    'mcp-probe',
-    'mcp-oauth-start',
-    'mcp-oauth-finish',
-    'worktree-removal-options',
-]);
-
-const GIT_WRITES = new Set<BackendWorkspaceOperation>([
-    'git-commit',
-    'git-discard',
-    'git-init',
-    'git-switch',
-    'git-branch-create',
-    'git-branch-delete',
-    'git-stash',
-    'git-publish',
-    'git-sync',
-    'git-remote',
-    'git-pull-request-create',
-    'git-github-access-set',
-    'git-message',
-    'git-clone',
-]);
-
+const DEFAULT_DEADLINE_MS = 10_000;
+const SLOW_DEADLINE_MS = 75_000;
+const GIT_WRITE_DEADLINE_MS = 130_000;
 const COMMAND_DEADLINE_MS = 330_000;
-
-/** How long the worker waits for the native answer of an operation to start. */
-export const backendWorkspaceDeadlineMs = (operation: BackendWorkspaceOperation): number =>
-    operation === 'workspace-command'
-        ? COMMAND_DEADLINE_MS
-        : GIT_WRITES.has(operation)
-          ? 130_000
-          : SLOW.has(operation)
-            ? 75_000
-            : 10_000;
 
 const ID_TEXT = '[A-Za-z0-9_-]{1,200}';
 const ID = new RegExp(`^${ID_TEXT}$`);
@@ -509,8 +67,9 @@ const scope = (value: string) => value.length <= 200 && parseGitScope(value) !==
 const boolFlag = (value: string) => value === '1';
 const composerDraftKey = (value: string) => chatIdFromComposerDraftKey(value) !== undefined;
 
-type Checks = Record<string, (value: string, path: string) => boolean>;
-function queryOf(query: string, path: string, allowed: Checks): Map<string, string> | null {
+type QueryChecks = Record<string, (value: string, path: string) => boolean>;
+
+function queryOf(query: string, path: string, allowed: QueryChecks): Map<string, string> | null {
     const params = new Map<string, string>();
     for (const [key, value] of new URLSearchParams(query)) {
         const check = Object.hasOwn(allowed, key) ? allowed[key] : undefined;
@@ -520,305 +79,6 @@ function queryOf(query: string, path: string, allowed: Checks): Map<string, stri
     return params;
 }
 
-interface Shape {
-    operation: BackendWorkspaceOperation;
-    method: BackendWorkspaceMethod;
-    transport: BackendWorkspaceTransport;
-    path: RegExp;
-    query?: Checks;
-    required?: string[];
-    ownerOnly?: boolean;
-}
-
-const P = `/v1/projects/${ID_TEXT}`;
-const at = { folderId: id, workspaceId: id };
-const place = { checks: at, required: ['folderId'] };
-const shape = (
-    operation: BackendWorkspaceOperation,
-    method: BackendWorkspaceMethod,
-    path: string,
-    query: Checks = {},
-    required: string[] = [],
-    transport: BackendWorkspaceTransport = 'http',
-    ownerOnly = false
-): Shape => ({
-    operation,
-    method,
-    transport,
-    path: new RegExp(`^${path}$`),
-    query,
-    required,
-    ownerOnly,
-});
-
-const annotationShape = (
-    operation: BackendWorkspaceOperation,
-    method: BackendWorkspaceMethod,
-    path: string,
-    query: Checks = {},
-    draftRef = annotationDraftRef
-) => shape(operation, method, `${P}/${path}`, { ...query, draftId: draftRef }, ['draftId']);
-
-const SHAPES: Shape[] = [
-    shape('workspace-command', 'POST', '/v1/commands'),
-    shape('projects-info', 'GET', '/v1/projects/info', { project: id }),
-    shape('chat-workspace', 'GET', `/v1/chats/${ID_TEXT}/workspace`),
-    shape('agent-inventory', 'GET', '/v1/agents'),
-    shape('agent-models', 'GET', `/v1/agents/${ID_TEXT}/models`, { probe: boolFlag }),
-    shape('skills-list', 'GET', '/v1/skills', { projectId: id }),
-    shape('health', 'GET', '/v1/health'),
-    shape('snapshot', 'GET', '/v1/snapshot'),
-    shape('events', 'GET', '/v1/events', { cursor, projectId: id }, [], 'sse'),
-    shape('interactive', 'GET', '/v1/interactive', { protocol: digits(4) }, [], 'websocket'),
-
-    shape('fs-list', 'GET', `${P}/fs/list`, { ...at, path: relativePath, depth: digits(3) }, place.required),
-    shape('fs-read', 'GET', `${P}/fs/file`, { ...at, path: namedPath }, ['folderId', 'path']),
-    shape('fs-write', 'PUT', `${P}/fs/file`, { ...at, path: namedPath }, ['folderId', 'path']),
-    shape('fs-watch', 'GET', `${P}/fs/watch`, place.checks, place.required, 'sse'),
-    shape('fs-watch-socket', 'GET', `${P}/fs/watch-socket`, place.checks, place.required, 'websocket'),
-    shape('fs-find', 'GET', `${P}/fs/find`, { ...at, query: text(MAX_FS_QUERY_LENGTH) }, place.required),
-    shape('fs-search', 'POST', `${P}/fs/search`),
-    shape('fs-folder', 'POST', `${P}/fs/folder`),
-    shape('fs-move', 'POST', `${P}/fs/move`),
-    shape('fs-copy', 'POST', `${P}/fs/copy`),
-    shape('fs-delete', 'POST', `${P}/fs/delete`),
-    shape('path-resolve', 'GET', `${P}/path/resolve`, { ...at, path: placePath }, ['folderId', 'path']),
-
-    shape('project-snapshot', 'GET', `${P}/snapshot`, { omitTasks: boolFlag }),
-    shape('project-folder-removal', 'GET', `${P}/folder-removal`, { folderId: id }, ['folderId'], 'http', true),
-    shape('project-worktrees', 'GET', `${P}/worktrees`, {
-        fresh: boolFlag,
-        folderId: id,
-        path: absolutePath,
-        workspaceId: id,
-    }),
-    shape('project-docs', 'GET', `${P}/docs`, { workspaceId: id }),
-    shape('project-files', 'GET', `${P}/files`, {
-        workspaceId: id,
-        query: text(MAX_FS_QUERY_LENGTH),
-        limit: digits(3),
-    }),
-    shape('project-icon', 'GET', `${P}/icon`),
-    shape('project-workflow-runs', 'GET', `${P}/workflow-runs`, {
-        chatId: id,
-        limit: digits(3),
-        cursor: token,
-    }),
-    shape('workflow-run', 'GET', `/v1/workflow-runs/${ID_TEXT}`, { limit: digits(3), cursor: token }),
-    shape('chat-items', 'GET', `/v1/chats/${ID_TEXT}/items`, { after: cursor }),
-    shape('run-items', 'GET', `/v1/runs/${ID_TEXT}/items`, {
-        history: value => value === 'page' || value === 'changes',
-        after: cursor,
-        before: cursor,
-        cursor: token,
-    }),
-    shape('run-item-image', 'GET', `/v1/runs/${ID_TEXT}/items/${ID_TEXT}/images/${ID_TEXT}`),
-    shape('run-prompt-suggestion', 'GET', `/v1/runs/${ID_TEXT}/prompt-suggestion`),
-
-    shape('project-attachments-upload', 'POST', `${P}/attachments`, { name: text(255) }),
-    shape('project-attachment-read', 'GET', `${P}/attachments/${ID_TEXT}`),
-    shape('project-attachment-delete', 'DELETE', `${P}/attachments/${ID_TEXT}`),
-    shape('task-attachments-upload', 'POST', `/v1/tasks/${ID_TEXT}/attachments`, { name: text(255) }),
-    shape('task-attachment-read', 'GET', `/v1/tasks/${ID_TEXT}/attachments/${ID_TEXT}`),
-
-    annotationShape('annotation-draft-state-get', 'GET', 'annotation-draft-state'),
-    annotationShape('annotation-draft-state-put', 'PUT', 'annotation-draft-state'),
-    annotationShape('annotation-drafts-get', 'GET', 'annotation-drafts', {}, newChatDraftRef),
-    annotationShape('annotation-drafts-delete', 'DELETE', 'annotation-drafts', {}, newChatDraftRef),
-    annotationShape('annotation-capture-pin-get', 'GET', `annotation-capture-pins/${ID_TEXT}`, { status: boolFlag }),
-    annotationShape('annotation-capture-pin-put', 'PUT', `annotation-capture-pins/${ID_TEXT}`),
-    annotationShape('annotation-capture-pin-delete', 'DELETE', `annotation-capture-pins/${ID_TEXT}`, {
-        onlyEmpty: boolFlag,
-        discard: boolFlag,
-    }),
-    annotationShape('annotation-image-upload', 'POST', 'annotation-images', { name: text(255), pinId: id }),
-    annotationShape('annotation-image-read', 'GET', `annotation-images/${ID_TEXT}`),
-    annotationShape('annotation-image-delete', 'DELETE', `annotation-images/${ID_TEXT}`),
-
-    // Per-actor synced client state (isolated by actorKey in daemon SQLite).
-    shape('chat-read-put', 'PUT', `${P}/chat-read`),
-    shape('composer-draft-put', 'PUT', `${P}/composer-drafts`, { key: composerDraftKey }, ['key']),
-    shape('composer-draft-delete', 'DELETE', `${P}/composer-drafts`, { key: composerDraftKey }, ['key']),
-    shape('new-chat-draft-put', 'PUT', `${P}/new-chat-drafts/${ID_TEXT}`),
-    shape('new-chat-draft-delete', 'DELETE', `${P}/new-chat-drafts/${ID_TEXT}`),
-    shape('project-ui-order-put', 'PUT', `${P}/ui-order`),
-
-    shape('task-detail', 'GET', `/v1/tasks/${ID_TEXT}/detail`),
-    shape('task-detail', 'GET', `${P}/tasks/${ID_TEXT}/detail`),
-    shape('task-comments', 'GET', `/v1/tasks/${ID_TEXT}/comments`, { limit: digits(3), cursor: token }),
-    shape('archived-tasks', 'GET', `${P}/archived-tasks`, { limit: digits(3), cursor: token }),
-
-    // Local Git operations (accessible to both machine owner and granted member).
-    // Note: `ROUTES.gitAvatar` stays HTTP-only on the local daemon (returns raw raster bytes; synced/remote workers fall back to initials/icons).
-    shape('git-folder', 'GET', `${P}/git`, { folderId: id }),
-    shape('git-head', 'GET', `${P}/git/head`, place.checks, place.required),
-    shape('git-status', 'GET', `${P}/git/status`, place.checks, place.required),
-    shape(
-        'git-history',
-        'GET',
-        `${P}/git/history`,
-        {
-            ...at,
-            ref: hash,
-            offset: digits(7),
-            limit: digits(3),
-            query: text(200),
-        },
-        place.required
-    ),
-    shape('git-changes', 'GET', `${P}/git/changes`, { ...at, scope }, place.required),
-    shape('git-branches', 'GET', `${P}/git/branches`, place.checks, place.required),
-    shape('git-file', 'GET', `${P}/git/file`, { ...at, scope, path: namedPath, oldPath: namedPath, from: hash }, [
-        'folderId',
-        'path',
-    ]),
-    shape('git-viewed', 'GET', `${P}/git/viewed`, { ...at, scope }, place.required),
-    shape('git-viewed-set', 'POST', `${P}/git/viewed`),
-    shape('git-viewed-clear', 'DELETE', `${P}/git/viewed`, { ...at, scope, path: namedPath }, ['folderId', 'path']),
-    shape('git-pull-request', 'GET', `${P}/git/pull-request`, place.checks, place.required),
-    shape(
-        'git-pull-requests',
-        'GET',
-        `${P}/git/pull-requests`,
-        { folderId: id, branch: value => value.length >= 1 && text(250)(value), view: value => value === 'badge' },
-        ['folderId', 'branch']
-    ),
-    shape('git-pull-requests-archive', 'POST', `${P}/git/pull-requests/archive`),
-    shape('chat-pull-requests-list', 'GET', `${P}/chats/${ID_TEXT}/pull-requests`),
-    shape('chat-pull-requests-link', 'POST', `${P}/chats/${ID_TEXT}/pull-requests`),
-    shape(
-        'chat-pull-requests-unlink',
-        'DELETE',
-        `${P}/chats/${ID_TEXT}/pull-requests`,
-        { url: value => value.length >= 1 && text(2048)(value) },
-        ['url']
-    ),
-    shape('git-commit', 'POST', `${P}/git/commit`),
-    shape('git-discard', 'POST', `${P}/git/discard`),
-    shape('git-init', 'POST', `${P}/git/init`),
-    shape('git-switch', 'POST', `${P}/git/switch`),
-    shape('git-branch-create', 'POST', `${P}/git/branch-create`),
-    shape('git-branch-delete', 'POST', `${P}/git/branch-delete`),
-    shape('git-stash', 'POST', `${P}/git/stash`),
-
-    // Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints).
-    shape('git-github-access-get', 'GET', `${P}/git/github-access`, place.checks, place.required, 'http', true),
-    shape('git-github-access-set', 'POST', `${P}/git/github-access`, {}, [], 'http', true),
-    shape('git-github-account', 'GET', '/v1/git/github/account', {}, [], 'http', true),
-    shape(
-        'git-gitlab-account',
-        'GET',
-        '/v1/git/gitlab/account',
-        { host: value => value.length >= 1 && text(255)(value) },
-        ['host'],
-        'http',
-        true
-    ),
-    shape('git-publish', 'POST', `${P}/git/publish`, {}, [], 'http', true),
-    shape('git-sync', 'POST', `${P}/git/sync`, {}, [], 'sse', true),
-    shape('git-remote', 'POST', `${P}/git/(?:fetch|pull|push|update|abort|merge)`, {}, [], 'http', true),
-    shape('git-pull-request-create', 'POST', `${P}/git/pull-request/create`, {}, [], 'http', true),
-    shape('git-message', 'POST', `${P}/git/message`, {}, [], 'http', true),
-    shape('git-clone-target', 'GET', '/v1/git/clone-target', { url: text(2048), folder: text(255) }, [], 'http', true),
-    shape('git-clone', 'POST', '/v1/git/clone', {}, [], 'sse', true),
-    shape('fs-directories', 'GET', '/v1/fs/directories', { path: text(2048) }, [], 'http', true),
-
-    // Servers (per-actor isolated natively in daemon).
-    shape('server-list', 'GET', '/v1/servers', { projectId: id, ...at }, ['projectId', 'folderId']),
-    shape('server-start', 'POST', '/v1/servers/start'),
-    shape('server-stop', 'POST', '/v1/servers/stop'),
-
-    // Terminals (per-actor & per-project isolated natively in daemon).
-    shape('terminal-list', 'GET', '/v1/terminals', { projectId: id }, ['projectId']),
-    shape('terminal-create', 'POST', '/v1/terminals'),
-    shape('terminal-close', 'DELETE', `/v1/terminals/${ID_TEXT}`),
-    shape('terminal-stream', 'GET', `/v1/terminals/${ID_TEXT}/stream`, {}, [], 'websocket'),
-
-    // Native worktree removal options & status.
-    shape(
-        'worktree-removal-options',
-        'GET',
-        `${P}/worktree-removal-options`,
-        {
-            folderId: id,
-            workspaceId: id,
-            tidy: value => value === 'true',
-        },
-        ['folderId', 'workspaceId']
-    ),
-    shape('worktree-removal-operation', 'GET', `${P}/worktree-removal-operations/${ID_TEXT}`),
-
-    // Owner-only Settings & machine management routes (blocked for granted members at both tunnel endpoints).
-    shape('agent-sign-in-terminal', 'POST', `/v1/agents/${ID_TEXT}/sign-in-terminal`, {}, [], 'http', true),
-    shape('git-auto-sync-get', 'GET', '/v1/git-auto-sync', {}, [], 'http', true),
-    shape('git-auto-sync-set', 'POST', '/v1/git-auto-sync', {}, [], 'http', true),
-    shape('server-update-get', 'GET', '/v1/server-update', {}, [], 'http', true),
-    shape('server-update-apply', 'POST', '/v1/server-update', {}, [], 'http', true),
-    shape('server-auto-update-get', 'GET', '/v1/server-auto-update', {}, [], 'http', true),
-    shape('server-auto-update-set', 'POST', '/v1/server-auto-update', {}, [], 'http', true),
-    shape('pull-request-attribution-get', 'GET', '/v1/pull-request-attribution', {}, [], 'http', true),
-    shape('pull-request-attribution-set', 'POST', '/v1/pull-request-attribution', {}, [], 'http', true),
-    shape('github-get', 'GET', '/v1/github', {}, [], 'http', true),
-    shape('github-install', 'POST', '/v1/github/install', {}, [], 'http', true),
-    shape('github-sign-in', 'POST', '/v1/github/sign-in', {}, [], 'http', true),
-    shape('github-sign-in-cancel', 'POST', '/v1/github/sign-in/cancel', {}, [], 'http', true),
-    shape('github-app-get', 'GET', '/v1/github/app', {}, [], 'http', true),
-    shape('github-app-authorize', 'POST', '/v1/github/app/authorize', {}, [], 'http', true),
-    shape('github-app-authorize-cancel', 'POST', '/v1/github/app/authorize/cancel', {}, [], 'http', true),
-    shape('github-app-disconnect', 'POST', '/v1/github/app/disconnect', {}, [], 'http', true),
-    shape('gitlab-get', 'GET', '/v1/gitlab', {}, [], 'http', true),
-    shape('gitlab-install', 'POST', '/v1/gitlab/install', {}, [], 'http', true),
-    shape('gitlab-sign-in', 'POST', '/v1/gitlab/sign-in', {}, [], 'http', true),
-    shape('gitlab-sign-in-cancel', 'POST', '/v1/gitlab/sign-in/cancel', {}, [], 'http', true),
-    shape('gitlab-hosts-add', 'POST', '/v1/gitlab/hosts', {}, [], 'http', true),
-    shape('gitlab-hosts-remove', 'DELETE', '/v1/gitlab/hosts', { host: text(255) }, ['host'], 'http', true),
-    shape('skills-briefback-get', 'GET', '/v1/skills/briefback', {}, [], 'http', true),
-    shape(
-        'skills-briefback-update-get',
-        'GET',
-        '/v1/skills/briefback/update',
-        { fingerprint: text(256) },
-        ['fingerprint'],
-        'http',
-        true
-    ),
-    shape('skills-briefback-install', 'POST', '/v1/skills/briefback', {}, [], 'http', true),
-    shape('mcp-list', 'GET', '/v1/mcp', { projectId: id }, [], 'http', true),
-    shape('mcp-provider-config', 'POST', '/v1/mcp/provider-config', {}, [], 'http', true),
-    shape('mcp-probe', 'POST', '/v1/mcp/probe', {}, [], 'http', true),
-    shape('mcp-oauth-start', 'POST', '/v1/mcp/oauth/start', {}, [], 'http', true),
-    shape('mcp-oauth-finish', 'POST', '/v1/mcp/oauth/finish', {}, [], 'http', true),
-    shape('mcp-oauth-sign-out', 'POST', '/v1/mcp/oauth/sign-out', {}, [], 'http', true),
-];
-
-/**
- * Shared backend/worker boundary. Rejects unknown routes, methods, query keys, traversal segments,
- * and transport mismatches fail-closed.
- */
-export function classifyBackendWorkspaceRoute(
-    method: unknown,
-    target: unknown,
-    transport: unknown
-): BackendWorkspaceRoute | null {
-    if (typeof method !== 'string' || typeof target !== 'string' || target.length > 4096) return null;
-    if (!target.startsWith('/v1/') || /[\\#\s]/.test(target) || target.includes('//')) return null;
-    const [path, query = ''] = target.split('?');
-    if (!path || target.split('?').length > 2 || /%|(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return null;
-    const row = SHAPES.find(s => s.method === method && s.path.test(path));
-    if (!row || row.transport !== transport) return null;
-    const params = queryOf(query, path, row.query ?? {});
-    if (!params || row.required?.some(key => !params.has(key))) return null;
-    if (row.operation === 'project-worktrees' && params.has('folderId') !== params.has('path')) return null;
-    if (row.operation === 'project-worktrees' && params.has('workspaceId') && !params.has('path')) return null;
-    return {
-        operation: row.operation,
-        transport: row.transport,
-        method: row.method,
-        target,
-        ...(row.ownerOnly && { ownerOnly: true }),
-    };
-}
-
 const at$ = { folderId: z.string().refine(id), workspaceId: z.string().refine(id).optional() };
 const named$ = z.string().refine(namedPath);
 const branch$ = z.string().min(1).max(250).refine(text(250));
@@ -826,6 +86,7 @@ const commit$ = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const oid$ = z.string().regex(/^[0-9a-f]{40}$/);
 const start$ = z.strictObject({ start: z.enum(['current', 'default']) });
 const pairs$ = z.array(z.strictObject({ from: named$, to: named$ })).max(MAX_BACKEND_WORKSPACE_BATCH);
+const jsonRecord$ = z.record(z.string(), z.unknown());
 
 export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'project.add',
@@ -886,7 +147,7 @@ export const BACKEND_WORKSPACE_COMMAND_TYPES = [
     'mcp.remove',
 ] as const;
 
-const workspaceCommand = commandSchema.refine(command => {
+const workspaceCommandSchema = commandSchema.refine(command => {
     if (!(BACKEND_WORKSPACE_COMMAND_TYPES as readonly string[]).includes(command.type)) return false;
     const value = command as unknown as Record<string, unknown>;
     return (
@@ -896,15 +157,1156 @@ const workspaceCommand = commandSchema.refine(command => {
     );
 });
 
+function isOwnerOnlyWorkspaceCommandValue(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return false;
+    const candidate = value as { type?: unknown; decision?: unknown };
+    if (candidate.type === 'project.add' || candidate.type === 'project.reorder') return true;
+    if (candidate.type === 'run.decide' && candidate.decision === 'allow_always') return true;
+    if (typeof candidate.type === 'string' && /^(?:agent\.|agents\.|skills\.|mcp\.)/.test(candidate.type)) return true;
+    return false;
+}
+
+function isOwnerOnlyGitBranchDeleteValue(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return true;
+    const parsed = value as Record<string, unknown>;
+    return parsed.remote === true || parsed.originCommit !== undefined || parsed.originUnmerged === true;
+}
+
+/** Declarative definition for one tunnelable daemon operation. */
+interface OperationInput<Name extends string = string> {
+    readonly operation: Name;
+    readonly base?: true;
+    readonly method: BackendWorkspaceMethod;
+    readonly transport?: BackendWorkspaceTransport;
+    readonly path: string | readonly string[];
+    readonly query?: QueryChecks;
+    readonly required?: readonly string[];
+    readonly validateQuery?: (params: ReadonlyMap<string, string>) => boolean;
+    readonly ownerOnly?: boolean;
+    readonly body?: BackendWorkspaceBody;
+    readonly maxBodyBytes?: number;
+    readonly deadlineMs?: number;
+    readonly bodySchema?: z.ZodType;
+    readonly isOwnerOnlyBody?: (parsed: unknown) => boolean;
+    readonly failClosedOnMalformedOwnerCheck?: boolean;
+}
+
+export interface BackendWorkspaceOperationSpec<Name extends string = BackendWorkspaceOperation> {
+    readonly operation: Name;
+    readonly base: boolean;
+    readonly method: BackendWorkspaceMethod;
+    readonly transport: BackendWorkspaceTransport;
+    readonly paths: readonly RegExp[];
+    readonly query: QueryChecks;
+    readonly required: readonly string[];
+    readonly validateQuery?: (params: ReadonlyMap<string, string>) => boolean;
+    readonly ownerOnly: boolean;
+    readonly body: BackendWorkspaceBody;
+    readonly maxBodyBytes: number;
+    readonly deadlineMs: number;
+    readonly bodySchema?: z.ZodType;
+    readonly isOwnerOnlyBody?: (parsed: unknown) => boolean;
+    readonly failClosedOnMalformedOwnerCheck: boolean;
+}
+
+const P = `/v1/projects/${ID_TEXT}`;
+const at = { folderId: id, workspaceId: id };
+const place = { checks: at, required: ['folderId'] as const };
+
+function defineOp<const Name extends string>(input: OperationInput<Name>): BackendWorkspaceOperationSpec<Name> {
+    const body: BackendWorkspaceBody = input.body ?? (input.bodySchema ? 'json' : 'none');
+    const maxBodyBytes =
+        input.maxBodyBytes ??
+        (body === 'json' ? MAX_BACKEND_WORKSPACE_JSON_BYTES : body === 'bytes' ? MAX_BACKEND_WORKSPACE_WRITE_BYTES : 0);
+    const rawPaths = typeof input.path === 'string' ? [input.path] : input.path;
+    return {
+        operation: input.operation,
+        base: input.base === true,
+        method: input.method,
+        transport: input.transport ?? 'http',
+        paths: rawPaths.map(pattern => new RegExp(`^${pattern}$`)),
+        query: input.query ?? {},
+        required: input.required ?? [],
+        ...(input.validateQuery && { validateQuery: input.validateQuery }),
+        ownerOnly: input.ownerOnly === true,
+        body,
+        maxBodyBytes,
+        deadlineMs: input.deadlineMs ?? DEFAULT_DEADLINE_MS,
+        ...(input.bodySchema && { bodySchema: input.bodySchema }),
+        ...(input.isOwnerOnlyBody && { isOwnerOnlyBody: input.isOwnerOnlyBody }),
+        failClosedOnMalformedOwnerCheck: input.failClosedOnMalformedOwnerCheck === true,
+    };
+}
+
+function annotationOp<const Name extends string>(
+    operation: Name,
+    method: BackendWorkspaceMethod,
+    path: string,
+    extra: Partial<Omit<OperationInput<Name>, 'operation' | 'method' | 'path'>> = {},
+    draftRef = annotationDraftRef
+) {
+    return defineOp({
+        ...extra,
+        operation,
+        method,
+        path: `${P}/${path}`,
+        query: { ...extra.query, draftId: draftRef },
+        required: ['draftId'],
+    });
+}
+
+/**
+ * Single declarative Operation Registry for the native daemon tunnel surface.
+ * Adding or modifying an operation updates route classification, capability negotiation,
+ * body parsing/limits, deadlines, and owner-only checks from one source of truth.
+ *
+ * The first 7 entries are `BACKEND_WORKSPACE_BASE_OPERATIONS` in their canonical wire order.
+ */
+const OPERATION_SPECS = [
+    // --- Base operations (order preserved for legacy peer negotiation) ---
+    defineOp({ operation: 'health', base: true, method: 'GET', path: '/v1/health' }),
+    defineOp({ operation: 'snapshot', base: true, method: 'GET', path: '/v1/snapshot' }),
+    defineOp({
+        operation: 'events',
+        base: true,
+        method: 'GET',
+        transport: 'sse',
+        path: '/v1/events',
+        query: { cursor, projectId: id },
+    }),
+    defineOp({
+        operation: 'fs-list',
+        base: true,
+        method: 'GET',
+        path: `${P}/fs/list`,
+        query: { ...at, path: relativePath, depth: digits(3) },
+        required: place.required,
+    }),
+    defineOp({
+        operation: 'fs-read',
+        base: true,
+        method: 'GET',
+        path: `${P}/fs/file`,
+        query: { ...at, path: namedPath },
+        required: ['folderId', 'path'],
+    }),
+    defineOp({
+        operation: 'fs-write',
+        base: true,
+        method: 'PUT',
+        path: `${P}/fs/file`,
+        query: { ...at, path: namedPath },
+        required: ['folderId', 'path'],
+        body: 'bytes',
+        maxBodyBytes: MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'fs-watch',
+        base: true,
+        method: 'GET',
+        transport: 'sse',
+        path: `${P}/fs/watch`,
+        query: place.checks,
+        required: place.required,
+    }),
+
+    // --- Live streaming sockets & core RPC ---
+    defineOp({
+        operation: 'interactive',
+        method: 'GET',
+        transport: 'websocket',
+        path: '/v1/interactive',
+        query: { protocol: digits(4) },
+        body: 'bytes',
+    }),
+    defineOp({
+        operation: 'fs-watch-socket',
+        method: 'GET',
+        transport: 'websocket',
+        path: `${P}/fs/watch-socket`,
+        query: place.checks,
+        required: place.required,
+        body: 'bytes',
+    }),
+    defineOp({
+        operation: 'workspace-command',
+        method: 'POST',
+        path: '/v1/commands',
+        deadlineMs: COMMAND_DEADLINE_MS,
+        bodySchema: workspaceCommandSchema,
+        isOwnerOnlyBody: isOwnerOnlyWorkspaceCommandValue,
+    }),
+    defineOp({ operation: 'projects-info', method: 'GET', path: '/v1/projects/info', query: { project: id } }),
+    defineOp({ operation: 'chat-workspace', method: 'GET', path: `/v1/chats/${ID_TEXT}/workspace` }),
+    defineOp({ operation: 'agent-inventory', method: 'GET', path: '/v1/agents' }),
+    defineOp({
+        operation: 'agent-models',
+        method: 'GET',
+        path: `/v1/agents/${ID_TEXT}/models`,
+        query: { probe: boolFlag },
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({ operation: 'skills-list', method: 'GET', path: '/v1/skills', query: { projectId: id } }),
+
+    // --- File manager operations ---
+    defineOp({
+        operation: 'fs-find',
+        method: 'GET',
+        path: `${P}/fs/find`,
+        query: { ...at, query: text(MAX_FS_QUERY_LENGTH) },
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'fs-search',
+        method: 'POST',
+        path: `${P}/fs/search`,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            ...at$,
+            query: z.string().min(1).max(MAX_FS_QUERY_LENGTH),
+            matchCase: z.boolean().optional(),
+            wholeWord: z.boolean().optional(),
+            exclude: z
+                .array(z.string().refine(text(4096)))
+                .max(1000)
+                .optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'fs-folder',
+        method: 'POST',
+        path: `${P}/fs/folder`,
+        bodySchema: z.strictObject({ ...at$, path: named$ }),
+    }),
+    defineOp({
+        operation: 'fs-move',
+        method: 'POST',
+        path: `${P}/fs/move`,
+        bodySchema: z.strictObject({ ...at$, moves: pairs$, overwrite: z.boolean().optional() }),
+    }),
+    defineOp({
+        operation: 'fs-copy',
+        method: 'POST',
+        path: `${P}/fs/copy`,
+        bodySchema: z.strictObject({ ...at$, copies: pairs$, overwrite: z.boolean().optional() }),
+    }),
+    defineOp({
+        operation: 'fs-delete',
+        method: 'POST',
+        path: `${P}/fs/delete`,
+        bodySchema: z.strictObject({ ...at$, paths: z.array(named$).max(MAX_BACKEND_WORKSPACE_BATCH) }),
+    }),
+    defineOp({
+        operation: 'fs-directories',
+        method: 'GET',
+        path: '/v1/fs/directories',
+        query: { path: text(2048) },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'path-resolve',
+        method: 'GET',
+        path: `${P}/path/resolve`,
+        query: { ...at, path: placePath },
+        required: ['folderId', 'path'],
+    }),
+
+    // --- Project, chat, run, and workflow reads ---
+    defineOp({
+        operation: 'project-snapshot',
+        method: 'GET',
+        path: `${P}/snapshot`,
+        query: { omitTasks: boolFlag },
+    }),
+    defineOp({
+        operation: 'project-folder-removal',
+        method: 'GET',
+        path: `${P}/folder-removal`,
+        query: { folderId: id },
+        required: ['folderId'],
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'project-worktrees',
+        method: 'GET',
+        path: `${P}/worktrees`,
+        query: { fresh: boolFlag, folderId: id, path: absolutePath, workspaceId: id },
+        validateQuery: params =>
+            params.has('folderId') === params.has('path') && (!params.has('workspaceId') || params.has('path')),
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'project-docs',
+        method: 'GET',
+        path: `${P}/docs`,
+        query: { workspaceId: id },
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'project-files',
+        method: 'GET',
+        path: `${P}/files`,
+        query: { workspaceId: id, query: text(MAX_FS_QUERY_LENGTH), limit: digits(3) },
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({ operation: 'project-icon', method: 'GET', path: `${P}/icon` }),
+    defineOp({
+        operation: 'project-workflow-runs',
+        method: 'GET',
+        path: `${P}/workflow-runs`,
+        query: { chatId: id, limit: digits(3), cursor: token },
+    }),
+    defineOp({
+        operation: 'workflow-run',
+        method: 'GET',
+        path: `/v1/workflow-runs/${ID_TEXT}`,
+        query: { limit: digits(3), cursor: token },
+    }),
+    defineOp({
+        operation: 'chat-items',
+        method: 'GET',
+        path: `/v1/chats/${ID_TEXT}/items`,
+        query: { after: cursor },
+    }),
+    defineOp({
+        operation: 'run-items',
+        method: 'GET',
+        path: `/v1/runs/${ID_TEXT}/items`,
+        query: {
+            history: value => value === 'page' || value === 'changes',
+            after: cursor,
+            before: cursor,
+            cursor: token,
+        },
+    }),
+    defineOp({
+        operation: 'run-item-image',
+        method: 'GET',
+        path: `/v1/runs/${ID_TEXT}/items/${ID_TEXT}/images/${ID_TEXT}`,
+    }),
+    defineOp({
+        operation: 'run-prompt-suggestion',
+        method: 'GET',
+        path: `/v1/runs/${ID_TEXT}/prompt-suggestion`,
+    }),
+
+    // --- Attachments & browser annotations ---
+    defineOp({
+        operation: 'project-attachments-upload',
+        method: 'POST',
+        path: `${P}/attachments`,
+        query: { name: text(255) },
+        body: 'bytes',
+        maxBodyBytes: MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({ operation: 'project-attachment-read', method: 'GET', path: `${P}/attachments/${ID_TEXT}` }),
+    defineOp({ operation: 'project-attachment-delete', method: 'DELETE', path: `${P}/attachments/${ID_TEXT}` }),
+    defineOp({
+        operation: 'task-attachments-upload',
+        method: 'POST',
+        path: `/v1/tasks/${ID_TEXT}/attachments`,
+        query: { name: text(255) },
+        body: 'bytes',
+        maxBodyBytes: MAX_BACKEND_TUNNEL_UPLOAD_BYTES,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({ operation: 'task-attachment-read', method: 'GET', path: `/v1/tasks/${ID_TEXT}/attachments/${ID_TEXT}` }),
+
+    annotationOp('annotation-draft-state-get', 'GET', 'annotation-draft-state'),
+    annotationOp('annotation-draft-state-put', 'PUT', 'annotation-draft-state', { bodySchema: jsonRecord$ }),
+    annotationOp('annotation-drafts-get', 'GET', 'annotation-drafts', {}, newChatDraftRef),
+    annotationOp('annotation-drafts-delete', 'DELETE', 'annotation-drafts', {}, newChatDraftRef),
+    annotationOp('annotation-capture-pin-get', 'GET', `annotation-capture-pins/${ID_TEXT}`, {
+        query: { status: boolFlag },
+    }),
+    annotationOp('annotation-capture-pin-put', 'PUT', `annotation-capture-pins/${ID_TEXT}`),
+    annotationOp('annotation-capture-pin-delete', 'DELETE', `annotation-capture-pins/${ID_TEXT}`, {
+        query: { onlyEmpty: boolFlag, discard: boolFlag },
+    }),
+    annotationOp('annotation-image-upload', 'POST', 'annotation-images', {
+        query: { name: text(255), pinId: id },
+        body: 'bytes',
+        maxBodyBytes: MAX_BACKEND_TUNNEL_ANNOTATION_IMAGE_BYTES,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    annotationOp('annotation-image-read', 'GET', `annotation-images/${ID_TEXT}`),
+    annotationOp('annotation-image-delete', 'DELETE', `annotation-images/${ID_TEXT}`),
+
+    // --- Per-actor synced client state (isolated by actorKey in daemon SQLite) ---
+    defineOp({
+        operation: 'chat-read-put',
+        method: 'PUT',
+        path: `${P}/chat-read`,
+        bodySchema: chatReadUpdateSchema,
+    }),
+    defineOp({
+        operation: 'composer-draft-put',
+        method: 'PUT',
+        path: `${P}/composer-drafts`,
+        query: { key: composerDraftKey },
+        required: ['key'],
+        bodySchema: syncedComposerDraftInputSchema,
+    }),
+    defineOp({
+        operation: 'composer-draft-delete',
+        method: 'DELETE',
+        path: `${P}/composer-drafts`,
+        query: { key: composerDraftKey },
+        required: ['key'],
+    }),
+    defineOp({
+        operation: 'new-chat-draft-put',
+        method: 'PUT',
+        path: `${P}/new-chat-drafts/${ID_TEXT}`,
+        bodySchema: syncedNewChatDraftInputSchema,
+    }),
+    defineOp({
+        operation: 'new-chat-draft-delete',
+        method: 'DELETE',
+        path: `${P}/new-chat-drafts/${ID_TEXT}`,
+    }),
+    defineOp({
+        operation: 'project-ui-order-put',
+        method: 'PUT',
+        path: `${P}/ui-order`,
+        bodySchema: projectUiOrderInputSchema,
+    }),
+
+    // --- Tasks ---
+    defineOp({
+        operation: 'task-detail',
+        method: 'GET',
+        path: [`/v1/tasks/${ID_TEXT}/detail`, `${P}/tasks/${ID_TEXT}/detail`],
+    }),
+    defineOp({
+        operation: 'task-comments',
+        method: 'GET',
+        path: `/v1/tasks/${ID_TEXT}/comments`,
+        query: { limit: digits(3), cursor: token },
+    }),
+    defineOp({
+        operation: 'archived-tasks',
+        method: 'GET',
+        path: `${P}/archived-tasks`,
+        query: { limit: digits(3), cursor: token },
+    }),
+
+    // --- Local Git operations (accessible to both machine owner and granted member) ---
+    // Note: `ROUTES.gitAvatar` stays HTTP-only on the local daemon (returns raw raster bytes; synced/remote workers fall back to initials/icons).
+    defineOp({
+        operation: 'git-folder',
+        method: 'GET',
+        path: `${P}/git`,
+        query: { folderId: id },
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-head',
+        method: 'GET',
+        path: `${P}/git/head`,
+        query: place.checks,
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-status',
+        method: 'GET',
+        path: `${P}/git/status`,
+        query: place.checks,
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-history',
+        method: 'GET',
+        path: `${P}/git/history`,
+        query: { ...at, ref: hash, offset: digits(7), limit: digits(3), query: text(200) },
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-changes',
+        method: 'GET',
+        path: `${P}/git/changes`,
+        query: { ...at, scope },
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-branches',
+        method: 'GET',
+        path: `${P}/git/branches`,
+        query: place.checks,
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-file',
+        method: 'GET',
+        path: `${P}/git/file`,
+        query: { ...at, scope, path: namedPath, oldPath: namedPath, from: hash },
+        required: ['folderId', 'path'],
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-viewed',
+        method: 'GET',
+        path: `${P}/git/viewed`,
+        query: { ...at, scope },
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-pull-request',
+        method: 'GET',
+        path: `${P}/git/pull-request`,
+        query: place.checks,
+        required: place.required,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-pull-requests',
+        method: 'GET',
+        path: `${P}/git/pull-requests`,
+        query: {
+            folderId: id,
+            branch: value => value.length >= 1 && text(250)(value),
+            view: value => value === 'badge',
+        },
+        required: ['folderId', 'branch'],
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-pull-requests-archive',
+        method: 'POST',
+        path: `${P}/git/pull-requests/archive`,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'chat-pull-requests-list',
+        method: 'GET',
+        path: `${P}/chats/${ID_TEXT}/pull-requests`,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'chat-pull-requests-link',
+        method: 'POST',
+        path: `${P}/chats/${ID_TEXT}/pull-requests`,
+        bodySchema: z.strictObject({
+            url: z.string().min(1).max(2048),
+            branch: z.string().min(1).max(300).optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'chat-pull-requests-unlink',
+        method: 'DELETE',
+        path: `${P}/chats/${ID_TEXT}/pull-requests`,
+        query: { url: value => value.length >= 1 && text(2048)(value) },
+        required: ['url'],
+    }),
+
+    // --- Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints) ---
+    defineOp({
+        operation: 'git-github-access-get',
+        method: 'GET',
+        path: `${P}/git/github-access`,
+        query: place.checks,
+        required: place.required,
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-github-access-set',
+        method: 'POST',
+        path: `${P}/git/github-access`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-github-account',
+        method: 'GET',
+        path: '/v1/git/github/account',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-gitlab-account',
+        method: 'GET',
+        path: '/v1/git/gitlab/account',
+        query: { host: value => value.length >= 1 && text(255)(value) },
+        required: ['host'],
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-publish',
+        method: 'POST',
+        path: `${P}/git/publish`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-sync',
+        method: 'POST',
+        transport: 'sse',
+        path: `${P}/git/sync`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-remote',
+        method: 'POST',
+        path: `${P}/git/(?:fetch|pull|push|update|abort|merge)`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-pull-request-create',
+        method: 'POST',
+        path: `${P}/git/pull-request/create`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-message',
+        method: 'POST',
+        path: `${P}/git/message`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-clone-target',
+        method: 'GET',
+        path: '/v1/git/clone-target',
+        query: { url: text(2048), folder: text(255) },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'git-clone',
+        method: 'POST',
+        transport: 'sse',
+        path: '/v1/git/clone',
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+
+    // --- Servers (per-actor isolated natively in daemon) ---
+    defineOp({
+        operation: 'server-list',
+        method: 'GET',
+        path: '/v1/servers',
+        query: { projectId: id, ...at },
+        required: ['projectId', 'folderId'],
+    }),
+    defineOp({
+        operation: 'server-start',
+        method: 'POST',
+        path: '/v1/servers/start',
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            projectId: z.string().refine(id),
+            ...at$,
+            name: z.string().min(1).max(100),
+            input: serverInputSubmissionSchema.optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'server-stop',
+        method: 'POST',
+        path: '/v1/servers/stop',
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            projectId: z.string().refine(id),
+            ...at$,
+            name: z.string().min(1).max(100),
+        }),
+    }),
+
+    // --- Terminals (per-actor & per-project isolated natively in daemon) ---
+    defineOp({
+        operation: 'terminal-list',
+        method: 'GET',
+        path: '/v1/terminals',
+        query: { projectId: id },
+        required: ['projectId'],
+    }),
+    defineOp({
+        operation: 'terminal-create',
+        method: 'POST',
+        path: '/v1/terminals',
+        bodySchema: z
+            .strictObject({
+                projectId: z.string().refine(id),
+                ...at$,
+                path: z.string().refine(relativePath).optional(),
+                cols: z.number(),
+                rows: z.number(),
+            })
+            .refine(value => isTerminalSize(value.cols, value.rows)),
+    }),
+    defineOp({ operation: 'terminal-close', method: 'DELETE', path: `/v1/terminals/${ID_TEXT}` }),
+    defineOp({
+        operation: 'terminal-stream',
+        method: 'GET',
+        transport: 'websocket',
+        path: `/v1/terminals/${ID_TEXT}/stream`,
+        body: 'bytes',
+    }),
+
+    // --- Local Git writes ---
+    defineOp({
+        operation: 'git-viewed-set',
+        method: 'POST',
+        path: `${P}/git/viewed`,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            ...at$,
+            scope: z.string().refine(scope),
+            path: named$,
+            revision: z.string().min(1).max(200).refine(text(200)),
+        }),
+    }),
+    defineOp({
+        operation: 'git-viewed-clear',
+        method: 'DELETE',
+        path: `${P}/git/viewed`,
+        query: { ...at, scope, path: namedPath },
+        required: ['folderId', 'path'],
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'git-commit',
+        method: 'POST',
+        path: `${P}/git/commit`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            ...at$,
+            paths: z.array(named$).max(MAX_GIT_COMMIT_PATHS),
+            message: z.string().max(MAX_GIT_MESSAGE_CHARS),
+            conclude: z.literal(true).optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'git-discard',
+        method: 'POST',
+        path: `${P}/git/discard`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({ ...at$, paths: z.array(named$).max(MAX_GIT_DISCARD_PATHS) }),
+    }),
+    defineOp({
+        operation: 'git-init',
+        method: 'POST',
+        path: `${P}/git/init`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject(at$),
+    }),
+    defineOp({
+        operation: 'git-switch',
+        method: 'POST',
+        path: `${P}/git/switch`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            ...at$,
+            branch: branch$,
+            dirtyPolicy: z.enum(['leave', 'carry']).optional(),
+            create: start$.optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'git-branch-create',
+        method: 'POST',
+        path: `${P}/git/branch-create`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.strictObject({ ...at$, branch: branch$, create: start$ }),
+    }),
+    defineOp({
+        operation: 'git-branch-delete',
+        method: 'POST',
+        path: `${P}/git/branch-delete`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.discriminatedUnion('action', [
+            z.strictObject({
+                ...at$,
+                action: z.literal('preview'),
+                branch: branch$,
+                remote: z.literal(true).optional(),
+            }),
+            z.strictObject({
+                ...at$,
+                action: z.literal('delete'),
+                branch: branch$,
+                localCommit: commit$.optional(),
+                originCommit: commit$.optional(),
+                localUnmerged: z.literal(true).optional(),
+                originUnmerged: z.literal(true).optional(),
+                switchTo: branch$.optional(),
+            }),
+        ]),
+        isOwnerOnlyBody: isOwnerOnlyGitBranchDeleteValue,
+        failClosedOnMalformedOwnerCheck: true,
+    }),
+    defineOp({
+        operation: 'git-stash',
+        method: 'POST',
+        path: `${P}/git/stash`,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: z.discriminatedUnion('action', [
+            z.strictObject({ ...at$, action: z.literal('list') }),
+            z.strictObject({ ...at$, action: z.literal('file'), branch: branch$, oid: oid$, path: named$ }),
+            z.strictObject({
+                ...at$,
+                action: z.enum(['diff', 'files', 'restore', 'delete']),
+                branch: branch$,
+                oid: oid$,
+            }),
+        ]),
+    }),
+
+    // --- Native worktree removal options & status ---
+    defineOp({
+        operation: 'worktree-removal-options',
+        method: 'GET',
+        path: `${P}/worktree-removal-options`,
+        query: { folderId: id, workspaceId: id, tidy: value => value === 'true' },
+        required: ['folderId', 'workspaceId'],
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'worktree-removal-operation',
+        method: 'GET',
+        path: `${P}/worktree-removal-operations/${ID_TEXT}`,
+    }),
+
+    // --- Owner-only Settings & machine management routes (blocked for granted members at both tunnel endpoints) ---
+    defineOp({
+        operation: 'agent-sign-in-terminal',
+        method: 'POST',
+        path: `/v1/agents/${ID_TEXT}/sign-in-terminal`,
+        ownerOnly: true,
+        bodySchema: z
+            .strictObject({ cols: z.number(), rows: z.number() })
+            .refine(value => isTerminalSize(value.cols, value.rows)),
+    }),
+    defineOp({ operation: 'git-auto-sync-get', method: 'GET', path: '/v1/git-auto-sync', ownerOnly: true }),
+    defineOp({
+        operation: 'git-auto-sync-set',
+        method: 'POST',
+        path: '/v1/git-auto-sync',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    }),
+    defineOp({
+        operation: 'server-update-get',
+        method: 'GET',
+        path: '/v1/server-update',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'server-update-apply',
+        method: 'POST',
+        path: '/v1/server-update',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({ version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
+    }),
+    defineOp({ operation: 'server-auto-update-get', method: 'GET', path: '/v1/server-auto-update', ownerOnly: true }),
+    defineOp({
+        operation: 'server-auto-update-set',
+        method: 'POST',
+        path: '/v1/server-auto-update',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ enabled: z.boolean() }),
+    }),
+    defineOp({
+        operation: 'pull-request-attribution-get',
+        method: 'GET',
+        path: '/v1/pull-request-attribution',
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'pull-request-attribution-set',
+        method: 'POST',
+        path: '/v1/pull-request-attribution',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    }),
+    defineOp({ operation: 'github-get', method: 'GET', path: '/v1/github', ownerOnly: true }),
+    defineOp({
+        operation: 'github-install',
+        method: 'POST',
+        path: '/v1/github/install',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ tool: z.enum(GITHUB_TOOL_IDS) }),
+    }),
+    defineOp({
+        operation: 'github-sign-in',
+        method: 'POST',
+        path: '/v1/github/sign-in',
+        ownerOnly: true,
+        bodySchema: z.strictObject({}),
+    }),
+    defineOp({
+        operation: 'github-sign-in-cancel',
+        method: 'POST',
+        path: '/v1/github/sign-in/cancel',
+        ownerOnly: true,
+        bodySchema: z.strictObject({}),
+    }),
+    defineOp({ operation: 'github-app-get', method: 'GET', path: '/v1/github/app', ownerOnly: true }),
+    defineOp({
+        operation: 'github-app-authorize',
+        method: 'POST',
+        path: '/v1/github/app/authorize',
+        ownerOnly: true,
+        bodySchema: z.strictObject({}),
+    }),
+    defineOp({
+        operation: 'github-app-authorize-cancel',
+        method: 'POST',
+        path: '/v1/github/app/authorize/cancel',
+        ownerOnly: true,
+        bodySchema: z.strictObject({}),
+    }),
+    defineOp({
+        operation: 'github-app-disconnect',
+        method: 'POST',
+        path: '/v1/github/app/disconnect',
+        ownerOnly: true,
+        bodySchema: z.strictObject({}),
+    }),
+    defineOp({ operation: 'gitlab-get', method: 'GET', path: '/v1/gitlab', ownerOnly: true }),
+    defineOp({
+        operation: 'gitlab-install',
+        method: 'POST',
+        path: '/v1/gitlab/install',
+        ownerOnly: true,
+        bodySchema: z.strictObject({}),
+    }),
+    defineOp({
+        operation: 'gitlab-sign-in',
+        method: 'POST',
+        path: '/v1/gitlab/sign-in',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ host: z.string().min(1).max(255) }),
+    }),
+    defineOp({
+        operation: 'gitlab-sign-in-cancel',
+        method: 'POST',
+        path: '/v1/gitlab/sign-in/cancel',
+        ownerOnly: true,
+        bodySchema: z.strictObject({}),
+    }),
+    defineOp({
+        operation: 'gitlab-hosts-add',
+        method: 'POST',
+        path: '/v1/gitlab/hosts',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ host: z.string().min(1).max(255) }),
+    }),
+    defineOp({
+        operation: 'gitlab-hosts-remove',
+        method: 'DELETE',
+        path: '/v1/gitlab/hosts',
+        query: { host: text(255) },
+        required: ['host'],
+        ownerOnly: true,
+    }),
+    defineOp({ operation: 'skills-briefback-get', method: 'GET', path: '/v1/skills/briefback', ownerOnly: true }),
+    defineOp({
+        operation: 'skills-briefback-update-get',
+        method: 'GET',
+        path: '/v1/skills/briefback/update',
+        query: { fingerprint: text(256) },
+        required: ['fingerprint'],
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'skills-briefback-install',
+        method: 'POST',
+        path: '/v1/skills/briefback',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ fingerprint: z.string().min(1).max(256) }),
+    }),
+    defineOp({
+        operation: 'mcp-list',
+        method: 'GET',
+        path: '/v1/mcp',
+        query: { projectId: id },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'mcp-provider-config',
+        method: 'POST',
+        path: '/v1/mcp/provider-config',
+        ownerOnly: true,
+        bodySchema: z.strictObject({
+            providerId: z.string().min(1).max(64),
+            projectId: z.string().refine(id).optional(),
+            folderId: z.string().refine(id).optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'mcp-probe',
+        method: 'POST',
+        path: '/v1/mcp/probe',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            id: z.string().min(1).max(200),
+            projectId: z.string().refine(id).optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'mcp-oauth-start',
+        method: 'POST',
+        path: '/v1/mcp/oauth/start',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            id: z.string().min(1).max(200),
+            projectId: z.string().refine(id).optional(),
+            redirectUri: z.string().min(1).max(2000),
+        }),
+    }),
+    defineOp({
+        operation: 'mcp-oauth-finish',
+        method: 'POST',
+        path: '/v1/mcp/oauth/finish',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+        bodySchema: z.strictObject({
+            state: z.string().min(1).max(500),
+            code: z.string().max(4000).optional(),
+            error: z.string().max(500).optional(),
+            errorDescription: z.string().max(2000).optional(),
+        }),
+    }),
+    defineOp({
+        operation: 'mcp-oauth-sign-out',
+        method: 'POST',
+        path: '/v1/mcp/oauth/sign-out',
+        ownerOnly: true,
+        bodySchema: z.strictObject({
+            id: z.string().min(1).max(200),
+            projectId: z.string().refine(id).optional(),
+        }),
+    }),
+] as const;
+
+/** Explicit native daemon tunnel surface. Adding a route requires policy review on both peers. */
+export type BackendWorkspaceOperation = (typeof OPERATION_SPECS)[number]['operation'];
+
+export interface BackendWorkspaceRoute {
+    operation: BackendWorkspaceOperation;
+    transport: BackendWorkspaceTransport;
+    method: BackendWorkspaceMethod;
+    /** Canonical relative native daemon target, never a destination URL. */
+    target: string;
+    /** True when only the machine owner (`access === 'owner'`) may execute this route through the tunnel. */
+    ownerOnly?: boolean;
+}
+
+export const BACKEND_WORKSPACE_OPERATIONS: readonly BackendWorkspaceOperationSpec[] = OPERATION_SPECS;
+
+const OPERATION_BY_NAME = new Map<BackendWorkspaceOperation, BackendWorkspaceOperationSpec>(
+    BACKEND_WORKSPACE_OPERATIONS.map(spec => [spec.operation, spec])
+);
+
+export function getBackendWorkspaceOperation(operation: BackendWorkspaceOperation): BackendWorkspaceOperationSpec {
+    const spec = OPERATION_BY_NAME.get(operation);
+    if (!spec) throw new Error(`Unknown backend workspace operation: ${operation}`);
+    return spec;
+}
+
+export const BACKEND_WORKSPACE_BASE_OPERATIONS = [
+    'health',
+    'snapshot',
+    'events',
+    'fs-list',
+    'fs-read',
+    'fs-write',
+    'fs-watch',
+] as const satisfies readonly BackendWorkspaceOperation[];
+
+/** Operations advertised by this daemon tunnel worker, derived directly from the Operation Registry. */
+export const BACKEND_WORKSPACE_LIVE_OPERATIONS = OPERATION_SPECS.map(
+    spec => spec.operation
+) as unknown as readonly BackendWorkspaceOperation[];
+
+export type BackendWorkspaceLiveOperation = BackendWorkspaceOperation;
+
+export const isBackendWorkspaceLiveOperation = (value: unknown): value is BackendWorkspaceLiveOperation =>
+    typeof value === 'string' && OPERATION_BY_NAME.has(value as BackendWorkspaceOperation);
+
+export function negotiateBackendWorkspaceOperations(offered: unknown): BackendWorkspaceLiveOperation[] {
+    if (!Array.isArray(offered) || offered.length > 256) return [...BACKEND_WORKSPACE_BASE_OPERATIONS];
+    return BACKEND_WORKSPACE_LIVE_OPERATIONS.filter(op => offered.includes(op));
+}
+
+export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
+    return getBackendWorkspaceOperation(operation).body;
+}
+
+export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperation): number {
+    return getBackendWorkspaceOperation(operation).maxBodyBytes;
+}
+
+/** How long the worker waits for the native answer of an operation to start. */
+export const backendWorkspaceDeadlineMs = (operation: BackendWorkspaceOperation): number =>
+    getBackendWorkspaceOperation(operation).deadlineMs;
+
+/**
+ * Shared backend/worker boundary. Rejects unknown routes, methods, query keys, traversal segments,
+ * and transport mismatches fail-closed.
+ */
+export function classifyBackendWorkspaceRoute(
+    method: unknown,
+    target: unknown,
+    transport: unknown
+): BackendWorkspaceRoute | null {
+    if (typeof method !== 'string' || typeof target !== 'string' || target.length > 4096) return null;
+    if (!target.startsWith('/v1/') || /[\\#\s]/.test(target) || target.includes('//')) return null;
+    const [path, query = ''] = target.split('?');
+    if (!path || target.split('?').length > 2 || /%|(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return null;
+    const spec = BACKEND_WORKSPACE_OPERATIONS.find(
+        entry => entry.method === method && entry.paths.some(pattern => pattern.test(path))
+    );
+    if (!spec || spec.transport !== transport) return null;
+    const params = queryOf(query, path, spec.query);
+    if (!params || spec.required.some(key => !params.has(key))) return null;
+    if (spec.validateQuery && !spec.validateQuery(params)) return null;
+    return {
+        operation: spec.operation,
+        transport: spec.transport,
+        method: spec.method,
+        target,
+        ...(spec.ownerOnly && { ownerOnly: true }),
+    };
+}
+
+/** Classifies an HTTP or SSE request against the Operation Registry without duplicating transport fallback logic. */
+export function classifyBackendWorkspaceHttpRoute(method: unknown, target: unknown): BackendWorkspaceRoute | null {
+    return (
+        classifyBackendWorkspaceRoute(method, target, 'http') ?? classifyBackendWorkspaceRoute(method, target, 'sse')
+    );
+}
+
 /** True when the canonical `POST /v1/commands` body requires machine owner authority (`actor.owner === true`). */
 export function isOwnerOnlyWorkspaceCommand(raw: string): boolean {
     try {
-        const value = JSON.parse(raw) as { type?: unknown; decision?: unknown } | null;
-        if (!value || typeof value !== 'object') return false;
-        if (value.type === 'project.add' || value.type === 'project.reorder') return true;
-        if (value.type === 'run.decide' && value.decision === 'allow_always') return true;
-        if (typeof value.type === 'string' && /^(?:agent\.|agents\.|skills\.|mcp\.)/.test(value.type)) return true;
-        return false;
+        return isOwnerOnlyWorkspaceCommandValue(JSON.parse(raw));
     } catch {
         return false;
     }
@@ -912,177 +1314,56 @@ export function isOwnerOnlyWorkspaceCommand(raw: string): boolean {
 
 /** True when the canonical JSON body requires machine owner authority (`actor.owner === true`). */
 export function isOwnerOnlyWorkspaceMutation(operation: BackendWorkspaceOperation, raw: string): boolean {
-    if (operation === 'workspace-command') return isOwnerOnlyWorkspaceCommand(raw);
-    if (operation === 'git-branch-delete') {
-        try {
-            const parsed = JSON.parse(raw) as Record<string, unknown>;
-            return parsed.remote === true || parsed.originCommit !== undefined || parsed.originUnmerged === true;
-        } catch {
-            return true;
-        }
+    const spec = getBackendWorkspaceOperation(operation);
+    if (!spec.isOwnerOnlyBody) return false;
+    try {
+        return spec.isOwnerOnlyBody(JSON.parse(raw));
+    } catch {
+        return spec.failClosedOnMalformedOwnerCheck;
     }
-    return false;
 }
 
-const jsonRecord$ = z.record(z.string(), z.unknown());
+export type BackendWorkspaceJsonBodyValidation =
+    | { ok: true; canonical: string }
+    | { ok: false; reason: 'invalid' | 'owner_only' };
 
-const BODIES = {
-    'workspace-command': workspaceCommand,
-    'server-start': z.strictObject({
-        projectId: z.string().refine(id),
-        ...at$,
-        name: z.string().min(1).max(100),
-        input: serverInputSubmissionSchema.optional(),
-    }),
-    'server-stop': z.strictObject({
-        projectId: z.string().refine(id),
-        ...at$,
-        name: z.string().min(1).max(100),
-    }),
-    'annotation-draft-state-put': jsonRecord$,
-    'chat-read-put': chatReadUpdateSchema,
-    'composer-draft-put': syncedComposerDraftInputSchema,
-    'new-chat-draft-put': syncedNewChatDraftInputSchema,
-    'project-ui-order-put': projectUiOrderInputSchema,
-    'terminal-create': z
-        .strictObject({
-            projectId: z.string().refine(id),
-            ...at$,
-            path: z.string().refine(relativePath).optional(),
-            cols: z.number(),
-            rows: z.number(),
-        })
-        .refine(value => isTerminalSize(value.cols, value.rows)),
-    'fs-folder': z.strictObject({ ...at$, path: named$ }),
-    'git-viewed-set': z.strictObject({
-        ...at$,
-        scope: z.string().refine(scope),
-        path: named$,
-        revision: z.string().min(1).max(200).refine(text(200)),
-    }),
-    'git-pull-requests-archive': jsonRecord$,
-    'chat-pull-requests-link': z.strictObject({
-        url: z.string().min(1).max(2048),
-        branch: z.string().min(1).max(300).optional(),
-    }),
-    'git-commit': z.strictObject({
-        ...at$,
-        paths: z.array(named$).max(MAX_GIT_COMMIT_PATHS),
-        message: z.string().max(MAX_GIT_MESSAGE_CHARS),
-        conclude: z.literal(true).optional(),
-    }),
-    'git-discard': z.strictObject({ ...at$, paths: z.array(named$).max(MAX_GIT_DISCARD_PATHS) }),
-    'git-init': z.strictObject(at$),
-    'git-switch': z.strictObject({
-        ...at$,
-        branch: branch$,
-        dirtyPolicy: z.enum(['leave', 'carry']).optional(),
-        create: start$.optional(),
-    }),
-    'git-branch-create': z.strictObject({ ...at$, branch: branch$, create: start$ }),
-    'git-branch-delete': z.discriminatedUnion('action', [
-        z.strictObject({ ...at$, action: z.literal('preview'), branch: branch$, remote: z.literal(true).optional() }),
-        z.strictObject({
-            ...at$,
-            action: z.literal('delete'),
-            branch: branch$,
-            localCommit: commit$.optional(),
-            originCommit: commit$.optional(),
-            localUnmerged: z.literal(true).optional(),
-            originUnmerged: z.literal(true).optional(),
-            switchTo: branch$.optional(),
-        }),
-    ]),
-    'git-stash': z.discriminatedUnion('action', [
-        z.strictObject({ ...at$, action: z.literal('list') }),
-        z.strictObject({ ...at$, action: z.literal('file'), branch: branch$, oid: oid$, path: named$ }),
-        z.strictObject({
-            ...at$,
-            action: z.enum(['diff', 'files', 'restore', 'delete']),
-            branch: branch$,
-            oid: oid$,
-        }),
-    ]),
-    'git-publish': jsonRecord$,
-    'git-sync': jsonRecord$,
-    'git-remote': jsonRecord$,
-    'git-pull-request-create': jsonRecord$,
-    'git-message': jsonRecord$,
-    'git-github-access-set': jsonRecord$,
-    'git-clone': jsonRecord$,
-    'fs-move': z.strictObject({ ...at$, moves: pairs$, overwrite: z.boolean().optional() }),
-    'fs-copy': z.strictObject({ ...at$, copies: pairs$, overwrite: z.boolean().optional() }),
-    'fs-delete': z.strictObject({ ...at$, paths: z.array(named$).max(MAX_BACKEND_WORKSPACE_BATCH) }),
-    'fs-search': z.strictObject({
-        ...at$,
-        query: z.string().min(1).max(MAX_FS_QUERY_LENGTH),
-        matchCase: z.boolean().optional(),
-        wholeWord: z.boolean().optional(),
-        exclude: z
-            .array(z.string().refine(text(4096)))
-            .max(1000)
-            .optional(),
-    }),
-    'agent-sign-in-terminal': z
-        .strictObject({ cols: z.number(), rows: z.number() })
-        .refine(value => isTerminalSize(value.cols, value.rows)),
-    'git-auto-sync-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
-    'server-update-apply': z.strictObject({ version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
-    'server-auto-update-set': z.strictObject({ enabled: z.boolean() }),
-    'pull-request-attribution-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
-    'github-install': z.strictObject({ tool: z.enum(GITHUB_TOOL_IDS) }),
-    'github-sign-in': z.strictObject({}),
-    'github-sign-in-cancel': z.strictObject({}),
-    'github-app-authorize': z.strictObject({}),
-    'github-app-authorize-cancel': z.strictObject({}),
-    'github-app-disconnect': z.strictObject({}),
-    'gitlab-install': z.strictObject({}),
-    'gitlab-sign-in': z.strictObject({ host: z.string().min(1).max(255) }),
-    'gitlab-sign-in-cancel': z.strictObject({}),
-    'gitlab-hosts-add': z.strictObject({ host: z.string().min(1).max(255) }),
-    'skills-briefback-install': z.strictObject({ fingerprint: z.string().min(1).max(256) }),
-    'mcp-provider-config': z.strictObject({
-        providerId: z.string().min(1).max(64),
-        projectId: z.string().refine(id).optional(),
-        folderId: z.string().refine(id).optional(),
-    }),
-    'mcp-probe': z.strictObject({
-        id: z.string().min(1).max(200),
-        projectId: z.string().refine(id).optional(),
-    }),
-    'mcp-oauth-start': z.strictObject({
-        id: z.string().min(1).max(200),
-        projectId: z.string().refine(id).optional(),
-        redirectUri: z.string().min(1).max(2000),
-    }),
-    'mcp-oauth-finish': z.strictObject({
-        state: z.string().min(1).max(500),
-        code: z.string().max(4000).optional(),
-        error: z.string().max(500).optional(),
-        errorDescription: z.string().max(2000).optional(),
-    }),
-    'mcp-oauth-sign-out': z.strictObject({
-        id: z.string().min(1).max(200),
-        projectId: z.string().refine(id).optional(),
-    }),
-} satisfies Record<(typeof JSON_BODIES)[number], z.ZodType>;
-
-/** Canonical JSON validation checked on both backend and worker for tunnel mutations. */
-export function parseBackendWorkspaceBody(operation: BackendWorkspaceOperation, raw: string): string | null {
-    const schema = (BODIES as Partial<Record<BackendWorkspaceOperation, z.ZodType>>)[operation];
-    if (!schema || raw.length > MAX_BACKEND_WORKSPACE_JSON_BYTES) return null;
+function parseJsonBodyValue(spec: BackendWorkspaceOperationSpec, raw: string): { ok: true; data: unknown } | null {
+    if (!spec.bodySchema || raw.length > spec.maxBodyBytes) return null;
     let value: unknown;
     try {
         value = JSON.parse(raw);
     } catch {
         return null;
     }
-    if (operation === 'workspace-command') {
+    if (spec.operation === 'workspace-command') {
         const option = commandSchema.options.find(
-            option => option.shape.type.value === (value as { type?: unknown } | null)?.type
+            candidate => candidate.shape.type.value === (value as { type?: unknown } | null)?.type
         );
         if (!option?.strict().safeParse(value).success) return null;
     }
-    const parsed = schema.safeParse(value);
-    return parsed.success ? JSON.stringify(parsed.data) : null;
+    const parsed = spec.bodySchema.safeParse(value);
+    return parsed.success ? { ok: true, data: parsed.data } : null;
+}
+
+/**
+ * Validates a JSON tunnel body once against the Operation Registry schema and evaluates
+ * any body-level owner-only predicate on the parsed canonical object without double parsing.
+ */
+export function validateBackendWorkspaceJsonBody(
+    operation: BackendWorkspaceOperation,
+    raw: string,
+    owner: boolean
+): BackendWorkspaceJsonBodyValidation {
+    const spec = getBackendWorkspaceOperation(operation);
+    const parsed = parseJsonBodyValue(spec, raw);
+    if (!parsed) return { ok: false, reason: 'invalid' };
+    if (!owner && spec.isOwnerOnlyBody?.(parsed.data)) return { ok: false, reason: 'owner_only' };
+    return { ok: true, canonical: JSON.stringify(parsed.data) };
+}
+
+/** Canonical JSON validation checked on both backend and worker for tunnel mutations. */
+export function parseBackendWorkspaceBody(operation: BackendWorkspaceOperation, raw: string): string | null {
+    const spec = getBackendWorkspaceOperation(operation);
+    const parsed = parseJsonBodyValue(spec, raw);
+    return parsed ? JSON.stringify(parsed.data) : null;
 }

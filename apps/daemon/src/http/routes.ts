@@ -721,18 +721,13 @@ export function createRoutes(context: RouteContext): Route[] {
                 const refusal = resumeRefusal(store, cursor);
 
                 if (refusal) {
-                    return json(
-                        {
-                            ok: false,
-                            error: {
-                                code: 'invalid',
-                                message:
-                                    refusal.reason === 'ahead'
-                                        ? 'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor'
-                                        : 'The cursor is older than the events the log keeps; fetch a new snapshot and resume from its cursor',
-                                details: refusal,
-                            },
-                        },
+                    return failure(
+                        'invalid',
+                        refusal.reason === 'ahead'
+                            ? 'The cursor is ahead of the event log; fetch a new snapshot and resume from its cursor'
+                            : 'The cursor is older than the events the log keeps; fetch a new snapshot and resume from its cursor',
+                        refusal,
+                        undefined,
                         410
                     );
                 }
@@ -2371,7 +2366,7 @@ export function createRoutes(context: RouteContext): Route[] {
             const abortableGitRead =
                 request.method === 'GET' &&
                 (/^\/v1\/projects\/info$/.test(url.pathname) ||
-                    /^\/v1\/projects\/[^/]+\/(?:worktrees|git(?:\/(?:head|pull-requests?))?|chats\/[^/]+\/pull-requests)$/.test(
+                    /^\/v1\/projects\/[^/]+\/(?:worktrees|worktree-removal-options|files|git(?:\/(?:head|status|changes|history|file|branches|viewed|pull-requests?|github-access))?|chats\/[^/]+\/pull-requests)$/.test(
                         url.pathname
                     ));
             return abortableGitRead

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { cachedGitRead, gitRead, withGitReadSignal } from '../src/domain/git';
 import { TtlCache } from '../src/lib/cache';
-import { cleanTempDirs, latch, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, latch, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
 
 afterAll(cleanTempDirs);
 
@@ -100,3 +100,125 @@ for (const invalidation of ['clear', 'delete'] as const) {
         expect(cache.peek('same')).toBe(2);
     });
 }
+
+test.each([
+    [
+        'git/status',
+        (projectId: string, folderId: string) => `/v1/projects/${projectId}/git/status?folderId=${folderId}`,
+        'status',
+    ],
+    [
+        'git/changes',
+        (projectId: string, folderId: string) => `/v1/projects/${projectId}/git/changes?folderId=${folderId}&scope=all`,
+        'diff',
+    ],
+    [
+        'git/history',
+        (projectId: string, folderId: string) => `/v1/projects/${projectId}/git/history?folderId=${folderId}`,
+        'log',
+    ],
+    [
+        'git/file',
+        (projectId: string, folderId: string) =>
+            `/v1/projects/${projectId}/git/file?folderId=${folderId}&scope=uncommitted&path=README.md`,
+        'diff',
+    ],
+    [
+        'git/branches',
+        (projectId: string, folderId: string) => `/v1/projects/${projectId}/git/branches?folderId=${folderId}`,
+        'for-each-ref',
+    ],
+    [
+        'git/viewed',
+        (projectId: string, folderId: string) =>
+            `/v1/projects/${projectId}/git/viewed?folderId=${folderId}&scope=branch`,
+        '--verify',
+    ],
+] as const)('aborting %s route kills its git child process immediately', async (_label, buildPath, stallSubcommand) => {
+    const repo = makeRepo(tempDir('git-route-abort'));
+    const h = await startHarness();
+    const originalPath = process.env.PATH ?? '';
+    try {
+        const { project } = h.ok('project.add', { name: 'AbortRepo', folders: [repo] });
+        const folderId = project.folders[0]!.id;
+
+        // Create a git wrapper that stalls only on the target expensive subcommand so earlier rev-parse checks succeed.
+        const binDir = tempDir('git-route-abort-bin');
+        const pidPath = join(binDir, 'pid');
+        const wrapper = join(binDir, 'git');
+        writeFileSync(
+            wrapper,
+            `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "${stallSubcommand}" ]; then
+    echo $$ > '${pidPath}'
+    while :; do sleep 1; done
+  fi
+done
+exec '${REAL_GIT}' "$@"
+`
+        );
+        chmodSync(wrapper, 0o755);
+        process.env.PATH = `${binDir}:${originalPath}`;
+
+        const controller = new AbortController();
+        const pending = h.fetch(buildPath(project.id, folderId), { signal: controller.signal });
+        await waitFor(() => existsSync(pidPath), `${stallSubcommand} child starts`);
+        const pid = Number(readFileSync(pidPath, 'utf8'));
+        controller.abort();
+        await pending.catch(() => undefined);
+        await waitFor(() => {
+            try {
+                process.kill(pid, 0);
+                return false;
+            } catch {
+                return true;
+            }
+        }, `${stallSubcommand} child exits after abort`);
+    } finally {
+        process.env.PATH = originalPath;
+        await h.stop();
+    }
+});
+
+test('aborting POST /v1/projects/:id/fs/search kills its ripgrep child process immediately', async () => {
+    const dir = tempDir('fs-search-abort');
+    writeFileSync(join(dir, 'hello.txt'), 'needle\n');
+    const binDir = tempDir('fs-search-abort-bin');
+    const pidPath = join(binDir, 'rg-pid');
+    const fakeRg = join(binDir, 'rg');
+    writeFileSync(fakeRg, `#!/bin/sh\necho $$ > '${pidPath}'\nwhile :; do sleep 1; done\n`);
+    chmodSync(fakeRg, 0o755);
+
+    const h = await startHarness();
+    try {
+        const { project } = h.ok('project.add', { name: 'SearchAbort', folders: [dir] });
+        const folderId = project.folders[0]!.id;
+        // Point ContentSearch's locator at our stalling fake ripgrep binary.
+        (h.daemon.services.fs.contentSearch as unknown as { locator: { find(): string } }).locator = {
+            find: () => fakeRg,
+        };
+
+        const controller = new AbortController();
+        const pending = h.fetch(`/v1/projects/${project.id}/fs/search`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ folderId, query: 'needle' }),
+            signal: controller.signal,
+        });
+        await waitFor(() => existsSync(pidPath), 'ripgrep child starts');
+        const pid = Number(readFileSync(pidPath, 'utf8'));
+        controller.abort();
+        await pending.catch(() => undefined);
+        await waitFor(() => {
+            try {
+                process.kill(pid, 0);
+                return false;
+            } catch {
+                return true;
+            }
+        }, 'ripgrep child exits after abort');
+    } finally {
+        await h.stop();
+    }
+});
