@@ -3341,6 +3341,17 @@
     "desktop_tool_verb_workspace_prepared": "Рабочая папка готова",
     "desktop_tool_verb_call": "Вызов",
     "desktop_tool_verb_read_file": "Чтение файла",
+    "desktop_tool_verb_read_files": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Читаю {count} файл",
+                "category=few": "Читаю {count} файла",
+                "category=*": "Читаю {count} файлов"
+            }
+        }
+    ],
     "desktop_tool_verb_write_file": "Запись файла",
     "desktop_tool_verb_edit_file": "Редактирование файла",
     "desktop_tool_verb_fetch_page": "Загрузка страницы",

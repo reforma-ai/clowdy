@@ -39,7 +39,7 @@ describe('shell command activity', () => {
         ).toMatchObject({
             actions: [
                 { kind: 'git-stat', after: ';' },
-                { kind: 'read', path: 'README.md', after: '&&' },
+                { kind: 'read', paths: ['README.md'], after: '&&' },
                 { kind: 'search', target: 'a;b|c&&d — src', after: '|' },
                 { kind: 'lines', title: m.desktop_shell_first_lines({ count: '4' }) },
             ],

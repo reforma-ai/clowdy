@@ -36,8 +36,8 @@ export interface ShellAction {
     after?: ShellOperator;
     /** This invocation asks rg for its ordinary path:line:content output. */
     numberedMatches?: boolean;
-    /** One file path without options or an inferred current directory. */
-    path?: string;
+    /** Literal file operands, without options or line ranges. */
+    paths?: readonly string[];
 }
 
 export interface ShellActivity {
@@ -190,6 +190,10 @@ function directCheck([program, operation, ...args]: string[]): ShellAction | und
     return undefined;
 }
 
+function fileReadTitle(count: number): string {
+    return count === 1 ? m.desktop_tool_verb_read_file() : m.desktop_tool_verb_read_files({ count });
+}
+
 function fileCommand(program: string, args: readonly string[]): ShellAction | undefined {
     const [first, expression, file] = args;
     if (
@@ -204,7 +208,7 @@ function fileCommand(program: string, args: readonly string[]): ShellAction | un
             kind: 'read',
             title: m.desktop_tool_verb_read_file(),
             target: `${file}:${expression.slice(0, -1).replace(',', '-')}`,
-            path: file,
+            paths: [file],
         };
     }
     if (program === 'sed') return undefined;
@@ -228,9 +232,9 @@ function fileCommand(program: string, args: readonly string[]): ShellAction | un
         return undefined;
     return {
         kind: 'read',
-        title: m.desktop_tool_verb_read_file(),
+        title: fileReadTitle(new Set(operands).size),
         target: operands.join(' '),
-        path: operands.length === 1 ? operands[0] : undefined,
+        paths: operands,
     };
 }
 
@@ -291,8 +295,28 @@ export function shellActivity(name: string, input: unknown): ShellActivity | und
 }
 
 export function shellActivityLabel(activity: ShellActivity, providerTitle?: string): string {
-    if (providerTitle && activity.actions.length === 1 && !activity.actions[0].gitIcon) return providerTitle;
-    return activity.actions
-        .map(({ title, after }) => title + (after === ';' ? after : after ? ` ${after}` : ''))
-        .join(' ');
+    const { actions } = activity;
+    if (actions.length === 1) {
+        const { title, gitIcon } = actions[0];
+        return (!gitIcon && providerTitle) || title;
+    }
+    const labels: string[] = [];
+    for (let index = 0; index < actions.length; index++) {
+        let action = actions[index];
+        let title = action.title;
+        if (action.paths) {
+            const paths = new Set(action.paths);
+            while (action.after === ';' || action.after === '&&') {
+                const next = actions[index + 1];
+                if (!next?.paths) break;
+                for (const path of next.paths) paths.add(path);
+                action = next;
+                index++;
+            }
+            title = fileReadTitle(paths.size);
+        }
+        const { after } = action;
+        labels.push(title + (after === ';' ? after : after ? ` ${after}` : ''));
+    }
+    return labels.join(' ');
 }

@@ -3248,6 +3248,7 @@
     "desktop_tool_verb_workspace_prepared": "Prepared workspace",
     "desktop_tool_verb_call": "Call",
     "desktop_tool_verb_read_file": "Reading file",
+    "desktop_tool_verb_read_files": "Reading {count} files",
     "desktop_tool_verb_write_file": "Writing file",
     "desktop_tool_verb_edit_file": "Editing file",
     "desktop_tool_verb_fetch_page": "Fetching page",

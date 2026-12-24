@@ -3249,6 +3249,7 @@
     "desktop_tool_verb_workspace_prepared": "Espacio de trabajo preparado",
     "desktop_tool_verb_call": "Llamando a una herramienta",
     "desktop_tool_verb_read_file": "Leyendo un archivo",
+    "desktop_tool_verb_read_files": "Leyendo {count} archivos",
     "desktop_tool_verb_write_file": "Escribiendo un archivo",
     "desktop_tool_verb_edit_file": "Editando un archivo",
     "desktop_tool_verb_fetch_page": "Cargando una página",
