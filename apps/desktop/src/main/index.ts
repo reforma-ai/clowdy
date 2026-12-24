@@ -711,7 +711,7 @@ function start(): void {
                 daemonDisconnected: environmentId => {
                     backendsRef?.unregisterSshDaemon(environmentId);
                 },
-                pairDaemon: async (environment, address) => {
+                pairDaemon: async (environment, address, isCurrent) => {
                     if (!backendsRef) return;
                     const sshDaemon = daemonCaller({
                         port: Number(new URL(address.url).port),
@@ -728,6 +728,7 @@ function start(): void {
                         if (result.kind === 'failed') throw new Error(result.detail);
                         localMachineId = result.machineId;
                     }
+                    if (!isCurrent()) return;
                     await backendsRef.enrollSshDaemon({
                         environmentId: environment.id,
                         name: environment.name,

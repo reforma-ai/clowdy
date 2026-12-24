@@ -1468,14 +1468,16 @@ describe('Machines page', () => {
         expect(text(sshRow)).not.toContain('A new server version is available');
         expect(buttonNamed(sshRow, m.desktop_updating())).toBeUndefined();
 
-        // Connected/reconnecting row explains why Edit is disabled and allows Remove while updating without Uninstall.
+        // An update blocks Edit and the Uninstall option until it finishes.
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
         const updatingMenu = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
-        const editItem = updatingMenu.find(node => node.textContent?.includes(m.desktop_settings_copy_edit()));
+        const editItem = updatingMenu.find(node =>
+            node.textContent?.includes(m.desktop_connections_edit_ssh_connection())
+        );
         const removeDuringUpdate = updatingMenu.find(node => node.textContent?.includes(m.common_remove()));
         expect(editItem?.getAttribute('aria-disabled')).toBe('true');
-        expect(editItem?.textContent).toContain(m.desktop_connections_disconnect_to_edit());
+        expect(editItem?.textContent).toContain(m.desktop_updating());
         expect(removeDuringUpdate?.getAttribute('aria-disabled')).not.toBe('true');
         await press(removeDuringUpdate);
         await settle();
@@ -1502,6 +1504,9 @@ describe('Machines page', () => {
         await press(buttonNamed(sshRow, 'Build server actions'));
         await settle();
         const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+        expect(
+            menuItems.find(node => node.getAttribute('data-key') === 'edit')?.getAttribute('aria-disabled')
+        ).toBeNull();
         expect(menuItems.some(node => node.textContent?.includes('Uninstall'))).toBe(false);
         const checkItem = menuItems.find(node => node.textContent?.includes('Check for server updates'));
         ssh.checkUpdate.mockResolvedValueOnce({ version: 42, available: false });

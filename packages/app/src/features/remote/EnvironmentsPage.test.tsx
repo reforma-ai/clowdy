@@ -358,7 +358,7 @@ describe('Environments page', () => {
         expect(bridge.remove).toHaveBeenCalledExactlyOnceWith(BUILD.id);
     });
 
-    it('prevents editing while connected without window-switching copy', async () => {
+    it('keeps edit available while connected', async () => {
         await draw(stateOf('env_build', { state: 'connected', serverVersion: '0.1.0', protocol: 4 }));
 
         await press(buttonNamed(card('Build server'), 'Remove Build server'));
@@ -366,7 +366,7 @@ describe('Environments page', () => {
         const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
         expect(String(options.message)).not.toContain('You go back to This Mac');
-        expect(buttonNamed(card('Build server'), 'Edit Build server')?.disabled).toBe(true);
+        expect(buttonNamed(card('Build server'), 'Edit Build server')?.disabled).toBe(false);
         expect(buttonNamed(card('Home lab'), 'Edit Home lab')?.disabled).toBe(false);
     });
 

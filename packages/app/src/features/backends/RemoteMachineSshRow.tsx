@@ -292,6 +292,13 @@ export function RemoteMachineSshRow({
     const canRetry = status.state === 'failed' && status.failure !== 'host-key-changed';
 
     const updating = isUpdating || running === 'update';
+    const editBlocked = isUninstalling
+        ? m.desktop_ssh_uninstalling()
+        : updating
+          ? m.desktop_updating()
+          : installing
+            ? m.desktop_installing()
+            : undefined;
 
     useEffect(() => {
         if (!needsUpdateCheck) {
@@ -649,7 +656,12 @@ export function RemoteMachineSshRow({
                                             ...(paired?.isOwner &&
                                                 !paired.needsCode && {
                                                     onSaved: async saved => {
-                                                        if (saved.name !== paired.machine.name) {
+                                                        if (
+                                                            saved.name !== paired.machine.name &&
+                                                            paired.connection.backendId &&
+                                                            saved.remoteMachineIds?.[paired.connection.backendId] ===
+                                                                paired.machine.id
+                                                        ) {
                                                             await renameMachine(
                                                                 backends,
                                                                 paired.connection,
@@ -703,17 +715,11 @@ export function RemoteMachineSshRow({
                                 )}
                                 <MenuItem
                                     id="edit"
-                                    text={m.desktop_settings_copy_edit()}
+                                    text={m.desktop_connections_edit_ssh_connection()}
                                     icon={<EditPen />}
-                                    stacked={live || waiting || isUninstalling}
-                                    description={
-                                        isUninstalling
-                                            ? m.desktop_ssh_uninstalling()
-                                            : live || waiting
-                                              ? m.desktop_connections_disconnect_to_edit()
-                                              : undefined
-                                    }
-                                    isDisabled={live || waiting || isUninstalling}
+                                    stacked={Boolean(editBlocked)}
+                                    description={editBlocked}
+                                    isDisabled={Boolean(editBlocked)}
                                 />
                                 {paired && paired.isOwner && !paired.needsCode && (
                                     <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />
