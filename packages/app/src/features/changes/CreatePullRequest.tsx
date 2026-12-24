@@ -1,5 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { GridList, GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
+import { GridList, GridListItem, MenuItem, MenuSeparator, RowActionButton, RowControls } from '@clowdy/components/List';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
@@ -98,7 +98,7 @@ export function canGeneratePullRequest(facts: PlaceFacts, hasBranchPullRequest =
  * Pushes committed work when origin lacks it, then creates a described pull request or opens the host form. On a GitLab host (`provider: 'gitlab'`) the same actions are a merge request's:
  * Generate MR, whose request the daemon sends through `glab`, and Create MR on GitLab, which opens GitLab's form.
  */
-export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
+export function CreatePullRequest({ facts, inMenu = false }: { facts: PlaceFacts; inMenu?: boolean }) {
     const creation = creationOf(facts);
     const { phase } = creation;
     const transport = usePlaceTransport();
@@ -108,6 +108,7 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     const provider = facts.github?.provider;
     const gitlab = provider === 'gitlab';
     const words = forgeWords(provider);
+    const openingSite = gitlab ? m.desktop_workspace_opening_gitlab() : `Opening ${words.site}`;
     const gitLabLink = gitLabMergeRequestLink(status, facts.repo, provider);
     const verifyingFacts =
         facts.status.stale || facts.status.loading || facts.pullRequest.stale || facts.pullRequest.loading;
@@ -137,14 +138,20 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
         const gitFacts = gitFactsOf(transport);
         const release = gitFacts.observe(facts.key);
         const request = kind === 'generated' ? new AbortController() : undefined;
-        const progress = request
-            ? toast.progress({
-                  title: m.desktop_git_request_creating({ request: words.request }),
-                  total: 1,
-                  initialValue: null,
-                  format: () => m.desktop_git_request_creating({ request: words.request }),
-              })
-            : undefined;
+        const progressLabel = request
+            ? m.desktop_git_request_creating({ request: words.request })
+            : kind === 'gitlab'
+              ? m.desktop_workspace_opening_gitlab()
+              : openingSite;
+        const progress =
+            request || inMenu
+                ? toast.progress({
+                      title: progressLabel,
+                      total: 1,
+                      initialValue: null,
+                      format: () => progressLabel,
+                  })
+                : undefined;
         runInAction(() => {
             facts.creatingPullRequest = true;
             creation.request = request;
@@ -269,72 +276,28 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
     };
 
     // GitLab without `glab` (or not signed in on the host), and GitLab.com as the daemon answered before it read GitLab: GitLab's own form is the only way.
-    if (
+    const gitlabFallback =
         !creation.request &&
-        gitLabLink &&
+        !!gitLabLink &&
         facts.github?.gitLabCreate === true &&
-        (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'))
-    ) {
-        const disabled = remote.busy || verifyingFacts;
-        return (
-            <>
-                <Button
-                    variant="bordered"
-                    color="secondary"
-                    size="sm"
-                    className={styles.button}
-                    isDisabled={disabled}
-                    aria-label={m.desktop_workspace_create_merge_request()}
-                    tooltip={m.desktop_workspace_open_gitlab_to_create_a_merge_request()}
-                    tooltipPlacement="bottom"
-                    isPending={facts.creatingPullRequest}
-                    onPress={() => void execute('gitlab', gitLabLink)}
-                >
-                    <Text truncate>
-                        {facts.creatingPullRequest
-                            ? phase === 'push'
-                                ? m.desktop_workspace_pushing_origin()
-                                : m.desktop_workspace_opening_gitlab()
-                            : m.desktop_workspace_create_merge_request()}
-                    </Text>
-                    {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
-                </Button>
-            </>
-        );
-    }
-
-    const browserKind = gitlab ? 'gitlab' : 'github';
-    const browserLabel = m.desktop_git_request_create_at({ request: words.request, site: words.site });
-    const browserLink = gitlab ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
-    const browserAvailable = !!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled;
+        (facts.access === 'unsupported' || (gitlab && facts.access !== 'ready'));
+    const browserKind = gitlabFallback || gitlab ? 'gitlab' : 'github';
+    const browserLabel = gitlabFallback
+        ? m.desktop_workspace_create_merge_request()
+        : m.desktop_git_request_create_at({ request: words.request, site: words.site });
+    const browserLink = browserKind === 'gitlab' ? gitLabLink : gitHubPullRequestLink(status, facts.repo);
+    const browserAvailable =
+        gitlabFallback || (!!browserLink && mayPush(facts.github, browserKind) && facts.pullRequest.settled);
     const browserDisabled = remote.busy || verifyingFacts;
     const openBrowser = () => void execute(browserKind, browserLink);
-    const browserButton = browserAvailable && (
-        <Button
-            variant="bordered"
-            color="secondary"
-            size="sm"
-            className={styles.button}
-            aria-label={browserLabel}
-            tooltip={m.desktop_git_request_open_to_create({ request: words.request, site: words.site })}
-            tooltipPlacement="bottom"
-            isDisabled={browserDisabled}
-            onPress={openBrowser}
-        >
-            <Text truncate>
-                {facts.creatingPullRequest
-                    ? phase === 'push'
-                        ? m.desktop_workspace_pushing_origin()
-                        : `Opening ${words.site}`
-                    : m.desktop_git_request_create_at({ request: words.short, site: words.site })}
-            </Text>
-            {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
-        </Button>
-    );
-
-    if (!canGeneratePullRequest(facts)) {
-        return browserButton ? <>{browserButton}</> : null;
-    }
+    const browserProgress =
+        phase === 'push'
+            ? m.desktop_workspace_pushing_origin()
+            : gitlabFallback
+              ? m.desktop_workspace_opening_gitlab()
+              : openingSite;
+    const canGenerate = !gitlabFallback && canGeneratePullRequest(facts);
+    if (!canGenerate && !browserAvailable) return null;
 
     const pushUnverified =
         !verifyingFacts && pullRequestPushState(status) === 'push' && !mayPush(facts.github, 'generated');
@@ -367,6 +330,73 @@ export function CreatePullRequest({ facts }: { facts: PlaceFacts }) {
             creation.request.abort();
         } else void execute('generated');
     };
+
+    if (inMenu) {
+        return (
+            <>
+                {canGenerate && (
+                    <MenuItem
+                        id="generate-pull-request"
+                        text={generating ? stopLabel : generateLabel}
+                        aria-label={actionLabel}
+                        icon={<ProviderIcon size={14} aria-hidden="true" />}
+                        description={generating ? label : disabledReason}
+                        endAffix={
+                            !facts.creatingPullRequest && !disabledReason && commitCount ? (
+                                <Text variant="xs" color="secondary">
+                                    {commitCount}
+                                </Text>
+                            ) : undefined
+                        }
+                        isDisabled={disabled}
+                        onAction={generateOrStop}
+                    />
+                )}
+                {browserAvailable && (
+                    <MenuItem
+                        id="open-pull-request-form"
+                        text={browserLabel}
+                        aria-label={browserLabel}
+                        icon={<ArrowUpRight aria-hidden="true" />}
+                        description={facts.creatingPullRequest && !generating ? browserProgress : undefined}
+                        isDisabled={browserDisabled}
+                        onAction={openBrowser}
+                    />
+                )}
+                <MenuSeparator />
+            </>
+        );
+    }
+
+    if (!canGenerate) {
+        return (
+            <Button
+                variant="bordered"
+                color="secondary"
+                size="sm"
+                className={styles.button}
+                aria-label={browserLabel}
+                tooltip={
+                    gitlabFallback
+                        ? m.desktop_workspace_open_gitlab_to_create_a_merge_request()
+                        : m.desktop_git_request_open_to_create({ request: words.request, site: words.site })
+                }
+                tooltipPlacement="bottom"
+                isDisabled={browserDisabled}
+                isPending={gitlabFallback && facts.creatingPullRequest}
+                onPress={openBrowser}
+            >
+                <Text truncate>
+                    {facts.creatingPullRequest
+                        ? browserProgress
+                        : gitlabFallback
+                          ? browserLabel
+                          : m.desktop_git_request_create_at({ request: words.short, site: words.site })}
+                </Text>
+                {!facts.creatingPullRequest && <ArrowUpRight aria-hidden="true" />}
+            </Button>
+        );
+    }
 
     return (
         <GridList

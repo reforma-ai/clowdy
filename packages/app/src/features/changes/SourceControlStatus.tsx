@@ -152,6 +152,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     archivedBranch,
     pickerKey,
     onProblemPress,
+    showPullRequestActions,
 }: {
     facts: PlaceFacts;
     place: Place;
@@ -160,6 +161,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     archivedBranch?: string;
     pickerKey?: string;
     onProblemPress?: () => void;
+    showPullRequestActions?: boolean;
 }) {
     const status = facts.status.value;
     const branch = git?.gone ? archivedBranch : headName(status);
@@ -252,6 +254,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                         protectedBranch={place.folder.settings?.baseBranch}
                         folderPath={place.folder.path}
                         github={provider === 'GitHub' ? controls.github : undefined}
+                        showPullRequestActions={showPullRequestActions}
                     />
                     {problem &&
                         (onProblemPress ? (

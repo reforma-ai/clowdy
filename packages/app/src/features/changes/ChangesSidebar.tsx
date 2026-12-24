@@ -13,7 +13,6 @@ import { BranchStashEntry } from './BranchStash';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import styles from './ChangesSidebar.module.css';
 import { CommitBox } from './CommitBox';
-import { CreatePullRequest } from './CreatePullRequest';
 import { createRepositoryButton } from './changesActions';
 import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
 import { GitHubAccessCard } from './GitHubAccessCard';
@@ -29,8 +28,7 @@ import type { PlaceChanges } from './PlaceChanges';
 
 /**
  * The sidebar of the tab, at the right of the diffs: the checked-out branch, sync and comparison actions, the pull request, the stash of the current branch when it has one, and the commit box. The facts at the top open the menu
- * of Fetch, Pull and Push or Publish (`RemoteMenu`), and the pull request as the shared chip, or, while there is none, Create PR (`CreatePullRequest`), which creates a described pull request
- * once the branch is on origin. `toggle` is the button that hides the sidebar, at the end of its header.
+ * of Fetch, Pull, Push and PR creation (`RemoteMenu`). Existing pull requests use the shared chip. `toggle` hides the sidebar from its header.
  */
 type ChangesSidebarProps = {
     model: PlaceChanges;
@@ -127,8 +125,8 @@ const NativeChangesSidebar = observer(function NativeChangesSidebar({
                             git={git}
                             controls={controls}
                             archivedBranch={historyBranch}
+                            showPullRequestActions={!pr && !hasOpen}
                         />
-                        {!git?.gone && !offersRepository && !pr && !hasOpen && <CreatePullRequest facts={facts} />}
                         <BranchPullRequestList key={historyBranch} rows={displayRows} provider={gitlab} />
                         {!git?.gone && provider === 'GitHub' && (
                             <GitHubAccessCard facts={facts} controller={controls.github}>
