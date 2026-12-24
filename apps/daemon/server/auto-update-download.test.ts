@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { sha256, signManifest } from '../../desktop/src/main/bundleManifest';
 import { signServerManifest } from '../../desktop/src/main/serverManifest';
-import { downloadAutoUpdate } from './auto-update-download';
+import { discoverAutoUpdate, downloadAutoUpdate } from './auto-update-download';
 
 const keyPair = () =>
     generateKeyPairSync('ed25519', {
@@ -56,12 +56,13 @@ function serverManifest(version: number): string {
     );
 }
 
-function download(assets: Record<string, string>, skipThroughVersion = 0) {
+function download(assets: Record<string, string>, skipThroughVersion = 0, expectedVersion?: number) {
     return downloadAutoUpdate({
         source,
         arch: 'arm64',
         installedVersion: 40,
         skipThroughVersion,
+        expectedVersion,
         destination,
         request: async url => {
             const body = assets[url];
@@ -113,4 +114,76 @@ test('rejects and removes an archive whose bytes do not match the signed digest'
         rejected: true,
         retained: false,
     });
+});
+
+test('discovery reads signed metadata without requesting the package', async () => {
+    const candidate = await discoverAutoUpdate({
+        source,
+        arch: 'arm64',
+        installedVersion: 40,
+        skipThroughVersion: 0,
+        request: async url => {
+            if (url.endsWith('/download/ota/manifest.json')) return new Response(announcement(41));
+            if (url.endsWith('/download/server-41/server-manifest-41.json')) return new Response(serverManifest(41));
+            if (url.endsWith('.tar.gz')) throw new Error('Discovery requested an archive');
+            return new Response(null, { status: 404 });
+        },
+    });
+    expect(candidate && { version: candidate.version, protocol: candidate.protocol }).toEqual({
+        version: 41,
+        protocol: 3,
+    });
+});
+
+test('rejects a selected version superseded by a newer announcement', async () => {
+    await expect(
+        download(
+            {
+                [`${root}/download/ota/manifest.json`]: announcement(42),
+                [`${root}/download/server-42/server-manifest-42.json`]: serverManifest(42),
+            },
+            0,
+            41
+        )
+    ).rejects.toThrow('The selected server release is no longer available');
+    expect(await Bun.file(destination).exists()).toBe(false);
+});
+
+test('Dev server discovery and downloads use the independent signed server feed', async () => {
+    const update = await downloadAutoUpdate({
+        source: { ...source, channel: 'dev' },
+        arch: 'arm64',
+        installedVersion: 40,
+        skipThroughVersion: 0,
+        destination,
+        expectedVersion: 41,
+        request: async url => {
+            const assets: Record<string, string> = {
+                [`${root}/download/server-dev/manifest.json`]: announcement(41),
+                [`${root}/download/server-dev-41/server-manifest-41.json`]: serverManifest(41),
+                [`${root}/download/server-dev-41/clowdy-server-41-linux-arm64.tar.gz`]: payload,
+            };
+            if (!(url in assets)) throw new Error('Dev requested another feed');
+            return new Response(assets[url]);
+        },
+    });
+    expect(update).toEqual({ version: 41, protocol: 3 });
+    expect(await readFile(destination, 'utf8')).toBe(payload);
+});
+
+test('Dev discovery never falls back to Stable when its immutable server release is missing', async () => {
+    await expect(
+        discoverAutoUpdate({
+            source: { ...source, channel: 'dev' },
+            arch: 'arm64',
+            installedVersion: 40,
+            skipThroughVersion: 0,
+            request: async url => {
+                if (url === `${root}/download/server-dev/manifest.json`) return new Response(announcement(41));
+                if (url === `${root}/download/server-dev-41/server-manifest-41.json`)
+                    return new Response(null, { status: 404 });
+                throw new Error('Dev requested another feed');
+            },
+        })
+    ).rejects.toThrow('Release download failed (HTTP 404)');
 });

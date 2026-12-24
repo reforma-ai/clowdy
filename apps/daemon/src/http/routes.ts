@@ -24,6 +24,7 @@ import {
 import { z } from 'zod';
 
 import { readAutoUpdateSetting, writeAutoUpdateSetting } from '../../server/auto-update-setting';
+import { applyServerUpdate, checkServerUpdate } from '../../server/server-update';
 import {
     type ActorContext,
     actorKey,
@@ -154,6 +155,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/browser-settings$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
+    /^\/v1\/server-update$/,
     /^\/v1\/server-auto-update$/,
     /^\/v1\/pull-request-attribution$/,
     /^\/v1\/shutdown$/,
@@ -517,6 +519,29 @@ export function createRoutes(context: RouteContext): Route[] {
                     value,
                     chats: services.archiveRetention.preview(value),
                 } satisfies ArchiveRetentionPreview);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/server-update$/,
+            handle: async () => json(await checkServerUpdate()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/server-update$/,
+            handle: async request => {
+                const { version } = await readJson(
+                    request,
+                    z.strictObject({ version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) })
+                );
+                let result;
+                try {
+                    result = await applyServerUpdate(version);
+                } catch {
+                    throw unavailable('The selected server release cannot be installed');
+                }
+                if (!result) throw conflict('A server update is already running');
+                return json(result);
             },
         },
         {

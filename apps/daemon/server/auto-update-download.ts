@@ -43,27 +43,31 @@ async function manifestText(response: Response): Promise<string> {
     return Buffer.concat(chunks).toString('utf8');
 }
 
-/** Fetch stable announcements and verify the exact architecture archive before giving it to the upgrader. */
-export async function downloadAutoUpdate({
-    source: { repo, publicKey },
-    arch,
-    installedVersion,
-    skipThroughVersion,
-    destination,
-    request = fetch,
-}: {
+export interface DiscoveryOptions {
     source: ReleaseSource;
     arch: ServerArchitecture;
     installedVersion: number;
     skipThroughVersion: number;
-    destination: string;
     request?: (url: string, init: { signal: AbortSignal }) => Promise<Response>;
-}): Promise<{ version: number; protocol: number } | undefined> {
+}
+
+/** Discover a signed candidate without downloading its archive or changing the installation. */
+export async function discoverAutoUpdate({
+    source: { repo, publicKey, channel },
+    arch,
+    installedVersion,
+    skipThroughVersion,
+    request = fetch,
+}: DiscoveryOptions) {
     const root = `https://github.com/${repo}/releases`;
-    const signal = AbortSignal.timeout(300_000);
+    const signal = AbortSignal.timeout(20_000);
     const get = (url: string) => request(`${root}/${url}`, { signal });
+    const feeds =
+        channel === 'dev'
+            ? [`download/server-dev/${MANIFEST_FILE}`]
+            : [`download/ota/${MANIFEST_FILE}`, `latest/download/${MANIFEST_FILE}`];
     const announced = await Promise.all(
-        [`download/ota/${MANIFEST_FILE}`, `latest/download/${MANIFEST_FILE}`].map(async path => {
+        feeds.map(async path => {
             const response = await get(path);
             if (response.status === 404) {
                 await response.body?.cancel();
@@ -77,9 +81,9 @@ export async function downloadAutoUpdate({
 
     const { version, protocol } = release;
     const manifestName = serverManifestName(version);
-    let assets = `download/server-${version}`;
+    let assets = `download/${channel === 'dev' ? 'server-dev' : 'server'}-${version}`;
     let response = await get(`${assets}/${manifestName}`);
-    if (response.status === 404) {
+    if (response.status === 404 && channel !== 'dev') {
         await response.body?.cancel();
         assets = `download/v${release.minShell}`;
         response = await get(`${assets}/${manifestName}`);
@@ -88,6 +92,31 @@ export async function downloadAutoUpdate({
     const archive = manifest.archives[arch];
     if (archive.size > ARCHIVE_LIMIT) throw new Error('The server package is too large');
 
+    return { version, protocol, manifest, assets };
+}
+
+/** Recheck the announcement and verify the exact architecture archive before installation. */
+export async function downloadAutoUpdate({
+    destination,
+    expectedVersion,
+    ...options
+}: DiscoveryOptions & {
+    destination: string;
+    expectedVersion?: number;
+}): Promise<{ version: number; protocol: number } | undefined> {
+    const candidate = await discoverAutoUpdate(options);
+    if (expectedVersion !== undefined && candidate?.version !== expectedVersion)
+        throw new Error('The selected server release is no longer available');
+    if (!candidate) return undefined;
+    const { version, protocol, manifest, assets } = candidate;
+    const {
+        arch,
+        request = fetch,
+        source: { repo },
+    } = options;
+    const archive = manifest.archives[arch];
+    const signal = AbortSignal.timeout(300_000);
+    const get = (path: string) => request(`https://github.com/${repo}/releases/${path}`, { signal });
     const output = await open(destination, 'wx', 0o600);
     try {
         const hash = createHash('sha256');

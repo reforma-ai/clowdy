@@ -55,6 +55,8 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/mcp/oauth/finish', 'http'],
             ['POST', '/v1/mcp/oauth/sign-out', 'http'],
             ['GET', '/v1/git-auto-sync', 'http'],
+            ['GET', '/v1/server-update', 'http'],
+            ['POST', '/v1/server-update', 'http'],
             ['GET', '/v1/server-auto-update', 'http'],
             ['POST', '/v1/server-auto-update', 'http'],
             ['GET', '/v1/pull-request-attribution', 'http'],
@@ -825,4 +827,12 @@ describe('client state sync routes and bodies', () => {
             parseBackendWorkspaceBody('project-ui-order-put', JSON.stringify({ ...orderBody, collapsedFolders: [] }))
         ).toBeNull();
     });
+});
+
+test('server update apply accepts only a selected numeric version', () => {
+    expect(parseBackendWorkspaceBody('server-update-apply', '{"version":42}')).toBe('{"version":42}');
+    expect(
+        parseBackendWorkspaceBody('server-update-apply', '{"version":42,"url":"https://example.com/package"}')
+    ).toBeNull();
+    expect(parseBackendWorkspaceBody('server-update-apply', '{"version":-1}')).toBeNull();
 });

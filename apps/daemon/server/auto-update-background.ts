@@ -26,3 +26,40 @@ export function startBackgroundUpdates(): void {
     const queue = (minutes: number) => setTimeout(check, (minutes + Math.random() * 10) * 60_000).unref();
     queue(5);
 }
+
+/** A separate systemd unit survives stopping the daemon's cgroup during installation. */
+export function launchServerUpdate(serverDir: string, version: number, id: string) {
+    const command = [
+        join(serverDir, 'current/bin/clowdy-server'),
+        'server-update',
+        String(version),
+        id,
+        String(process.pid),
+    ];
+    const managed = process.env.CLOWDY_SERVER_BACKGROUND !== '1';
+    const argv = managed
+        ? [
+              'systemd-run',
+              '--user',
+              '--collect',
+              '--quiet',
+              `--unit=clowdy-server-update-${id}`,
+              '--setenv',
+              `CLOWDY_SERVER_DIR=${serverDir}`,
+              ...(process.env.CLOWDY_SERVER_ENV_FILE
+                  ? ['--setenv', `CLOWDY_SERVER_ENV_FILE=${process.env.CLOWDY_SERVER_ENV_FILE}`]
+                  : []),
+              '--',
+              ...command,
+          ]
+        : command;
+    const task = Bun.spawn(argv, {
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+        detached: true,
+        env: process.env,
+    });
+    task.unref();
+    return task;
+}

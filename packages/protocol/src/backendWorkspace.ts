@@ -124,6 +124,8 @@ export type BackendWorkspaceOperation =
     | 'agent-sign-in-terminal'
     | 'git-auto-sync-get'
     | 'git-auto-sync-set'
+    | 'server-update-get'
+    | 'server-update-apply'
     | 'server-auto-update-get'
     | 'server-auto-update-set'
     | 'pull-request-attribution-get'
@@ -275,6 +277,8 @@ export const BACKEND_WORKSPACE_LIVE_OPERATIONS = [
     'agent-sign-in-terminal',
     'git-auto-sync-get',
     'git-auto-sync-set',
+    'server-update-get',
+    'server-update-apply',
     'server-auto-update-get',
     'server-auto-update-set',
     'pull-request-attribution-get',
@@ -338,6 +342,7 @@ const BYTE_BODIES = new Set<BackendWorkspaceOperation>([
 ]);
 
 const JSON_BODIES = [
+    'server-update-apply',
     'workspace-command',
     'fs-folder',
     'fs-move',
@@ -407,6 +412,8 @@ export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperatio
 }
 
 const SLOW = new Set<BackendWorkspaceOperation>([
+    'server-update-get',
+    'server-update-apply',
     'server-start',
     'server-stop',
     'agent-models',
@@ -742,6 +749,8 @@ const SHAPES: Shape[] = [
     shape('agent-sign-in-terminal', 'POST', `/v1/agents/${ID_TEXT}/sign-in-terminal`, {}, [], 'http', true),
     shape('git-auto-sync-get', 'GET', '/v1/git-auto-sync', {}, [], 'http', true),
     shape('git-auto-sync-set', 'POST', '/v1/git-auto-sync', {}, [], 'http', true),
+    shape('server-update-get', 'GET', '/v1/server-update', {}, [], 'http', true),
+    shape('server-update-apply', 'POST', '/v1/server-update', {}, [], 'http', true),
     shape('server-auto-update-get', 'GET', '/v1/server-auto-update', {}, [], 'http', true),
     shape('server-auto-update-set', 'POST', '/v1/server-auto-update', {}, [], 'http', true),
     shape('pull-request-attribution-get', 'GET', '/v1/pull-request-attribution', {}, [], 'http', true),
@@ -1015,6 +1024,7 @@ const BODIES = {
         .strictObject({ cols: z.number(), rows: z.number() })
         .refine(value => isTerminalSize(value.cols, value.rows)),
     'git-auto-sync-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    'server-update-apply': z.strictObject({ version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
     'server-auto-update-set': z.strictObject({ enabled: z.boolean() }),
     'pull-request-attribution-set': z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
     'github-install': z.strictObject({ tool: z.enum(GITHUB_TOOL_IDS) }),

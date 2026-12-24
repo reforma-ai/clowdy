@@ -1,0 +1,75 @@
+# Dev release channel and unified server updates
+
+The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the same managed Linux update controls over SSH and Cloud.
+
+## Decisions
+
+- Publish the current head of `next` once a day at 06:23 UTC and on demand. Build OTA bundles and Linux x64 and arm64 packages. Skip repeat runs of the same revision and keep the alpha backend deployment independent.
+- Keep Stable as the default. Dev uses a dedicated signing key and the `ota-dev` desktop feed. Linux packages use a separate moving `server-dev` announcement and immutable `server-dev-<version>` prereleases. A host or SSH bootstrap can find the latest Dev Linux package even when desktop OTA is ineligible. Both moving feeds use signed `manifest.json`. A release source has an optional `channel: 'dev'`. Its absence means Stable and preserves existing installations. Neither signing key is available to the build step.
+- Use the count of all commits reachable from the release commit for new bundles in both channels. A later Stable merge containing a published Dev commit can advance past it. Preserve existing immutable releases and their manifests. The desktop must never start a lower bundle against a database left by a newer daemon.
+- Keep the current shell compatibility gate. An incompatible change can still publish Linux packages. A compatible desktop shell must include the selector and public key once through the existing regular release process. The scheduled workflow never builds or publishes a desktop shell.
+- Add Stable and Dev under Release channel in About. The chosen feed serves automatic and manual OTA checks. Reuse the existing apply-on-relaunch path. Returning to Stable may wait for a compatible version that can safely supersede a running Dev bundle.
+- The installed Linux release selects the server's channel. Both SSH and Cloud use the host's signed release discovery and updater. Initial SSH setup still supplies a signed Linux package. Retire desktop-local compilation of server packages. Existing source installations are unsupported by the managed updater until replaced by a supported package.
+- Check and apply are separate. Check uses metadata and works regardless of the Automatic updates toggle. Apply takes the candidate version the user selected, verifies the advertised release again, uses the existing lock and idle admission and reports its outcome across a daemon restart. Automatic updates still control periodic installation.
+
+## Stage 1 — Server updater API
+
+**Task** `CLO-883`
+
+**Depends on** None
+
+- [ ] Split signed candidate discovery from download and installation and keep periodic updates on the shared path.
+- [ ] Expose owner-only check and apply operations through the daemon and its Cloud workspace transport. Use `GET /v1/server-update` for installed and available versions plus persisted update state, and `POST /v1/server-update` with the selected numeric `version` for explicit apply. Return unsupported distinctly and report busy, running, successful and failed operations.
+- [ ] Reuse the existing installer, admission lock and rollback and ensure its process survives restarting the daemon. Keep Cloud authorization at least as restrictive as the existing preference and keep internal preparation local-only.
+
+**Files** `apps/daemon/server/auto-update-download.ts`, `apps/daemon/server/clowdy-server.sh`, `apps/daemon/server/ctl.ts`, `apps/daemon/src/http/routes.ts` and the server update route authorization and protocol entries in `packages/protocol/src/api.ts` and `packages/protocol/src/backendWorkspace.ts`. Reuse focused daemon and server tests.
+
+**Verify** Run focused daemon/server tests for metadata-only discovery, candidate validation, local and Cloud authorization, idle admission and update results.
+
+**Commits** None yet.
+
+## Stage 2 — Dev release publication
+
+**Task** `CLO-886`
+
+**Depends on** None for publication. Integrate host feed discovery with Stage 1 before delivery.
+
+- [ ] Add the scheduled and manually dispatched workflow with a checkout of `next`, a separate Dev signing and publishing flow, and an early no-op when the revision is already published.
+- [ ] Extend release source validation and signed package verification for the Dev feed. Keep existing Stable archives and release tags readable. Do not run the shell build or publish a Latest release.
+- [ ] Document the Dev environment settings, immutable artifact retention and shell compatibility gating.
+
+**Files** `.github/workflows/release-dev.yml` (create), `.github/workflows/release-shell.yml` for the Dev public-key setting in the normal shell release, `apps/desktop/scripts/bundle.ts`, `apps/desktop/scripts/publish-ota.ts`, `apps/desktop/scripts/publish-ota-server.ts`, `apps/daemon/server/auto-update-setting.ts`, `apps/desktop/RELEASING.md` and focused release tests. Stage 1 owns the downloader implementation until its interface is integrated.
+
+**Verify** Focused release tests and a dry-run using test keys. Validate workflow YAML, Dev/Stable key isolation, candidate architecture and immutable tags. Do not publish real releases from this worktree.
+
+**Commits** None yet.
+
+## Stage 3 — Desktop Release channel and SSH bootstrap
+
+**Task** `CLO-885`
+
+**Depends on** Stage 2
+
+- [ ] Persist and expose a Stable or Dev choice in About. Verify bundles from the selected feed with its own key and retain the running version floor and existing rollback behavior on channel changes.
+- [ ] Use published Linux artifacts for initial SSH installation. Remove local source build from the desktop flow. Keep the existing standalone project build and install tooling.
+
+**Files** `apps/desktop/src/main/ota.ts`, `apps/desktop/src/main/releaseConfig.ts`, `apps/desktop/src/main/index.ts`, desktop main and preload update bridge, `apps/desktop/src/main/remote/packages.ts`, `apps/desktop/src/main/remote/install.ts`, `apps/desktop/src/main/remote/devPackage.ts`, `packages/app/src/features/settings/AboutPage.tsx` and focused tests.
+
+**Verify** Focused desktop OTA and About tests plus an isolated candidate build. Cover switching back to Stable, persisted preference, signing keys and no unsafe downgrade.
+
+**Commits** None yet.
+
+## Stage 4 — Common SSH and Cloud controls
+
+**Task** `CLO-884`
+
+**Depends on** Stages 1 and 3
+
+- [ ] Route check, update and preference controls through one UI to the host updater. Prefer the direct route for a connected SSH/Cloud device and retain Cloud as its other route. Pure SSH and pure Cloud use the same availability and progress states.
+- [ ] Report unsupported hosts with a reason, reconcile the result after reboot and document current availability. Preserve the running Dev checkout, existing Cloud permissions and connections.
+
+**Files** `packages/app/src/features/backends/ServerAutoUpdateMenu.tsx`, `packages/app/src/features/backends/MachinesPage.tsx`, `packages/app/src/features/backends/RemoteMachineSshRow.tsx`, desktop remote service and IPC, supported locales, `README.md` and `CHANGELOG.md`.
+
+**Verify** Focused device tests, authorized Cloud integration, signed Linux package checks and isolated desktop build. Record any behavior that requires a shell release, published Dev artifacts or live verification.
+
+**Commits** None yet.

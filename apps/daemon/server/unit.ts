@@ -121,7 +121,7 @@ export function renderUnit({
         // Closes the data folder to everyone else before every start, also after the account moved it with CLOWDY_DATA_DIR in its settings file; a
         // failure here (a folder that is not the account's) prevents the daemon from starting.
         `ExecStartPre=${systemdWord(join(current, 'bin/clowdy-server'))} prepare-data`,
-        `ExecStart=${managedServerEnvironment(serverDir)} ${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/main.js'))}`,
+        `ExecStart=${managedServerEnvironment(serverDir, envFile)} ${systemdWord(join(current, 'bun/bun'))} ${systemdWord(join(current, 'daemon/main.js'))}`,
         // This also installs the timer when an older clowdy-server upgraded to this package and wrote its new daemon unit.
         `ExecStartPost=-${managedServerEnvironment(serverDir, envFile)} ${systemdWord(join(current, 'bin/clowdy-server'))} auto-update setup`,
         environment('CLOWDY_SYSTEM_SKILLS_DIR', join(current, 'system-skills')),

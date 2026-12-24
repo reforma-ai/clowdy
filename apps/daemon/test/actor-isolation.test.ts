@@ -442,6 +442,8 @@ describe('daemon actor isolation (Stage B1)', () => {
                 return error;
             }
         };
+        expect(await call('GET', '/v1/server-update', bob)).toMatchObject({ code: 'unauthorized' });
+        expect(await call('POST', '/v1/server-update', bob, { version: 42 })).toMatchObject({ code: 'unauthorized' });
 
         // Owner-only endpoints refuse non-owners with unauthorized.
         expect(await call('GET', '/v1/power', bob)).toMatchObject({ code: 'unauthorized' });

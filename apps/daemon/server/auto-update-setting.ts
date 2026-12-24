@@ -8,14 +8,16 @@ const SETTING_FILE = 'auto-update';
 export interface ReleaseSource {
     repo: string;
     publicKey: string;
+    channel?: 'dev';
 }
 
-export function validateReleaseSource({ repo, publicKey }: ReleaseSource): ReleaseSource {
+export function validateReleaseSource({ repo, publicKey, channel }: ReleaseSource): ReleaseSource {
     if (!/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/i.test(repo)) throw new Error('Invalid release repository');
+    if (channel !== undefined && channel !== 'dev') throw new Error('Invalid release channel');
     const key = createPublicKey(publicKey);
     if (key.asymmetricKeyType !== 'ed25519' || !publicKey.startsWith('-----BEGIN PUBLIC KEY-----'))
         throw new Error('Invalid Ed25519 release public key');
-    return { repo, publicKey: key.export({ type: 'spki', format: 'pem' }).toString() };
+    return { repo, publicKey: key.export({ type: 'spki', format: 'pem' }).toString(), ...(channel ? { channel } : {}) };
 }
 
 function optionalFile(path: string): Promise<string | undefined> {
