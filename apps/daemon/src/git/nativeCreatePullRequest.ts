@@ -11,10 +11,10 @@ import { PullRequestDescriptionError } from '../providers/prDescription';
 import { PULL_REQUEST_ATTRIBUTION } from '../runs/prompts';
 import { parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString } from './pullRequestRollup';
+import { checkCreateRepository, checkRequestDestination, pullRequestBaseName } from './pullRequestTarget';
 import { workingTreeRoot } from './state';
-import { commitAt, mergeBaseOf } from './status';
 
-import type { GitHubRepo } from '@clowdy/protocol';
+import type { GitHubRepo, GitPullRequestCreateTarget } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Glab } from '../gitlab/glab';
@@ -46,7 +46,7 @@ interface HostApi {
     /** `GitHub`, `GitLab`: for the words of an error. */
     name: string;
     /** The commit a branch of the repository is at on the host. */
-    branchCommit(branch: string): Promise<string | undefined>;
+    branchCommit(branch: string, exact?: true): Promise<string | undefined>;
     /** How many open pull requests (merge requests) come from the branch. */
     openCount(branch: string): Promise<number>;
     /** Creates it and gives its page. */
@@ -99,10 +99,11 @@ function gitHubApi(repo: GitHubRepo, place: Place, signal: AbortSignal): HostApi
 
     return {
         name: 'GitHub',
-        branchCommit: async branch =>
-            asString(
-                asObject(asObject(await api([`${path}/git/ref/heads/${encodeURIComponent(branch)}`]))?.object)?.sha
-            ),
+        branchCommit: async (branch, exact) => {
+            const result = asObject(await api([`${path}/git/ref/heads/${encodeURIComponent(branch)}`]));
+            if (exact && result?.ref !== `refs/heads/${branch}`) return undefined;
+            return asString(asObject(result?.object)?.sha);
+        },
         openCount: async branch => {
             const pulls = await api([
                 `${path}/pulls?state=open&head=${encodeURIComponent(`${repo.owner}:${branch}`)}&per_page=100`,
@@ -160,14 +161,13 @@ function gitLabApi(glab: Pick<Glab, 'api'>, repo: GitHubRepo, signal: AbortSigna
     return {
         name: 'GitLab',
         // A branch GitLab does not have is one that was not published.
-        branchCommit: async branch =>
-            asString(
-                asObject(
-                    asObject(
-                        await api([`projects/${id}/repository/branches/${encodeURIComponent(branch)}`], false, true)
-                    )?.commit
-                )?.id
-            ),
+        branchCommit: async (branch, exact) => {
+            const result = asObject(
+                await api([`projects/${id}/repository/branches/${encodeURIComponent(branch)}`], false, true)
+            );
+            if (exact && result?.name !== branch) return undefined;
+            return asString(asObject(result?.commit)?.id);
+        },
         openCount: async branch => {
             const open = await api([
                 `projects/${id}/merge_requests?state=opened&source_branch=${encodeURIComponent(branch)}&per_page=100`,
@@ -234,13 +234,14 @@ export class CreatePullRequests {
 
     async create(
         place: Place,
-        target: { branch: string; commit: string; base: { name: string; commit: string }; attribution?: boolean },
+        target: GitPullRequestCreateTarget,
         requestSignal: AbortSignal,
         current: () => Promise<{ place: Place; options: BaseOptions }> = async () => ({ place, options: {} })
     ): Promise<{ url: string }> {
         const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
         signal.throwIfAborted();
         if (!(await workingTreeRoot(place.path))) throw invalid('Choose a repository');
+        if (target.destination) await checkRequestDestination(place.path, target.base.name);
         const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
         const repo = address && parseRemote(address);
         if (repo && repo.host !== 'github.com' && !this.gitlab?.hosts.isRegistered?.(repo)) {
@@ -248,7 +249,8 @@ export class CreatePullRequests {
             signal.throwIfAborted();
         }
         const gitlab = repo && this.gitlab?.hosts.holds(repo);
-        if (!repo || (!gitlab && remoteAccess(repo))) throw invalid('Add a supported GitHub origin remote');
+        if (!address || !repo || (!gitlab && remoteAccess(repo))) throw invalid('Add a supported GitHub origin remote');
+        checkCreateRepository(address, repo, target);
         const noun = gitlab ? 'merge request' : 'PR';
         const key = `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.name.toLowerCase()}\0${target.branch}`;
         if (this.#running.has(key)) throw conflict(`A ${noun} is already being created for this branch`);
@@ -269,17 +271,17 @@ export class CreatePullRequests {
                 const fresh = await current();
                 if (
                     fresh.place.path !== place.path ||
-                    fresh.place.folder.settings?.baseBranch !== configuredBase ||
-                    fresh.place.workspace?.base !== workspaceBase ||
-                    fresh.place.workspace?.comparisonBase !== comparisonBase ||
-                    fresh.options.base !== hint
+                    (!target.destination &&
+                        (fresh.place.folder.settings?.baseBranch !== configuredBase ||
+                            fresh.place.workspace?.base !== workspaceBase ||
+                            fresh.place.workspace?.comparisonBase !== comparisonBase ||
+                            fresh.options.base !== hint))
                 )
                     throw conflict('The comparison base changed; refresh and try again');
-                const [branch, commit, currentAddress, comparison, refs, pulls] = await Promise.all([
+                const [branch, commit, currentAddress, refs, pulls] = await Promise.all([
                     gitAnswer(place.path, ['branch', '--show-current']),
                     gitAnswer(place.path, ['rev-parse', '--verify', 'HEAD']),
                     gitAnswer(place.path, ['remote', 'get-url', 'origin']),
-                    mergeBaseOf(fresh.place, fresh.options),
                     host.branchCommit(target.branch),
                     host.openCount(target.branch),
                 ]);
@@ -287,28 +289,13 @@ export class CreatePullRequests {
                     throw conflict('The branch or remote changed; refresh and try again');
                 if (refs !== target.commit) throw conflict(`Publish the current branch before creating a ${noun}`);
                 if (pulls > 0) throw conflict(`A ${noun} already exists for this branch; refresh Changes`);
-                if (
-                    comparison.state !== 'ready' ||
-                    comparison.name !== target.base.name ||
-                    comparison.commit !== target.base.commit
-                )
-                    throw conflict('The comparison base changed; refresh and try again');
-                const baseName = comparison.name.startsWith('origin/') ? comparison.name.slice(7) : comparison.name;
-                const localRef = comparison.name.startsWith('origin/')
-                    ? `refs/remotes/${comparison.name}`
-                    : `refs/heads/${comparison.name}`;
-                if (
-                    comparison.name.startsWith('origin/') &&
-                    (await commitAt(place.path, `refs/heads/${comparison.name}`))
-                )
-                    throw invalid('Choose an unambiguous comparison base');
-                if (!baseName || (await commitAt(place.path, localRef)) !== comparison.commit)
-                    throw invalid('Choose a local or origin branch as the comparison base');
-                if (baseName === target.branch) throw invalid('Choose a branch other than the comparison base');
-                const baseCommit = await host.branchCommit(baseName);
+                const baseName = await pullRequestBaseName(fresh, target);
+                const baseCommit = await host.branchCommit(baseName, target.destination);
+                if (target.destination && baseCommit !== target.base.commit)
+                    throw conflict('The destination branch changed; refresh and try again');
                 if (!baseCommit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseCommit))
                     throw unavailable(`${host.name}'s base branch couldn't be read`);
-                if (baseCommit !== comparison.commit)
+                if (baseCommit !== target.base.commit)
                     throw conflict(`The comparison base differs from ${host.name}; sync it before creating a ${noun}`);
                 return { branch: baseName, commit: baseCommit };
             };
@@ -354,25 +341,24 @@ export class CreatePullRequests {
             const latest = await current();
             if (
                 latest.place.path !== place.path ||
-                latest.place.folder.settings?.baseBranch !== configuredBase ||
-                latest.place.workspace?.base !== workspaceBase ||
-                latest.place.workspace?.comparisonBase !== comparisonBase ||
-                latest.options.base !== hint
+                (!target.destination &&
+                    (latest.place.folder.settings?.baseBranch !== configuredBase ||
+                        latest.place.workspace?.base !== workspaceBase ||
+                        latest.place.workspace?.comparisonBase !== comparisonBase ||
+                        latest.options.base !== hint))
             )
                 throw conflict('The comparison base changed; refresh and try again');
             const [latestBranch, latestCommit, latestAddress, latestBase] = await Promise.all([
                 gitAnswer(place.path, ['branch', '--show-current']),
                 gitAnswer(place.path, ['rev-parse', '--verify', 'HEAD']),
                 gitAnswer(place.path, ['remote', 'get-url', 'origin']),
-                mergeBaseOf(latest.place, latest.options),
+                pullRequestBaseName(latest, target),
             ]);
             if (
                 latestBranch !== target.branch ||
                 latestCommit !== target.commit ||
                 latestAddress !== address ||
-                latestBase.state !== 'ready' ||
-                latestBase.name !== target.base.name ||
-                latestBase.commit !== target.base.commit
+                latestBase !== base.branch
             )
                 throw conflict('The branch or comparison base changed; refresh and try again');
             const url = await host.create({

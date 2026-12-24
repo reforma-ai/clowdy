@@ -512,6 +512,18 @@ export interface GitPullRequest {
     checks: GitChecks;
 }
 
+/** The pinned source and base for generating a pull request or merge request. */
+export interface GitPullRequestCreateTarget {
+    branch: string;
+    commit: string;
+    base: { name: string; commit: string };
+    attribution?: boolean;
+    /** Use the explicitly selected local branch and its published tip, rather than the current comparison. */
+    destination?: true;
+    /** The forge repository shown when this destination was chosen. Required for an explicit destination. */
+    expectedRepository?: GitHubRepo;
+}
+
 /**
  * What `GET /v1/projects/:id/git/pull-request` says of a place: that it is no repository, or whether GitHub can be asked and the pull request of its branch. `repo` is there
  * whenever `origin` names one, also when `access` says `gh` is missing or not signed in (the app tells the person which host to sign in to). A branch with no pull request,
@@ -533,6 +545,8 @@ export type GitPullRequestInfo =
               local: boolean;
               protection?: 'protected' | 'unprotected' | 'local';
           };
+          /** The exact branch requested with the destination query. Its commit is set only when the local and published tips agree. */
+          requestDestination?: { name: string; commit?: string; protection?: 'protected' | 'unprotected' };
           /** All effective origin push URLs name the same GitLab project as its fetch URL: the app may push before it opens GitLab's form or creates the merge request. */
           gitLabCreate?: true;
           /** `origin` is on a GitLab host (GitLab.com or a self-managed host the user added): the pull request is a merge request, read through `glab`. Absent: GitHub. */
@@ -690,6 +704,8 @@ export interface GitUpdateRequest extends GitRemoteRequest {
 /** A push following a commit can require the checkout to still be on that commit and branch. */
 export interface GitPushRequest extends GitRemoteRequest {
     expectedHead?: { branch: string; commit: string };
+    /** A push done to prepare a pull request must reach this repository. */
+    expectedRepository?: GitHubRepo;
 }
 
 /** Sync uses the current checkout unless a completed merge names its destination checkout and tip. */

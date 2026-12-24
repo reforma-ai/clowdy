@@ -241,6 +241,7 @@ withStandIns('GitLab merge request of a branch', () => {
         const machine = new GitLabStandIn();
         const { path, place } = repoOn('git@gitlab.com:acme/platform/app.git');
         git(path, 'branch', 'release/next', 'main');
+        const tip = git(path, 'rev-parse', 'release/next');
         place.folder.settings = { baseBranch: 'release/next' };
         machine.signIn('gitlab.com');
         machine.reply('gitlab.com', LIST(NESTED), []);
@@ -248,12 +249,13 @@ withStandIns('GitLab merge request of a branch', () => {
         machine.reply('gitlab.com', `projects/${NESTED}/repository/branches/release%2Fnext`, {
             name: 'release/next',
             protected: true,
+            commit: { id: tip },
         });
 
-        expect(await machine.pullRequests.read(place, true)).toMatchObject({
+        expect(await machine.pullRequests.read(place, true, 'release/next')).toMatchObject({
             provider: 'gitlab',
             defaultBranch: 'main',
-            comparisonBranch: { name: 'release/next', local: true, protection: 'protected' },
+            requestDestination: { name: 'release/next', commit: tip, protection: 'protected' },
         });
     });
 

@@ -91,6 +91,31 @@ withStandIns('creating a GitLab merge request', () => {
         ]);
     });
 
+    test('posts to the published destination explicitly chosen for the merge request', async () => {
+        git(path, 'branch', 'release/next', base);
+        gitlab.reply('gitlab.com', `projects/${PROJECT}/repository/branches/release%2Fnext`, {
+            name: 'release/next',
+            commit: { id: base },
+        });
+        const configured = place();
+        configured.folder.settings = { baseBranch: 'main' };
+
+        await service().create(
+            configured,
+            {
+                ...target(),
+                destination: true,
+                base: { name: 'release/next', commit: base },
+                expectedRepository: { host: 'gitlab.com', owner: 'acme/platform', name: 'app' },
+            },
+            new AbortController().signal
+        );
+        expect(gitlab.posts()).toEqual([
+            expect.objectContaining({ fields: expect.objectContaining({ target_branch: 'release/next' }) }),
+        ]);
+        expect(configured.folder.settings.baseBranch).toBe('main');
+    });
+
     test('checks only the repository host before creating an MR on a discovered instance', async () => {
         const host = 'git.example.org';
         const url = `https://${host}/acme/platform/app/-/merge_requests/3`;

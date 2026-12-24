@@ -89,6 +89,7 @@ import { GitAvatarCache } from '../git/avatar';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
 import { placeHistory } from '../git/history';
+import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
@@ -250,15 +251,23 @@ const gitPublishBody = gitRemoteBody.extend({
     namespace: z.string().max(1000).optional(),
 });
 const gitCommitHash = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const gitExpectedRepository = z.object({
+    host: z.string().min(1).max(255),
+    owner: z.string().min(1).max(512),
+    name: z.string().min(1).max(255),
+});
 const gitPushBody = gitRemoteBody.extend({
     expectedHead: z.object({ branch: z.string().min(1), commit: gitCommitHash }).optional(),
     syncBase: z.boolean().optional(),
+    expectedRepository: gitExpectedRepository.optional(),
 });
 const gitCreatePullRequestBody = gitRemoteBody.extend({
     branch: z.string().min(1).max(250),
     commit: gitCommitHash,
     base: z.object({ name: z.string().min(1).max(250), commit: gitCommitHash }),
     attribution: z.boolean().optional(),
+    destination: z.literal(true).optional(),
+    expectedRepository: gitExpectedRepository.optional(),
 });
 const gitSyncBase = gitRemoteBody.extend({ branch: z.string().min(1).max(250) });
 const gitSyncBody = z.union([
@@ -1150,8 +1159,22 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request$/,
-            handle: async (request, url, [id]) =>
-                json(await services.pullRequests.read(gitPlaceOf(id, url, actorOf(request)), true)),
+            handle: async (request, url, [id]) => {
+                const place = gitPlaceOf(id, url, actorOf(request));
+                const destination = url.searchParams.get('destination') ?? undefined;
+                if (destination !== undefined) await checkRequestDestination(place.path, destination);
+                const info = await services.pullRequests.read(
+                    place,
+                    true,
+                    destination,
+                    url.searchParams.get('destinationFresh') === '1'
+                );
+                return json(
+                    destination !== undefined && info.isRepository && !info.requestDestination
+                        ? { ...info, requestDestination: { name: destination } }
+                        : info
+                );
+            },
         },
         {
             method: 'GET',
@@ -1604,7 +1627,7 @@ export function createRoutes(context: RouteContext): Route[] {
                         const remote = services.gitRemote;
                         return json(
                             action === 'push'
-                                ? await remote.push(place, body.expectedHead)
+                                ? await remote.push(place, body.expectedHead, body.expectedRepository)
                                 : action === 'update'
                                   ? await remote.update(
                                         place,

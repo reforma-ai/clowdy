@@ -1920,18 +1920,18 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
     const json = async <T>(response: Response) => (await response.json()) as T;
 
     test('reads protection for the current comparison branch, separately from the PR for HEAD', async () => {
-        const { path, main } = repoOn();
+        const { path, main, head } = repoOn();
         git(path, 'branch', 'release/next', main);
         const { project } = h.ok('project.add', { folders: [path] });
         const folderId = project.folders[0].id;
         const selectBase = (baseBranch: string) =>
             h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch } });
-        const read = async () =>
-            json(await h.fetch(`/v1/projects/${project.id}/git/pull-request?folderId=${folderId}`));
+        const read = async (query = '') =>
+            json(await h.fetch(`/v1/projects/${project.id}/git/pull-request?folderId=${folderId}${query}`));
         gh.reply('feature', { body: graphql([], 'main') });
         gh.route('GET', '/repos/acme/app/branches/main', { body: { name: 'main', protected: true } });
         gh.route('GET', '/repos/acme/app/branches/release%2Fnext', {
-            body: { name: 'release/next', protected: false },
+            body: { name: 'release/next', protected: false, commit: { sha: main } },
         });
 
         selectBase('main');
@@ -1939,6 +1939,26 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
             defaultBranch: 'main',
             comparisonBranch: { name: 'main', local: true, protection: 'protected' },
         });
+        expect(await read('&destination=release%2Fnext')).toMatchObject({
+            defaultBranch: 'main',
+            requestDestination: { name: 'release/next', commit: main, protection: 'unprotected' },
+        });
+        gh.route('GET', '/repos/acme/app/branches/release%2Fnext', {
+            body: { name: 'release/next', protected: false, commit: { sha: head } },
+        });
+        const fresh = async () =>
+            (await read('&destination=release%2Fnext&destinationFresh=1')) as Extract<
+                GitPullRequestInfo,
+                { isRepository: true }
+            >;
+        expect((await fresh()).requestDestination).toEqual({ name: 'release/next', protection: 'unprotected' });
+        git(path, 'update-ref', 'refs/heads/release/next', head);
+        expect((await fresh()).requestDestination).toEqual({
+            name: 'release/next',
+            commit: head,
+            protection: 'unprotected',
+        });
+        git(path, 'update-ref', 'refs/heads/release/next', main);
         selectBase('release/next');
         expect(await read()).toMatchObject({
             defaultBranch: 'main',

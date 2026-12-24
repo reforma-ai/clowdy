@@ -22,12 +22,7 @@ import {
     githubHistoryQuery,
     readRecentBranchPullRequests,
 } from './branchPullRequestHistory';
-import {
-    BranchProtectionReads,
-    branchProtectionOf,
-    PROTECTION_TIMEOUT_MS,
-    withComparisonBranch,
-} from './comparisonBranch';
+import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
@@ -218,7 +213,7 @@ export class PullRequests {
     readonly #github: GitHubTokens;
     readonly #access: TtlCache<GitHubAccess>;
     readonly #answers: TtlCache<GitPullRequestInfo>;
-    readonly #branchProtection: BranchProtectionReads;
+    readonly #forgeBranches: ForgeBranchReads;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
     readonly #historySlots = new Slots(HISTORY_READ_CONCURRENCY);
     readonly #badgeSlots = new Slots(HISTORY_READ_CONCURRENCY);
@@ -233,7 +228,7 @@ export class PullRequests {
         this.#api = new GitHubApi({ tokens: github, ...(fetch && { fetch }) });
         this.#access = new TtlCache({ limit: keep, now });
         this.#answers = new TtlCache({ limit: keep, now });
-        this.#branchProtection = new BranchProtectionReads(now, keep);
+        this.#forgeBranches = new ForgeBranchReads(now, keep);
         this.#historyAnswers = new TtlCache({ limit: keep, now });
         this.#hints = new TtlCache({ limit: keep, now });
     }
@@ -252,7 +247,7 @@ export class PullRequests {
         this.options.native?.clearModeCache();
         this.#access.clear();
         this.#answers.clear();
-        this.#branchProtection.clear();
+        this.#forgeBranches.clear();
         this.#historyAnswers.clear();
         this.#hints.clear();
     }
@@ -458,9 +453,14 @@ export class PullRequests {
     }
 
     /** What GitHub says of the place's branch (`GET .../git/pull-request`): see `GitPullRequestInfo`. */
-    async read(place: Place, includeComparison = false): Promise<GitPullRequestInfo> {
+    async read(
+        place: Place,
+        includeComparison = false,
+        destination?: string,
+        destinationFresh = false
+    ): Promise<GitPullRequestInfo> {
         if (this.options.native && !(await this.options.useApp!(place)))
-            return this.options.native.read(place, includeComparison);
+            return this.options.native.read(place, includeComparison, destination, destinationFresh);
         const cwd = place.path;
         const generation = this.#modeGeneration;
         const answer = (cwd: string, info: GitPullRequestInfo, branch?: string) =>
@@ -530,28 +530,35 @@ export class PullRequests {
             }
         );
 
-        return withComparisonBranch(
+        return withBranchInfo(
             answer(cwd, { ...info, ...(info.isRepository && info.access === 'ready' && browser) }, branch),
             place,
             branch,
             includeComparison,
             info.isRepository && info.access === 'ready'
-                ? name =>
-                      this.#branchProtection.read(repo, name, branchName => {
-                          const signal = gitReadSignal();
-                          const timeout = AbortSignal.timeout(PROTECTION_TIMEOUT_MS);
-                          return this.#api.repository(
-                              repo.owner,
-                              repo.name,
-                              async call => {
-                                  const path = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/branches/${encodeURIComponent(branchName)}`;
-                                  const result = await call('GET', path);
-                                  return branchProtectionOf(branchName, result.status, result.body);
-                              },
-                              signal ? AbortSignal.any([signal, timeout]) : timeout
-                          );
-                      })
-                : undefined
+                ? (name, fresh) =>
+                      this.#forgeBranches.read(
+                          repo,
+                          name,
+                          branchName => {
+                              const signal = gitReadSignal();
+                              const timeout = AbortSignal.timeout(PROTECTION_TIMEOUT_MS);
+                              return this.#api.repository(
+                                  repo.owner,
+                                  repo.name,
+                                  async call => {
+                                      const path = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/branches/${encodeURIComponent(branchName)}`;
+                                      const result = await call('GET', path);
+                                      return forgeBranchOf(branchName, result.status, result.body);
+                                  },
+                                  signal ? AbortSignal.any([signal, timeout]) : timeout
+                              );
+                          },
+                          fresh
+                      )
+                : undefined,
+            destination,
+            destinationFresh
         );
     }
 

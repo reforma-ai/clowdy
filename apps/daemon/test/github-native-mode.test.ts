@@ -17,6 +17,7 @@ function fixture() {
     const git = (...args: string[]) => {
         const result = spawnSync('git', args, { cwd, env });
         if (result.status !== 0) throw new Error('Fixture git failed');
+        return result.stdout.toString().trim();
     };
     git('init', '-q');
     git('remote', 'add', 'origin', 'git@github.com:acme/app.git');
@@ -198,13 +199,14 @@ test.skipIf(process.platform === 'win32')('native GitHub access reads comparison
     commit('Base');
     f.git('checkout', '-qb', 'feature');
     commit('Feature');
+    const publishedTip = f.git('rev-parse', 'refs/heads/release/next');
     writeFileSync(
         join(bin, 'gh'),
         `#!/bin/sh
 case "$*" in
     --version|'auth status'*) exit 0 ;;
     'api graphql'*) printf '%s\\n' '{"data":{"repository":{"defaultBranchRef":{"name":"release/next"},"pullRequests":{"nodes":[]}}}}' ;;
-    'api --hostname github.com repos/acme/app/branches/release%2Fnext') printf '%s\\n' '{"name":"release/next","protected":true}' ;;
+    'api --hostname github.com repos/acme/app/branches/release%2Fnext') printf '%s\\n' '{"name":"release/next","protected":true,"commit":{"sha":"${publishedTip}"}}' ;;
     *) exit 1 ;;
 esac
 `,
@@ -217,10 +219,12 @@ esac
         const { project } = h.ok('project.add', { folders: [f.cwd] });
         const folderId = project.folders[0].id;
         h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch: 'release/next' } });
-        const response = await h.fetch(`/v1/projects/${project.id}/git/pull-request?folderId=${folderId}`);
+        const response = await h.fetch(
+            `/v1/projects/${project.id}/git/pull-request?folderId=${folderId}&destination=release%2Fnext`
+        );
         expect(await response.json()).toMatchObject({
             defaultBranch: 'release/next',
-            comparisonBranch: { name: 'release/next', local: true, protection: 'protected' },
+            requestDestination: { name: 'release/next', commit: publishedTip, protection: 'protected' },
         });
     } finally {
         await h.stop();

@@ -24,12 +24,7 @@ import {
     githubHistoryQuery,
     readRecentBranchPullRequests,
 } from './branchPullRequestHistory';
-import {
-    BranchProtectionReads,
-    branchProtectionOf,
-    PROTECTION_TIMEOUT_MS,
-    withComparisonBranch,
-} from './comparisonBranch';
+import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
@@ -304,7 +299,7 @@ export class PullRequests {
     readonly #presence: TtlCache<string | undefined>;
     readonly #logins: TtlCache<boolean>;
     readonly #answers: TtlCache<GitPullRequestInfo>;
-    readonly #branchProtection: BranchProtectionReads;
+    readonly #forgeBranches: ForgeBranchReads;
     readonly #historyAnswers: TtlCache<GitBranchPullRequests>;
     readonly #historySlots = new Slots(HISTORY_READ_CONCURRENCY);
     readonly #badgeSlots = new Slots(HISTORY_READ_CONCURRENCY);
@@ -329,7 +324,7 @@ export class PullRequests {
         this.#presence = new TtlCache({ limit: keep, now });
         this.#logins = new TtlCache({ limit: keep, now });
         this.#answers = new TtlCache({ limit: keep, now });
-        this.#branchProtection = new BranchProtectionReads(now, keep);
+        this.#forgeBranches = new ForgeBranchReads(now, keep);
         this.#historyAnswers = new TtlCache({ limit: keep, now });
         this.#hints = new TtlCache({ limit: keep, now });
     }
@@ -346,7 +341,7 @@ export class PullRequests {
         this.#presence.clear();
         this.#logins.clear();
         this.#answers.clear();
-        this.#branchProtection.clear();
+        this.#forgeBranches.clear();
         this.#historyAnswers.clear();
         this.#hints.clear();
     }
@@ -582,7 +577,12 @@ export class PullRequests {
     }
 
     /** What GitHub says of the place's branch (`GET .../git/pull-request`): see `GitPullRequestInfo`. */
-    async read(place: Place, includeComparison = false): Promise<GitPullRequestInfo> {
+    async read(
+        place: Place,
+        includeComparison = false,
+        destination?: string,
+        destinationFresh = false
+    ): Promise<GitPullRequestInfo> {
         const cwd = place.path;
         const generation = this.#modeGeneration;
         const answer = (cwd: string, info: GitPullRequestInfo, branch?: string) =>
@@ -609,14 +609,17 @@ export class PullRequests {
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
         if (gitlab) {
             const info = await this.#readGitLab(gitlab, cwd, repo, branch, commit, same);
-            return withComparisonBranch(
+            return withBranchInfo(
                 answer(cwd, info, branch),
                 place,
                 branch,
                 includeComparison,
                 info.isRepository && info.access === 'ready'
-                    ? name => this.#branchProtection.read(repo, name, target => gitlab.branchProtection(repo, target))
-                    : undefined
+                    ? (name, fresh) =>
+                          this.#forgeBranches.read(repo, name, target => gitlab.forgeBranch(repo, target), fresh)
+                    : undefined,
+                destination,
+                destinationFresh
             );
         }
         if (remoteState) {
@@ -676,26 +679,31 @@ export class PullRequests {
             addresses.every(pushAddress => pushAddress === address)
                 ? { gitHubCreate: true as const }
                 : {};
-        return withComparisonBranch(
+        return withBranchInfo(
             answer(cwd, { ...info, ...browser, ...enterprise }, branch),
             place,
             branch,
             includeComparison,
             info.isRepository && info.access === 'ready'
-                ? name =>
-                      this.#branchProtection.read(repo, name, target =>
-                          this.#readBranchProtection(access.gh, repo, target)
+                ? (name, fresh) =>
+                      this.#forgeBranches.read(
+                          repo,
+                          name,
+                          target => this.#readForgeBranch(access.gh, repo, target),
+                          fresh
                       )
-                : undefined
+                : undefined,
+            destination,
+            destinationFresh
         );
     }
 
-    async #readBranchProtection(gh: string, repo: GitHubRepo, branch: string) {
+    async #readForgeBranch(gh: string, repo: GitHubRepo, branch: string) {
         const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/branches/${encodeURIComponent(branch)}`;
         const run = await this.#run(gh, ['api', '--hostname', repo.host, path], PROTECTION_TIMEOUT_MS, READ_MAX_CHARS);
         if (unanswered(run, 'GitHub')) return undefined;
         const status = run.code === 0 ? 200 : /HTTP 404\b/.test(run.stderr) ? 404 : undefined;
-        return branchProtectionOf(branch, status, bodyOf(run.stdout));
+        return forgeBranchOf(branch, status, bodyOf(run.stdout));
     }
 
     /** The GitLab reader when the repository is on a GitLab host. */
