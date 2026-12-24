@@ -509,6 +509,8 @@
 }
 
 .deviceName {
+    flex-shrink: 0;
+    max-width: 60%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -517,7 +519,7 @@
 
 .deviceStatus {
     /* A long status gives way first, so the device name stays readable in a narrow sidebar. */
-    flex-shrink: 4;
+    flex-shrink: 1;
     min-width: 0;
     overflow: hidden;
     color: var(--color-secondary-muted-text);

@@ -54,7 +54,7 @@ export function BrowserSitePreview({
     const action = enabled ? m.desktop_conversation_open_in_browser() : m.desktop_conversation_open_in_system_browser();
     if (machineContentUnavailable)
         return (
-            <span title={url}>
+            <span>
                 {name} — {url}
             </span>
         );
@@ -74,14 +74,7 @@ export function BrowserSitePreview({
     };
 
     return (
-        <div
-            className={styles.card}
-            title={
-                remoteLoopback
-                    ? m.desktop_conversation_remote_local_addresses_cannot_be_opened_on_this_computer()
-                    : undefined
-            }
-        >
+        <div className={styles.card}>
             <div className={styles.preview} data-empty={image ? undefined : true}>
                 {image ?? <Globe aria-hidden />}
             </div>
@@ -94,7 +87,7 @@ export function BrowserSitePreview({
                     aria-describedby={addressId}
                     onClick={open}
                 >
-                    <strong title={title}>{name}</strong>
+                    <strong>{name}</strong>
                 </button>
                 <span id={addressId}>
                     {parsed.host}

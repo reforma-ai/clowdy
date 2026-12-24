@@ -30,9 +30,6 @@ import { spaceSwitch } from './spaceSwitch';
 import { TitleBand } from './TitleBand';
 import { Unreachable } from './Unreachable';
 
-/** How often the shared Spaces of the connected backends are read again while the window shows. */
-const SHARED_SPACES_POLL_MS = 15_000;
-
 // Loaded on demand, as the side panel's Tasks tab loads it: a static import here would pull the screen into the main chunk.
 const TasksScreen = lazy(() => import('../features/tasks').then(({ Screen }) => ({ default: Screen })));
 
@@ -47,20 +44,6 @@ export const Shell = observer(function Shell() {
     const hasLeadingRail = spaceSwitcher.mode === 'rail';
 
     useWindowFitsHalf();
-    useEffect(() => {
-        // Shared Spaces have no push stream: poll them while the window shows, and at once when it gets focus back.
-        // `refreshSharedSpaces` reads nothing while no remote backend is connected; offline, the poll does not even ask.
-        const refresh = () => {
-            if (document.visibilityState !== 'visible' || navigator.onLine === false) return;
-            void root.refreshSharedSpaces();
-        };
-        const timer = setInterval(refresh, SHARED_SPACES_POLL_MS);
-        window.addEventListener('focus', refresh);
-        return () => {
-            clearInterval(timer);
-            window.removeEventListener('focus', refresh);
-        };
-    }, [root]);
     useEffect(() => installDispatcher(hotkeys), []);
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);

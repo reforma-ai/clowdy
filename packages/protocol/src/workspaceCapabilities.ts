@@ -36,8 +36,11 @@ export function supportsWorkspace(
     required: readonly string[] = [],
     capabilities = workspaceCapabilitiesOf(health)
 ): boolean {
-    if (health && typeof health === 'object' && 'protocol' in health && health.protocol !== PROTOCOL_VERSION)
-        return false;
+    if (!health || typeof health !== 'object' || Array.isArray(health)) return false;
+    const record = health as Record<string, unknown>;
+    if ('protocol' in record && record.protocol !== PROTOCOL_VERSION) return false;
+    if ('ok' in record && record.ok !== true) return false;
+    if (record.protocol !== PROTOCOL_VERSION && record.ok !== true) return false;
     // A legacy relay does not tell us the revision. An explicit old revision lacks the current draft contract.
     if (capabilities && capabilities.revision < WORKSPACE_CONTRACT_REVISION) return false;
     const operations: readonly string[] = capabilities?.operations ?? BACKEND_WORKSPACE_LIVE_OPERATIONS;

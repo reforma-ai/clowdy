@@ -1,12 +1,11 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
-import { PanelLoadingState } from '@clowdy/components/Panel';
+import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, ArrowRight } from '@clowdy/icons/14';
 import { lazy, type ReactNode, Suspense, useRef } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { Unreachable } from '../../shell/Unreachable';
 import {
     ProjectProvider,
     ProjectUiProvider,
@@ -14,6 +13,7 @@ import {
     useOptionalRootStore,
     useProjectUi,
 } from '../../stores';
+import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { InfoTab } from '../chats/InfoTab';
 import { SideChatsView } from '../sideChats/SideChatsView';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
@@ -53,23 +53,31 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
     const withPlace = (content: ReactNode) => {
         if (requestedUnavailableDaemonId) {
             const entry = root?.daemons.entryOf(requestedUnavailableDaemonId);
+            const connecting = entry?.status === 'connecting';
+            const title = connecting
+                ? m.desktop_side_panel_connecting({
+                      machine: root?.daemonLabel(requestedUnavailableDaemonId) ?? m.desktop_side_panel_this_machine(),
+                  })
+                : entry?.status === 'revoked'
+                  ? m.desktop_conversation_workspace_access_was_revoked()
+                  : m.desktop_conversation_this_remote_machine_is_offline();
+            const description = !connecting && entry?.error && entry.error !== title ? entry.error : undefined;
             return (
-                <Unreachable
-                    message={
-                        entry?.status === 'connecting'
-                            ? m.desktop_side_panel_connecting({
-                                  machine:
-                                      root?.daemonLabel(requestedUnavailableDaemonId) ??
-                                      m.desktop_side_panel_this_machine(),
-                              })
-                            : (entry?.error ??
-                              (entry?.status === 'revoked'
-                                  ? m.desktop_conversation_workspace_access_was_revoked()
-                                  : m.desktop_conversation_this_remote_machine_is_offline()))
+                <PanelEmptyState
+                    title={title}
+                    description={description}
+                    action={
+                        !connecting ? (
+                            <Button
+                                variant="bordered"
+                                onPress={() => {
+                                    void root?.retryEnrolledDaemon(requestedUnavailableDaemonId, spaceProject?.id);
+                                }}
+                            >
+                                {m.desktop_retry()}
+                            </Button>
+                        ) : undefined
                     }
-                    onRetry={() => {
-                        void root?.retryEnrolledDaemon(requestedUnavailableDaemonId, spaceProject?.id);
-                    }}
                 />
             );
         }
@@ -77,8 +85,16 @@ export function SidePanel({ expanded, animateOnMount }: { expanded: boolean; ani
         return (
             <ProjectUiProvider value={ui}>
                 <ProjectProvider value={activeProject}>
-                    {activeTransport ? (
-                        <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                    {root && spaceProject ? (
+                        <WorkspaceBindingProvider
+                            value={workspaceBinding(root, spaceProject.id, binding, requestedUnavailableDaemonId)}
+                        >
+                            {activeTransport ? (
+                                <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                            ) : (
+                                content
+                            )}
+                        </WorkspaceBindingProvider>
                     ) : (
                         content
                     )}

@@ -1,3 +1,5 @@
+import { daemonFailureEnvelope } from '@clowdy/protocol';
+
 import { HTTP_STATUS } from '../errors';
 
 import type { CommandResult, ErrorCode, MessageDescriptor } from '@clowdy/protocol';
@@ -15,18 +17,7 @@ export function failure(
     status: number = HTTP_STATUS[code],
     messageDescriptor?: MessageDescriptor
 ): Response {
-    const body = {
-        ok: false,
-        ...(requestId !== undefined && { requestId }),
-        error: {
-            code,
-            message,
-            ...(messageDescriptor && { messageDescriptor }),
-            ...(details !== undefined && { details }),
-        },
-    };
-
-    return json(body, status);
+    return json(daemonFailureEnvelope(code, message, messageDescriptor, details, requestId), status);
 }
 
 /** What Bun itself answered to a body over its limit before the daemon set its own: status and reason, no body. */
@@ -44,13 +35,13 @@ export function commandResponse(result: CommandResult): Response {
 
 /** Host and origin refusals: the caller is not who may talk to the daemon, whatever token it holds. */
 export function forbidden(message: string): Response {
-    return json({ ok: false, error: { code: 'unauthorized', message } }, 403);
+    return json(daemonFailureEnvelope('unauthorized', message), 403);
 }
 
 /** No token, or a wrong one: the caller must send the daemon's bearer token. */
 export function unauthorized(): Response {
     return Response.json(
-        { ok: false, requestId: '', error: { code: 'unauthorized', message: 'A valid bearer token is required' } },
+        daemonFailureEnvelope('unauthorized', 'A valid bearer token is required', undefined, undefined, ''),
         { status: 401, headers: { 'www-authenticate': 'Bearer' } }
     );
 }

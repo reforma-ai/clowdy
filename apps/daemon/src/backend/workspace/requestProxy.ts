@@ -1,16 +1,21 @@
 import {
-    backendWorkspaceBody,
-    backendWorkspaceDeadlineMs,
-    backendWorkspaceMaxBodyBytes,
+    classifyBackendWorkspaceHttpRoute,
     classifyBackendWorkspaceRoute,
+    daemonFailureEnvelope,
+    getBackendWorkspaceOperation,
     isBackendWorkspaceLiveOperation,
-    isOwnerOnlyWorkspaceMutation,
-    parseBackendWorkspaceBody,
+    validateBackendWorkspaceJsonBody,
     WORKSPACE_INCOMPATIBLE_ERROR,
 } from '@clowdy/protocol';
 
 import { BackendError } from '../errors';
-import { authorizeTunnelWorkspace, type TunnelHost, type TunnelPeer, validateTunnelContext } from './authorization';
+import {
+    authorizeTunnelWorkspace,
+    TUNNEL_VALIDATION_CACHE_MS,
+    type TunnelHost,
+    type TunnelPeer,
+    validateTunnelContext,
+} from './authorization';
 import {
     CHUNK,
     Credit,
@@ -48,6 +53,8 @@ interface PendingRequest {
     expiresAt: number;
     started: boolean;
     hasBody?: boolean;
+    lastValidatedAt: number;
+    validating?: Promise<void>;
     output?: ReadableStreamDefaultController<Uint8Array>;
     removeAbort: () => void;
     resolve: (response: Response) => void;
@@ -61,6 +68,7 @@ interface PendingRequest {
  */
 export class TunnelRequestProxy {
     private requests = new Map<string, PendingRequest>();
+    private validationEpoch = 0;
 
     constructor(private readonly host: TunnelHost) {}
 
@@ -85,8 +93,7 @@ export class TunnelRequestProxy {
 
         const route = websocket
             ? classifyBackendWorkspaceRoute('GET', target, 'websocket')
-            : (classifyBackendWorkspaceRoute(request.method, target, 'http') ??
-              classifyBackendWorkspaceRoute(request.method, target, 'sse'));
+            : classifyBackendWorkspaceHttpRoute(request.method, target);
         if (!route || !isBackendWorkspaceLiveOperation(route.operation))
             throw new BackendError('invalid', 'This daemon request is not supported');
         if (!peer.data.operations?.includes(route.operation)) {
@@ -97,16 +104,17 @@ export class TunnelRequestProxy {
                 );
             throw new BackendError('invalid', 'This machine does not support this daemon request');
         }
-        if (route.ownerOnly && access.access !== 'owner')
+        const spec = getBackendWorkspaceOperation(route.operation);
+        if (spec.ownerOnly && access.access !== 'owner')
             throw new BackendError('forbidden', 'Only the machine owner can access this endpoint');
 
-        const kind = backendWorkspaceBody(route.operation);
+        const kind = spec.body;
         const hasBody = kind !== 'none';
         for (const name of REQUEST_HEADERS) {
             const value = request.headers.get(name);
             if (value !== null && (value.length > 1024 || /[\r\n]/.test(value))) throw new BackendError('invalid');
         }
-        const limit = route.transport === 'websocket' ? Infinity : backendWorkspaceMaxBodyBytes(route.operation);
+        const limit = route.transport === 'websocket' ? Infinity : spec.maxBodyBytes;
         if (hasBody && Number(request.headers.get('content-length') ?? 0) > limit) throw new BackendError('too_large');
 
         let onMachine = 0;
@@ -148,6 +156,7 @@ export class TunnelRequestProxy {
                 stream: isStream,
                 expiresAt: isStream ? Date.now() + MAX_STREAM_LIFETIME_MS : Number.POSITIVE_INFINITY,
                 started: false,
+                lastValidatedAt: 0,
                 removeAbort: () => {
                     bodyAbort.abort();
                     request.signal.removeEventListener('abort', onAbort);
@@ -156,7 +165,7 @@ export class TunnelRequestProxy {
                 reject,
                 timer: setTimeout(
                     () => this.cancel(requestId, new BackendError('conflict', 'The machine did not answer')),
-                    backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS
+                    spec.deadlineMs + DEADLINE_MARGIN_MS
                 ),
             };
             this.requests.set(requestId, pending);
@@ -170,14 +179,20 @@ export class TunnelRequestProxy {
                     const read = await readCapped(body, limit, bodyAbort.signal);
                     if (!this.requests.has(requestId)) return;
                     if (read === 'too_large') throw new BackendError('too_large');
-                    const canonical = read === 'failed' ? null : parseBackendWorkspaceBody(route.operation, read.text);
-                    if (canonical === null)
-                        throw new BackendError('invalid', 'This daemon request body is not supported');
-                    if (access.access !== 'owner' && isOwnerOnlyWorkspaceMutation(route.operation, canonical))
-                        throw new BackendError('forbidden', 'Only the machine owner can run this command');
-                    body = new Response(canonical).body;
+                    const checked =
+                        read === 'failed'
+                            ? ({ ok: false, reason: 'invalid' } as const)
+                            : validateBackendWorkspaceJsonBody(route.operation, read.text, access.access === 'owner');
+                    if (!checked.ok) {
+                        throw checked.reason === 'owner_only'
+                            ? new BackendError('forbidden', 'Only the machine owner can run this command')
+                            : new BackendError('invalid', 'This daemon request body is not supported');
+                    }
+                    body = new Response(checked.canonical).body;
                 }
-                if (!this.requests.has(requestId)) return;
+                const pending = this.requests.get(requestId);
+                if (!pending) return;
+                const validationEpoch = this.validationEpoch;
                 const spaceIds = await this.host.store.db.write(async tx => {
                     await validateTunnelContext(
                         tx,
@@ -193,7 +208,12 @@ export class TunnelRequestProxy {
                         .filter(space => !space.archivedAt)
                         .map(space => space.id);
                 });
-                if (!this.requests.has(requestId) || this.host.getPeer(machineId) !== peer || this.host.isStopped())
+                if (this.validationEpoch === validationEpoch) pending.lastValidatedAt = Date.now();
+                if (
+                    this.requests.get(requestId) !== pending ||
+                    this.host.getPeer(machineId) !== peer ||
+                    this.host.isStopped()
+                )
                     return;
                 if (
                     !this.host.send(peer, {
@@ -221,10 +241,7 @@ export class TunnelRequestProxy {
         if (request.signal.aborted) this.cancel(requestId);
         else void begin();
 
-        const idleSeconds = Math.max(
-            60,
-            Math.ceil((backendWorkspaceDeadlineMs(route.operation) + DEADLINE_MARGIN_MS) / 1000) + 10
-        );
+        const idleSeconds = Math.max(60, Math.ceil((spec.deadlineMs + DEADLINE_MARGIN_MS) / 1000) + 10);
         keepOpen(isStream || idleSeconds > MAX_IDLE_SECONDS ? 0 : idleSeconds);
         const answer = await response;
         if (route.operation !== 'health' || !answer.ok) return answer;
@@ -254,9 +271,13 @@ export class TunnelRequestProxy {
     async handleBinaryChunk(peer: TunnelPeer, id: string, payload: Uint8Array): Promise<void> {
         const p = this.requests.get(id);
         if (!p) return;
-        await this.host.store.db.write(tx =>
-            validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
-        );
+        if (p.peer !== peer) throw new Error();
+        try {
+            await this.ensureContextFresh(p, peer);
+        } catch {
+            if (this.requests.get(id) === p) this.cancel(id);
+            return;
+        }
         if (this.requests.get(id) !== p) return;
         if (p.peer !== peer || !p.started || !p.download.push(payload)) throw new Error();
     }
@@ -265,13 +286,7 @@ export class TunnelRequestProxy {
         const p = this.requests.get(message.id);
         if (!p) return;
         if (p.peer !== peer) throw new Error();
-        await this.host.store.db.write(tx =>
-            validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, peer, p.policy)
-        );
-        if (this.requests.get(message.id) !== p) return;
-        if (message.type === 'credit') {
-            if (typeof message.bytes !== 'number' || !p.upload.grant(message.bytes)) throw new Error();
-        } else if (message.type === 'response') {
+        if (message.type === 'response') {
             if (
                 p.started ||
                 typeof message.status !== 'number' ||
@@ -281,6 +296,17 @@ export class TunnelRequestProxy {
             )
                 throw new Error();
             await this.respond(message.id, p, message.status, pickHeaders(message.headers, RESPONSE_HEADERS));
+            return;
+        }
+        try {
+            await this.ensureContextFresh(p, peer);
+        } catch {
+            if (this.requests.get(message.id) === p) this.cancel(message.id);
+            return;
+        }
+        if (this.requests.get(message.id) !== p) return;
+        if (message.type === 'credit') {
+            if (typeof message.bytes !== 'number' || !p.upload.grant(message.bytes)) throw new Error();
         } else if (message.type === 'end') {
             if (!p.started) throw new Error();
             p.download.end();
@@ -288,8 +314,24 @@ export class TunnelRequestProxy {
         } else if (message.type === 'error') {
             this.finish(message.id);
             if (p.started) this.interrupt(p, new Error('Worker stream error'));
-            else p.resolve(Response.json({ error: 'unavailable' }, { status: 502 }));
+            else
+                p.resolve(
+                    Response.json(daemonFailureEnvelope('unavailable', 'The machine could not complete the request'), {
+                        status: 502,
+                    })
+                );
         } else throw new Error();
+    }
+
+    /** Clears cached context validation timestamps so the next chunk or control frame re-validates immediately. */
+    invalidateValidationCache(machineId?: string): void {
+        this.validationEpoch++;
+        for (const p of this.requests.values()) {
+            if (machineId === undefined || p.machineId === machineId) {
+                p.lastValidatedAt = 0;
+                p.validating = undefined;
+            }
+        }
     }
 
     closePeer(peer: TunnelPeer): void {
@@ -299,6 +341,7 @@ export class TunnelRequestProxy {
     async sweep(now: number): Promise<void> {
         for (const [id, p] of this.requests) {
             if (this.host.isStopped()) return;
+            const validationEpoch = this.validationEpoch;
             try {
                 if (now >= p.expiresAt) throw new Error('Stream expired');
                 await this.host.store.db.write(tx =>
@@ -313,7 +356,9 @@ export class TunnelRequestProxy {
                         p.policy
                     )
                 );
+                if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
             } catch {
+                p.lastValidatedAt = 0;
                 if (this.requests.get(id) === p) this.cancel(id);
             }
         }
@@ -321,6 +366,51 @@ export class TunnelRequestProxy {
 
     stop(): void {
         for (const id of [...this.requests.keys()]) this.cancel(id);
+    }
+
+    /**
+     * Reuses a recent authorization check within `TUNNEL_VALIDATION_CACHE_MS` and coalesces
+     * concurrent refreshes into one read transaction; `begin()`, `respond()`, and `sweep()`
+     * still run unconditional write-serialized checks.
+     */
+    private async ensureContextFresh(p: PendingRequest, peer: TunnelPeer): Promise<void> {
+        for (;;) {
+            if (this.host.isStopped() || this.host.getPeer(p.machineId) !== peer || !peer.data.ready) {
+                throw new BackendError('conflict');
+            }
+            if (Date.now() - p.lastValidatedAt < TUNNEL_VALIDATION_CACHE_MS) {
+                return;
+            }
+            const validationEpoch = this.validationEpoch;
+            if (!p.validating) {
+                const run = this.host.store.db
+                    .read(tx =>
+                        validateTunnelContext(
+                            tx,
+                            this.host,
+                            p.token,
+                            p.machineId,
+                            p.ownerUserId,
+                            p.epochs,
+                            peer,
+                            p.policy
+                        )
+                    )
+                    .then(() => {
+                        if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
+                    })
+                    .catch(error => {
+                        p.lastValidatedAt = 0;
+                        throw error;
+                    })
+                    .finally(() => {
+                        if (p.validating === run) p.validating = undefined;
+                    });
+                p.validating = run;
+            }
+            await p.validating;
+            if (this.validationEpoch === validationEpoch) return;
+        }
     }
 
     private async upload(requestId: string, body: ReadableStream<Uint8Array> | null, limit: number): Promise<void> {
@@ -342,18 +432,7 @@ export class TunnelRequestProxy {
                     for (let at = 0; at < value.length; at += CHUNK) {
                         const part = value.subarray(at, at + CHUNK);
                         if (!(await p.upload.take(part.length))) return;
-                        await this.host.store.db.write(tx =>
-                            validateTunnelContext(
-                                tx,
-                                this.host,
-                                p.token,
-                                p.machineId,
-                                p.ownerUserId,
-                                p.epochs,
-                                p.peer,
-                                p.policy
-                            )
-                        );
+                        await this.ensureContextFresh(p, p.peer);
                         if (
                             this.requests.get(requestId) !== p ||
                             this.host.getPeer(p.machineId) !== p.peer ||
@@ -363,9 +442,7 @@ export class TunnelRequestProxy {
                         if (p.peer.send(encodeChunk(requestId, part)) === 0) throw new BackendError('conflict');
                     }
                 }
-            await this.host.store.db.write(tx =>
-                validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
-            );
+            await this.ensureContextFresh(p, p.peer);
             if (
                 this.requests.get(requestId) === p &&
                 this.host.getPeer(p.machineId) === p.peer &&
@@ -386,11 +463,14 @@ export class TunnelRequestProxy {
         status: number,
         headers: Record<string, string>
     ): Promise<void> {
+        const validationEpoch = this.validationEpoch;
         try {
             await this.host.store.db.write(tx =>
                 validateTunnelContext(tx, this.host, p.token, p.machineId, p.ownerUserId, p.epochs, p.peer, p.policy)
             );
+            if (this.validationEpoch === validationEpoch) p.lastValidatedAt = Date.now();
         } catch {
+            p.lastValidatedAt = 0;
             this.cancel(requestId);
             return;
         }
@@ -412,18 +492,7 @@ export class TunnelRequestProxy {
                     pull: async controller => {
                         try {
                             const result = await reader.read();
-                            await this.host.store.db.write(tx =>
-                                validateTunnelContext(
-                                    tx,
-                                    this.host,
-                                    p.token,
-                                    p.machineId,
-                                    p.ownerUserId,
-                                    p.epochs,
-                                    p.peer,
-                                    p.policy
-                                )
-                            );
+                            await this.ensureContextFresh(p, p.peer);
                             if (
                                 this.requests.get(requestId) !== p ||
                                 this.host.getPeer(p.machineId) !== p.peer ||
@@ -435,8 +504,10 @@ export class TunnelRequestProxy {
                                 this.finish(requestId);
                             } else controller.enqueue(result.value);
                         } catch (error) {
-                            if (this.requests.has(requestId)) {
-                                this.finish(requestId);
+                            if (this.requests.get(requestId) === p) {
+                                p.output = undefined;
+                                this.cancel(requestId);
+                                void reader.cancel().catch(() => {});
                                 try {
                                     controller.error(error);
                                 } catch {

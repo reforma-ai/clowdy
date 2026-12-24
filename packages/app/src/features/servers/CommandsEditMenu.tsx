@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { type RootStore, useOptionalProjectState, useOptionalRootStore } from '../../stores';
+import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { EDIT_LAUNCH_FILE_FAILURE } from './addServer';
 import { discoverPackageScripts, type PackageScript, savePackageScript, suggestedScripts } from './packageScripts';
@@ -42,10 +43,16 @@ const subscribeWrites = (listener: () => void) => {
 };
 
 /** Opens a separate New chat draft prefilled with `prompt` for `place` without sending it. */
-function openCommandsDraft(root: RootStore, projectId: ProjectId, place: Place, prompt: string): void {
+function openCommandsDraft(
+    root: RootStore,
+    projectId: ProjectId,
+    place: Place,
+    prompt: string,
+    uiProjectId = projectId
+): void {
     const project = root.projectState(projectId);
     if (!project) return;
-    const ui = root.projectUi(projectId);
+    const ui = root.projectUi(uiProjectId);
     const mainId = mainFolder(project.project).id;
     const folderId = place.folder.id === mainId ? null : place.folder.id;
     const readyWorkspace = isPlaceReady(place) ? place.workspace : undefined;
@@ -78,8 +85,10 @@ export function CommandsEditMenu({
 }) {
     const root = useOptionalRootStore();
     const project = useOptionalProjectState();
+    const binding = useWorkspaceBinding();
     const transport = usePlaceTransport();
-    const projectId = servers?.key.projectId ?? project?.id ?? root?.selectedProjectId ?? undefined;
+    const projectId =
+        servers?.key.projectId ?? binding?.nativeProjectId ?? project?.id ?? root?.selectedProjectId ?? undefined;
     const folderId = place.folder.id;
     const workspaceId = isPlaceReady(place) ? place.workspace?.id : undefined;
     const files = useMemo(
@@ -142,7 +151,7 @@ export function CommandsEditMenu({
     };
 
     const askAgent = (prompt: string) => {
-        if (root && projectId) openCommandsDraft(root, projectId, place, prompt);
+        if (root && projectId) openCommandsDraft(root, projectId, place, prompt, binding?.uiProjectId);
         onClose();
     };
 

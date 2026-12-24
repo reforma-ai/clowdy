@@ -11,7 +11,6 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../../bridge/daemons';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { type SettingsPage, useRootStore } from '../../stores';
-import { remoteEnvironments } from '../remote/remoteStore';
 import { ReadFailed } from './ReadFailed';
 
 /** Global settings pages whose state belongs to the selected daemon (this device or an owned remote machine). */
@@ -25,26 +24,18 @@ export const MACHINE_SCOPED_SETTINGS_PAGES: ReadonlySet<SettingsPage> = new Set(
 function machineSelection(root: ReturnType<typeof useRootStore>) {
     const choices = root.availableCreateMachines?.({ ownerOnly: true }) ?? [];
     const selectedId = root.ui.settingsDaemonId;
-    const environments = root.cloudOnly ? [] : remoteEnvironments.environments;
-    const deviceKey = (daemonId: string, backendId?: string | null, machineId?: string) => {
-        const ssh = backendId && machineId && environments.find(env => env.remoteMachineIds?.[backendId] === machineId);
-        return ssh ? `ssh:${ssh.id}` : daemonId;
-    };
     const devices = new Map<string, (typeof choices)[number]>();
     for (const choice of choices) {
-        const key = deviceKey(choice.daemonId, choice.backendId, choice.machineId);
+        const key = choice.machineId ?? choice.daemonId;
         // Keep a selected route while it is available, including when Settings was opened from a chat.
         if (!devices.has(key) || choice.daemonId === selectedId) devices.set(key, choice);
     }
     const selectedRoute = choices.find(choice => choice.daemonId === selectedId);
-    const savedRoute = selectedRoute ?? parseEnrolledDaemonId(selectedId);
-    const backendId =
-        selectedRoute?.backendId ??
-        (savedRoute?.connectionId ? root.backends?.connectionOf(savedRoute.connectionId)?.backendId : undefined);
+    const savedRoute = parseEnrolledDaemonId(selectedId);
     const available = [...devices.values()];
     return {
         choices: available,
-        selected: devices.get(deviceKey(selectedId, backendId, savedRoute?.machineId)) ?? available[0],
+        selected: selectedRoute ?? (savedRoute && devices.get(savedRoute.machineId)) ?? available[0],
     };
 }
 

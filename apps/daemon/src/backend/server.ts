@@ -398,6 +398,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             if (current.kind !== 'client') throw new BackendError('forbidden');
                             await auth.revokeToken(tx, current.userId, token);
                         });
+                        tunnel.sweep();
                         return Response.json({ ok: true });
                     }
                     const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);

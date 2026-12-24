@@ -99,6 +99,8 @@ describe('createWebBackendsBridge', () => {
             getToken: () => 'live-token',
             fetch: fetchMock,
         });
+        const workspaceStatuses: string[] = [];
+        bridge.onWorkspaceStatus?.(event => workspaceStatuses.push(event.status));
 
         expect(await bridge.ensureWorkspace!({ connectionId: 'cloud', machineId: 'mach_1' })).toEqual({
             daemonId: 'enrolled:cloud:mach_1',
@@ -109,9 +111,29 @@ describe('createWebBackendsBridge', () => {
         });
         expect((await bridge.ensureWorkspace!({ connectionId: 'cloud', machineId: 'mach_1' })).status).toBe('offline');
         expect((await bridge.ensureWorkspace!({ connectionId: 'cloud', machineId: 'mach_1' })).status).toBe('revoked');
+        expect(workspaceStatuses).toEqual(['connecting', 'connected', 'offline', 'connecting', 'revoked']);
         await expect(bridge.ensureWorkspace!({ connectionId: 'cloud', machineId: 'bad id' })).rejects.toThrow(
             'Invalid enrolled daemon identifier'
         );
+    });
+
+    it('reports a tunneled request failure to workspace status listeners', async () => {
+        const { bridge } = createWebBackendsBridge({
+            origin: 'https://cloud.clowdy.app',
+            getToken: () => 'live-token',
+            fetch: async () => Response.json({ error: 'revoked' }, { status: 403 }),
+        });
+        const statuses: string[] = [];
+        bridge.onWorkspaceStatus?.(event => statuses.push(`${event.daemonId}:${event.status}`));
+
+        const result = await bridge.request({
+            connectionId: 'cloud',
+            method: 'GET',
+            path: '/v1/machines/mach_1/daemon/v1/health',
+        });
+
+        expect(result).toMatchObject({ ok: false, status: 403, error: 'revoked' });
+        expect(statuses).toEqual(['enrolled:cloud:mach_1:revoked']);
     });
 
     it('reports a reachable relay without the workspace contract as incompatible', async () => {

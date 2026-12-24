@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { HttpTransport } from './httpTransport';
+import { openBrowserSocket } from './interactiveSocket';
 
 import type { ClowdyEvent, CommandResult, Project } from '@clowdy/protocol';
 import type { FeedStatus } from './transport';
@@ -140,7 +141,16 @@ describe.skipIf(!hasBun())('HttpTransport against a real daemon', () => {
     });
 
     it('runs a command once per request id, reads the project it made, its folder and git, and follows the feed in order', async () => {
-        const transport = open();
+        const sockets: WebSocket[] = [];
+        const transport = new HttpTransport({
+            ...address,
+            openSocket: (url, protocols) => {
+                const socket = openBrowserSocket(url, protocols);
+                sockets.push(socket as unknown as WebSocket);
+                return socket;
+            },
+        });
+        transports.push(transport);
         const { cursor } = await transport.getRootSnapshot();
         const events: ClowdyEvent[] = [];
         const statuses: FeedStatus[] = [];
@@ -166,7 +176,14 @@ describe.skipIf(!hasBun())('HttpTransport against a real daemon', () => {
         expect(cursors).toEqual([...cursors].sort((a, b) => a - b));
         expect(new Set(cursors).size).toBe(cursors.length);
         expect(cursors[0]).toBeGreaterThan(cursor);
+        expect(sockets).toHaveLength(2);
+        transport.setToken(address.token);
+        transport.wake();
+        expect(await transport.getGitStatus(project.id, { folderId })).toMatchObject({ isRepository: false });
+        expect(sockets).toHaveLength(2);
         stop();
+        transport.close();
+        await vi.waitFor(() => expect(sockets.map(socket => socket.readyState)).toEqual([3, 3]));
     });
 
     it('cancels a request the caller no longer wants', async () => {
@@ -207,7 +224,10 @@ describe.skipIf(!hasBun())('HttpTransport against a real daemon', () => {
 
         await daemon.stop();
         await vi.waitFor(() => expect(statuses.at(-1)).toBe('reconnecting'), { timeout: 5000 });
-        await expect(transport.getRootSnapshot()).rejects.toMatchObject({ outcome: 'not_started' });
+        // Transient open failures retain queued requests; callers can still cancel while offline.
+        await expect(transport.getItems({ chatId: 'cht_missing' }, 0, AbortSignal.timeout(100))).rejects.toMatchObject({
+            name: 'TimeoutError',
+        });
 
         address = await daemon.start();
         transport.setAddress(address);

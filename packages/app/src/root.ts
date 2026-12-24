@@ -3,7 +3,7 @@ import { reaction } from 'mobx';
 
 import { type BackendsBridge, CLOUD_BACKEND_CONNECTION_ID } from './bridge/backends';
 import { TEST_NOTIFICATION_ID } from './bridge/bridge';
-import { createTransport, createUnavailableTransport, resolveDaemonConfig } from './daemon/config';
+import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { HttpTransport } from './daemon/httpTransport';
 import { backends, desktopBackends } from './features/backends';
 import { dictation } from './features/chats/dictation/dictationStore';
@@ -24,18 +24,6 @@ const TOAST_KIND = { info: 'info', warn: 'warning', error: 'error' } as const;
 
 export function showNotice({ level, text }: Notice): void {
     toast[TOAST_KIND[level]]({ message: text });
-}
-
-/** Keeps newly connected backends' machine directories populated even when they finish connecting after startup. */
-function watchBackendDirectories(): () => void {
-    return reaction(
-        () => backends.connected.map(c => `${c.id}:${c.backendId ?? ''}:${c.user?.id ?? ''}`).join('\n'),
-        () => {
-            for (const connection of backends.connected) {
-                if (!backends.directories.has(connection.id)) void backends.refreshDirectory(connection);
-            }
-        }
-    );
 }
 
 /**
@@ -116,6 +104,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     });
     const stopWorkspaceStatus = bridge?.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopWatchingLinks = root.watchLinks();
+    const stopSharedRefresh = root.startSharedRefresh();
     windowRoot = root;
     // Nothing has been read yet: the store's first load reads from the new address, so only the address changes here.
     for (const move of earlyMoves.values()) root.daemons.applyDaemonChange(move);
@@ -131,11 +120,8 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     let disposed = false;
 
     void backendsStarted.loaded.then(() => {
-        if (!disposed) void backends.refresh();
+        if (!disposed) root.scheduleSharedRefresh({ directory: true });
     });
-    const stopBackendDirectories = watchBackendDirectories();
-
-    let remoteRefreshTimer: ReturnType<typeof setTimeout> | undefined;
     const stopRemoteRefresh = reaction(
         () =>
             Object.entries(remoteEnvironments.state?.statuses ?? {})
@@ -144,9 +130,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
                 .sort()
                 .join(','),
         () => {
-            void backends.refresh();
-            clearTimeout(remoteRefreshTimer);
-            remoteRefreshTimer = setTimeout(() => void backends.refresh(), 2200);
+            root.scheduleSharedRefresh({ directory: true });
         }
     );
 
@@ -194,10 +178,9 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         stopDictation();
         remote.stop();
         backendsStarted.stop();
-        stopBackendDirectories();
-        clearTimeout(remoteRefreshTimer);
         stopRemoteRefresh();
         stopWatchingLinks();
+        stopSharedRefresh();
         root.dispose();
     };
 
@@ -220,8 +203,7 @@ export function createWebRoot({
     onTokenChange?: (listener: (token: string) => void) => () => void;
     connectionId?: string;
 }): { root: RootStore; dispose: () => void } {
-    const transport = createUnavailableTransport('No local daemon is running in the browser', false);
-    const root = new RootStore(transport, {
+    const root = new RootStore(undefined, {
         storage,
         notify: showNotice,
         activityEvent: notifyActivity,
@@ -234,6 +216,7 @@ export function createWebRoot({
                 token: binding.token,
                 isLocal: false,
                 ...(binding.backendTunnel && { backendTunnel: true }),
+                ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
             }),
         cloudOnly: true,
         webAuth,
@@ -241,6 +224,7 @@ export function createWebRoot({
     const stopWorkspaceStatus = backendsBridge.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
     const stopTokenWatch = onTokenChange?.(token => root.daemons.applyEnrolledToken(connectionId, token));
     const stopWatchingLinks = root.watchLinks();
+    const stopSharedRefresh = root.startSharedRefresh();
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
     const stopBrowserWake = attachRootWakeListeners(
@@ -251,9 +235,8 @@ export function createWebRoot({
     );
 
     void backendsStarted.loaded.then(() => {
-        if (!disposed) void backends.refresh();
+        if (!disposed) root.scheduleSharedRefresh({ directory: true });
     });
-    const stopBackendDirectories = watchBackendDirectories();
 
     void root.load();
 
@@ -267,8 +250,8 @@ export function createWebRoot({
         stopWorkspaceStatus?.();
         stopTokenWatch?.();
         backendsStarted.stop();
-        stopBackendDirectories();
         stopWatchingLinks();
+        stopSharedRefresh();
         root.dispose();
     };
 

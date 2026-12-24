@@ -72,7 +72,7 @@ export function startTask(
     ui: ProjectUi,
     taskId: TaskId,
     root?: Pick<RootStore, 'spaceMachineChoices' | 'backends'> &
-        Partial<Pick<RootStore, 'ensureEnrolledSpace' | 'openEnrolledDaemon'>>
+        Partial<Pick<RootStore, 'ensureSpaceMachine' | 'ensureEnrolledSpace' | 'openEnrolledDaemon'>>
 ): boolean {
     const task = project.tasks.get(taskId);
 
@@ -133,7 +133,15 @@ export function startTask(
                     matchedFolderIds[0] ??
                     sourceFolders.find(f => Boolean(f.git?.url))?.id ??
                     sourceFolders[0]?.id;
-                if (spaceId && typeof root?.ensureEnrolledSpace === 'function') {
+                if (typeof root?.ensureSpaceMachine === 'function') {
+                    void root
+                        .ensureSpaceMachine(
+                            project.id,
+                            ready.daemonId,
+                            resolvedFolderId ? [resolvedFolderId] : undefined
+                        )
+                        .catch(() => undefined);
+                } else if (spaceId && typeof root?.ensureEnrolledSpace === 'function') {
                     void root
                         .ensureEnrolledSpace({
                             connectionId: ready.connectionId,

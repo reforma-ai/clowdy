@@ -1,6 +1,7 @@
 import { FileSystemError } from '@clowdy/file-manager/provider';
 
-import { HttpTransport } from './httpTransport';
+import { resolveChannelConfig } from './channelConfig';
+import { ASYNC_TRANSPORT_METHODS, HttpTransport } from './httpTransport';
 import { type ProjectFileSystem, type Transport, TransportError } from './transport';
 
 import type { DesktopBridge } from '../bridge/bridge';
@@ -48,154 +49,33 @@ export function createUnavailableTransport(message = 'No daemon is configured', 
         };
     };
 
-    return {
+    const members = {
         isLocal,
-        getRootSnapshot: fail,
-        getProjectSnapshot: fail,
-        getProjectsInfo: fail,
-        getFolderRemovalPreview: fail,
-        getFolderGit: fail,
-        getGitHead: fail,
-        getGitStatus: fail,
-        getGitHistory: fail,
-        getGitAvatar: fail,
-        getGitChanges: fail,
-        getGitFile: fail,
-        getGitViewed: fail,
-        setGitViewed: fail,
-        clearGitViewed: fail,
-        commitGit: fail,
-        discardGit: fail,
-        initGit: fail,
-        getGitHubAccount: fail,
-        getGitHubAppStatus: fail,
-        startGitHubAppAuthorization: fail,
-        cancelGitHubAppAuthorization: fail,
-        disconnectGitHubApp: fail,
-        getGitHubRepositoryAccess: fail,
-        setGitHubRepositoryAccessMode: fail,
-        getGitHubSetup: fail,
-        installGitHubTool: fail,
-        startGitHubSignIn: fail,
-        cancelGitHubSignIn: fail,
-        getGitLabSetup: fail,
-        installGitLab: fail,
-        startGitLabSignIn: fail,
-        cancelGitLabSignIn: fail,
-        addGitLabHost: fail,
-        removeGitLabHost: fail,
-        getGitLabAccount: fail,
-        publishGit: fail,
-        generateGitMessage: fail,
-        createGitPullRequest: fail,
-        fetchGit: fail,
-        pullGit: fail,
-        pushGit: fail,
-        syncGit: fail,
-        getGitCloneTarget: fail,
-        cloneGit: fail,
-        updateGit: fail,
-        abortGit: fail,
-        getGitBranches: fail,
-        deleteGitBranch: fail,
-        switchGitBranch: fail,
-        listGitStashes: fail,
-        getGitStashFile: fail,
-        getGitStashDiff: fail,
-        restoreGitStash: fail,
-        deleteGitStash: fail,
-        createGitBranch: fail,
-        branchMergeGit: fail,
-        getProjectWorktrees: fail,
-        getGitPullRequest: fail,
-        getGitBranchPullRequests: fail,
-        setGitPullRequestArchived: fail,
-        getChatPullRequests: fail,
-        linkChatPullRequest: fail,
-        unlinkChatPullRequest: fail,
-        getChatWorkspaceRemoval: fail,
+        capabilities: resolveChannelConfig({ isLocal }).capabilities,
         subscribe: () => () => undefined,
-        command: fail,
-        getPromptSuggestion: fail,
-        getItems: fail,
-        uploadTaskAttachment: fail,
-        getTaskAttachment: fail,
-        getTaskDetail: fail,
-        getTaskDetailByKey: fail,
-        getTaskComments: fail,
-        getArchivedTasks: fail,
-        getDocsTree: fail,
-        getProjectFiles: fail,
-        resolvePath: fail,
+        subscribeCommunication: () => () => undefined,
         fileSystem: failFiles,
-        uploadAttachment: fail,
-        getAttachment: fail,
-        getToolImage: fail,
-        deleteAttachment: fail,
-        getAnnotationDraftState: fail,
-        replaceAnnotationDraftState: fail,
-        deleteAnnotationDraft: fail,
-        getAnnotationDraft: fail,
-        acquireAnnotationCapture: fail,
-        getAnnotationCaptureStatus: fail,
-        getAnnotationCapture: fail,
-        releaseAnnotationCapture: fail,
-        cancelAnnotationCapture: fail,
-        uploadAnnotationImage: fail,
-        getAnnotationImage: fail,
-        updateChatReadState: fail,
-        upsertComposerDraft: fail,
-        deleteComposerDraft: fail,
-        upsertNewChatDraft: fail,
-        deleteNewChatDraft: fail,
-        saveProjectUiOrder: fail,
-        getProjectIcon: fail,
-        getSkills: fail,
-        getMcp: fail,
-        createMcpProviderConfig: fail,
-        probeMcp: fail,
-        startMcpOAuth: fail,
-        finishMcpOAuth: fail,
-        signOutMcp: fail,
-        getBriefbackStatus: fail,
-        checkBriefbackUpdate: fail,
-        installBriefback: fail,
-        getHealth: fail,
-        getArchiveRetention: fail,
-        getDatabaseInfo: fail,
-        getBackendWorker: fail,
-        listPhysicalClientTrustRequests: fail,
-        showPhysicalClientTrustCode: fail,
-        pairBackendWorker: fail,
-        leaveBackendWorker: fail,
-        linkProjectToBackend: fail,
-        compactDatabase: fail,
-        getPowerSettings: fail,
-        getBrowserSettings: fail,
-        setBrowserSiteAccess: fail,
-        setBrowserEnabled: fail,
-        getGitAutoSync: fail,
-        setGitAutoSync: fail,
-        getPullRequestAttribution: fail,
-        previewArchiveRetention: fail,
-        setArchiveRetention: fail,
-        setPullRequestAttribution: fail,
-        setSleepMode: fail,
-        getAgents: fail,
-        getAgentModels: fail,
-        listTerminals: fail,
-        createTerminal: fail,
-        createSignInTerminal: fail,
-        closeTerminal: fail,
-        listServers: fail,
-        startServer: fail,
-        stopServer: fail,
         openTerminal: (_id, handlers) => {
             handlers.onGone();
-
             return { write: () => false, resize: () => undefined, close: () => undefined };
         },
-    };
+    } satisfies Pick<
+        Transport,
+        'isLocal' | 'capabilities' | 'subscribe' | 'subscribeCommunication' | 'fileSystem' | 'openTerminal'
+    >;
+    // The mapped target preserves each public method's signature while the proxy supplies its rejection.
+    return new Proxy(
+        members as typeof members & {
+            [K in Exclude<keyof Transport, keyof typeof members>]: Transport[K];
+        },
+        {
+            get(target, key, receiver) {
+                if (typeof key === 'symbol' || Reflect.has(target, key)) return Reflect.get(target, key, receiver);
+                // Only reject known async `Transport` RPC methods so reflection (`then`, `toJSON`, `$$typeof`, `asymmetricMatch`, `nodeType`) stays inert.
+                return ASYNC_TRANSPORT_METHODS.has(key) ? fail : undefined;
+            },
+        }
+    ) satisfies Transport;
 }
 
 const unconfigured: Transport = createUnavailableTransport('No daemon is configured', true);

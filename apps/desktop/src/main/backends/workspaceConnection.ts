@@ -1,17 +1,28 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createServer, request as httpRequest, type Server } from 'node:http';
+import {
+    createServer,
+    request as httpRequest,
+    type IncomingMessage,
+    type Server,
+    type ServerResponse,
+} from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { Transform } from 'node:stream';
+import { type Duplex, Transform } from 'node:stream';
 import {
     BACKEND_PROTOCOL_VERSION,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
+    type BackendWorkspaceRoute,
     backendWorkspaceBody,
     backendWorkspaceDeadlineMs,
     backendWorkspaceMaxBodyBytes,
+    classifyBackendWorkspaceHttpRoute,
     classifyBackendWorkspaceRoute,
+    daemonFailureEnvelope,
+    type ErrorCode,
     FS_VERSION_HEADER,
     INTERACTIVE_SUBPROTOCOL,
     isTerminalSize,
+    MAX_FS_FILE_BYTES,
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
     PROTOCOL_VERSION,
@@ -24,7 +35,8 @@ import {
 } from '@clowdy/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { type BackendTarget, callBackend } from './client';
+import { probeLoopbackJson } from '../localProcess';
+import { type BackendCall, type BackendTarget, callBackend } from './client';
 
 import type { BackendResponse, BackendWorkspaceStatus } from '../../shared/backends';
 import type { DaemonAddress } from '../remote/connection';
@@ -43,16 +55,44 @@ export interface WorkspaceConnectionOptions {
     selection: WorkspaceSelection;
     requiredOperations?: readonly string[];
     resolve: (selection: Readonly<WorkspaceSelection>) => Promise<BackendTarget | undefined>;
+    /** Optional pooled backend caller (e.g. BackendPool background lane); defaults to standalone `callBackend`. */
+    probeBackend?: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
     /** Optional live direct loopback SSH tunnel to the same machine's daemon (preferred over backend relay). */
     resolveDirect?: (selection: Readonly<WorkspaceSelection>) => DaemonAddress | undefined;
     status?: (status: WorkspaceConnectionStatus) => void;
 }
+
+type UpstreamRoute = 'direct' | 'target';
+
+interface ActiveStream {
+    controller: AbortController;
+    route: UpstreamRoute;
+    persistent: boolean;
+}
+
+type TargetProbeOutcome =
+    | {
+          kind: 'ok';
+          target: BackendTarget;
+          capabilities?: WorkspaceCapabilities;
+          operations: readonly string[];
+          changed: boolean;
+      }
+    | {
+          kind: 'unavailable';
+          reason: 'offline' | 'revoked' | 'incompatible';
+          capabilities?: WorkspaceCapabilities;
+      };
 
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
 const FS_WATCH_SUBPROTOCOL = 'clowdy.fs-watch.v1';
 const RECHECK_MS = 10_000;
 const OFFLINE_RETRY_BASE_MS = 1_000;
 const OFFLINE_RETRY_MAX_MS = 30_000;
+const MAX_TARGET_PERSISTENT_STREAMS = 16;
+const DIRECT_PROBE_TIMEOUT_MS = 4_000;
+const DIRECT_PROBE_MAX_BYTES = 16 * 1024;
+const DIRECT_AUTH_PROBE_MAX_BYTES = 128 * 1024;
 
 const isLoopbackHost = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
 const sameDirect = (a: DaemonAddress | undefined, b: DaemonAddress | undefined): boolean =>
@@ -77,22 +117,12 @@ function parseValidBackendUrl(rawUrl: string): URL | undefined {
     }
 }
 
-function isSsePath(basePath: string): boolean {
-    return (
-        basePath === '/v1/events' ||
-        basePath.endsWith('/fs/watch') ||
-        basePath.endsWith('/git/sync') ||
-        basePath === '/v1/git/clone'
+function sendFailure(res: ServerResponse, status: number, code: ErrorCode, message: string, details?: unknown): void {
+    res.writeHead(status, { 'content-type': 'application/json' }).end(
+        JSON.stringify(daemonFailureEnvelope(code, message, undefined, details))
     );
 }
 
-function isWebsocketPath(basePath: string): boolean {
-    return (
-        basePath === '/v1/interactive' ||
-        basePath.endsWith('/fs/watch-socket') ||
-        /^\/v1\/terminals\/[^/]+\/stream$/.test(basePath)
-    );
-}
 const RESPONSE_HEADERS = new Set([
     'content-type',
     'content-disposition',
@@ -122,7 +152,7 @@ export class WorkspaceConnection {
             return false;
         },
     });
-    readonly #streams = new Set<AbortController>();
+    readonly #streams = new Set<ActiveStream>();
     readonly #abort = new AbortController();
     #maintenance?: Promise<void>;
     #operations = new Set<string>();
@@ -134,6 +164,7 @@ export class WorkspaceConnection {
     #timer?: ReturnType<typeof setTimeout>;
     #offlineAttempts = 0;
     #stopped = false;
+    #directRefreshQueued = false;
     #opening?: Promise<void>;
     #starting?: Promise<void>;
     #status: WorkspaceConnectionStatus = 'idle';
@@ -164,9 +195,27 @@ export class WorkspaceConnection {
         return this.#capabilities;
     }
 
+    get #hasRoute(): boolean {
+        return Boolean(this.#direct || this.#target);
+    }
+
     #set(status: WorkspaceConnectionStatus): void {
         this.#status = status;
         this.options.status?.(status);
+    }
+
+    #targetPersistentCount(): number {
+        let count = 0;
+        for (const stream of this.#streams) {
+            if (stream.route === 'target' && stream.persistent) count++;
+        }
+        return count;
+    }
+
+    #abortStreams(route?: UpstreamRoute): void {
+        for (const stream of [...this.#streams]) {
+            if (route === undefined || stream.route === route) stream.controller.abort();
+        }
     }
 
     start(): Promise<void> {
@@ -180,7 +229,7 @@ export class WorkspaceConnection {
         this.#server = createServer((req, res) => {
             void this.#serve(req, res).catch(() => {
                 if (res.headersSent) res.destroy();
-                else res.writeHead(502).end();
+                else sendFailure(res, 502, 'unavailable', 'The workspace upstream could not be reached');
             });
         });
         this.#server.on('upgrade', (req, socket, head) => {
@@ -201,7 +250,7 @@ export class WorkspaceConnection {
     }
 
     reconnect(): Promise<void> {
-        if (this.#stopped || this.#status === 'revoked' || this.#target) return Promise.resolve();
+        if (this.#stopped || this.#status === 'revoked' || this.#hasRoute) return Promise.resolve();
         this.#offlineAttempts = 0;
         clearTimeout(this.#timer);
         return this.#openOnce();
@@ -210,35 +259,67 @@ export class WorkspaceConnection {
     /** Re-evaluates direct SSH tunnel preference when a tunnel opens, changes port, or closes. */
     refreshDirect(): void {
         if (this.#stopped || this.#status === 'revoked') return;
-        if (this.#target) void this.#revalidate();
+        if (this.#opening || this.#maintenance) {
+            this.#directRefreshQueued = true;
+            return;
+        }
+        if (this.#hasRoute) void this.#revalidate();
         else void this.reconnect();
+    }
+
+    #clearDirect(direct: DaemonAddress | undefined): void {
+        if (sameDirect(this.#direct, direct)) this.#direct = undefined;
     }
 
     async #probeDirect(direct: DaemonAddress | undefined): Promise<DaemonAddress | undefined> {
         if (!direct?.token || this.#stopped) return undefined;
         const url = parseValidBackendUrl(direct.url);
-        if (!url || !isLoopbackHost(url.hostname)) return undefined;
-        const ok = await new Promise<boolean>(resolve => {
-            const req = httpRequest(
-                url,
-                {
-                    method: 'GET',
-                    path: '/v1/health',
-                    headers: {
-                        authorization: `Bearer ${direct.token}`,
-                        [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
-                    },
-                    signal: AbortSignal.any([this.#abort.signal, AbortSignal.timeout(4000)]),
-                },
-                res => {
-                    res.resume();
-                    resolve((res.statusCode ?? 0) >= 200 && (res.statusCode ?? 0) < 300);
-                }
-            );
-            req.on('error', () => resolve(false));
-            req.end();
+        if (!url || url.protocol !== 'http:' || !isLoopbackHost(url.hostname)) return undefined;
+        const port = Number(url.port || 80);
+        if (!Number.isInteger(port) || port <= 0 || port > 65535) return undefined;
+        const host = url.hostname.replace(/^\[|\]$/g, '');
+        const headers = {
+            authorization: `Bearer ${direct.token}`,
+            [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
+        };
+        const health = await probeLoopbackJson({
+            host,
+            port,
+            path: '/v1/health',
+            headers,
+            timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
+            signal: this.#abort.signal,
+            maxBytes: DIRECT_PROBE_MAX_BYTES,
+            acceptStatus: status => status >= 200 && status < 300,
         });
-        return ok ? { url: direct.url, token: direct.token } : undefined;
+        if (!health || health.ok !== true) return undefined;
+        if (health.protocol !== undefined && health.protocol !== PROTOCOL_VERSION) return undefined;
+        if (typeof health.machineId === 'string' && health.machineId !== this.#selection.machineId) return undefined;
+        if (typeof health.backendId === 'string' && health.backendId !== this.#selection.backendId) return undefined;
+
+        // `/v1/health` is open on the daemon and skips bearer auth; verify the bearer token (and worker membership when returned).
+        const auth = await probeLoopbackJson({
+            host,
+            port,
+            path: '/v1/backend-worker',
+            headers,
+            timeoutMs: DIRECT_PROBE_TIMEOUT_MS,
+            signal: this.#abort.signal,
+            maxBytes: DIRECT_AUTH_PROBE_MAX_BYTES,
+            acceptStatus: status => status >= 200 && status < 300,
+        });
+        if (!auth) return undefined;
+        if (Array.isArray(auth.memberships)) {
+            const matched = auth.memberships.some(
+                (item: unknown) =>
+                    typeof item === 'object' &&
+                    item !== null &&
+                    (item as { backendId?: unknown }).backendId === this.#selection.backendId &&
+                    (item as { machineId?: unknown }).machineId === this.#selection.machineId
+            );
+            if (!matched) return undefined;
+        }
+        return { url: direct.url, token: direct.token };
     }
 
     #openOnce(): Promise<void> {
@@ -252,61 +333,145 @@ export class WorkspaceConnection {
         return `/v1/machines/${this.#selection.machineId}/daemon/v1/${rest}`;
     }
 
-    /** Apply one authenticated probe, returning null when requests cannot proceed. */
-    #applyHealth(result: BackendResponse): boolean | null {
+    async #probeTarget(existingTarget?: BackendTarget): Promise<TargetProbeOutcome> {
+        let current: BackendTarget | undefined;
+        try {
+            current = await this.options.resolve(this.#selection);
+        } catch {
+            return { kind: 'unavailable', reason: 'offline' };
+        }
+        if (this.#stopped) return { kind: 'unavailable', reason: 'offline' };
+        if (!current?.token || !parseValidBackendUrl(current.url)) {
+            return { kind: 'unavailable', reason: 'revoked' };
+        }
+
+        let active: BackendTarget = { ...current };
+        if (existingTarget) {
+            if (current.token !== existingTarget.token || current.ca !== existingTarget.ca) {
+                return { kind: 'unavailable', reason: 'revoked' };
+            }
+            if (current.url !== existingTarget.url) {
+                const prevUrl = parseValidBackendUrl(existingTarget.url);
+                const nextUrl = parseValidBackendUrl(current.url);
+                const loopbackPortChange =
+                    prevUrl !== undefined &&
+                    nextUrl !== undefined &&
+                    prevUrl.protocol === 'http:' &&
+                    nextUrl.protocol === 'http:' &&
+                    isLoopbackHost(prevUrl.hostname) &&
+                    isLoopbackHost(nextUrl.hostname);
+                if (!loopbackPortChange) {
+                    return { kind: 'unavailable', reason: 'revoked' };
+                }
+                active = { ...current };
+            } else {
+                active = existingTarget;
+            }
+        }
+
+        const probe = this.options.probeBackend ?? callBackend;
+        let result: BackendResponse;
+        try {
+            result = await probe(
+                { ...active, signal: this.#abort.signal },
+                { method: 'GET', path: this.#tunnelPath('health'), lane: 'background' }
+            );
+        } catch {
+            return { kind: 'unavailable', reason: 'offline' };
+        }
         if (!result.ok) {
-            this.#capabilities = undefined;
-            this.#lose(
-                [401, 403, 404].includes(result.status)
+            return {
+                kind: 'unavailable',
+                reason: [401, 403, 404].includes(result.status)
                     ? 'revoked'
                     : result.error === WORKSPACE_INCOMPATIBLE_ERROR
                       ? 'incompatible'
-                      : 'offline'
-            );
-            return null;
+                      : 'offline',
+            };
         }
         const capabilities = workspaceCapabilitiesOf(result.body);
-        const revisionChanged = this.#capabilities?.revision !== capabilities?.revision;
-        this.#capabilities = capabilities;
         if (!supportsWorkspace(result.body, this.options.requiredOperations, capabilities)) {
-            this.#lose('incompatible');
-            return null;
+            return { kind: 'unavailable', reason: 'incompatible', capabilities };
         }
         const operations = capabilities?.operations ?? BACKEND_WORKSPACE_LIVE_OPERATIONS;
+        const revisionChanged = this.#capabilities?.revision !== capabilities?.revision;
         const operationsChanged =
             this.#operations.size !== operations.length || operations.some(op => !this.#operations.has(op));
-        if (operationsChanged) this.#operations = new Set(operations);
-        return revisionChanged || operationsChanged;
+        return {
+            kind: 'ok',
+            target: active,
+            capabilities,
+            operations,
+            changed: revisionChanged || operationsChanged,
+        };
+    }
+
+    #applyProbeOutcomes(
+        prevTarget: BackendTarget | undefined,
+        prevDirect: DaemonAddress | undefined,
+        targetOutcome: TargetProbeOutcome,
+        nextDirect: DaemonAddress | undefined
+    ): void {
+        if (this.#stopped) return;
+
+        // Access revocation or machine removal on the backend fails closed across all routes.
+        if (targetOutcome.kind === 'unavailable' && targetOutcome.reason === 'revoked') {
+            this.#lose('revoked');
+            return;
+        }
+
+        const targetHealthy = targetOutcome.kind === 'ok';
+        const directHealthy = nextDirect !== undefined;
+
+        if (!targetHealthy && !directHealthy) {
+            if (targetOutcome.reason === 'incompatible') this.#capabilities = targetOutcome.capabilities;
+            this.#lose(targetOutcome.reason);
+            return;
+        }
+
+        // Only abort streams whose own upstream route became unavailable or changed address.
+        if (!targetHealthy) {
+            if (prevTarget) this.#abortStreams('target');
+        } else if (prevTarget && prevTarget.url !== targetOutcome.target.url) {
+            this.#abortStreams('target');
+        }
+
+        if (prevDirect && !sameDirect(prevDirect, nextDirect)) {
+            this.#abortStreams('direct');
+        }
+
+        if (targetHealthy) {
+            this.#target = targetOutcome.target;
+            this.#capabilities = targetOutcome.capabilities;
+            this.#operations = new Set(targetOutcome.operations);
+        } else {
+            this.#target = undefined;
+            this.#capabilities = targetOutcome.reason === 'incompatible' ? targetOutcome.capabilities : undefined;
+            this.#operations = new Set();
+        }
+        this.#direct = sameDirect(this.#direct, nextDirect) ? this.#direct : nextDirect;
+        this.#offlineAttempts = 0;
+        if (this.#status !== 'connected') this.#set('connected');
+        this.#schedule();
     }
 
     async #open(): Promise<void> {
         if (this.#status !== 'incompatible') this.#set('connecting');
-        try {
-            const target = await this.options.resolve(this.#selection);
-            if (this.#stopped) return;
-            if (!target?.token) {
-                this.#lose('revoked');
-                return;
+        do {
+            this.#directRefreshQueued = false;
+            const prevTarget = this.#target;
+            const prevDirect = this.#direct;
+            try {
+                const [targetOutcome, nextDirect] = await Promise.all([
+                    this.#probeTarget(prevTarget),
+                    this.#probeDirect(this.options.resolveDirect?.(this.#selection)),
+                ]);
+                if (this.#stopped) return;
+                this.#applyProbeOutcomes(prevTarget, prevDirect, targetOutcome, nextDirect);
+            } catch {
+                if (!this.#stopped) this.#lose('offline');
             }
-            if (!parseValidBackendUrl(target.url)) {
-                this.#lose('revoked');
-                return;
-            }
-            const result = await callBackend(
-                { ...target, signal: this.#abort.signal },
-                { method: 'GET', path: this.#tunnelPath('health') }
-            );
-            if (this.#stopped || this.#applyHealth(result) === null) return;
-            const nextDirect = await this.#probeDirect(this.options.resolveDirect?.(this.#selection));
-            if (this.#stopped) return;
-            this.#target = { ...target };
-            this.#direct = nextDirect;
-            this.#offlineAttempts = 0;
-            this.#set('connected');
-            this.#schedule();
-        } catch {
-            if (!this.#stopped) this.#lose('offline');
-        }
+        } while (!this.#stopped && this.#status !== 'revoked' && this.#directRefreshQueued);
     }
 
     #revalidate(): Promise<void> {
@@ -319,10 +484,11 @@ export class WorkspaceConnection {
     #schedule(): void {
         clearTimeout(this.#timer);
         if (this.#stopped || this.#status === 'revoked') return;
-        const delay = this.#target
+        const connected = this.#hasRoute;
+        const delay = connected
             ? RECHECK_MS
             : Math.min(OFFLINE_RETRY_MAX_MS, OFFLINE_RETRY_BASE_MS * 2 ** Math.min(this.#offlineAttempts, 5));
-        if (!this.#target) this.#offlineAttempts++;
+        if (!connected) this.#offlineAttempts++;
         this.#timer = setTimeout(() => {
             void this.#revalidate();
         }, delay);
@@ -330,53 +496,25 @@ export class WorkspaceConnection {
     }
 
     async #maintain(): Promise<void> {
-        const target = this.#target;
-        if (!target) {
-            await this.#openOnce();
-            return;
-        }
-        try {
-            const current = await this.options.resolve(this.#selection);
-            if (this.#stopped || this.#target !== target) return;
-            if (!current || current.token !== target.token || current.ca !== target.ca) {
-                this.#lose('revoked');
-                return;
+        do {
+            this.#directRefreshQueued = false;
+            if (!this.#hasRoute) {
+                await this.#openOnce();
+                continue;
             }
-            let active = target;
-            if (current.url !== target.url) {
-                const prevUrl = parseValidBackendUrl(target.url);
-                const nextUrl = parseValidBackendUrl(current.url);
-                const loopbackPortChange =
-                    prevUrl !== undefined &&
-                    nextUrl !== undefined &&
-                    prevUrl.protocol === 'http:' &&
-                    nextUrl.protocol === 'http:' &&
-                    isLoopbackHost(prevUrl.hostname) &&
-                    isLoopbackHost(nextUrl.hostname);
-                if (!loopbackPortChange) {
-                    this.#lose('revoked');
-                    return;
-                }
-                active = { ...current };
+            const prevTarget = this.#target;
+            const prevDirect = this.#direct;
+            try {
+                const [targetOutcome, nextDirect] = await Promise.all([
+                    this.#probeTarget(prevTarget),
+                    this.#probeDirect(this.options.resolveDirect?.(this.#selection)),
+                ]);
+                if (this.#stopped) return;
+                this.#applyProbeOutcomes(prevTarget, prevDirect, targetOutcome, nextDirect);
+            } catch {
+                if (!this.#stopped) this.#lose('offline');
             }
-            const result = await callBackend(
-                { ...active, signal: this.#abort.signal },
-                { method: 'GET', path: this.#tunnelPath('health') }
-            );
-            if (this.#stopped || this.#target !== target) return;
-            const changed = this.#applyHealth(result);
-            if (changed === null) return;
-            const nextDirect = await this.#probeDirect(this.options.resolveDirect?.(this.#selection));
-            if (this.#stopped || this.#target !== target) return;
-            if (changed || active !== target || !sameDirect(this.#direct, nextDirect)) {
-                this.#target = active;
-                this.#direct = nextDirect;
-                for (const stream of this.#streams) stream.abort();
-            }
-            this.#schedule();
-        } catch {
-            if (!this.#stopped && this.#target === target) this.#lose('offline');
-        }
+        } while (!this.#stopped && this.#status !== 'revoked' && this.#directRefreshQueued);
     }
 
     #lose(status: 'offline' | 'revoked' | 'incompatible'): void {
@@ -384,12 +522,17 @@ export class WorkspaceConnection {
         this.#direct = undefined;
         this.#operations = new Set();
         if (status !== 'incompatible') this.#capabilities = undefined;
-        for (const stream of this.#streams) stream.abort();
+        this.#abortStreams();
         this.#set(status);
         this.#schedule();
     }
 
-    async #serve(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> {
+    #maxBodyBytesFor(operation: BackendWorkspaceRoute['operation'], viaDirect: boolean): number {
+        if (viaDirect && operation === 'fs-write') return MAX_FS_FILE_BYTES;
+        return backendWorkspaceMaxBodyBytes(operation);
+    }
+
+    async #serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
         const supplied = Buffer.from(req.headers.authorization ?? '');
         const expected = Buffer.from(`Bearer ${this.#secret}`);
         const origin = req.headers.origin;
@@ -397,9 +540,9 @@ export class WorkspaceConnection {
         if (req.method === 'OPTIONS') {
             const method = req.headers['access-control-request-method'];
             const path = req.url ?? '';
-            const basePath = path.split('?')[0] ?? '';
-            const kind = isWebsocketPath(basePath) ? 'websocket' : isSsePath(basePath) ? 'sse' : 'http';
-            const route = classifyWorkspaceAdapterRoute(method, path, kind);
+            const route =
+                classifyBackendWorkspaceHttpRoute(method, path) ??
+                classifyBackendWorkspaceRoute(method, path, 'websocket');
             const requested = String(req.headers['access-control-request-headers'] ?? '')
                 .toLowerCase()
                 .split(',')
@@ -452,129 +595,193 @@ export class WorkspaceConnection {
         if (basePath === '/v1/interactive' && req.method === 'GET') {
             if (this.#status === 'revoked') {
                 res.writeHead(403).end();
-            } else if (!this.#target) {
-                res.writeHead(503).end();
+            } else if (!this.#hasRoute) {
+                sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
             } else {
                 res.writeHead(426).end();
             }
             return;
         }
-        const transport = isSsePath(basePath) ? 'sse' : 'http';
-        const route = classifyWorkspaceAdapterRoute(req.method, raw, transport);
+        const route = classifyBackendWorkspaceHttpRoute(req.method, raw);
         if (!route || !(BACKEND_WORKSPACE_LIVE_OPERATIONS as readonly string[]).includes(route.operation)) {
-            res.writeHead(400).end();
+            sendFailure(res, 400, 'invalid', 'Unsupported workspace route');
             return;
         }
+        const direct = this.#direct;
         const target = this.#target;
-        if (!target) {
-            res.writeHead(503).end();
+        if (!direct && !target) {
+            sendFailure(res, 503, 'unavailable', 'The workspace is currently unavailable');
             return;
         }
-        if (!this.#operations.has(route.operation)) {
-            res.writeHead(501, { 'content-type': 'application/json' }).end('{"error":"unsupported"}');
+        const viaDirect = direct !== undefined;
+        if (!viaDirect && !this.#operations.has(route.operation)) {
+            sendFailure(res, 501, 'unavailable', 'This workspace does not support this operation', {
+                reason: 'unsupported',
+            });
             return;
         }
-        if (this.#streams.size >= 16) {
-            res.writeHead(429).end();
+        const persistent = route.transport === 'sse';
+        if (!viaDirect && persistent && this.#targetPersistentCount() >= MAX_TARGET_PERSISTENT_STREAMS) {
+            sendFailure(res, 429, 'unavailable', 'Too many active workspace streams', { reason: 'busy' });
             return;
         }
         const bodyKind = backendWorkspaceBody(route.operation);
-        const maxBodyBytes = backendWorkspaceMaxBodyBytes(route.operation);
+        const maxBodyBytes = this.#maxBodyBytesFor(route.operation, viaDirect);
         if (Number(req.headers['content-length'] ?? 0) > maxBodyBytes) {
-            res.writeHead(413).end();
+            sendFailure(res, 413, 'invalid', 'Request body exceeds the maximum allowed size', { reason: 'too_large' });
             return;
         }
         const deadlineMs = backendWorkspaceDeadlineMs(route.operation) + 10_000;
         const controller = new AbortController();
-        this.#streams.add(controller);
+        const streamEntry: ActiveStream = { controller, route: viaDirect ? 'direct' : 'target', persistent };
+        this.#streams.add(streamEntry);
         const abort = () => controller.abort();
         res.once('close', abort);
-        const direct = this.#direct;
-        const headers: Record<string, string> = {
-            authorization: `Bearer ${direct ? direct.token : target.token}`,
-            ...(direct
-                ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
-                : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
+
+        const buildHeaders = (useDirect: boolean, activeTarget: BackendTarget | undefined): Record<string, string> => {
+            const headers: Record<string, string> = {
+                authorization: `Bearer ${useDirect ? direct!.token : activeTarget!.token}`,
+                ...(useDirect
+                    ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
+                    : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
+            };
+            for (const name of ['if-match', 'if-none-match', 'last-event-id', 'content-type']) {
+                const value = req.headers[name];
+                if (typeof value === 'string') headers[name] = value;
+            }
+            if (bodyKind === 'json') headers['content-type'] = 'application/json';
+            else if (bodyKind === 'bytes' && !headers['content-type'])
+                headers['content-type'] = 'application/octet-stream';
+            return headers;
         };
-        for (const name of ['if-match', 'if-none-match', 'last-event-id', 'content-type']) {
-            const value = req.headers[name];
-            if (typeof value === 'string') headers[name] = value;
-        }
-        if (bodyKind === 'json') headers['content-type'] = 'application/json';
-        else if (bodyKind === 'bytes' && !headers['content-type']) headers['content-type'] = 'application/octet-stream';
-        const url = new URL(direct ? direct.url : target.url);
-        const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
-        const upstream = send(
-            url,
-            {
-                method: route.method,
-                path: direct ? route.target : this.#tunnelPath(route.target.slice(4)),
-                headers,
-                ca: direct ? undefined : (target.ca ?? undefined),
-                signal: controller.signal,
-            },
-            answer => {
+
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        const clearDeadline = () => {
+            if (deadline !== undefined) {
                 clearTimeout(deadline);
-                res.statusCode = answer.statusCode ?? 502;
-                for (const [name, value] of Object.entries(answer.headers)) {
-                    if (RESPONSE_HEADERS.has(name) && value !== undefined) res.setHeader(name, value);
-                }
-                if (
-                    answer.statusCode === 401 ||
-                    answer.statusCode === 403 ||
-                    (route.operation === 'health' && answer.statusCode === 404)
-                ) {
-                    if (direct && this.#direct === direct) this.#direct = undefined;
-                    void this.#revalidate();
-                }
-                if (transport === 'http') res.setTimeout(Math.max(60_000, deadlineMs + 5000), () => res.destroy());
-                answer.on('error', () => res.destroy());
-                answer.pipe(res);
+                deadline = undefined;
             }
-        );
-        const deadline = setTimeout(abort, deadlineMs);
-        deadline.unref();
-        upstream.on('error', (error: NodeJS.ErrnoException) => {
-            if (!this.#stopped && this.#target === target && error?.code === 'ECONNREFUSED') {
-                if (direct && this.#direct === direct) this.#direct = undefined;
-                void this.#revalidate();
-            }
-            if (res.headersSent) res.destroy();
-            else res.writeHead(502).end();
-        });
+        };
         res.once('close', () => {
-            clearTimeout(deadline);
-            this.#streams.delete(controller);
+            clearDeadline();
+            this.#streams.delete(streamEntry);
         });
-        let bytes = 0;
-        const capped = new Transform({
-            transform(chunk: Buffer, _encoding, callback) {
-                bytes += chunk.length;
-                if (bytes > maxBodyBytes) {
-                    if (!res.headersSent) res.writeHead(413).end();
-                    else res.destroy();
-                    controller.abort();
-                    callback(new Error('Tunnel body exceeds its limit'));
-                    return;
+
+        const dispatch = (useDirect: boolean, activeTarget: BackendTarget | undefined, pipeBody: boolean) => {
+            streamEntry.route = useDirect ? 'direct' : 'target';
+            const url = new URL(useDirect ? direct!.url : activeTarget!.url);
+            const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+            const upstream = send(
+                url,
+                {
+                    method: route.method,
+                    path: useDirect ? route.target : this.#tunnelPath(route.target.slice(4)),
+                    headers: buildHeaders(useDirect, activeTarget),
+                    ca: useDirect ? undefined : (activeTarget!.ca ?? undefined),
+                    signal: controller.signal,
+                },
+                answer => {
+                    clearDeadline();
+                    res.statusCode = answer.statusCode ?? 502;
+                    for (const [name, value] of Object.entries(answer.headers)) {
+                        if (RESPONSE_HEADERS.has(name) && value !== undefined) res.setHeader(name, value);
+                    }
+                    if (
+                        answer.statusCode === 401 ||
+                        answer.statusCode === 403 ||
+                        (route.operation === 'health' && answer.statusCode === 404)
+                    ) {
+                        if (
+                            useDirect &&
+                            (answer.statusCode === 401 || (route.operation === 'health' && answer.statusCode === 404))
+                        ) {
+                            this.#clearDirect(direct);
+                        }
+                        void this.#revalidate();
+                    }
+                    if (route.transport === 'http')
+                        res.setTimeout(Math.max(60_000, deadlineMs + 5000), () => res.destroy());
+                    answer.on('error', () => res.destroy());
+                    answer.pipe(res);
                 }
-                callback(null, chunk);
-            },
-        });
-        capped.on('error', abort);
-        req.on('error', abort);
-        req.on('aborted', abort);
-        controller.signal.addEventListener('abort', () => capped.destroy(), { once: true });
-        req.pipe(capped).pipe(upstream);
+            );
+            clearDeadline();
+            deadline = setTimeout(abort, deadlineMs);
+            deadline.unref();
+            upstream.on('error', (error: NodeJS.ErrnoException) => {
+                const abortedByLocal = controller.signal.aborted || error?.name === 'AbortError';
+                if (!this.#stopped && !abortedByLocal) {
+                    if (useDirect) {
+                        this.#clearDirect(direct);
+                        void this.#revalidate();
+                        const fallback = this.#target;
+                        const canFallback =
+                            !res.headersSent &&
+                            bodyKind === 'none' &&
+                            fallback !== undefined &&
+                            this.#operations.has(route.operation) &&
+                            (!persistent || this.#targetPersistentCount() < MAX_TARGET_PERSISTENT_STREAMS);
+                        if (canFallback) {
+                            dispatch(false, fallback, false);
+                            return;
+                        }
+                    } else if (this.#target === activeTarget && error?.code === 'ECONNREFUSED') {
+                        void this.#revalidate();
+                    }
+                }
+                clearDeadline();
+                if (res.headersSent) res.destroy();
+                else sendFailure(res, 502, 'unavailable', 'The workspace upstream could not be reached');
+            });
+
+            if (pipeBody) {
+                let bytes = 0;
+                const capped = new Transform({
+                    transform(chunk: Buffer, _encoding, callback) {
+                        bytes += chunk.length;
+                        if (bytes > maxBodyBytes) {
+                            if (!res.headersSent) {
+                                sendFailure(res, 413, 'invalid', 'Request body exceeds the maximum allowed size', {
+                                    reason: 'too_large',
+                                });
+                            } else {
+                                res.destroy();
+                            }
+                            controller.abort();
+                            callback(new Error('Tunnel body exceeds its limit'));
+                            return;
+                        }
+                        callback(null, chunk);
+                    },
+                });
+                capped.on('error', abort);
+                req.on('error', abort);
+                req.on('aborted', abort);
+                controller.signal.addEventListener('abort', () => capped.destroy(), { once: true });
+                req.pipe(capped).pipe(upstream);
+            } else {
+                upstream.end();
+            }
+        };
+
+        dispatch(viaDirect, target, bodyKind !== 'none');
     }
 
-    #upgrade(req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer): void {
+    #upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
         const token = req.headers.authorization?.startsWith('Bearer ')
             ? req.headers.authorization.slice(7)
             : tokenFromTerminalProtocols(req.headers['sec-websocket-protocol'] ?? null);
         const supplied = Buffer.from(token ?? '');
         const expected = Buffer.from(this.#secret);
         const route = classifyBackendWorkspaceRoute(req.method, req.url ?? '', 'websocket');
-        const target = this.#target;
+        const initialDirect = this.#direct;
+        const initialTarget = this.#target;
+        const canDirect = initialDirect !== undefined;
+        const canTarget =
+            initialTarget !== undefined &&
+            route !== null &&
+            this.#operations.has(route.operation) &&
+            this.#targetPersistentCount() < MAX_TARGET_PERSISTENT_STREAMS;
         if (
             this.#stopped ||
             !this.#address ||
@@ -583,9 +790,7 @@ export class WorkspaceConnection {
             supplied.length !== expected.length ||
             !timingSafeEqual(supplied, expected) ||
             !route ||
-            !this.#operations.has(route.operation) ||
-            !target ||
-            this.#streams.size >= 16
+            (!canDirect && !canTarget)
         ) {
             socket.destroy();
             return;
@@ -596,129 +801,195 @@ export class WorkspaceConnection {
                 : route.operation === 'fs-watch-socket'
                   ? [FS_WATCH_SUBPROTOCOL]
                   : TERMINAL_SUBPROTOCOL;
-        const direct = this.#direct;
         const abort = new AbortController();
-        this.#streams.add(abort);
-        const upstream = new WebSocket(
-            new URL(direct ? route.target : this.#tunnelPath(route.target.slice(4)), direct ? direct.url : target.url)
-                .toString()
-                .replace(/^http/, 'ws'),
-            protocols,
-            {
-                headers: {
-                    authorization: `Bearer ${direct ? direct.token : target.token}`,
-                    ...(direct
-                        ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
-                        : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
-                },
-                ca: direct ? undefined : (target.ca ?? undefined),
-                maxPayload: 4 * 1024 * 1024 + 32 * 1024,
-                perMessageDeflate: false,
-                handshakeTimeout: 15_000,
-            }
-        );
+        const streamEntry: ActiveStream = {
+            controller: abort,
+            route: canDirect ? 'direct' : 'target',
+            persistent: true,
+        };
+        this.#streams.add(streamEntry);
+
+        let activeUpstream: WebSocket | undefined;
         let local: WebSocket | undefined;
         let ended = false;
         const close = () => {
             if (ended) return;
             ended = true;
-            this.#streams.delete(abort);
+            this.#streams.delete(streamEntry);
             abort.signal.removeEventListener('abort', close);
-            upstream.terminate();
+            activeUpstream?.terminate();
             local?.terminate();
             socket.destroy();
         };
         abort.signal.addEventListener('abort', close, { once: true });
         socket.on('error', close);
         socket.once('close', close);
-        upstream.on('error', (error: NodeJS.ErrnoException) => {
-            if (!this.#stopped && this.#target === target && error?.code === 'ECONNREFUSED') {
-                if (direct && this.#direct === direct) this.#direct = undefined;
+
+        const connectUpstream = (
+            useDirect: boolean,
+            direct: DaemonAddress | undefined,
+            target: BackendTarget | undefined
+        ) => {
+            streamEntry.route = useDirect ? 'direct' : 'target';
+            const upstream = new WebSocket(
+                new URL(
+                    useDirect ? route.target : this.#tunnelPath(route.target.slice(4)),
+                    useDirect ? direct!.url : target!.url
+                )
+                    .toString()
+                    .replace(/^http/, 'ws'),
+                protocols,
+                {
+                    headers: {
+                        authorization: `Bearer ${useDirect ? direct!.token : target!.token}`,
+                        ...(useDirect
+                            ? { [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }
+                            : { 'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION) }),
+                    },
+                    ca: useDirect ? undefined : (target!.ca ?? undefined),
+                    maxPayload: 4 * 1024 * 1024 + 32 * 1024,
+                    perMessageDeflate: false,
+                    handshakeTimeout: 15_000,
+                }
+            );
+            activeUpstream = upstream;
+            let opened = false;
+            let fallenBack = false;
+
+            const tryFallbackFromDirect = (): boolean => {
+                if (!useDirect || opened || fallenBack || ended || socket.destroyed) return false;
+                this.#clearDirect(direct);
                 void this.#revalidate();
-            }
-            close();
-        });
-        upstream.on('close', close);
-        upstream.on('unexpected-response', (_request, response) => {
-            response.destroy();
-            close();
-            void this.#revalidate();
-        });
-        upstream.once('open', () => {
-            if (ended || this.#target !== target || !this.#operations.has(route.operation)) {
+                const fallback = this.#target;
+                if (
+                    !fallback ||
+                    !this.#operations.has(route.operation) ||
+                    this.#targetPersistentCount() >= MAX_TARGET_PERSISTENT_STREAMS
+                ) {
+                    return false;
+                }
+                fallenBack = true;
+                upstream.terminate();
+                connectUpstream(false, undefined, fallback);
+                return true;
+            };
+
+            upstream.on('error', (error: NodeJS.ErrnoException) => {
+                if (fallenBack) return;
+                const abortedByLocal = ended || abort.signal.aborted || socket.destroyed;
+                if (!this.#stopped && !abortedByLocal) {
+                    if (useDirect) {
+                        if (tryFallbackFromDirect()) return;
+                        this.#clearDirect(direct);
+                        void this.#revalidate();
+                    } else if (this.#target === target && error?.code === 'ECONNREFUSED') {
+                        void this.#revalidate();
+                    }
+                }
                 close();
-                return;
-            }
-            try {
-                this.#wsServer.handleUpgrade(req, socket, head, client => {
-                    local = client;
-                    client.on('error', close);
-                    client.on('close', close);
-                    client.on('message', (data, binary) => {
-                        try {
-                            const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
-                            if (route.operation === 'terminal-stream') {
-                                if (!binary) {
-                                    if (bytes.length > 1024) throw new Error();
+            });
+            upstream.on('close', () => {
+                if (!fallenBack) close();
+            });
+            upstream.on('unexpected-response', (_request, response) => {
+                response.destroy();
+                if (fallenBack) return;
+                const abortedByLocal = ended || abort.signal.aborted || socket.destroyed;
+                if (!this.#stopped && !abortedByLocal) {
+                    if (useDirect && tryFallbackFromDirect()) return;
+                    if (useDirect) this.#clearDirect(direct);
+                    void this.#revalidate();
+                }
+                close();
+            });
+            upstream.once('open', () => {
+                if (fallenBack) {
+                    upstream.terminate();
+                    return;
+                }
+                opened = true;
+                const stillValid = useDirect
+                    ? sameDirect(this.#direct, direct)
+                    : this.#target === target && this.#operations.has(route.operation);
+                if (ended || !stillValid) {
+                    close();
+                    return;
+                }
+                try {
+                    this.#wsServer.handleUpgrade(req, socket, head, client => {
+                        local = client;
+                        client.on('error', close);
+                        client.on('close', close);
+                        client.on('message', (data, binary) => {
+                            try {
+                                const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+                                if (route.operation === 'terminal-stream') {
+                                    if (!binary) {
+                                        if (bytes.length > 1024) throw new Error();
+                                        const msg = JSON.parse(bytes.toString('utf8'));
+                                        if (
+                                            msg.type !== 'resize' ||
+                                            Object.keys(msg).length !== 3 ||
+                                            !isTerminalSize(msg.cols, msg.rows)
+                                        )
+                                            throw new Error();
+                                    }
+                                    if (bytes.length > MAX_TERMINAL_INPUT_BYTES) throw new Error();
+                                } else if (route.operation === 'fs-watch-socket') {
+                                    throw new Error();
+                                }
+                                if (upstream.readyState !== WebSocket.OPEN || upstream.bufferedAmount > 1024 * 1024)
+                                    throw new Error();
+                                upstream.send(bytes, { binary }, error => {
+                                    if (error) close();
+                                });
+                            } catch {
+                                close();
+                            }
+                        });
+                        upstream.on('message', (data, binary) => {
+                            try {
+                                const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+                                if (route.operation === 'terminal-stream' && !binary) {
                                     const msg = JSON.parse(bytes.toString('utf8'));
                                     if (
-                                        msg.type !== 'resize' ||
-                                        Object.keys(msg).length !== 3 ||
-                                        !isTerminalSize(msg.cols, msg.rows)
+                                        !(
+                                            msg.type === 'screen' &&
+                                            typeof msg.screen === 'string' &&
+                                            isTerminalSize(msg.cols, msg.rows) &&
+                                            ['running', 'exited'].includes(msg.state)
+                                        ) &&
+                                        !(msg.type === 'busy' && typeof msg.busy === 'boolean') &&
+                                        !(msg.type === 'exit' && Number.isInteger(msg.exitCode))
                                     )
                                         throw new Error();
                                 }
-                                if (bytes.length > MAX_TERMINAL_INPUT_BYTES) throw new Error();
-                            } else if (route.operation === 'fs-watch-socket') {
-                                throw new Error();
-                            }
-                            if (upstream.readyState !== WebSocket.OPEN || upstream.bufferedAmount > 1024 * 1024)
-                                throw new Error();
-                            upstream.send(bytes, { binary }, error => {
-                                if (error) close();
-                            });
-                        } catch {
-                            close();
-                        }
-                    });
-                    upstream.on('message', (data, binary) => {
-                        try {
-                            const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
-                            if (route.operation === 'terminal-stream' && !binary) {
-                                const msg = JSON.parse(bytes.toString('utf8'));
-                                if (
-                                    !(
-                                        msg.type === 'screen' &&
-                                        typeof msg.screen === 'string' &&
-                                        isTerminalSize(msg.cols, msg.rows) &&
-                                        ['running', 'exited'].includes(msg.state)
-                                    ) &&
-                                    !(msg.type === 'exit' && Number.isInteger(msg.exitCode))
-                                )
+                                if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 1024 * 1024)
                                     throw new Error();
+                                client.send(bytes, { binary }, error => {
+                                    if (error) close();
+                                });
+                            } catch {
+                                close();
                             }
-                            if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 1024 * 1024)
-                                throw new Error();
-                            client.send(bytes, { binary }, error => {
-                                if (error) close();
-                            });
-                        } catch {
-                            close();
-                        }
+                        });
                     });
-                });
-            } catch {
-                close();
-            }
-        });
+                } catch {
+                    close();
+                }
+            });
+        };
+
+        connectUpstream(canDirect, initialDirect, initialTarget);
     }
 
     async stop(): Promise<void> {
         if (this.#stopped) return;
         this.#stopped = true;
+        this.#directRefreshQueued = false;
         this.#abort.abort();
         clearTimeout(this.#timer);
-        for (const stream of this.#streams) stream.abort();
+        this.#abortStreams();
         this.#target = undefined;
         this.#direct = undefined;
         this.#operations = new Set();

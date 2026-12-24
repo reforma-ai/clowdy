@@ -126,44 +126,15 @@ const SUPPORTED: ReadonlySet<TaskCapability> = new Set([
 ]);
 
 /** Why a capability is off, as a single phrase. */
-export const UNSUPPORTED_REASON: Record<TaskCapability, string> = {
-    get create() {
-        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_made_here();
-    },
-    get update() {
-        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_changed_here();
-    },
-    get comment() {
-        return m.desktop_connections_comments_of_a_shared_space_cannot_be_added_here();
-    },
-    get assignee() {
-        return m.desktop_connections_assignees_of_a_shared_space_cannot_be_changed_here();
-    },
-    get archive() {
-        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_archived_here();
-    },
-    get delete() {
-        return m.desktop_connections_tasks_of_a_shared_space_cannot_be_deleted_here();
-    },
-    get commentEdit() {
-        return m.desktop_connections_comments_of_a_shared_space_cannot_be_edited_here();
-    },
-    get labelAdmin() {
-        return m.desktop_connections_labels_of_a_shared_space_cannot_be_managed_here();
-    },
+export const UNSUPPORTED_REASON: Partial<Record<TaskCapability, string>> = {
     get location() {
         return m.desktop_connections_places_of_a_shared_space_are_set_by_the_machines_that_work_on_it();
     },
-    get chatTasks() {
-        return m.desktop_connections_the_tasks_of_a_chat_of_a_shared_space_cannot_be_read_here();
-    },
-    get start() {
-        return m.desktop_connections_starting_chats_from_tasks_of_a_shared_space_comes_later();
-    },
-    get referenceEdit() {
-        return m.desktop_connections_references_of_a_shared_space_cannot_be_edited_here_yet();
-    },
 };
+
+function unsupportedMessage(capability: TaskCapability): string {
+    return UNSUPPORTED_REASON[capability] ?? m.desktop_connections_this_is_not_available_in_a_shared_space_yet();
+}
 
 /** The tasks a Space gets from a backend. Keyed by backend and Space; `uiProjectId` is only the id the window shows the Space under. */
 export interface TaskTarget {
@@ -256,7 +227,7 @@ export class BackendTaskSource {
 
     /** Why the capability is off, or `undefined` when it is on. */
     whyNot(capability: TaskCapability): string | undefined {
-        return this.supports(capability) ? undefined : UNSUPPORTED_REASON[capability];
+        return this.supports(capability) ? undefined : unsupportedMessage(capability);
     }
 
     get connection() {
@@ -1266,10 +1237,10 @@ export class BackendTaskSource {
                     return { ok: true, requestId, data: { taskId: input.taskId, attachmentId: input.attachmentId } };
                 });
             case 'task.start':
-                return refusal(requestId, 'unavailable', UNSUPPORTED_REASON.start);
+                return refusal(requestId, 'unavailable', unsupportedMessage('start'));
             default:
                 if (input.type.startsWith('task.location.'))
-                    return refusal(requestId, 'unavailable', UNSUPPORTED_REASON.location);
+                    return refusal(requestId, 'unavailable', unsupportedMessage('location'));
 
                 return refusal(
                     requestId,

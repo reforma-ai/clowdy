@@ -8,8 +8,8 @@ import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { ScreenLoader, SidebarLayout } from '../../shared';
 import { ProjectSelect } from '../../shell/ProjectSelect';
-import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { connectionName, isConnected } from '../backends/backendsView';
 import { portableGitUrl, resolveBackendFolderId } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
@@ -279,13 +279,12 @@ export function Screen() {
             if (!choice.connectionId || !choice.machineId || !choice.spaceId) return;
             setEnsuringMachine(choice.daemonId);
             try {
-                const ensured = await root.ensureEnrolledSpace({
-                    connectionId: choice.connectionId,
-                    machineId: choice.machineId,
-                    backendId: choice.backendId,
-                    spaceId: choice.spaceId,
-                    ...(resolvedFolderId && { folderIds: [resolvedFolderId] }),
-                });
+                const ensured = await root.ensureSpaceMachine(
+                    spaceProject.id,
+                    choice.daemonId,
+                    resolvedFolderId ? [resolvedFolderId] : undefined
+                );
+                if (!ensured) throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
                 if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
                 const ensuredNames = folderNames(ensured.project.folders);
                 const ensuredIndex = pickedName ? ensuredNames.indexOf(pickedName) : -1;
@@ -415,11 +414,20 @@ export function Screen() {
     const wrap = (content: React.ReactNode) => (
         <ProjectUiProvider value={ui}>
             <ProjectProvider value={activeProject ?? spaceProject}>
-                {activeTransport ? (
-                    <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
-                ) : (
-                    content
-                )}
+                <WorkspaceBindingProvider
+                    value={workspaceBinding(
+                        root,
+                        spaceProject.id,
+                        activeBinding,
+                        requestedUnavailableDaemonId ?? activeDaemonId
+                    )}
+                >
+                    {activeTransport ? (
+                        <PlaceTransportProvider value={activeTransport}>{content}</PlaceTransportProvider>
+                    ) : (
+                        content
+                    )}
+                </WorkspaceBindingProvider>
             </ProjectProvider>
         </ProjectUiProvider>
     );
@@ -590,22 +598,39 @@ export function Screen() {
                 ) : loadingRequestedChat ? (
                     <ScreenLoader label={m.desktop_loading_chat()} />
                 ) : unavailableBinding && !unavailableConnecting ? (
-                    <Unreachable
-                        message={
-                            unavailableBinding.error ??
-                            (unavailableBinding.status === 'revoked'
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={
+                            unavailableBinding.status === 'revoked'
                                 ? m.desktop_conversation_workspace_access_was_revoked()
-                                : m.desktop_conversation_this_remote_machine_is_offline())
+                                : m.desktop_conversation_this_remote_machine_is_offline()
                         }
-                        onRetry={() => {
-                            void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
-                        }}
+                        description={unavailableBinding.error}
+                        action={
+                            <Button
+                                variant="bordered"
+                                onPress={() => {
+                                    void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id);
+                                }}
+                            >
+                                {m.desktop_retry()}
+                            </Button>
+                        }
                     />
                 ) : activeBinding &&
                   !activeBinding.isLocal &&
                   activeBinding.status === 'connected' &&
                   activeBinding.state?.status === 'failed' ? (
-                    <Unreachable message={activeBinding.state.error} onRetry={() => void activeBinding.state?.load()} />
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={m.desktop_conversation_this_remote_machine_is_offline()}
+                        description={activeBinding.state.error}
+                        action={
+                            <Button variant="bordered" onPress={() => void activeBinding.state?.load()}>
+                                {m.desktop_retry()}
+                            </Button>
+                        }
+                    />
                 ) : ui.checkout && activeProject ? (
                     wrap(
                         <CheckoutOverview
@@ -638,34 +663,22 @@ export function Screen() {
                     )
                 ) : (!activeProject || activeProject.backendOnly || activeProject.project.folders.length === 0) &&
                   !anyDeviceLoading ? (
-                    root.cloudOnly ? (
-                        <PanelEmptyState
-                            className={styles.empty}
-                            title={m.desktop_conversation_no_machine_is_available_for_this_space_yet()}
-                            description={machineError}
-                            action={
-                                retryMachine && (
-                                    <Button
-                                        variant="bordered"
-                                        onPress={retryMachine}
-                                        isDisabled={Boolean(ensuringMachine)}
-                                    >
-                                        {m.web_try_again()}
-                                    </Button>
-                                )
-                            }
-                        />
-                    ) : (
-                        <Unreachable
-                            message={
-                                ensuringMachine
-                                    ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
-                                    : (machineError ??
-                                      m.desktop_conversation_no_machine_is_available_for_this_space_yet())
-                            }
-                            onRetry={retryMachine}
-                        />
-                    )
+                    <PanelEmptyState
+                        className={styles.empty}
+                        title={
+                            ensuringMachine
+                                ? m.desktop_preparing_space_on_name({ name: root.daemonLabel(ensuringMachine) })
+                                : m.desktop_conversation_no_machine_is_available_for_this_space_yet()
+                        }
+                        description={ensuringMachine ? undefined : machineError}
+                        action={
+                            retryMachine && (
+                                <Button variant="bordered" onPress={retryMachine} isDisabled={Boolean(ensuringMachine)}>
+                                    {root.cloudOnly ? m.web_try_again() : m.desktop_retry()}
+                                </Button>
+                            )
+                        }
+                    />
                 ) : (
                     wrap(
                         <DraftChat
