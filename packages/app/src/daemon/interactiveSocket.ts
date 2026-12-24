@@ -70,6 +70,11 @@ export interface InteractiveSocketOptions {
      * an origin the daemon refuses (403), which stop the session, from anything else, which is tried again with backoff.
      */
     diagnose?: () => Promise<number | undefined>;
+    /**
+     * Optional single-flight token refresh called when `diagnose()` returns 401 (e.g. an expired short-lived Web API token).
+     * Returning `true` updates `address()` and retries instead of stopping the session.
+     */
+    refreshToken?: () => Promise<boolean>;
     /** For tests. */
     now?: () => number;
 }
@@ -201,6 +206,8 @@ export class InteractiveSocket {
     #lastTickAt = 0;
     #probe: { id: string; sentAt: number } | undefined;
     #wakePending = false;
+    #hasConnected = false;
+    #authRefreshedThisFailure = false;
     #confirming = false;
     /** Bumped by `reset`: what an attempt at a previous address learns later (its `diagnose`) says nothing of the current one. */
     #generation = 0;
@@ -330,8 +337,20 @@ export class InteractiveSocket {
     reset(): void {
         this.#generation += 1;
         this.#fatal = undefined;
+        this.#hasConnected = false;
+        this.#authRefreshedThisFailure = false;
         this.#backoff = SOCKET_RECONNECT_MIN_MS;
         this.#drop(1000, 'The daemon moved');
+        if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
+    }
+
+    /** Revives a session stopped for an expired 401 token without disturbing an already-open socket. */
+    reviveAuth(): void {
+        if (this.#closed || this.#fatal?.status !== 401) return;
+        this.#generation += 1;
+        this.#fatal = undefined;
+        this.#authRefreshedThisFailure = false;
+        this.#backoff = SOCKET_RECONNECT_MIN_MS;
         if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
     }
 
@@ -362,6 +381,7 @@ export class InteractiveSocket {
         if (this.#closed) return;
         this.#closed = true;
         this.#wakePending = false;
+        this.#hasConnected = false;
         for (const subscription of this.#subscriptions.values()) clearTimeout(subscription.retry);
         this.#subscriptions.clear();
         this.#rejectQueue(failure('The connection to the daemon is closed', closedFailure));
@@ -535,6 +555,9 @@ export class InteractiveSocket {
         }
         this.#ready = true;
         this.#wakePending = false;
+        this.#hasConnected = true;
+        this.#authRefreshedThisFailure = false;
+        this.#backoff = SOCKET_RECONNECT_MIN_MS;
         clearTimeout(this.#opening);
         this.#opening = undefined;
         this.#limits = limits;
@@ -680,19 +703,32 @@ export class InteractiveSocket {
 
     #failedOpen(cause: unknown): void {
         this.#detach();
-        this.#rejectQueue(
-            failure("Couldn't reach the daemon", { code: 'unreachable', outcome: 'not_started' }, 503, { cause })
-        );
+        // Keep waiting requests queued across reconnect blips once this session has connected; reject immediately on cold-open failure.
+        if (!this.#hasConnected) {
+            this.#rejectQueue(
+                failure("Couldn't reach the daemon", { code: 'unreachable', outcome: 'not_started' }, 503, { cause })
+            );
+        }
         for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
         const diagnose = this.#options.diagnose;
         if (!diagnose) return this.#scheduleReconnect();
         const generation = this.#generation;
         void diagnose()
             .catch(() => undefined)
-            .then(status => {
+            .then(async status => {
                 // The daemon moved while the probe ran: its answer was the previous address's, and `reset` has reconnected already.
                 if (this.#closed || this.#socket || generation !== this.#generation) return;
                 // A reachable daemon answers this probe 400 (it is no WebSocket upgrade) once the bearer and origin pass, so only those two are told apart.
+                if (status === 401 && this.#options.refreshToken && !this.#authRefreshedThisFailure) {
+                    this.#authRefreshedThisFailure = true;
+                    const refreshed = await this.#options.refreshToken().catch(() => false);
+                    if (this.#closed || this.#socket || generation !== this.#generation) return;
+                    if (refreshed) {
+                        this.#backoff = SOCKET_RECONNECT_MIN_MS;
+                        this.#scheduleReconnect();
+                        return;
+                    }
+                }
                 if (status === 401 || status === 403) {
                     this.#stop(
                         failure(
@@ -730,6 +766,7 @@ export class InteractiveSocket {
     /** No more attempts until `reset`: what waits fails with `error`. */
     #stop(error: TransportError, code?: number): void {
         this.#fatal = error;
+        this.#hasConnected = false;
         console.error(`[connection] The ${this.#options.name} socket stops until the daemon moves: ${error.message}`);
         clearTimeout(this.#reconnect);
         this.#reconnect = undefined;

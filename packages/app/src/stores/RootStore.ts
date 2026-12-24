@@ -101,6 +101,8 @@ import type { DaemonEntryStatus } from '../daemon/registry';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
 import type { Backends } from '../features/backends/backendsStore';
 
+export const UNRESOLVED_DAEMON_ID = '__unresolved__';
+
 /** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
 /** How long an enrolled machine may stay offline before its frozen chat list clears until reconnect. */
@@ -1352,19 +1354,29 @@ export class RootStore {
                 }
             }
         }
-        const projectId = target?.projectId ?? this.selectedProjectId;
+        const projectId =
+            target?.projectId ??
+            (target?.chatId || target?.runId || target?.workspaceId ? undefined : this.selectedProjectId);
         if (projectId) {
             if (this.#pendingSelection?.projectId === projectId) return this.#pendingSelection.daemonId;
             const projectDaemon = this.#projectDaemons.get(projectId);
             if (projectDaemon) return projectDaemon;
-            if (!this.projects.some(local => local.id === projectId) && !this.#states.has(projectId)) {
-                for (const peer of this.enrolled.values()) {
-                    if (peer.states.has(projectId) || peer.projects.some(candidate => candidate.id === projectId)) {
-                        this.#projectDaemons.set(projectId, peer.daemonId);
-                        return peer.daemonId;
-                    }
+            if (this.projects.some(local => local.id === projectId) || this.#states.has(projectId)) {
+                return this.daemons.primaryId;
+            }
+            for (const peer of this.enrolled.values()) {
+                if (peer.states.has(projectId) || peer.projects.some(candidate => candidate.id === projectId)) {
+                    this.#projectDaemons.set(projectId, peer.daemonId);
+                    return peer.daemonId;
                 }
             }
+            if (this.phase === 'ready' || this.cloudOnly || projectId.startsWith('[')) {
+                return UNRESOLVED_DAEMON_ID;
+            }
+            return this.daemons.primaryId;
+        }
+        if ((target?.chatId || target?.runId || target?.workspaceId) && (this.phase === 'ready' || this.cloudOnly)) {
+            return UNRESOLVED_DAEMON_ID;
         }
         return this.daemons.primaryId;
     }

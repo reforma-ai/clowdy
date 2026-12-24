@@ -82,6 +82,7 @@ export class DaemonRegistry {
                     token: binding.token,
                     isLocal: false,
                     ...(binding.backendTunnel && { backendTunnel: true }),
+                    ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
                 }));
         this.entries.set(primaryId, {
             daemonId: primaryId,

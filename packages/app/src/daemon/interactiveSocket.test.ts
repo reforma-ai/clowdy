@@ -1,3 +1,4 @@
+import { INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { interactiveLane } from './interactiveRoutes';
@@ -402,6 +403,71 @@ describe('InteractiveSocket connection loss', () => {
         at(1).ready();
         at(1).reply({ type: 'response', id: at(1).sent[0]!.id, status: 200, body: null });
         expect(await again).toEqual({ status: 200, body: null });
+    });
+
+    it('keeps queued requests across transient reconnect failures after an established session', async () => {
+        const { socket, sockets, at, requests } = session();
+        const first = socket.request(read('/v1/health'));
+        at(0).ready();
+        at(0).reply({ type: 'response', id: requests(0)[0]!.id, status: 200, body: { ok: true } });
+        expect(await first).toEqual({ status: 200, body: { ok: true } });
+
+        at(0).drop(1006);
+        // Request queued after drop opens socket #1 immediately; a failed open keeps it queued for socket #2.
+        const queued = socket.request(read('/v1/snapshot'));
+        expect(sockets).toHaveLength(2);
+        at(1).drop(1006);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(3);
+        at(2).ready();
+        at(2).reply({ type: 'response', id: requests(2)[0]!.id, status: 200, body: { cursor: 1 } });
+        expect(await queued).toEqual({ status: 200, body: { cursor: 1 } });
+    });
+
+    it('refreshes an expired token on 401 diagnose before stopping, and revives a stopped socket on reviveAuth', async () => {
+        let token = 'expired';
+        let status = 401;
+        const diagnose = vi.fn(async () => status);
+        const refreshToken = vi.fn(async () => {
+            token = 'fresh';
+            status = 400;
+            return true;
+        });
+        const { socket, sockets, at, requests } = session({
+            address: () => ({ url: 'http://127.0.0.1:4310', token }),
+            diagnose,
+            refreshToken,
+        });
+        // Cold open fails with 401 diagnose -> refreshToken recovers and reconnects with fresh token.
+        socket.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        at(0).drop(1006);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(refreshToken).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        expect(sockets).toHaveLength(2);
+        expect(at(1).protocols).toEqual([INTERACTIVE_SUBPROTOCOL, terminalTokenProtocol(token)]);
+        at(1).ready();
+
+        // If refresh fails, socket stops with 401 until reviveAuth() is called later.
+        refreshToken.mockResolvedValueOnce(false);
+        status = 401;
+        at(1).drop(1006);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        at(2).drop(1006);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(socket.request(read())).rejects.toMatchObject({ code: 'refused', status: 401 });
+
+        token = 'revived';
+        socket.reviveAuth();
+        expect(sockets).toHaveLength(4);
+        const recovered = socket.request(read());
+        at(3).ready();
+        at(3).reply({ type: 'response', id: requests(3)[0]!.id, status: 200, body: 'ok' });
+        expect(await recovered).toEqual({ status: 200, body: 'ok' });
     });
 
     it.each([

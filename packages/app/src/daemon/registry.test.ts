@@ -5,7 +5,7 @@ import { enrolledDaemonId, LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { filesStoreOf } from '../features/files/useFilesStore';
 import { homeFolder } from '../shared/homeFolder';
-import { RootStore } from '../stores/RootStore';
+import { RootStore, UNRESOLVED_DAEMON_ID } from '../stores/RootStore';
 import { createFixtureData } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
 import { DaemonRegistry } from './registry';
@@ -417,9 +417,13 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
             at: Date.now(),
             data: { type: 'project.deleted' },
         });
-        expect(root.resolveDaemonId({ projectId: 'prj_sync_rem' })).toBe(LOCAL_DAEMON_ID);
-        expect(root.resolveDaemonId({ chatId: 'cht_brand_new_remote' })).toBe(LOCAL_DAEMON_ID);
-        expect(root.resolveDaemonId({ workspaceId: 'ws_remote_open_1' })).toBe(LOCAL_DAEMON_ID);
+        expect(root.resolveDaemonId({ projectId: 'prj_sync_rem' })).toBe(UNRESOLVED_DAEMON_ID);
+        expect(root.resolveDaemonId({ chatId: 'cht_brand_new_remote' })).toBe(UNRESOLVED_DAEMON_ID);
+        expect(root.resolveDaemonId({ workspaceId: 'ws_remote_open_1' })).toBe(UNRESOLVED_DAEMON_ID);
+        await expect(
+            root.transportFor({ projectId: 'prj_sync_rem' }).command({ type: 'chat.rename', chatId: 'x', title: 'y' })
+        ).rejects.toThrow('This machine is unavailable');
+        expect(localCmd).not.toHaveBeenCalled();
 
         // homeFolder.forTransport never falls back to local home for an unknown remote transport.
         homeFolder.set('/Users/local-alice');

@@ -693,6 +693,7 @@ export class WorkspaceConnection {
                                         isTerminalSize(msg.cols, msg.rows) &&
                                         ['running', 'exited'].includes(msg.state)
                                     ) &&
+                                    !(msg.type === 'busy' && typeof msg.busy === 'boolean') &&
                                     !(msg.type === 'exit' && Number.isInteger(msg.exitCode))
                                 )
                                     throw new Error();

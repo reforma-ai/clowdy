@@ -1201,6 +1201,8 @@ describe('HttpTransport over backend tunnel', () => {
             expect(await projectsPromise).toEqual([]);
 
             transport.setToken('session-token-2');
+            // Existing background socket stays open instead of being reset on token rotation.
+            expect(sockets[0]!.closedWith).toBeUndefined();
             const gitPromise = transport.getGitStatus('p1', { folderId: 'f1' });
             expect(sockets).toHaveLength(2);
             expect(sockets[1]!.protocols).toEqual(['clowdy.interactive.v1', terminalTokenProtocol('session-token-2')]);
@@ -1216,6 +1218,44 @@ describe('HttpTransport over backend tunnel', () => {
                 body: { isRepository: false },
             });
             expect(await gitPromise).toEqual({ isRepository: false });
+        } finally {
+            transport.close();
+        }
+    });
+
+    it('refreshes an expired bearer token once on HTTP 401 without dropping open sockets', async () => {
+        const { open, sockets } = scriptedSockets();
+        let activeToken = 'expired-token';
+        const refreshToken = vi.fn(async () => {
+            activeToken = 'fresh-token';
+            return activeToken;
+        });
+        const fetchImpl: typeof fetch = vi.fn(async (_input, init) => {
+            const auth = new Headers(init?.headers).get('authorization');
+            if (auth === 'Bearer expired-token') return new Response(null, { status: 401 });
+            return json({ ok: true, protocol: 2 });
+        });
+        const transport = new TestHttpTransport({
+            url: 'https://cloud.clowdy.app/v1/machines/m_1/daemon',
+            token: activeToken,
+            isLocal: false,
+            backendTunnel: true,
+            refreshToken,
+            fetch: fetchImpl,
+            openSocket: open,
+        });
+
+        try {
+            transport.subscribe(
+                0,
+                () => undefined,
+                () => undefined
+            );
+            expect(sockets).toHaveLength(1);
+            sockets[0]!.ready();
+            await expect(transport.getHealth()).resolves.toMatchObject({ ok: true });
+            expect(refreshToken).toHaveBeenCalledTimes(1);
+            expect(sockets[0]!.closedWith).toBeUndefined();
         } finally {
             transport.close();
         }

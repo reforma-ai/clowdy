@@ -75,6 +75,9 @@ async function fixture() {
         open,
         connection,
         input,
+        broadcast: (payload: string) => {
+            for (const client of ws.clients) client.send(payload);
+        },
         upgrades: () => upgrades,
         revoke: () => {
             authorized = false;
@@ -140,4 +143,15 @@ it('rejects invalid resize and oversized user input without forwarding', async (
     large.send(Buffer.alloc(65537));
     await until(() => large.readyState === WebSocket.CLOSED);
     expect(f.input.length).toBe(0);
+});
+it('forwards terminal busy state frames without dropping the socket', async () => {
+    const f = await fixture();
+    const client = f.open();
+    const frames = await ready(client);
+    f.broadcast(JSON.stringify({ type: 'busy', busy: true }));
+    f.broadcast(JSON.stringify({ type: 'busy', busy: false }));
+    await until(() => frames.length === 3);
+    expect(JSON.parse(frames[1]!.bytes.toString())).toEqual({ type: 'busy', busy: true });
+    expect(JSON.parse(frames[2]!.bytes.toString())).toEqual({ type: 'busy', busy: false });
+    expect(client.readyState).toBe(WebSocket.OPEN);
 });

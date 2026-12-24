@@ -161,6 +161,8 @@ export interface HttpTransportOptions {
     isLocal?: boolean;
     /** True when requests go through the collaboration backend's `/v1/machines/:id/daemon` tunnel directly. */
     backendTunnel?: boolean;
+    /** Optional single-flight bearer refresh when HTTP or WS auth fails with 401 (used by Web sessions). */
+    refreshToken?: () => Promise<string | null>;
     /** For tests. */
     fetch?: FetchRequest;
     /** For tests: how long a retry waits. */
@@ -336,6 +338,8 @@ export class HttpTransport implements Transport {
     #headers: Record<string, string>;
     #isLocal: boolean;
     #backendTunnel: boolean;
+    readonly #refreshToken?: () => Promise<string | null>;
+    #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
@@ -358,6 +362,7 @@ export class HttpTransport implements Transport {
         token,
         isLocal = true,
         backendTunnel = false,
+        refreshToken,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
         openSocket,
@@ -368,6 +373,7 @@ export class HttpTransport implements Transport {
         this.#backendTunnel = backendTunnel;
         this.#headers = headersFor(token, backendTunnel);
         this.#isLocal = isLocal;
+        this.#refreshToken = refreshToken;
         const address = () => ({ url: this.#base, token: this.#token });
         const diagnose = async () => {
             const response = await fetchImpl(this.#base + INTERACTIVE_SOCKET_PATH, {
@@ -377,11 +383,13 @@ export class HttpTransport implements Transport {
             void response.body?.cancel().catch(() => undefined);
             return response.status;
         };
+        const refreshSocketToken = refreshToken ? async () => Boolean(await this.#refreshBearer()) : undefined;
         this.#foreground = new InteractiveSocket({
             name: 'fg',
             lanes: ['control', 'interactive'],
             address,
             diagnose,
+            ...(refreshSocketToken && { refreshToken: refreshSocketToken }),
             ...(openSocket && { open: openSocket }),
         });
         this.#background = new InteractiveSocket({
@@ -389,6 +397,7 @@ export class HttpTransport implements Transport {
             lanes: ['background'],
             address,
             diagnose,
+            ...(refreshSocketToken && { refreshToken: refreshSocketToken }),
             ...(openSocket && { open: openSocket }),
         });
         this.#git = new InteractiveSocket({
@@ -396,11 +405,21 @@ export class HttpTransport implements Transport {
             lanes: ['interactive', 'background'],
             address,
             diagnose,
+            ...(refreshSocketToken && { refreshToken: refreshSocketToken }),
             ...(openSocket && { open: openSocket }),
         });
         // A daemon can redirect to another loopback listener. Never forward its bearer there,
         // including for uploads, event streams and the file system transport.
-        const http: FetchRequest = (input, init) => fetchImpl(input, { ...init, redirect: 'error' });
+        const http: FetchRequest = async (input, init) => {
+            const response = await fetchImpl(input, { ...init, redirect: 'error' });
+            if (response.status !== 401 || !this.#refreshToken) return response;
+            const nextToken = await this.#refreshBearer();
+            if (!nextToken) return response;
+            void response.body?.cancel().catch(() => undefined);
+            const headers = new Headers(init?.headers);
+            headers.set('authorization', `Bearer ${nextToken}`);
+            return fetchImpl(input, { ...init, headers, redirect: 'error' });
+        };
         const tracked =
             (
                 send: (
@@ -661,9 +680,26 @@ export class HttpTransport implements Transport {
         this.#headers = headersFor(token, this.#backendTunnel);
         this.#underWay.clear();
         this.#omitTasksSupported = true;
-        this.#foreground.reset();
-        this.#background.reset();
-        this.#git.reset();
+        // Keep already-open sockets connected; only revive sockets that stopped after a 401 refusal.
+        this.#foreground.reviveAuth();
+        this.#background.reviveAuth();
+        this.#git.reviveAuth();
+    }
+
+    async #refreshBearer(): Promise<string | null> {
+        if (!this.#refreshToken) return null;
+        if (this.#inflightRefresh) return this.#inflightRefresh;
+        const run = this.#refreshToken()
+            .then(next => {
+                if (next) this.setToken(next);
+                return next;
+            })
+            .catch(() => null)
+            .finally(() => {
+                if (this.#inflightRefresh === run) this.#inflightRefresh = undefined;
+            });
+        this.#inflightRefresh = run;
+        return run;
     }
 
     /** Reconnects dropped sockets and probes active ones after sleep or a network change. The window's `RootStore.wake` calls it. */

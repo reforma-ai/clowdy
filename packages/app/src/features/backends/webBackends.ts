@@ -446,6 +446,7 @@ export function createWebBackendsBridge(options: WebBackendsBridgeOptions): WebB
                 token: activeToken,
                 status,
                 backendTunnel: true,
+                ...(options.refreshToken && { refreshToken: refreshBearer }),
                 ...(capabilities && { capabilities }),
             };
         },
