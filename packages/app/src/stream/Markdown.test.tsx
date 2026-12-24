@@ -55,40 +55,19 @@ describe('Markdown', () => {
             expect(out).not.toContain(':::');
         });
 
-        it('renders a streaming checklist with three named statuses and the expected SVG icons', () => {
-            const out = reply(':::recap\n- [x] Build\n- [~] Review\n- [ ] Deploy\n::', true);
-            const steps = [
-                ...out.matchAll(/<li[^>]*>.*?(<svg[^>]*>.*?<\/svg>).*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs),
-            ];
+        it('keeps status markers from older recaps as ordinary Markdown', () => {
+            const out = reply(':::recap\n-[done] Build\n-[x] Test\n- [~] Review\n:::');
 
-            expect(steps.map(step => step[2])).toEqual(['Done', 'In progress', 'Pending']);
-            // In-progress uses the dashed circle (multiple path arcs or TaskPlaned); pending uses the solid circle (TaskPlaned2).
-            expect(steps[1][1]).not.toEqual(steps[2][1]);
-            expect(steps[1][1]).not.toContain('9.35311 6.64652');
+            expect(out).toContain('-[done] Build');
+            expect(out).toContain('-[x] Test');
+            expect(out).toMatch(/data-streamdown="list-item"[^>]*>\[~\] Review/);
+        });
+
+        it('shows ordinary Markdown before a streaming recap closes', () => {
+            const out = reply(':::recap\n**Review** is running\n::', true);
+
+            expect(out).toMatch(/data-message-recap.*data-streamdown="strong".*Review/s);
             expect(out).not.toContain('::');
-        });
-
-        it('renders checklist items with [done], [progress], [todo] and holds partial streaming markers', () => {
-            const out = reply(':::recap\n[done] Build\n[progress] Review\n[todo] Deploy\n[pro', true);
-            const steps = [
-                ...out.matchAll(/<li[^>]*>.*?(<svg[^>]*>.*?<\/svg>).*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs),
-            ];
-
-            expect(steps.map(step => step[2])).toEqual(['Done', 'In progress', 'Pending']);
-            expect(steps[1][1]).not.toEqual(steps[2][1]);
-            expect(out).not.toContain('[pro');
-        });
-
-        it('renders mixed checklist rows and prose inside one recap without falling back to GFM checkboxes', () => {
-            const out = reply(
-                ':::recap\nIntro note\n\n[done] Research\n[todo] Implementation\n\nWaiting for confirmation.\n:::'
-            );
-            const steps = [...out.matchAll(/<li[^>]*>.*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs)].map(step => step[1]);
-
-            expect(steps).toEqual(['Done', 'Pending']);
-            expect(out).toContain('Intro note');
-            expect(out).toContain('Waiting for confirmation.');
-            expect(out).not.toContain('type="checkbox"');
         });
 
         it('keeps checklist-like lines inside a fenced code block within a recap as code', () => {
@@ -96,15 +75,6 @@ describe('Markdown', () => {
 
             expect(out).toContain('[done] Example');
             expect(out).not.toContain('data-streamdown="list-item"');
-            expect(out).not.toMatch(/<ul[^>]*>.*?<span[^>]*>Done<\/span>/s);
-        });
-
-        it('renders checklist items written without leading list bullets and holds partial streaming markers', () => {
-            const out = reply(':::recap\n[x] Build\n* [~] Review\n[ ] Deploy\n[x', true);
-            const steps = [...out.matchAll(/<li[^>]*>.*?<span[^>]*>([^<]+)<\/span>.*?<\/li>/gs)].map(step => step[1]);
-
-            expect(steps).toEqual(['Done', 'In progress', 'Pending']);
-            expect(out).not.toContain('[x');
         });
 
         it('keeps literal recap syntax in a fenced code example', () => {

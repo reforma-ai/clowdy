@@ -31,38 +31,3 @@
 .recap:not(:first-child) {
     margin-block-start: var(--spacing-lg);
 }
-
-.recap [data-streamdown='p'] {
-    white-space: pre-line;
-}
-
-.steps {
-    display: grid;
-    gap: var(--spacing-xs);
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-.steps:not(:first-child) {
-    margin-block-start: var(--spacing-md);
-}
-
-.steps:not(:last-child) {
-    margin-block-end: var(--spacing-md);
-}
-
-.step {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
-    column-gap: var(--spacing-xs);
-}
-
-.statusIcon {
-    margin-block-start: max(0px, calc((1lh - 14px) / 2));
-}
-
-.statusLabel {
-    @ruleset visually-hidden;
-}

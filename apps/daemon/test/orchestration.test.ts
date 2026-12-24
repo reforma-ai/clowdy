@@ -598,7 +598,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`clowdy chat read <id>`');
         expect(chat).toContain('`cht_<id>`');
         expect(chat).toContain(':::recap');
-        expect(chat).toContain('fixed-order `[done]`/`[progress]`/`[todo]`');
+        expect(chat).toContain('use ordinary Markdown between `:::recap` and `:::` on their own lines');
         expect(chat).toContain('Skip focused answers and proposals even across paragraphs');
         expect(chat).toContain('send follow-ups to that agent');
         expect(chat).not.toContain('clowdy thread tell');
