@@ -89,6 +89,7 @@
 
         :is(.row, .block, [data-settings-action-row]):is(:hover, :focus-within, [data-pressed], [data-selected])
             .rowActions,
+        .rowActions[data-always-visible],
         .rowActions:has([aria-expanded='true'], [data-confirming], [data-pending]) {
             opacity: 1;
             pointer-events: auto;

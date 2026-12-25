@@ -93,7 +93,7 @@ export function mcpRegisterTool({ runs }: ToolDeps, mcp: McpService, run: Run) {
                 {
                     key: `mcp_register:${projectId ?? 'global'}:${server.name.toLowerCase()}`,
                     title,
-                    subject: { kind: 'tool_use', tool: title, detail },
+                    subject: { kind: 'tool_use', tool: title, detail, icon: 'mcp' },
                     decisions: ['allow_once', 'reject'],
                 },
                 signal

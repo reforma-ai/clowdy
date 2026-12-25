@@ -5,6 +5,7 @@ import { isTerminalRunStatus } from '@clowdy/protocol';
 import { displayError } from '../../shared/i18nDaemon';
 import { ancestorChats, chatOfRun } from '../agents/agentTree';
 import { samePath } from '../agents/workspaceChoice';
+import { gitFactsOf } from '../changes/gitFacts';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { confirmedRemovalDrift, removalDrift, removalPlan, removeHint } from './worktreeView';
 
@@ -221,6 +222,7 @@ export async function refreshWorktreeTarget(target: Omit<WorktreeTarget, 'path'>
     // Bulk cleanup refreshes lists once after all removals; selection cleanup still runs below.
     if (!target.deferRefresh) {
         refreshFolderGit(projectId, folderId);
+        gitFactsOf(root.transportFor({ projectId })).refreshFolder({ projectId, folderId });
         if (reload) await reload();
         const ui = root.projectUi(projectId);
         if (!ui.groupByWorktree)

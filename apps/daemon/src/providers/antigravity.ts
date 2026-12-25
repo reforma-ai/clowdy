@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { commitMessageSetting } from '../engine/acp/catalog';
 import { runProgram } from '../process/run';
 import { failedRead, failedReadMessage, modelsOf, openedSession } from './acp-options';
-import { antigravityCommitMessage, antigravityPullRequest } from './antigravity-text';
+import { ANTIGRAVITY_ACP_ARGS, antigravityCommitMessage, antigravityPullRequest } from './antigravity-text';
 import { RpcError } from './appserver';
 
 import type { AgentModels, AgentUsage, AgentUsageWindow, MessageDescriptor } from '@clowdy/protocol';
@@ -327,7 +327,7 @@ async function antigravityModels(context: ProbeContext): Promise<AgentModels> {
     try {
         const { sessionId, options, capabilities } = await openedSession(
             context,
-            ['acp', '--process-per-session'],
+            context.args ?? ANTIGRAVITY_ACP_ARGS,
             30_000
         );
 
@@ -445,7 +445,7 @@ export const antigravity: Provider = {
         name: 'Antigravity',
         programs: ['agy'],
         installDirs: ['AppData/Local/agy/bin'],
-        launch: { kind: 'binary', args: ['acp', '--process-per-session'] },
+        launch: { kind: 'binary', args: ANTIGRAVITY_ACP_ARGS },
         // In a terminal: it prints the Google link, then asks for the code the page shows.
         login: 'agy acp --login',
         // `initialize` says `_meta.antigravity.systemPrompt.append`, and a string there is the system prompt: a session opened with it answered a question about it, and one titled itself from the
@@ -458,7 +458,18 @@ export const antigravity: Provider = {
         fork: true,
         // Verified against `agy` 1.5.29: sending a second `session/prompt` mid-turn settles the prior `session/prompt` (`end_turn`), keeps active tool calls running, and finishes under the latest prompt.
         promptSteer: true,
-        settings: [commitMessageSetting('Antigravity')],
+        settings: [
+            {
+                id: 'disableTelemetry',
+                label: 'Disable telemetry',
+                labelMessage: { key: 'daemon_antigravity_disable_telemetry' },
+                description: 'Stop sending Antigravity telemetry from new sessions started by Clowdy',
+                descriptionMessage: { key: 'daemon_antigravity_disable_telemetry_desc' },
+                default: false,
+                effect: on => (on ? { args: ['--disable-telemetry'] } : {}),
+            },
+            commitMessageSetting('Antigravity'),
+        ],
         // `session_info_update` carries a title Antigravity gives a session after the first message, and it reads the system prompt too: with Clowdy's in front of the first message the
         // titles were "Clowdy Desktop App Orchestrator Setup", with it as the system prompt "Clowdy Orchestrate Shell Date" for a prompt that ran `date` (a bare prompt got "Run Date Command In
         // Shell"). Its title is model-written, right after the first message, so the chat takes it unless it names Clowdy and the person's message does not (`namesClowdy`).

@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { MAX_GIT_DISCARD_PATHS } from '@clowdy/protocol';
 
+import { refreshFolderGit } from '../openWith';
 import { gitFactsOf, placeRef } from './gitFacts';
 
 import type { GitDiscardedFile, GitDiscardResult } from '@clowdy/protocol';
@@ -25,6 +26,7 @@ export async function discardChanges(
     try {
         return await transport.discardGit(key.projectId, placeRef(key), typeof path === 'string' ? [path] : [...path]);
     } finally {
+        refreshFolderGit(key.projectId, key.folderId);
         gitFactsOf(transport).refresh(key);
     }
 }

@@ -47,6 +47,7 @@ import { countWorkflowRuns } from '../db/workflowRuns';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
 import { registeredPlaceForPath } from '../domain/places';
 import { assertChatAvailable, assertWorkspaceAvailable } from '../domain/workspaces';
+import { hasOpenWorkPlanSteps } from '../engine/acp/work-plan';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { EngineLimits } from './limits';
@@ -631,7 +632,7 @@ export class RunService {
             });
 
             const next = this.setStatus(runId, 'queued', {
-                ...(prompt !== undefined && { clearWorkPlan: true }),
+                ...(prompt !== undefined && !hasOpenWorkPlanSteps(run.workPlan) && { clearWorkPlan: true }),
             });
             // A new turn invalidates the older stopped, undelivered message's exceptional edit flag.
             if (run.status === 'cancelled' && run.activeSince === undefined && pendingEditItemId) {

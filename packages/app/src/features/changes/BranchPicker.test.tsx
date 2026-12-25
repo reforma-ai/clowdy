@@ -15,7 +15,7 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { openEffects } from '../openWith';
+import { onFolderGitRefresh, openEffects } from '../openWith';
 import { ChangesSidebar } from './ChangesSidebar';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
 import { placeChangesOf } from './PlaceChanges';
@@ -367,6 +367,22 @@ describe('deleting a branch from the branch picker', () => {
         expect(confirmation()).toBeUndefined();
         expect(trigger()?.disabled).toBe(false);
         expect(toast.queue.visibleToasts.some(item => item.content.message === 'Deleted dev')).toBe(true);
+    });
+
+    it('notifies folder Git listeners after deleting a branch', async () => {
+        await start({ branches: ['remote'], clean: true });
+        await open();
+        await ask('dev');
+
+        const refreshed = vi.fn();
+        const stop = onFolderGitRefresh((projectId, folderId) => refreshed(projectId, folderId));
+        try {
+            await press(buttonOf('Delete branch')!);
+            await settle();
+            expect(refreshed).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, CHECKOUT.folderId);
+        } finally {
+            stop();
+        }
     });
 
     it('reports a deletion refusal after closing the confirmation', async () => {

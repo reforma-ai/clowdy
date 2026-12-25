@@ -139,6 +139,8 @@
     "daemon_provider_start": "Could not start {name}",
     "daemon_copilot_signin": "Copilot is not signed in: run copilot login",
     "daemon_antigravity_signin": "Antigravity is not signed in: run agy acp --login in a terminal",
+    "daemon_antigravity_disable_telemetry": "Disable telemetry",
+    "daemon_antigravity_disable_telemetry_desc": "Stop sending Antigravity telemetry from new sessions started by Clowdy",
     "daemon_hermes_no_models": "Hermes did not list its models",
     "daemon_copilot_no_login": "Copilot has no GitHub sign-in that Clowdy can use to write text: use copilot login or gh auth login",
     "daemon_copilot_no_default": "Copilot did not offer the model it starts on",

@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
+import { Mcp, Tool } from '@clowdy/icons/14';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApprovalCard } from './ApprovalCard';
@@ -155,6 +157,38 @@ describe('ApprovalCard', () => {
 
             expect(container.textContent?.match(/mcp__docs__create/g)).toHaveLength(1);
         });
+
+        it.each([
+            {
+                name: 'an explicit MCP approval',
+                fields: { subject: { kind: 'tool_use', tool: 'Register server', icon: 'mcp' } },
+                Icon: Mcp,
+            },
+            {
+                name: 'an older add request',
+                fields: { subject: { kind: 'tool_use', tool: 'Add MCP server', detail: 'Server: docs' } },
+                Icon: Mcp,
+            },
+            {
+                name: 'an older replace request',
+                fields: { subject: { kind: 'tool_use', tool: 'Replace MCP server', detail: 'Server: docs' } },
+                Icon: Mcp,
+            },
+            {
+                name: 'an agent tool call with the same title',
+                fields: {
+                    toolCallId: 'tool-1',
+                    subject: { kind: 'tool_use', tool: 'Add MCP server', detail: 'Server: docs' },
+                },
+                Icon: Tool,
+            },
+        ] as const)('shows the correct icon for $name', async ({ fields, Icon }) => {
+            await draw(fields);
+
+            const expected = document.createElement('div');
+            expected.innerHTML = renderToStaticMarkup(<Icon />);
+            expect(container.querySelector('svg')?.innerHTML).toBe(expected.querySelector('svg')!.innerHTML);
+        });
     });
 
     describe('while it waits', () => {
@@ -175,9 +209,12 @@ describe('ApprovalCard', () => {
                 ['Deny', 'Allow for session', 'Allow once']
             );
 
-            await draw({ decisions: ['allow_once', 'reject'] }, vi.fn());
+            const onDecide = vi.fn();
+            await draw({ decisions: ['allow_once', 'reject'] }, onDecide);
 
-            expect(labels()).toEqual(['Deny', 'Allow once']);
+            expect(labels()).toEqual(['Deny', 'Allow']);
+            await act(async () => button('Allow')!.click());
+            expect(onDecide).toHaveBeenCalledExactlyOnceWith('allow_once');
 
             await draw({ decisions: ['reject'] }, vi.fn());
 

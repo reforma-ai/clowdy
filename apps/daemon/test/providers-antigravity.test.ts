@@ -437,11 +437,13 @@ describe('Antigravity provider', () => {
         const dir = tempDir('clowdy-agy-clean');
         const log = join(dir, 'clean.txt');
         const opened = agy(
-            `case "$1" in\nacp) exec "${process.execPath}" "${FAKE_AGENT}" ;;\nconversations) echo "$@" >> "${log}" ;;\n*) exit 2 ;;\nesac`,
+            `case "$1" in\nacp) [ "$3" = --disable-telemetry ] || exit 2; exec "${process.execPath}" "${FAKE_AGENT}" ;;\nconversations) echo "$@" >> "${log}" ;;\n*) exit 2 ;;\nesac`,
             { FAKE_ACP_EFFORT: '1', FAKE_ACP_IMAGES: '1' }
         );
 
-        expect(await antigravity.models!(opened)).toEqual({
+        expect(
+            await antigravity.models!({ ...opened, args: ['acp', '--process-per-session', '--disable-telemetry'] })
+        ).toEqual({
             state: 'ok',
             models: [
                 { id: 'fast', name: 'Fast', isDefault: true, efforts: ['low', 'high'], defaultEffort: 'high' },
@@ -541,12 +543,17 @@ createInterface({ input: process.stdin }).on('line', line => {
         );
 
         const cleanLog = join(dir, 'clean.txt');
+        const launchLog = join(dir, 'launch.txt');
         const makeAgy = (extraEnv: Record<string, string> = {}) => {
             const bin = agy(
-                `case "$1" in\nacp) exec "${process.execPath}" "${server}" ;;\nconversations) echo "$@" >> "${cleanLog}" ;;\n*) exit 2 ;;\nesac`,
+                `case "$1" in\nacp) echo "$*" >> "${launchLog}"; exec "${process.execPath}" "${server}" ;;\nconversations) echo "$@" >> "${cleanLog}" ;;\n*) exit 2 ;;\nesac`,
                 extraEnv
             );
-            return { program: bin.program, env: bin.env };
+            return {
+                program: bin.program,
+                env: bin.env,
+                args: ['acp', '--process-per-session', '--disable-telemetry'],
+            };
         };
 
         const beforeStart: string[] = [];
@@ -587,6 +594,10 @@ createInterface({ input: process.stdin }).on('line', line => {
             10_000
         );
         expect(JSON.parse(pr)).toEqual({ title: 'Add retry', body: 'Details' });
+        expect(readFileSync(launchLog, 'utf8').trim().split('\n')).toEqual([
+            'acp --process-per-session --disable-telemetry',
+            'acp --process-per-session --disable-telemetry',
+        ]);
 
         await expect(
             antigravityCommitMessage(makeAgy({ AGY_SIGNED_OUT: '1' }), 'Prompt', new AbortController().signal, 10_000)

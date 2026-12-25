@@ -139,6 +139,8 @@
     "daemon_provider_start": "Не удалось запустить {name}",
     "daemon_copilot_signin": "Войдите в Copilot командой copilot login",
     "daemon_antigravity_signin": "Чтобы войти в Antigravity, выполните в терминале agy acp --login",
+    "daemon_antigravity_disable_telemetry": "Отключить телеметрию",
+    "daemon_antigravity_disable_telemetry_desc": "Отключает отправку телеметрии Antigravity в новых сессиях, запущенных из Clowdy",
     "daemon_hermes_no_models": "Hermes не предоставил список моделей",
     "daemon_copilot_no_login": "Чтобы Clowdy мог составлять текст через Copilot, войдите в GitHub командой copilot login или gh auth login",
     "daemon_copilot_no_default": "Copilot не сообщил, какую модель использует по умолчанию",

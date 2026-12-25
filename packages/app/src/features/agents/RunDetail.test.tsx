@@ -535,7 +535,7 @@ describe('RunDetail, requests for permission', () => {
         expect(toast.error).not.toHaveBeenCalled();
 
         command.mockResolvedValueOnce(refusal('The agent is no longer waiting for this approval'));
-        await act(async () => cardButton('Use mcp__docs__publish', 'Allow once')!.click());
+        await act(async () => cardButton('Use mcp__docs__publish', 'Allow')!.click());
 
         expect(toast.error).toHaveBeenCalledWith({ message: 'The agent is no longer waiting for this approval' });
     });

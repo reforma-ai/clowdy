@@ -25,6 +25,31 @@ function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage & 
 }
 
 describe('UiStore', () => {
+    it('keeps the saved name when a worktree gains a canonical path and clears it from both paths', () => {
+        const storage = memoryStorage();
+        const names = new UiStore(storage).worktreeNames;
+        names.save('space-one', ['alias'], '  Remote devices  ');
+        names.save('space-one', ['canonical', 'alias']);
+
+        const restored = new UiStore(storage).worktreeNames;
+        expect(restored.find('space-one', ['canonical'])?.name).toBe('Remote devices');
+        expect(restored.find('space-two', ['canonical'])).toBeUndefined();
+        restored.save('space-one', ['alias'], ' ');
+        expect(new UiStore(storage).worktreeNames.find('space-one', ['canonical', 'alias'])).toBeUndefined();
+    });
+
+    it('keeps names saved by another window when editing a different worktree', () => {
+        const storage = memoryStorage();
+        const first = new UiStore(storage).worktreeNames;
+        expect(first.find('space-one', ['first'])).toBeUndefined();
+        new UiStore(storage).worktreeNames.save('space-one', ['second'], 'Second');
+        first.save('space-one', ['first'], 'First');
+
+        const restored = new UiStore(storage).worktreeNames;
+        expect(restored.find('space-one', ['first'])?.name).toBe('First');
+        expect(restored.find('space-one', ['second'])?.name).toBe('Second');
+    });
+
     it('keeps completion read state after restart and shows another completion in the same chat', () => {
         const storage = memoryStorage();
         const ui = new UiStore(storage).forProject('p1');

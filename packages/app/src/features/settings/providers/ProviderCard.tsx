@@ -11,8 +11,8 @@ import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { AccountLine, AccountNotice, SignInAction, SignInPanel, SignInTerminalPanel } from './Account';
-import { Capabilities } from './Capabilities';
 import { CustomAgent } from './CustomAgent';
+import { CustomAgentCheck } from './CustomAgentCheck';
 import { MissingProviderDialog } from './MissingProviderDialog';
 import { OperationDialog } from './OperationDialog';
 import styles from './ProviderCard.module.css';
@@ -168,7 +168,6 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                     ) : (
                         <AccountLine agent={agent} />
                     )}
-                    {isOn && <Capabilities agent={agent} canRead={agent.signIn?.status !== 'signed-out'} />}
                 </div>
 
                 <div className={styles.actions}>
@@ -251,6 +250,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 </div>
 
                 <AccountNotice agent={agent} className={styles.signIn} />
+                {isOn && agent.custom && <CustomAgentCheck agent={agent} className={styles.signIn} />}
                 {installed && agent.maintenanceNote && (
                     <Text variant="xs" color="secondary" className={styles.signIn}>
                         {agent.maintenanceNote}

@@ -29,6 +29,8 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
     const completed = plan.steps.filter(step => step.status === 'completed').length;
     const current = active ? plan.steps.find(step => step.status === 'in_progress') : undefined;
     const title = m.desktop_conversation_work_progress();
+    const summary =
+        completed > 0 && completed === plan.steps.length ? m.desktop_conversation_work_progress_all_set() : title;
 
     return (
         <ComposerBanner role="group" aria-label={title}>
@@ -85,7 +87,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                     </div>
                                 }
                             >
-                                {current ? (current.activeTitle ?? current.title) : title}
+                                {current ? (current.activeTitle ?? current.title) : summary}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
                         <ComposerBannerList

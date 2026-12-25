@@ -137,7 +137,6 @@
     "desktop_settings_copy_base_branch": "Базовая ветка",
     "desktop_settings_copy_command": "Команда",
     "desktop_settings_copy_usage": "Использование",
-    "desktop_settings_copy_capabilities": "Возможности",
     "desktop_settings_copy_program": "Программа",
     "desktop_settings_copy_environment": "Окружение",
     "desktop_settings_copy_reset": "Сбросить",
@@ -419,9 +418,12 @@
     "desktop_conversation_where_the_chat_works": "Где работает чат",
     "desktop_conversation_work_in_progress": "В работе",
     "desktop_conversation_work_progress": "Ход работы",
+    "desktop_conversation_work_progress_all_set": "Всё готово",
     "desktop_conversation_work_progress_completed": "Готово {completed} из {total}",
     "desktop_conversation_workspace": "Рабочая область",
     "desktop_conversation_worktree_actions": "Действия с worktree",
+    "desktop_worktree_rename": "Переименовать worktree",
+    "desktop_worktree_sidebar_name_hint": "Оставь поле пустым, чтобы показывать текущую ветку",
     "desktop_conversation_worktrees_of_the_space": "Worktrees этого Space",
     "desktop_conversation_wrap_text": "Переносить строки",
     "desktop_conversation_your_own_answer": "Свой ответ",
@@ -431,6 +433,7 @@
     "desktop_conversation_additional_note": "Дополнительный комментарий",
     "desktop_conversation_add_to_queue": "Добавить в очередь",
     "desktop_conversation_deny": "Запретить",
+    "desktop_conversation_allow": "Разрешить",
     "desktop_conversation_allow_for_session": "Разрешить на время сеанса",
     "desktop_conversation_allow_once": "Разрешить один раз",
     "desktop_conversation_allowed_once": "Разрешено один раз",
@@ -2675,25 +2678,6 @@
         }
     ],
     "desktop_settings_provider_cli_desc": "Инструменты командной строки, которые используют провайдеры",
-    "desktop_settings_provider_model_count": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} модель",
-                "category=few": "{count} модели",
-                "category=many": "{count} моделей",
-                "category=*": "{count} модели"
-            }
-        }
-    ],
-    "desktop_settings_provider_reasoning": "Настройки рассуждений",
-    "desktop_settings_provider_fast_mode": "Быстрый режим",
-    "desktop_settings_provider_images": "Изображения",
-    "desktop_settings_provider_load_sessions": "Загрузка сеансов",
-    "desktop_settings_provider_compact_context": "Сжатие контекста",
-    "desktop_settings_provider_chat_titles": "Названия чатов",
-    "desktop_settings_provider_commit_messages": "Сообщения коммитов",
     "desktop_settings_provider_checking_capabilities": "Проверка возможностей…",
     "desktop_settings_provider_model_check_failed": "Не удалось проверить модели",
     "desktop_settings_provider_model_list_unavailable": "Список моделей недоступен",

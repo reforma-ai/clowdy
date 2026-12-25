@@ -39,6 +39,7 @@ import { watchUpdates } from '../../updateOffer';
 import { Backends } from '../backends/backendsStore';
 import { BrowserWelcome } from '../browser/BrowserWelcome';
 import { branchPullRequestsOf } from '../changes/branchPullRequests';
+import { gitFactsOf } from '../changes/gitFacts';
 import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
 import { newChatDefaults } from '../chats/newChatDefaults';
@@ -3460,6 +3461,110 @@ describe('worktree cards', () => {
         await vi.waitFor(() =>
             expect(rowOf(mainKey()).querySelector('[data-commit-count="up"]')?.textContent).toBe('5')
         );
+    });
+
+    it('updates sidebar worktree and main checkout ahead badges and branch immediately when GitFacts refreshes status, while a newer WorktreeCache read takes precedence', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const folder = data.projects.find(project => project.id === FIXTURE_PROJECT_ID)!.folders[0]!;
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const initialBranch = workspace.branch!;
+        data.branchPullRequests = {
+            [folder.path]: {
+                [initialBranch]: [],
+                'feature/live-branch': [],
+                'feature/main-live': [],
+            },
+        };
+        data.pullRequests = { [folder.path]: { checkout: 'none', worktree: 'none' } };
+        await restart(data);
+
+        let listedWorktreeAhead: { base: string; count: number } | undefined = { base: 'origin/main', count: 2 };
+        let listedWorktreeBranch = initialBranch;
+        let listedMainAhead: { base: string; count: number } | undefined = { base: 'origin/main', count: 1 };
+        const readWorktrees = store.transport.getProjectWorktrees.bind(store.transport);
+        const worktreesSpy = vi.spyOn(store.transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(group => ({
+                ...group,
+                worktrees: group.worktrees.map(tree =>
+                    tree.path === workspace.path
+                        ? { ...tree, branch: listedWorktreeBranch, comparisonAhead: listedWorktreeAhead }
+                        : tree.main && group.folderId === folder.id
+                          ? { ...tree, branch: 'feature/main-live', comparisonAhead: listedMainAhead }
+                          : tree
+                ),
+            }))
+        );
+
+        let liveWorktreeAhead = 4;
+        let liveWorktreeBranch = 'feature/live-branch';
+        let liveMainAhead = 3;
+        const readStatus = store.transport.getGitStatus.bind(store.transport);
+        vi.spyOn(store.transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const status = await readStatus(projectId, place);
+            if (!status.isRepository || status.head.kind !== 'branch' || status.base.state !== 'ready') return status;
+            if (place.workspaceId === workspace.id) {
+                return {
+                    ...status,
+                    head: { ...status.head, name: liveWorktreeBranch },
+                    base: { ...status.base, name: 'origin/main', ahead: liveWorktreeAhead },
+                };
+            }
+            if (place.folderId === folder.id && !place.workspaceId) {
+                return {
+                    ...status,
+                    head: { ...status.head, name: 'feature/main-live' },
+                    base: { ...status.base, name: 'origin/main', ahead: liveMainAhead },
+                };
+            }
+            return status;
+        });
+
+        await draw(() => ui().setChatListLayout('worktree'));
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+
+        const wtRow = () => rowOf(workspaceKey());
+        const mainRow = () => rowOf(mainKey());
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('2'));
+        await vi.waitFor(() => expect(mainRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('1'));
+        expect(wtRow().textContent).toContain(initialBranch);
+
+        const worktreeCallsBefore = worktreesSpy.mock.calls.length;
+        const facts = gitFactsOf(store.transport);
+
+        // Refreshing GitFacts status updates both the worktree card (count + branch) and the main checkout badge without calling getProjectWorktrees.
+        await act(async () => {
+            await facts.refreshStatus({
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: folder.id,
+                workspaceId: workspace.id,
+            });
+            await facts.refreshStatus({ projectId: FIXTURE_PROJECT_ID, folderId: folder.id });
+        });
+        expect(worktreesSpy).toHaveBeenCalledTimes(worktreeCallsBefore);
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('4'));
+        expect(wtRow().textContent).toContain('feature/live-branch');
+        await vi.waitFor(() => expect(mainRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('3'));
+
+        // A subsequent GitFacts refresh with 0 ahead clears the worktree ahead badge without touching WorktreeCache.
+        liveWorktreeAhead = 0;
+        await act(async () => {
+            await facts.refreshStatus({
+                projectId: FIXTURE_PROJECT_ID,
+                folderId: folder.id,
+                workspaceId: workspace.id,
+            });
+        });
+        expect(worktreesSpy).toHaveBeenCalledTimes(worktreeCallsBefore);
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-comparison-ahead]')).toBeNull());
+
+        // A newer WorktreeCache read takes precedence over the older GitFacts status read, even if folders did not change from before.
+        listedWorktreeAhead = { base: 'origin/main', count: 2 };
+        listedWorktreeBranch = initialBranch;
+        listedMainAhead = { base: 'origin/main', count: 1 };
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+        await vi.waitFor(() => expect(wtRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('2'));
+        expect(wtRow().textContent).toContain(initialBranch);
+        await vi.waitFor(() => expect(mainRow().querySelector('[data-commit-count="up"]')?.textContent).toBe('1'));
     });
 
     it.each(['car-rental/feature', 'custom/team/very-long-feature-branch-name'])(

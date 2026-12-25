@@ -473,6 +473,13 @@ describe('the tool vocabulary', () => {
 
         await exec(orchestrator, 'plan_update', { steps: [] });
         expect(h.run(orchestrator.id).workPlan).toBeUndefined();
+
+        h.daemon.services.runs.setWorkPlan(orchestrator.id, {
+            id: 'acp-main',
+            steps: [{ title: 'Provider step', status: 'in_progress' }],
+        });
+        await exec(orchestrator, 'plan_update', { steps: [] });
+        expect(h.run(orchestrator.id).workPlan).toBeUndefined();
     });
 
     test('a task created by an orchestrator records a durable backend chat link', async () => {

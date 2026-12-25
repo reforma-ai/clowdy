@@ -60,6 +60,7 @@ async function open(
         shell?: boolean;
         transport?: import('../../daemon/transport').Transport;
         connectionUrl?: string;
+        expectSetup?: boolean;
     } = {}
 ) {
     const data = createFixtureData();
@@ -120,13 +121,14 @@ async function open(
             </RootStoreProvider>
         )
     );
-    if (options.shell) return { transport, bridge, backends, connection, clone, attach, discover };
-    const toggle = container.querySelector('[data-testid="space-folder-toggle"]');
-    if (!toggle)
-        throw new Error(
-            `Setup entry unavailable: ${root.phase}, ${root.loadError}, ${root.selectedProjectId}, ${root.transport.isLocal}`
-        );
-    if (toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
+    if (!options.shell && options.expectSetup !== false) {
+        const toggle = container.querySelector('[data-testid="space-folder-toggle"]');
+        if (!toggle)
+            throw new Error(
+                `Setup entry unavailable: ${root.phase}, ${root.loadError}, ${root.selectedProjectId}, ${root.transport.isLocal}`
+            );
+        if (toggle.getAttribute('aria-expanded') !== 'true') await press(toggle);
+    }
     return { transport, bridge, backends, connection, clone, attach, discover };
 }
 const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
@@ -363,7 +365,7 @@ it('refreshes previews after Settings closes and keeps clone approval explicit',
     });
 });
 
-it('connects a non-Git folder through the UI and real local daemon without cloning or cloud catalog writes', async () => {
+it('connects a non-Git folder by its alias through the real daemon and hides setup', async () => {
     const helpers = resolve('../../apps/daemon/test/helpers.ts');
     const client = resolve('../../apps/daemon/src/backend/client.ts');
     const launcher = `
@@ -371,7 +373,12 @@ it('connects a non-Git folder through the UI and real local daemon without cloni
         const { workerStoreFor } = await import(${JSON.stringify(client)});
         const h = await startHarness();
         workerStoreFor(h.config.dataDir).saveMembership({ backendId: 'setup-backend', machineId: 'setup-machine', url: 'http://127.0.0.1:1', token: 'fixture', ca: null, createdAt: 1 });
-        console.log(JSON.stringify({ url: h.url, token: h.config.token, folder: (await import('node:fs')).realpathSync(tempDir('setup-existing')) }));
+        const { realpathSync, symlinkSync } = await import('node:fs');
+        const { join } = await import('node:path');
+        const folder = realpathSync(tempDir('setup-existing'));
+        const alias = join(tempDir('setup-alias'), 'folder');
+        symlinkSync(folder, alias, process.platform === 'win32' ? 'junction' : 'dir');
+        console.log(JSON.stringify({ url: h.url, token: h.config.token, folder, alias }));
         process.stdin.resume();
         process.stdin.on('end', async () => { await h.stop(); cleanTempDirs(); process.exit(0); });
     `;
@@ -380,22 +387,24 @@ it('connects a non-Git folder through the UI and real local daemon without cloni
     let transport: HttpTransport | undefined;
     let daemonWindow: HappyWindow | undefined;
     try {
-        const address = await new Promise<{ url: string; token: string; folder: string }>((resolve, reject) => {
-            child.once('error', reject);
-            child.once('exit', code => reject(new Error(`Harness exited ${code}`)));
-            createInterface({ input: child.stdout }).on('line', line => {
-                try {
-                    const value = JSON.parse(line);
-                    if (value.url) resolve(value);
-                } catch {}
-            });
-        });
+        const address = await new Promise<{ url: string; token: string; folder: string; alias: string }>(
+            (resolve, reject) => {
+                child.once('error', reject);
+                child.once('exit', code => reject(new Error(`Harness exited ${code}`)));
+                createInterface({ input: child.stdout }).on('line', line => {
+                    try {
+                        const value = JSON.parse(line);
+                        if (value.url) resolve(value);
+                    } catch {}
+                });
+            }
+        );
         daemonWindow = new HappyWindow({ url: address.url });
         const fetchDaemon = daemonWindow.fetch.bind(daemonWindow) as unknown as typeof fetch;
         // happy-dom cannot run the real interactive socket; route its frames to the real daemon's HTTP endpoints.
         transport = new HttpTransport({ ...address, fetch: fetchDaemon, openSocket: socketOverFetch(fetchDaemon) });
-        choose.mockResolvedValue([address.folder]);
-        const { clone, attach, bridge } = await open({
+        choose.mockResolvedValue([address.alias]);
+        const { clone, attach, bridge, discover, connection } = await open({
             transport,
             connectionUrl: 'http://127.0.0.1:1',
             folders: [folders[2]!],
@@ -404,6 +413,12 @@ it('connects a non-Git folder through the UI and real local daemon without cloni
         await press(byLabel(m.desktop_connections_locate(), row('f_plain')));
         await press(button('space-folders-connect'));
         await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+        await vi.waitFor(() => expect(button('space-folder-toggle')).toBeNull());
+        expect(discover).toHaveBeenLastCalledWith({
+            backendId: connection.backendId,
+            spaceId: 's1',
+            folders: [{ id: 'f_plain', git: null }],
+        });
         const worker = await transport.getBackendWorker();
         expect({
             path: root.selectedProject?.project.folders[0]?.path,
@@ -441,7 +456,9 @@ it.each([{ git: null }, { git: { url: 'https://example.com/shared/original.git' 
         await act(async () => reactRoot.render(null));
         root.dispose();
         stop?.();
-        const reloaded = await open({ transport: first.transport, folders: catalog });
+        const reloaded = await open({ transport: first.transport, folders: catalog, expectSetup: false });
+        await vi.waitFor(() => expect(reloaded.discover).toHaveBeenCalled());
+        await vi.waitFor(() => expect(button('space-folder-toggle')).toBeNull());
         await root.syncProjectFolders(root.selectedProject!.project);
         expect({
             paths: root.selectedProject!.project.folders.map(folder => folder.path),
@@ -449,6 +466,10 @@ it.each([{ git: null }, { git: { url: 'https://example.com/shared/original.git' 
                 ([request]) => request.path.includes('/folders') && request.method !== 'GET'
             ),
         }).toEqual({ paths: ['/existing/notes'], writes: [] });
+
+        reloaded.discover.mockResolvedValue({ folders: [{ folderId: 'f_plain', candidates: [] }] });
+        await act(async () => window.dispatchEvent(new Event('focus')));
+        await vi.waitFor(() => expect(button('space-folder-toggle')).not.toBeNull());
     }
 );
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { onFolderGitRefresh } from '../openWith/useFolderGit';
 import { onTidyFinished } from '../worktrees/confirmTidyWorktrees';
 import { worktreeCache } from '../worktrees/worktreeCache';
@@ -154,33 +155,48 @@ export function useEnrolledBindingsData(
             if (enrolled.length === 0) setInfoByDaemon(current => (current.size === 0 ? current : new Map()));
             return;
         }
-        let cancelled = false;
-        const readAll = () => {
-            void Promise.all(
-                enrolled.map(async binding => {
-                    if (binding.status === 'offline' || binding.status === 'revoked') return null;
-                    try {
-                        const infos = await binding.transport.getProjectsInfo(binding.project.id);
-                        const match = infos.find(item => item.projectId === binding.project.id);
-                        return match ? ([binding.daemonId, match] as const) : null;
-                    } catch {
-                        return null;
-                    }
-                })
-            ).then(entries => {
-                if (cancelled) return;
+        let disposed = false;
+        const cleanups: Array<() => void> = [];
+        const sync = () => {
+            if (disposed) return;
+            setInfoByDaemon(current => {
                 const next = new Map<string, ProjectInfo>();
-                for (const entry of entries) {
-                    if (entry) next.set(entry[0], entry[1]);
+                for (const binding of enrolled) {
+                    const match = projectsInfoOf(binding.transport).get(binding.project.id);
+                    if (match) next.set(binding.daemonId, match);
                 }
-                setInfoByDaemon(next);
+                if (
+                    next.size === current.size &&
+                    [...next].every(([daemonId, value]) => current.get(daemonId) === value)
+                ) {
+                    return current;
+                }
+                return next;
             });
         };
-        readAll();
-        window.addEventListener('focus', readAll);
+        const refreshBinding = (binding: (typeof enrolled)[number]) => {
+            if (binding.status === 'offline' || binding.status === 'revoked') return;
+            void projectsInfoOf(binding.transport).refreshProject(binding.project.id);
+        };
+        const refreshAll = () => {
+            for (const binding of enrolled) refreshBinding(binding);
+        };
+        for (const binding of enrolled) {
+            cleanups.push(projectsInfoOf(binding.transport).subscribe(sync));
+            refreshBinding(binding);
+        }
+        sync();
+        window.addEventListener('focus', refreshAll);
+        const stopGit = onFolderGitRefresh(id => {
+            for (const binding of enrolled) {
+                if (binding.project.id === id) refreshBinding(binding);
+            }
+        });
         return () => {
-            cancelled = true;
-            window.removeEventListener('focus', readAll);
+            disposed = true;
+            for (const stop of cleanups) stop();
+            stopGit();
+            window.removeEventListener('focus', refreshAll);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [infoEnabled, key]);

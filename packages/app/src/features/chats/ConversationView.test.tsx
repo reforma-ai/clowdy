@@ -355,7 +355,7 @@ describe('ConversationView, the live line', () => {
             stream,
         });
         expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
-            m.desktop_conversation_work_progress()
+            m.desktop_conversation_work_progress_all_set()
         );
         expect(group()?.querySelector('button[aria-expanded]')?.textContent).not.toContain(
             m.desktop_conversation_work_progress_completed({ completed: 2, total: 2 })
@@ -387,7 +387,9 @@ describe('ConversationView, the live line', () => {
             run: { ...run, status: 'queued', statusReason: 'Waiting for a free slot' },
             stream,
         });
-        expect(group()).not.toBeNull();
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
+            m.desktop_conversation_work_progress()
+        );
         expect(text()).toContain('Waiting for a free slot');
 
         await draw({ run: { ...run, status: 'queued', workPlan: undefined }, stream });

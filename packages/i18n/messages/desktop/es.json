@@ -135,7 +135,6 @@
     "desktop_settings_copy_base_branch": "Rama base",
     "desktop_settings_copy_command": "Comando",
     "desktop_settings_copy_usage": "Uso",
-    "desktop_settings_copy_capabilities": "Capacidades",
     "desktop_settings_copy_program": "Programa",
     "desktop_settings_copy_environment": "Entorno",
     "desktop_settings_copy_reset": "Restablecer",
@@ -404,9 +403,12 @@
     "desktop_conversation_where_the_chat_works": "Entorno de trabajo del chat",
     "desktop_conversation_work_in_progress": "Trabajo en curso",
     "desktop_conversation_work_progress": "Progreso del trabajo",
+    "desktop_conversation_work_progress_all_set": "Todo listo",
     "desktop_conversation_work_progress_completed": "{completed} de {total} completados",
     "desktop_conversation_workspace": "Espacio de trabajo",
     "desktop_conversation_worktree_actions": "Acciones del worktree",
+    "desktop_worktree_rename": "Renombrar worktree",
+    "desktop_worktree_sidebar_name_hint": "Déjalo en blanco para mostrar la rama actual",
     "desktop_conversation_worktrees_of_the_space": "Worktrees del Space",
     "desktop_conversation_wrap_text": "Ajustar texto",
     "desktop_conversation_your_own_answer": "Tu propia respuesta",
@@ -416,6 +418,7 @@
     "desktop_conversation_additional_note": "Comentario adicional",
     "desktop_conversation_add_to_queue": "Añadir a la cola",
     "desktop_conversation_deny": "Denegar",
+    "desktop_conversation_allow": "Permitir",
     "desktop_conversation_allow_for_session": "Permitir durante la sesión",
     "desktop_conversation_allow_once": "Permitir una vez",
     "desktop_conversation_allowed_once": "Permitido una vez",
@@ -2588,23 +2591,6 @@
         }
     ],
     "desktop_settings_provider_cli_desc": "Las herramientas de línea de comandos que usan los proveedores",
-    "desktop_settings_provider_model_count": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} modelo",
-                "category=*": "{count} modelos"
-            }
-        }
-    ],
-    "desktop_settings_provider_reasoning": "Opciones de razonamiento",
-    "desktop_settings_provider_fast_mode": "Modo rápido",
-    "desktop_settings_provider_images": "Imágenes",
-    "desktop_settings_provider_load_sessions": "Cargar sesiones",
-    "desktop_settings_provider_compact_context": "Compactar contexto",
-    "desktop_settings_provider_chat_titles": "Títulos de chat",
-    "desktop_settings_provider_commit_messages": "Mensajes de commit",
     "desktop_settings_provider_checking_capabilities": "Comprobando capacidades…",
     "desktop_settings_provider_model_check_failed": "No se pudieron comprobar los modelos",
     "desktop_settings_provider_model_list_unavailable": "Lista de modelos no disponible",

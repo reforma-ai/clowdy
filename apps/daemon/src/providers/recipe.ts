@@ -30,6 +30,8 @@ export class GenerateFailure extends Error {
 /** The program of an agent as the daemon found it, and the environment a run of it gets (`AgentRegistry.probeTarget`: the person's own, minus the daemon's secrets and the agent's provider keys). */
 export interface GenerateTarget {
     program: string;
+    /** The resolved ACP command arguments for a provider that generates text through ACP. */
+    args?: string[];
     env: Record<string, string>;
 }
 

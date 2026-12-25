@@ -1,18 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useRootStore } from '../../../stores';
-import { keepEqual } from '../../changes/keepEqual';
+import { projectsInfoOf } from '../../openWith/projectsInfoStore';
 import { onFolderGitRefresh } from '../../openWith/useFolderGit';
 
 import type { ProjectId, ProjectInfo } from '@clowdy/protocol';
+import type { Transport } from '../../../daemon/transport';
 
 /** How often the page asks again while it is open: agents start and stop, and the folder or its remote may change outside Clowdy. */
 const POLL_MS = 10_000;
 const HEAD_POLL_MS = 60_000;
-
-/** The answer for a project, as the last one for it if they say the same. */
-const keepKnown = (previous: ProjectInfo | undefined, next: ProjectInfo): ProjectInfo =>
-    previous ? keepEqual(previous, next) : next;
+const EMPTY_INFO: ReadonlyMap<ProjectId, ProjectInfo> = new Map();
 
 /**
  * What the daemon reads about each project (`getProjectsInfo`): asked when the page opens, when the list of projects changes and, unless `poll` is
@@ -36,128 +34,100 @@ export function useProjectsInfo({
     reloadKey?: string;
 } = {}): { info: ReadonlyMap<ProjectId, ProjectInfo>; failed: boolean } {
     const root = useRootStore();
-    const [info, setInfo] = useState<ReadonlyMap<ProjectId, ProjectInfo>>(new Map());
     const [failed, setFailed] = useState(false);
+    const failedRef = useRef(false);
     const latest = useRef(0);
     const sequence = useRef(0);
-    const projectReads = useRef(new Map<ProjectId, number>());
-    const projectAnswers = useRef(new Map<ProjectId, number>());
-    const transportProjects = useRef(new Map<typeof root.transport, Set<ProjectId>>());
     const previousProject = useRef(refreshProjectId);
+    const cachedSnapshot = useRef<ReadonlyMap<ProjectId, ProjectInfo>>(EMPTY_INFO);
     // A changed list (a project added, removed or renamed) makes what was read out of date.
     const { projects } = root;
     const enrolledKey =
         root.enrolled && root.enrolled.size > 0
             ? [...root.enrolled.values()]
-                  .map(peer => `${peer.daemonId}:${peer.phase}:${peer.projects.length}`)
+                  .map(
+                      peer =>
+                          `${peer.daemonId}:${peer.phase}:${peer.projects.length}:${root.daemons.entryOf(peer.daemonId)?.status ?? ''}`
+                  )
                   .join(',')
             : '';
+
+    const sources = useMemo(() => {
+        const list: Transport[] = [];
+        const seen = new Set<Transport>();
+        const addSource = (transport: Transport) => {
+            if (seen.has(transport)) return;
+            seen.add(transport);
+            list.push(transport);
+        };
+        if (refreshProjectId) {
+            addSource(root.transportFor({ projectId: refreshProjectId }));
+        } else {
+            addSource(root.transportFor());
+            if (root.enrolled) {
+                for (const peer of root.enrolled.values()) {
+                    if (peer.phase !== 'ready') continue;
+                    if (root.daemons.entryOf(peer.daemonId)?.status === 'connected') {
+                        addSource(root.daemons.transportOf(peer.daemonId));
+                    }
+                }
+            }
+        }
+        return list;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [root, refreshProjectId, enrolledKey, projects]);
+
+    const subscribe = useCallback(
+        (listener: () => void) => {
+            if (!enabled) return () => undefined;
+            const stops = sources.map(transport => projectsInfoOf(transport).subscribe(listener));
+            return () => {
+                for (const stop of stops) stop();
+            };
+        },
+        [enabled, sources]
+    );
+
+    const getSnapshot = useCallback((): ReadonlyMap<ProjectId, ProjectInfo> => {
+        if (!enabled) return EMPTY_INFO;
+        if (sources.length === 1) {
+            const single = projectsInfoOf(sources[0]!).snapshotMap();
+            cachedSnapshot.current = single;
+            return single;
+        }
+        const next = new Map<ProjectId, ProjectInfo>();
+        for (const transport of sources) {
+            for (const [id, value] of projectsInfoOf(transport).snapshotMap()) {
+                next.set(id, value);
+            }
+        }
+        const known = cachedSnapshot.current;
+        if (next.size === known.size && [...next].every(([id, value]) => known.get(id) === value)) {
+            return known;
+        }
+        cachedSnapshot.current = next;
+        return next;
+    }, [enabled, sources]);
+
+    const info = useSyncExternalStore(subscribe, getSnapshot);
 
     const reload = useCallback(() => {
         const request = ++sequence.current;
         latest.current = request;
 
-        const sources: Array<{ transport: typeof root.transport; knownIds: readonly ProjectId[] }> = [];
-        const seen = new Set<typeof root.transport>();
-        const addSource = (transport: typeof root.transport, knownIds: readonly ProjectId[]) => {
-            if (seen.has(transport)) return;
-            seen.add(transport);
-            sources.push({ transport, knownIds });
-        };
-        if (refreshProjectId) {
-            addSource(root.transportFor({ projectId: refreshProjectId }), [refreshProjectId]);
-        } else {
-            addSource(
-                root.transportFor(),
-                root.projects.map(project => project.id)
-            );
-            if (root.enrolled) {
-                for (const peer of root.enrolled.values()) {
-                    if (peer.phase !== 'ready') continue;
-                    if (root.daemons.entryOf(peer.daemonId)?.status === 'connected') {
-                        addSource(
-                            root.daemons.transportOf(peer.daemonId),
-                            peer.projects.map(project => project.id)
-                        );
-                    }
-                }
-            }
-        }
-
-        void Promise.allSettled(sources.map(source => source.transport.getProjectsInfo())).then(results => {
+        void Promise.all(sources.map(transport => projectsInfoOf(transport).refreshAll())).then(results => {
             if (request !== latest.current) return;
-
-            const entries: ProjectInfo[] = [];
-            const preservedIds = new Set<ProjectId>();
-            let anySucceeded = false;
-            let anyFailed = false;
-            for (let i = 0; i < sources.length; i++) {
-                const source = sources[i]!;
-                const result = results[i]!;
-                if (result.status === 'fulfilled') {
-                    anySucceeded = true;
-                    entries.push(...result.value);
-                    transportProjects.current.set(
-                        source.transport,
-                        new Set(result.value.map(entry => entry.projectId))
-                    );
-                } else {
-                    anyFailed = true;
-                    for (const id of source.knownIds) preservedIds.add(id);
-                    for (const id of transportProjects.current.get(source.transport) ?? []) preservedIds.add(id);
-                }
+            const anyFailed = results.some(ok => !ok);
+            if (failedRef.current !== anyFailed) {
+                failedRef.current = anyFailed;
+                setFailed(anyFailed);
             }
-
-            if (!anySucceeded) {
-                setFailed(true);
-                return;
-            }
-
-            setInfo(known => {
-                const next = new Map(
-                    entries.map(entry => [
-                        entry.projectId,
-                        (projectAnswers.current.get(entry.projectId) ?? 0) > request
-                            ? (known.get(entry.projectId) ?? entry)
-                            : keepKnown(known.get(entry.projectId), entry),
-                    ])
-                );
-                for (const id of preservedIds) {
-                    if (!next.has(id)) {
-                        const cached = known.get(id);
-                        if (cached) next.set(id, cached);
-                    }
-                }
-
-                // The same answer in new objects keeps the very Map, so what reads it is not drawn again.
-                return next.size === known.size && [...next].every(([id, value]) => known.get(id) === value)
-                    ? known
-                    : next;
-            });
-            setFailed(anyFailed);
         });
-    }, [root, refreshProjectId]);
+    }, [sources]);
 
     const reloadProject = useCallback(
         (projectId: ProjectId) => {
-            const request = ++sequence.current;
-            projectReads.current.set(projectId, request);
-            root.transportFor({ projectId })
-                .getProjectsInfo(projectId)
-                .then(
-                    entries => {
-                        if (request < latest.current || projectReads.current.get(projectId) !== request) return;
-                        const entry = entries.find(candidate => candidate.projectId === projectId);
-                        if (!entry) return;
-                        projectAnswers.current.set(projectId, request);
-                        setInfo(known => {
-                            const kept = keepKnown(known.get(projectId), entry);
-
-                            return known.get(projectId) === kept ? known : new Map(known).set(projectId, kept);
-                        });
-                    },
-                    () => undefined
-                );
+            void projectsInfoOf(root.transportFor({ projectId })).refreshProject(projectId);
         },
         [root]
     );
@@ -204,7 +174,6 @@ export function useProjectsInfo({
         return () => {
             stop();
             clearInterval(timer);
-            projectReads.current.delete(refreshProjectId);
         };
     }, [enabled, refreshProjectId, reloadProject]);
 

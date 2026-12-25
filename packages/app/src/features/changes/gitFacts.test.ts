@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixtureGitChanges, fixtureGitPullRequest, fixtureGitStatus } from '../../daemon/fixtureData';
 import { TransportError } from '../../daemon/transport';
 import { branchPullRequestsOf } from './branchPullRequests';
-import { GIT_COALESCE_MS, GIT_POLL_MS, GitFacts, type GitPlaceKey, summarize } from './gitFacts';
+import { GIT_COALESCE_MS, GIT_POLL_MS, GitFacts, type GitPlaceKey, gitStatusComparison, summarize } from './gitFacts';
 
 import type { GitBranchPullRequests, GitChanges, GitPullRequestInfo, GitStatus } from '@clowdy/protocol';
 
@@ -771,6 +771,85 @@ describe('GitFacts', () => {
 
         stopFull();
         stopStatus();
+    });
+
+    it('advances statusSeq monotonically on successful status reads, ignores failures, and never regresses on out-of-order responses', async () => {
+        const daemon = stub();
+
+        facts = new GitFacts(daemon.transport);
+        const place = facts.of(KEY);
+        expect(place.statusSeq).toBe(0);
+
+        const stop = facts.observe(KEY);
+        await settle();
+        const firstSeq = place.statusSeq;
+        expect(firstSeq).toBeGreaterThan(0);
+
+        // An identical status answer still advances statusSeq so fresher confirmation beats older listings.
+        facts.watch(KEY);
+        await settle();
+        const watchedSeq = place.statusSeq;
+        expect(watchedSeq).toBeGreaterThan(firstSeq);
+
+        // A failed read marks status stale without changing statusSeq.
+        daemon.failWith({ status: 'Offline' });
+        facts.refresh(KEY);
+        await settle();
+        expect(place.status.stale).toBe(true);
+        expect(place.statusSeq).toBe(watchedSeq);
+
+        // A recovered read advances statusSeq again.
+        daemon.failWith({});
+        facts.refresh(KEY);
+        await settle();
+        const recoveredSeq = place.statusSeq;
+        expect(recoveredSeq).toBeGreaterThan(watchedSeq);
+
+        // Out-of-order responses drop the older read and keep the newer sequence.
+        const resolvers: Array<(value: GitStatus) => void> = [];
+        vi.spyOn(daemon.transport, 'getGitStatus').mockImplementation(
+            () => new Promise<GitStatus>(resolve => void resolvers.push(resolve))
+        );
+        facts.refresh(KEY);
+        facts.refresh(KEY);
+        expect(resolvers).toHaveLength(2);
+        resolvers[1]!(statusOf());
+        await settle();
+        const newerSeq = place.statusSeq;
+        expect(newerSeq).toBeGreaterThan(recoveredSeq);
+
+        resolvers[0]!(statusOf());
+        await settle();
+        expect(place.statusSeq).toBe(newerSeq);
+
+        stop();
+    });
+});
+
+describe('gitStatusComparison', () => {
+    it('derives branch and comparisonAhead from GitStatus and returns null when not on a branch', () => {
+        expect(gitStatusComparison(undefined)).toBeUndefined();
+        expect(gitStatusComparison({ isRepository: false })).toBeNull();
+
+        const branchStatus = statusOf();
+        if (!branchStatus.isRepository || branchStatus.base.state !== 'ready')
+            throw new Error('expected ready repository status');
+        expect(gitStatusComparison(branchStatus)).toEqual({
+            branch: 'clowdy/ab12cd34',
+            comparisonAhead: { base: 'origin/main', count: 2 },
+        });
+        expect(
+            gitStatusComparison({
+                ...branchStatus,
+                base: { ...branchStatus.base, ahead: 0, commits: [] },
+            })
+        ).toEqual({ branch: 'clowdy/ab12cd34' });
+        expect(
+            gitStatusComparison({
+                ...branchStatus,
+                head: { kind: 'detached', commit: '1234567' },
+            })
+        ).toBeNull();
     });
 });
 

@@ -1,4 +1,7 @@
+import { observable, runInAction } from 'mobx';
+
 import { TransportError } from '../../daemon/transport';
+import { nextGitReadSeq } from '../changes/gitFacts';
 import { keepEqual } from '../changes/keepEqual';
 
 import type { FolderGit, FolderId, FolderWorktrees, GitWorktree, ProjectId, ProjectSnapshot } from '@clowdy/protocol';
@@ -65,17 +68,24 @@ export interface WorktreesRead {
     snapshot?: ProjectSnapshot;
     failed: boolean;
     refreshing: boolean;
+    worktreesSeq: number;
 }
 
 export class WorktreeCache {
     readonly repositories = new Cache<RepositoryRead>(() => ({ status: 'loading' }));
-    readonly projects = new Cache<WorktreesRead>(() => ({ failed: false, refreshing: false }));
+    readonly projects = new Cache<WorktreesRead>(() => ({ failed: false, refreshing: false, worktreesSeq: 0 }));
+    private readonly projectSeqs = observable.map<ProjectId, number>(undefined, { deep: false });
     private scheduledProjects = new Map<ProjectId, Promise<boolean>>();
     private activeProjects = new Map<ProjectId, Promise<boolean>>();
     /** How many views of each project use the chats of the listing (`wantSnapshot`). */
     private snapshotUsers = new Map<ProjectId, number>();
     private sequence = 0;
     constructor(private transport: Transport) {}
+
+    /** Monotonic sequence of the last successful `getProjectWorktrees` read for `projectId` (0 until one succeeds). */
+    projectSeq(projectId: ProjectId): number {
+        return this.projectSeqs.get(projectId) ?? 0;
+    }
 
     async repository(projectId: ProjectId, folderId: FolderId) {
         const key = JSON.stringify([projectId, folderId]);
@@ -152,6 +162,7 @@ export class WorktreeCache {
         version: number,
         sequence: number
     ): Promise<boolean | undefined> {
+        const readSeq = nextGitReadSeq(this.transport);
         const withSnapshot = this.snapshotUsers.has(projectId);
         const [folders, snapshot] = await Promise.allSettled([
             this.transport.getProjectWorktrees(projectId),
@@ -186,6 +197,12 @@ export class WorktreeCache {
         const known = entry.value;
         const ok = folders.status === 'fulfilled';
         entry.foldersOk = ok;
+        const worktreesSeq = ok ? readSeq : known.worktreesSeq;
+        if (ok) {
+            runInAction(() => {
+                this.projectSeqs.set(projectId, readSeq);
+            });
+        }
         this.projects.set(entry, {
             folders: ok ? keepEqual(known.folders, folders.value) : known.folders,
             // A read without the snapshot drops the one kept: a view that starts to use it waits for one read with it, never acts on an old one.
@@ -195,6 +212,7 @@ export class WorktreeCache {
                     : known.snapshot,
             failed: !ok || snapshot.status === 'rejected',
             refreshing: false,
+            worktreesSeq,
         });
         return ok;
     }

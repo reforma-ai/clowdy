@@ -1,5 +1,0 @@
-.summary {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-xs) var(--spacing-lg);
-}
