@@ -4456,5 +4456,9 @@
     "desktop_conversation_folder_not_on_machine": "Aún no clonado en este equipo",
     "desktop_conversation_set_up_git": "Configurar Git",
     "desktop_conversation_remove_browser_comments_to_switch_device": "Quita los comentarios del navegador para cambiar de dispositivo",
-    "desktop_conversation_file_dropped_on_device_switch": "No se pudo mover {name} a {device} y se quitó del borrador"
+    "desktop_conversation_file_dropped_on_device_switch": "No se pudo mover {name} a {device} y se quitó del borrador",
+    "desktop_first_space_title": "Crea tu primer espacio",
+    "desktop_first_space_description": "Un espacio puede reunir un producto con una carpeta o varios repositorios relacionados, o una colección como proyectos personales. Comparte todo el espacio con tu equipo y gestionen tareas compartidas. Personal siempre está disponible para tu propio trabajo.",
+    "desktop_first_space_create": "Crear espacio",
+    "desktop_first_space_dismiss": "Seguir en Personal"
 }

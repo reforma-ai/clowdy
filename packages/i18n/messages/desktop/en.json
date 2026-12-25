@@ -4455,5 +4455,9 @@
     "desktop_conversation_folder_not_on_machine": "Not cloned on this machine yet",
     "desktop_conversation_set_up_git": "Set up Git",
     "desktop_conversation_remove_browser_comments_to_switch_device": "Remove browser comments to switch devices",
-    "desktop_conversation_file_dropped_on_device_switch": "Couldn’t move {name} to {device}, so it was removed"
+    "desktop_conversation_file_dropped_on_device_switch": "Couldn’t move {name} to {device}, so it was removed",
+    "desktop_first_space_title": "Create your first Space",
+    "desktop_first_space_description": "A Space can hold one product with one folder or several related repositories, or a collection such as pet projects. Share the whole Space with teammates and manage shared tasks together. Personal is always available for your own work.",
+    "desktop_first_space_create": "Create Space",
+    "desktop_first_space_dismiss": "Keep using Personal"
 }

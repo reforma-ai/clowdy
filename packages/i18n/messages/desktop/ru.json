@@ -4607,5 +4607,9 @@
     "desktop_conversation_folder_not_on_machine": "Ещё не клонировано на это устройство",
     "desktop_conversation_set_up_git": "Настроить Git",
     "desktop_conversation_remove_browser_comments_to_switch_device": "Удалите комментарии браузера, чтобы сменить устройство",
-    "desktop_conversation_file_dropped_on_device_switch": "Не удалось перенести {name} на {device}, файл удалён из черновика"
+    "desktop_conversation_file_dropped_on_device_switch": "Не удалось перенести {name} на {device}, файл удалён из черновика",
+    "desktop_first_space_title": "Создайте первое пространство",
+    "desktop_first_space_description": "Пространство может объединять один продукт с одной папкой или несколькими связанными репозиториями, либо коллекцию, например пет-проекты. Делитесь всем пространством с командой и ведите общие задачи. Личное пространство всегда доступно для вашей работы.",
+    "desktop_first_space_create": "Создать пространство",
+    "desktop_first_space_dismiss": "Продолжить в личном"
 }

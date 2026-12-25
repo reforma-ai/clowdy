@@ -22,6 +22,7 @@ import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { ScreenLoader } from '../shared';
 import { useRootStore } from '../stores';
 import { FindBar } from './FindBar';
+import { FirstSpaceOffer } from './FirstSpaceOffer';
 import { NoProject } from './NoProject';
 import styles from './Shell.module.css';
 import { SyncBanner } from './SyncBanner';
@@ -82,6 +83,7 @@ export const Shell = observer(function Shell() {
                             data-reserve-rails={reserveRails || undefined}
                             data-leading-rail-reserved={(reserveRails && hasLeadingRail) || undefined}
                         >
+                            <FirstSpaceOffer />
                             <Outlet />
                         </main>
                     </SidePanelLayout>
