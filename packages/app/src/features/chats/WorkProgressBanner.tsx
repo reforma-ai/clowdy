@@ -2,16 +2,12 @@ import { Collapsible, CollapsibleTrigger } from '@clowdy/components/Collapsible'
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { Robot2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
-import { RUN_STATUS_VIEW } from '../../shared/runStatus';
-import { useOptionalProjectState } from '../../stores/hooks';
 import { PriorityMark } from '../tasks/taskPriority';
-import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, ComposerBannerStatus } from './ComposerBanner';
+import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
 import styles from './ComposerBanner.module.css';
-import { agentRowLabel, summaryWork } from './runningAgentRows';
 
 import type { Run, WorkPlan, WorkPlanStep } from '@clowdy/protocol';
 
@@ -22,17 +18,12 @@ const labels: Record<WorkPlanStep['status'], () => string> = {
     cancelled: m.desktop_status_cancelled,
 };
 
-/** A provider's checklist and the latest agent activity observed by Clowdy during this run. */
+/** A provider's work-progress checklist for the current or latest finished turn. */
 export const WorkProgressBanner = observer(function WorkProgressBanner({ run, plan }: { run: Run; plan: WorkPlan }) {
-    const project = useOptionalProjectState();
-    const chat = run.chatId && project?.chats.get(run.chatId);
-    const activity = project && chat ? summaryWork(project, chat).rows : [];
-    const latest = activity.reduce<(typeof activity)[number] | undefined>((latest, row) => {
-        const at = activityAt(row);
-        return at >= (run.activeSince ?? run.createdAt) && (!latest || at > activityAt(latest)) ? row : latest;
-    }, undefined);
+    const shown = shownRunStatus(run);
+    const active = shown === 'running' || shown === 'waiting_background';
     const completed = plan.steps.filter(step => step.status === 'completed').length;
-    const current = plan.steps.find(step => step.status === 'in_progress');
+    const current = active ? plan.steps.find(step => step.status === 'in_progress') : undefined;
     const title = m.desktop_conversation_work_progress();
 
     return (
@@ -101,7 +92,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                         variant="xs"
                                         truncate
                                         title={title}
-                                        aria-current={status === 'in_progress' ? 'step' : undefined}
+                                        aria-current={active && status === 'in_progress' ? 'step' : undefined}
                                     >
                                         {title}
                                     </Text>
@@ -111,24 +102,6 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                     </>
                 )}
             </Collapsible>
-            {latest && (
-                <ComposerBannerStatus
-                    icon={<Robot2 />}
-                    detail={
-                        latest.run?.status === 'succeeded'
-                            ? m.desktop_conversation_done()
-                            : latest.run
-                              ? RUN_STATUS_VIEW[shownRunStatus(latest.run)].label
-                              : m.desktop_status_queued()
-                    }
-                >
-                    {latest.kind === 'thread' ? latest.chat.title : agentRowLabel(latest.run)}
-                </ComposerBannerStatus>
-            )}
         </ComposerBanner>
     );
 });
-
-function activityAt(row: { createdAt: number; run?: Run }) {
-    return row.run?.finishedAt ?? row.run?.activeSince ?? row.createdAt;
-}

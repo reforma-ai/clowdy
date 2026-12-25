@@ -41,24 +41,32 @@ afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));
 });
 
-test('the agent checklist updates the live run without becoming a message and clears when the run ends', async () => {
+test('the agent checklist updates the live run without becoming a message and stays until the next message', async () => {
     const verify = latch();
     const clear = latch();
     const finish = latch();
+    const followUp = latch();
     const reviewed: WorkPlan = { id: 'main', steps: [{ title: 'Review the change', status: 'completed' }] };
+    let turn = 0;
     const engine = new ScriptEngine(async function* ({ signal }) {
-        yield {
-            type: 'work_plan',
-            plan: { id: 'main', steps: [{ title: 'Review the change', status: 'in_progress' }] },
-        };
-        await verify.wait(signal);
-        yield { type: 'work_plan', plan: reviewed };
-        yield { type: 'work_plan', plan: { id: 'other', steps: [] } };
-        await clear.wait(signal);
-        yield { type: 'work_plan', plan: { id: 'main', steps: [] } };
-        await finish.wait(signal);
-        yield { type: 'work_plan', plan: reviewed };
-        yield { type: 'done', result: 'Reviewed' };
+        turn += 1;
+        if (turn === 1) {
+            yield {
+                type: 'work_plan',
+                plan: { id: 'main', steps: [{ title: 'Review the change', status: 'in_progress' }] },
+            };
+            await verify.wait(signal);
+            yield { type: 'work_plan', plan: reviewed };
+            yield { type: 'work_plan', plan: { id: 'other', steps: [] } };
+            await clear.wait(signal);
+            yield { type: 'work_plan', plan: { id: 'main', steps: [] } };
+            await finish.wait(signal);
+            yield { type: 'work_plan', plan: reviewed };
+            yield { type: 'done', result: 'Reviewed' };
+            return;
+        }
+        await followUp.wait(signal);
+        yield { type: 'done', result: 'Followed up' };
     });
     const h = await startHarness({}, { engines: scriptEngines(engine) });
     harnesses.push(h);
@@ -81,6 +89,58 @@ test('the agent checklist updates the live run without becoming a message and cl
     await waitFor(() => h.run(runId).workPlan === undefined, 'the provider to clear the checklist');
     finish.release();
     await waitFor(() => h.run(runId).status === 'succeeded', 'the run to end');
+    expect(h.run(runId).workPlan).toEqual(reviewed);
+
+    h.ok('chat.send', { chatId: chat.id, text: 'Follow up' });
+    expect(h.run(runId).workPlan).toBeUndefined();
+    followUp.release();
+    await waitFor(() => h.run(runId).status === 'succeeded', 'the follow-up turn to end');
+    expect(h.run(runId).workPlan).toBeUndefined();
+});
+
+test('the checklist survives non-succeeded terminals and promptless resume, and clears on rewind or handoff', async () => {
+    const turn1 = latch();
+    const turn2 = latch();
+    let turn = 0;
+    const engine = new ScriptEngine(async function* ({ signal }) {
+        turn += 1;
+        if (turn === 1) {
+            await turn1.wait(signal);
+            yield { type: 'done', result: 'Stopped' };
+            return;
+        }
+        await turn2.wait(signal);
+        yield { type: 'error', message: 'Boom' };
+    });
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    harnesses.push(h);
+    const { runs } = h.daemon.services;
+    const { id: projectId } = h.openRepo();
+    const { chat } = h.ok('chat.create', { projectId, mode: 'default' });
+    const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Keep checklist' });
+    const plan: WorkPlan = { steps: [{ title: 'Step in flight', status: 'in_progress' }] };
+
+    await waitFor(() => h.run(runId).status === 'running', 'the run to acquire a slot');
+    runs.setWorkPlan(runId, plan);
+    runs.setStatus(runId, 'waiting_user', { reason: 'Waiting for your answer' });
+    runs.resume(runId);
+    expect(h.run(runId).workPlan).toEqual(plan);
+
+    h.ok('run.cancel', { runId });
+    await waitFor(() => h.run(runId).status === 'cancelled', 'the run to cancel');
+    expect(h.run(runId).workPlan).toEqual(plan);
+
+    runs.rewind(runId, undefined);
+    expect(h.run(runId).workPlan).toBeUndefined();
+
+    h.ok('chat.send', { chatId: chat.id, text: 'Retry' });
+    await waitFor(() => h.run(runId).status === 'running', 'the retried run to start');
+    runs.setWorkPlan(runId, plan);
+    turn2.release();
+    await waitFor(() => h.run(runId).status === 'failed', 'the retried run to fail');
+    expect(h.run(runId).workPlan).toEqual(plan);
+
+    runs.handOffSession(runId);
     expect(h.run(runId).workPlan).toBeUndefined();
 });
 

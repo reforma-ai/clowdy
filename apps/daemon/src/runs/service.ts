@@ -132,6 +132,8 @@ export interface StatusOptions {
     error?: string;
     /** Why a failed run failed, as the engine classed it (`Run.failureCode`). */
     failureCode?: string;
+    /** Clears any retained turn checklist when starting a new turn. */
+    clearWorkPlan?: boolean;
 }
 
 const isActive = (status: RunStatus) => ACTIVE_RUN_STATUSES.includes(status);
@@ -477,7 +479,8 @@ export class RunService {
             if (
                 run.status === status &&
                 run.statusReason === reason &&
-                run.usageLimitUntil === options.usageLimitUntil
+                run.usageLimitUntil === options.usageLimitUntil &&
+                !(options.clearWorkPlan && run.workPlan !== undefined)
             ) {
                 return run;
             }
@@ -493,7 +496,7 @@ export class RunService {
             const now = Date.now();
             const next: Run = { ...run, status };
 
-            if (isTerminalRunStatus(status) || (status === 'queued' && run.status === 'waiting_background')) {
+            if (options.clearWorkPlan) {
                 delete next.workPlan;
             }
 
@@ -627,7 +630,9 @@ export class RunService {
                 pendingEditItemId: candidate,
             });
 
-            const next = this.setStatus(runId, 'queued');
+            const next = this.setStatus(runId, 'queued', {
+                ...(prompt !== undefined && { clearWorkPlan: true }),
+            });
             // A new turn invalidates the older stopped, undelivered message's exceptional edit flag.
             if (run.status === 'cancelled' && run.activeSince === undefined && pendingEditItemId) {
                 publishItemFlags(this.store, next, pendingEditItemId);
@@ -1771,7 +1776,7 @@ export class RunService {
     rewind(runId: string, sessionId: string | undefined): void {
         this.store.tx(() => {
             this.update(runId, run => {
-                const { sessionId: _session, context: _context, ...rest } = run;
+                const { sessionId: _session, context: _context, workPlan: _workPlan, ...rest } = run;
 
                 return sessionId ? { ...rest, sessionId } : rest;
             });
@@ -1794,6 +1799,7 @@ export class RunService {
             const {
                 sessionId: _session,
                 context: _context,
+                workPlan: _workPlan,
                 error: _error,
                 failureCode: _failureCode,
                 statusReason: _statusReason,

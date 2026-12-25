@@ -307,11 +307,18 @@ describe('ConversationView, the live line', () => {
         expect(group()?.querySelector('[role="img"][aria-label]')).not.toBeNull();
     });
 
-    it('updates the latest child-agent status while the parent checklist stays the same', async () => {
-        const run: Run = {
-            ...runOf('r-orch-1'),
-            workPlan: { steps: [{ title: 'Run the integration checks', status: 'in_progress' }] },
+    it('keeps the checklist visible after the run finishes without duplicating child-agent status', async () => {
+        const plan = {
+            steps: [
+                {
+                    title: 'Run the integration checks',
+                    activeTitle: 'Running the integration checks',
+                    status: 'in_progress' as const,
+                },
+                { title: 'Report results', status: 'pending' as const },
+            ],
         };
+        const run: Run = { ...runOf('r-orch-1'), workPlan: plan };
         const stream = await streamOf(run.id);
         const review = {
             ...runOf('r-na-02'),
@@ -320,14 +327,44 @@ describe('ConversationView, the live line', () => {
         };
         const group = () =>
             container.querySelector(`[role="group"][aria-label="${m.desktop_conversation_work_progress()}"]`);
-        const setRun = (run: Run) => act(async () => runInAction(() => store.selectedProject!.runs.set(run.id, run)));
+        await act(async () => runInAction(() => store.selectedProject!.runs.set(review.id, review)));
 
-        await setRun(review);
         await draw({ run, stream });
-        expect(group()?.textContent).toContain(`${review.summary}${m.desktop_status_working()}`);
+        expect(group()?.textContent).not.toContain(review.summary);
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
+            'Running the integration checks'
+        );
 
-        await setRun({ ...review, status: 'succeeded', finishedAt: Date.now() });
-        expect(group()?.textContent).toContain(`${review.summary}${m.desktop_conversation_done()}`);
+        await draw({
+            run: {
+                ...run,
+                status: 'succeeded',
+                finishedAt: Date.now(),
+                workPlan: {
+                    steps: [
+                        { title: 'Run the integration checks', status: 'completed' },
+                        { title: 'Report results', status: 'completed' },
+                    ],
+                },
+            },
+            stream,
+        });
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
+            m.desktop_conversation_work_progress()
+        );
+        expect(group()?.querySelector('button[aria-expanded]')?.textContent).toContain(
+            m.desktop_conversation_work_progress_completed({ completed: 2, total: 2 })
+        );
+
+        await draw({
+            run: { ...run, status: 'queued', statusReason: 'Waiting for a free slot' },
+            stream,
+        });
+        expect(group()).not.toBeNull();
+        expect(text()).toContain('Waiting for a free slot');
+
+        await draw({ run: { ...run, status: 'queued', workPlan: undefined }, stream });
+        expect(group()).toBeNull();
     });
 
     it('says that a run rests for its background work when the page was given the words, and does not when it was not', async () => {

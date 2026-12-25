@@ -157,12 +157,7 @@ export function ConversationView({
     const hasItems = streamItems.length > 0;
     const items = useMemo(() => (leading ? [leading, ...streamItems] : streamItems), [leading, streamItems]);
     const shown = run && shownRunStatus(run);
-    const workPlan =
-        ownAnswer === undefined &&
-        (shown === 'running' || shown === 'waiting_background') &&
-        run?.workPlan?.steps.length
-            ? run.workPlan
-            : undefined;
+    const workPlan = ownAnswer === undefined && run?.workPlan?.steps.length ? run.workPlan : undefined;
     // The daemon's usage-limit reason carries the reset time; other queue and retry reasons remain ordinary live lines.
     const usageLimit =
         (shown === 'queued' || shown === 'blocked') &&
@@ -339,7 +334,9 @@ export function ConversationView({
                                 onEntrancesShown={stream ? ids => stream.consumeEntrances(ids) : undefined}
                                 active={isRunActive(run)}
                                 working={working}
-                                showWorkingPlaceholder={!workPlan}
+                                showWorkingPlaceholder={
+                                    !(workPlan && (shown === 'running' || shown === 'waiting_background'))
+                                }
                                 waitingNotice={usageLimit}
                                 waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
                                 links={links}
