@@ -2740,7 +2740,7 @@ export class RootStore {
             ? choices.find(candidate => candidate.daemonId === preferredDaemonId && usable(candidate))
             : (choices.find(candidate => usable(candidate) && candidate.binding?.state) ?? choices.find(usable));
         if (!choice) return undefined;
-        if (choice.binding?.state || choice.isLocal) return choice.binding;
+        if (choice.isLocal || (choice.binding?.state && !folderIds?.length)) return choice.binding;
         if (!choice.connectionId || !choice.machineId || !choice.spaceId) return undefined;
         const ensured = await this.ensureEnrolledSpace({
             connectionId: choice.connectionId,

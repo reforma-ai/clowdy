@@ -4443,6 +4443,10 @@
     "desktop_task_event_run_interrupted": "was interrupted",
     "desktop_task_events_failed": "Activity did not load",
     "desktop_conversation_couldn_t_prepare_machine": "Couldn’t prepare {name}",
+    "desktop_conversation_couldn_t_prepare_folder_on_machine": "Couldn’t prepare {folder} on {name}",
+    "desktop_conversation_preparing_folder_on_machine": "Preparing {folder} on {name}…",
+    "desktop_conversation_preparing_folder": "Preparing…",
+    "desktop_conversation_folder_not_on_machine": "Not cloned on this machine yet",
     "desktop_conversation_set_up_git": "Set up Git",
     "desktop_conversation_remove_browser_comments_to_switch_device": "Remove browser comments to switch devices",
     "desktop_conversation_file_dropped_on_device_switch": "Couldn’t move {name} to {device}, so it was removed"

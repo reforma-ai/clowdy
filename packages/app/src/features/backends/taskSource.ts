@@ -648,6 +648,17 @@ export class BackendTaskSource {
         return connection ? { connectionId: connection.id, userId: connection.user?.id } : undefined;
     }
 
+    /** Ensures Space folders have been read from the backend at least once (or reloads when `force` is set). */
+    async ensureFoldersLoaded(options?: { force?: boolean }): Promise<void> {
+        if (!this.#ready || this.#disposed || (!options?.force && this.folders.size > 0)) return;
+        try {
+            const folders = await this.#request<BackendFolder[]>('GET', '/folders');
+            if (!this.#disposed) runInAction(() => this.#showFolders(folders));
+        } catch {
+            // Best-effort; callers handle missing folder metadata gracefully.
+        }
+    }
+
     /** Ensures the board has loaded at least once for the current account, coalescing with any same-account in-flight read. */
     ensureLoaded(): Promise<void> {
         if (!this.#ready || this.#disposed) return Promise.resolve();
