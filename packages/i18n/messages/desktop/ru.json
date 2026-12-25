@@ -421,6 +421,8 @@
     "desktop_conversation_work_progress_completed": "Готово {completed} из {total}",
     "desktop_conversation_workspace": "Рабочая область",
     "desktop_conversation_worktree_actions": "Действия с worktree",
+    "desktop_worktree_rename": "Переименовать worktree",
+    "desktop_worktree_sidebar_name_hint": "Оставь поле пустым, чтобы показывать текущую ветку",
     "desktop_conversation_worktrees_of_the_space": "Worktrees этого Space",
     "desktop_conversation_wrap_text": "Переносить строки",
     "desktop_conversation_your_own_answer": "Свой ответ",

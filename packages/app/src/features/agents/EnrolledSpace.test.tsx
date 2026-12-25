@@ -22,7 +22,7 @@ import { fixtureBackends } from '../backends/fixtureBackends';
 import { newChatDraftKey } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
 import { projectsInfoOf, refreshFolderGit, useFolderGit } from '../openWith';
-import { press } from '../remote/testing';
+import { buttonNamed, press, type as typeText } from '../remote/testing';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
@@ -444,6 +444,102 @@ describe('Enrolled machines in one Space', () => {
         expect(container.querySelector('[aria-label="Machine: Build box"]')).not.toBeNull();
 
         root.dispose();
+    });
+
+    it('renames one device’s worktree in the sidebar and shows its current branch again when cleared', async () => {
+        const root = new RootStore(localTransport, { storage: { getItem: () => null, setItem: () => {} } });
+        await root.load();
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        const project = root.selectedProject!;
+        const folder = project.project.folders[0];
+        const path = `${folder.path}-dev`;
+        vi.spyOn(root, 'spaceForUiProject').mockReturnValue({ backendId: 'backend_team', spaceId: 'space_site' });
+        const card = {
+            key: worktreeKey(folder.id, path),
+            folder,
+            folderName: 'car-rental',
+            path,
+            missing: false,
+            pending: false,
+            used: true,
+            roots: [],
+            linkedChats: [],
+        };
+        const draw = (branch: string, canonicalPath?: string) =>
+            act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectUiProvider value={root.ui.forProject(canonicalPath ? FIXTURE_PROJECT_ID : 'shared-ui')}>
+                            <ProjectProvider value={project}>
+                                <GridList aria-label="Worktrees">
+                                    <WorktreeCardHeader
+                                        id="local-worktree"
+                                        card={{ ...card, branch: 'dev', daemonId: 'local', isLocal: true }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                    <WorktreeCardHeader
+                                        id="remote-worktree"
+                                        card={{
+                                            ...card,
+                                            branch,
+                                            daemonId: canonicalPath
+                                                ? 'enrolled:team_readded:machine_build'
+                                                : 'enrolled:team:machine_build',
+                                            isLocal: false,
+                                            ...(canonicalPath && {
+                                                key: worktreeKey(folder.id, canonicalPath),
+                                                path: canonicalPath,
+                                                orderAliases: [card.key],
+                                            }),
+                                        }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                </GridList>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+        const local = () => container.querySelector('[data-key="local-worktree"]')!;
+        const remote = () => container.querySelector('[data-key="remote-worktree"]')!;
+        const rename = async (name: string) => {
+            await act(async () => {
+                remote().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+            });
+            await press(
+                [...document.body.querySelectorAll('[role="menuitem"]')].find(
+                    item => item.textContent === m.common_rename()
+                )
+            );
+            const dialog = await vi.waitFor(() => {
+                const dialog = named(document.body, '[role="dialog"]', m.desktop_worktree_rename());
+                expect(dialog).not.toBeNull();
+                return dialog!;
+            });
+            await typeText(named<HTMLInputElement>(dialog, 'input', m.desktop_workspace_worktree_name())!, name);
+            await press(buttonNamed(dialog, m.common_save()));
+            await vi.waitFor(() => expect(dialog.isConnected).toBe(false));
+        };
+
+        try {
+            await draw('dev');
+            expect(remote().textContent).toContain('dev');
+            await rename('Remote devices');
+            expect(remote().textContent).toContain('Remote devices');
+            expect(local().textContent).toContain('dev');
+
+            await draw('dev-next', `/private${path}`);
+            expect(remote().textContent).toContain('Remote devices');
+            await rename('');
+            expect(remote().textContent).toContain('dev-next');
+        } finally {
+            for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
+            root.dispose();
+        }
     });
 
     it('waits until an enrolled remote card daemonStatus is connected before observing terminals', async () => {

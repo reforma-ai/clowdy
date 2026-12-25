@@ -415,6 +415,8 @@
     "desktop_conversation_work_progress_completed": "{completed} of {total} done",
     "desktop_conversation_workspace": "Workspace",
     "desktop_conversation_worktree_actions": "Worktree actions",
+    "desktop_worktree_rename": "Rename worktree",
+    "desktop_worktree_sidebar_name_hint": "Leave blank to show the current branch",
     "desktop_conversation_worktrees_of_the_space": "Worktrees of the space",
     "desktop_conversation_wrap_text": "Wrap text",
     "desktop_conversation_your_own_answer": "Your own answer",

@@ -406,6 +406,8 @@
     "desktop_conversation_work_progress_completed": "{completed} de {total} completados",
     "desktop_conversation_workspace": "Espacio de trabajo",
     "desktop_conversation_worktree_actions": "Acciones del worktree",
+    "desktop_worktree_rename": "Renombrar worktree",
+    "desktop_worktree_sidebar_name_hint": "Déjalo en blanco para mostrar la rama actual",
     "desktop_conversation_worktrees_of_the_space": "Worktrees del Space",
     "desktop_conversation_wrap_text": "Ajustar texto",
     "desktop_conversation_your_own_answer": "Tu propia respuesta",
