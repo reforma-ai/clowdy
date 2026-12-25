@@ -8,8 +8,8 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { basename, dirname } from '@clowdy/file-manager/paths';
 import * as m from '@clowdy/i18n/messages';
-import { Stop } from '@clowdy/icons/12';
-import { Folder, Search } from '@clowdy/icons/14';
+import { Play, Stop } from '@clowdy/icons/12';
+import { ArrowUpRight, Folder, Search } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { formatDate, formatRelativeDate } from '@clowdy/lib/date';
 import { observer } from 'mobx-react-lite';
@@ -182,7 +182,7 @@ function Row({
 }
 
 const CommandRow = observer(function CommandRow({ found, query }: { found: FoundCommand; query: string }) {
-    const { row, note, stop } = found;
+    const { row, note, primaryAction, stop } = found;
     const { server } = row;
     const starting = server.status === 'starting' || row.pending === 'start';
     const type = serverType(server);
@@ -194,7 +194,7 @@ const CommandRow = observer(function CommandRow({ found, query }: { found: Found
                 <Marked text={server.name} ranges={wordRanges(server.name, query)} />
             </span>
             <span className={styles.trail}>
-                {server.kind !== 'link' && <StatusDot size="sm" tone={serverDotTone(server.status)} />}
+                {type === 'server' && <StatusDot size="sm" tone={serverDotTone(server.status)} />}
                 {note && (
                     <Text truncate variant="xs" color="secondary" className={styles.meta}>
                         {starting ? <Shimmer duration={1}>{note}</Shimmer> : note}
@@ -211,6 +211,10 @@ const CommandRow = observer(function CommandRow({ found, query }: { found: Found
                         />
                     </RowControls>
                 )}
+                {type === 'link' && (
+                    <ArrowUpRight className={cn(styles.icon, primaryAction !== 'open' && styles.unavailableIcon)} />
+                )}
+                {primaryAction === 'start' && <Play size={SERVER_CONTROL_GLYPH} className={styles.icon} />}
             </span>
         </>
     );
