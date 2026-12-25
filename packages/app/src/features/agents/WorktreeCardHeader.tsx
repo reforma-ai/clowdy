@@ -5,15 +5,17 @@ import * as m from '@clowdy/i18n/messages';
 import { Archive, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider, usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { StatusDot } from '../../shared';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
+import { gitFactsOf, gitStatusComparison } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { terminalsStoreOf, useBusyTerminalCount } from '../terminal/useTerminalsStore';
+import { worktreeCache } from '../worktrees/worktreeCache';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import styles from './AgentList.module.css';
 import { ArchiveList } from './ArchiveButton';
@@ -110,6 +112,44 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         : (card.workspace?.id ??
           card.actual?.workspaceId ??
           (draft && draft.folderId === card.folder.id && samePath(draft.path, card.path) ? draft.id : undefined));
+    const gitFacts = gitFactsOf(cardTransport);
+    const facts =
+        !card.main && workspaceId !== undefined
+            ? gitFacts.of({ projectId: project.id, folderId: card.folder.id, workspaceId })
+            : undefined;
+    useEffect(
+        () =>
+            !card.main && workspaceId !== undefined
+                ? gitFacts.observeStatus({ projectId: project.id, folderId: card.folder.id, workspaceId })
+                : undefined,
+        [gitFacts, card.main, project.id, card.folder.id, workspaceId]
+    );
+    const useFactsStatus = Boolean(
+        !card.missing && facts?.status.settled && facts.statusSeq > worktreeCache(cardTransport).projectSeq(project.id)
+    );
+    const liveStatus = useFactsStatus ? facts?.status.value : undefined;
+    const liveComparison = liveStatus !== undefined ? gitStatusComparison(liveStatus) : undefined;
+    const liveCardBranch = liveStatus?.isRepository
+        ? liveStatus.head.kind === 'detached'
+            ? undefined
+            : liveStatus.head.name
+        : card.branch;
+    const liveCardHead = liveStatus?.isRepository
+        ? liveStatus.head.kind === 'unborn'
+            ? undefined
+            : liveStatus.head.commit.slice(0, 7)
+        : card.head;
+    const currentWorktree = card.missing
+        ? undefined
+        : liveComparison !== undefined
+          ? (liveComparison ?? undefined)
+          : card.actual;
+    const currentBranchKey =
+        branchKey && liveComparison !== undefined
+            ? liveComparison?.branch
+                ? { ...branchKey, branch: liveComparison.branch }
+                : undefined
+            : branchKey;
     const cardAvailable =
         !card.missing &&
         !card.pending &&
@@ -154,9 +194,9 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
             ));
     const branch = card.main
         ? undefined
-        : (card.pending || card.missing) && !card.branch && !card.head
+        : (card.pending || card.missing) && !liveCardBranch && !liveCardHead
           ? m.desktop_conversation_worktree()
-          : worktreeLabel(card);
+          : worktreeLabel({ branch: liveCardBranch, head: liveCardHead });
     const title = branch ? `${card.folderName}, ${branch}` : card.folderName;
     const openContextMenu = (event: MouseEvent) => {
         event.stopPropagation();
@@ -177,7 +217,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                                   id: card.actual.workspaceId,
                                   folderId: card.folder.id,
                                   path: card.path,
-                                  branch: card.branch,
+                                  branch: liveCardBranch,
                                   managed: card.actual.managed,
                                   ready: true,
                               }
@@ -312,11 +352,11 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                         />
                     ) : (
                         <BranchPullRequestBadge
-                            branchKey={branchKey}
+                            branchKey={currentBranchKey}
                             className={styles.pullRequests}
                             visible
                             crossWorktree={false}
-                            worktree={card.missing ? undefined : card.actual}
+                            worktree={currentWorktree}
                             aheadMenu={aheadMenu}
                         />
                     )}

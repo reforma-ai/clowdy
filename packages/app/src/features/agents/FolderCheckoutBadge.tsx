@@ -1,9 +1,10 @@
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { gitFactsOf } from '../changes/gitFacts';
+import { gitFactsOf, gitStatusComparison } from '../changes/gitFacts';
 import { useNearViewport } from '../changes/useNearViewport';
 import { onFolderGitRefresh } from '../openWith';
+import { worktreeCache } from '../worktrees/worktreeCache';
 import { type BranchComparison, BranchPullRequestBadge } from './BranchPullRequestBadge';
 
 import type { ProjectFolder, ProjectId } from '@clowdy/protocol';
@@ -66,21 +67,9 @@ export const FolderCheckoutBadge = observer(function FolderCheckoutBadge({
         setAnchor(element?.closest<HTMLElement>('[role="row"]') ?? null);
     }, []);
 
-    const status = facts.status.value;
-    const comparison: BranchComparison | null | undefined =
-        status === undefined
-            ? undefined
-            : status.isRepository && status.head.kind === 'branch'
-              ? {
-                    branch: status.head.name,
-                    ...(status.base.state === 'ready' &&
-                        status.base.ahead > 0 && {
-                            comparisonAhead: { base: status.base.name, count: status.base.ahead },
-                        }),
-                }
-              : null;
-
-    const current = listedComparison ?? comparison;
+    const comparison: BranchComparison | null | undefined = gitStatusComparison(facts.status.value);
+    const useFactsStatus = facts.status.settled && facts.statusSeq > worktreeCache(transport).projectSeq(projectId);
+    const current = hasListedComparison ? (useFactsStatus ? comparison : listedComparison) : comparison;
     const currentBranchKey =
         branchKey && current !== undefined
             ? current?.branch

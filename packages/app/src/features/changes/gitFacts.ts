@@ -34,6 +34,33 @@ export const GIT_WATCH_MS = 4_000;
 /** How many places keep their last answer after nothing observes them any more: coming back to a chat of a place shows what it knew while the new read is on its way. */
 const MAX_IDLE_PLACES = 8;
 
+const readSeqs = new WeakMap<object, number>();
+
+/** Next monotonic read sequence for a transport, shared between `GitFacts` and `WorktreeCache`. */
+export function nextGitReadSeq(transport: object): number {
+    const next = (readSeqs.get(transport) ?? 0) + 1;
+    readSeqs.set(transport, next);
+    return next;
+}
+
+export interface GitStatusComparison {
+    branch: string;
+    comparisonAhead?: { base: string; count: number };
+}
+
+/** Derives a sidebar branch/ahead comparison from a settled `GitStatus` read, or `null` when not on a branch. */
+export function gitStatusComparison(status: GitStatus | undefined): GitStatusComparison | null | undefined {
+    if (status === undefined) return undefined;
+    if (!status.isRepository || status.head.kind !== 'branch') return null;
+    return {
+        branch: status.head.name,
+        ...(status.base.state === 'ready' &&
+            status.base.ahead > 0 && {
+                comparisonAhead: { base: status.base.name, count: status.base.ahead },
+            }),
+    };
+}
+
 /** The place of a project the facts are of: a folder's own checkout, or the worktree of it that a chat works in. */
 export interface GitPlaceKey {
     projectId: ProjectId;
@@ -84,12 +111,17 @@ export class Fact<T> {
     errorStatus: number | undefined;
     loading = false;
     settled = false;
+    /** Monotonic sequence of the last successful read (0 until one succeeds). */
+    seq = 0;
     #request = 0;
     #inFlight: Promise<void> | undefined;
     pending = false;
 
-    constructor(private readonly read: () => Promise<T>) {
-        makeAutoObservable<Fact<T>, 'read'>(this, { read: false, value: observableRef });
+    constructor(
+        private readonly read: () => Promise<T>,
+        private readonly nextSeq?: () => number
+    ) {
+        makeAutoObservable<Fact<T>, 'read' | 'nextSeq'>(this, { read: false, nextSeq: false, value: observableRef });
     }
 
     /** Reads again. Never rejects: a failure is `stale` and `error`. A `quiet` read does not say it is loading, so what disables itself while a read is on its way does not blink at a read made on a timer. Pass `force` to supersede an in-flight read even when `quiet`. */
@@ -97,6 +129,7 @@ export class Fact<T> {
         if (quiet && !force && this.#inFlight) return this.#inFlight;
 
         const request = ++this.#request;
+        const seq = this.nextSeq?.();
         this.pending = true;
 
         if (!quiet) this.loading = true;
@@ -115,6 +148,7 @@ export class Fact<T> {
                     this.errorStatus = undefined;
                     this.loading = false;
                     this.settled = true;
+                    if (seq !== undefined) this.seq = seq;
                 });
             } catch (error) {
                 if (request !== this.#request) return;
@@ -170,7 +204,10 @@ export class PlaceFacts {
     ) {
         const place = placeRef(key);
 
-        this.status = new Fact(() => transport.getGitStatus(key.projectId, place));
+        this.status = new Fact(
+            () => transport.getGitStatus(key.projectId, place),
+            () => nextGitReadSeq(transport)
+        );
         this.changes = new Fact(async () => summarize(await transport.getGitChanges(key.projectId, place, 'branch')));
         this.pullRequest = new Fact(() => transport.getGitPullRequest(key.projectId, place));
         makeAutoObservable(this, { key: false, status: false, changes: false, pullRequest: false });
@@ -179,6 +216,11 @@ export class PlaceFacts {
     /** Notes that a round of reads has started. */
     startRound(): void {
         this.generation++;
+    }
+
+    /** Monotonic sequence of the last successful `status` read for this place (0 until one succeeds). */
+    get statusSeq(): number {
+        return this.status.seq;
     }
 
     /** Whether the place is a repository: `undefined` until the status has answered. */
