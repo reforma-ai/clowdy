@@ -200,3 +200,108 @@ it('keeps archive marks and separates current PRs from a different branch or ori
     fact.noteCurrent(before.repo!, merged);
     expect(fact.pullRequests).toEqual([]);
 });
+
+it('shares current and accepted PR updates across badge and history views and coalesces same-turn forced refreshes', async () => {
+    const read = vi.fn(async () => history());
+    const store = new BranchPullRequests({ getGitBranchPullRequests: read });
+    const stopBadge = store.observe(key, 'badge');
+    const stopHistory = store.observe(key, 'history');
+    try {
+        const badgeFact = store.of(key, 'badge');
+        const historyFact = store.of(key, 'history');
+        const before = history();
+        const open = {
+            ...before.pullRequests[0]!,
+            number: 45,
+            state: 'open' as const,
+            url: 'https://github.com/acme/app/pull/45',
+            updatedAt: 2,
+        };
+
+        store.noteCurrent(key, before.repo!, open);
+        expect(badgeFact.visiblePullRequests.map(pr => pr.number)).toEqual([45]);
+        expect(historyFact.visiblePullRequests.map(pr => pr.number)).toEqual([45]);
+
+        historyFact.accept({ ...before, pullRequests: [open, ...before.pullRequests] });
+        expect(badgeFact.value?.pullRequests.map(pr => pr.number)).toEqual([45]);
+        expect(badgeFact.visiblePullRequests.map(pr => pr.number)).toEqual([45]);
+
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+        read.mockClear();
+        store.refreshBranch(key, true);
+        store.refreshFolder(key.projectId, key.folderId);
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+        // Only one read per view (`badge` and `history`), no follow-up duplicate.
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+        stopBadge();
+        stopHistory();
+    }
+});
+
+it('clears an open current PR and refreshes observed history when a fresh badge read finds no visible PR', async () => {
+    const before = history();
+    const open = {
+        ...before.pullRequests[0]!,
+        number: 45,
+        state: 'open' as const,
+        url: 'https://github.com/acme/app/pull/45',
+        updatedAt: 2,
+    };
+    const emptyBadge: GitBranchPullRequests = {
+        branch: key.branch,
+        access: 'ready',
+        repo: before.repo,
+        pullRequests: [],
+    };
+    const read = vi.fn(async (_projectId: string, _folderId: string, _branch: string, view?: 'badge' | 'history') =>
+        view === 'badge' ? emptyBadge : before
+    );
+    const store = new BranchPullRequests({ getGitBranchPullRequests: read });
+    const stopHistory = store.observe(key, 'history');
+    const stopBadge = store.observe(key, 'badge');
+    try {
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+        store.noteCurrent(key, before.repo!, open);
+        expect(store.of(key, 'history').visiblePullRequests.map(pr => pr.number)).toEqual([45]);
+
+        read.mockClear();
+        await store.of(key, 'badge').refresh(true);
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+        expect(store.of(key, 'history').visiblePullRequests.map(pr => pr.number)).toEqual([44]);
+    } finally {
+        stopBadge();
+        stopHistory();
+    }
+});
+
+it('does not let an older history read discard a newer in-flight badge read', async () => {
+    const before = history();
+    const open = {
+        ...before.pullRequests[0]!,
+        number: 45,
+        state: 'open' as const,
+        url: 'https://github.com/acme/app/pull/45',
+        updatedAt: 2,
+    };
+    const historyPending = Promise.withResolvers<GitBranchPullRequests>();
+    const badgePending = Promise.withResolvers<GitBranchPullRequests>();
+    const read = vi.fn((_projectId: string, _folderId: string, _branch: string, view?: 'badge' | 'history') =>
+        view === 'badge' ? badgePending.promise : historyPending.promise
+    );
+    const store = new BranchPullRequests({ getGitBranchPullRequests: read });
+    const stopHistory = store.observe(key, 'history');
+    const stopBadge = store.observe(key, 'badge');
+    try {
+        historyPending.resolve(before);
+        await vi.waitFor(() => expect(store.of(key, 'badge').value?.pullRequests.map(pr => pr.number)).toEqual([44]));
+
+        badgePending.resolve({ ...before, pullRequests: [open] });
+        await vi.waitFor(() => expect(store.of(key, 'badge').visiblePullRequests.map(pr => pr.number)).toEqual([45]));
+        expect(store.of(key, 'history').visiblePullRequests.map(pr => pr.number)).toEqual([45]);
+    } finally {
+        stopBadge();
+        stopHistory();
+    }
+});

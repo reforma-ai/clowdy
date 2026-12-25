@@ -3094,9 +3094,28 @@ describe('a chat that works in a worktree', () => {
         await vi.waitFor(() => expect(pushSpy).toHaveBeenCalledOnce());
         expect(document.body.querySelector('[role="menu"]')).toBeNull();
 
-        // Re-opening after pushing shows Push origin disabled, and GitHub submenu actions work.
+        // Re-opening after pushing shows Push origin disabled, and Merge into branch opens the branch merge dialog.
         await press(aheadButton()!);
         await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBe('true'));
+        await vi.waitFor(() =>
+            expect(menuItem(m.desktop_git_merge_into_branch()).getAttribute('aria-disabled')).toBeNull()
+        );
+        await press(menuItem(m.desktop_git_merge_into_branch()));
+        await vi.waitFor(() =>
+            expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(`Merge ${branch} into`)
+        );
+        await press(document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]')!);
+        await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+
+        // Re-opening and choosing Generate PR immediately replaces the ahead badge with the PR badge,
+        // even if branch PR history has not caught up yet.
+        vi.spyOn(transport, 'getGitBranchPullRequests').mockResolvedValue({
+            branch,
+            access: 'ready',
+            repo: { host: 'github.com', owner: 'acme', name: 'car-rental' },
+            pullRequests: [],
+        });
+        await press(aheadButton()!);
         await act(async () => {
             menuItem('GitHub').dispatchEvent(
                 new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
@@ -3106,16 +3125,10 @@ describe('a chat that works in a worktree', () => {
         expect(menuItem('Create PR on GitHub')).toBeDefined();
         await press(menuItem('Generate PR'));
         await vi.waitFor(() => expect(createPrSpy).toHaveBeenCalledOnce());
-
-        // Re-opening and choosing Merge into branch opens the branch merge dialog.
-        await press(aheadButton()!);
-        await vi.waitFor(() =>
-            expect(menuItem(m.desktop_git_merge_into_branch()).getAttribute('aria-disabled')).toBeNull()
-        );
-        await press(menuItem(m.desktop_git_merge_into_branch()));
-        await vi.waitFor(() =>
-            expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(`Merge ${branch} into`)
-        );
+        await vi.waitFor(() => {
+            expect(aheadButton()).toBeNull();
+            expect(rowOf(cardKey).querySelector('[data-pr-state="open"]')).not.toBeNull();
+        });
     });
 
     it('supports keyboard navigation and resets menu state when the ahead badge disappears', async () => {
