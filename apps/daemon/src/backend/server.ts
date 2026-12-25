@@ -5,7 +5,6 @@ import {
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
     tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
-import { z } from 'zod';
 
 import { BackendAuth } from './auth';
 import { BackendAuthHttp } from './authHttp';
@@ -36,7 +35,7 @@ import { organizationsAndSpacesRoutes } from './http/routes/organizationsAndSpac
 import { taskRoutes } from './http/routes/tasks';
 import { type BackendRouteServices, type RouteEntry } from './http/routes/types';
 import { usersAndAuthRoutes } from './http/routes/usersAndAuth';
-import { decodeSegment, MAX_IMPORT_JSON_BODY, parseJson, readJson } from './http/validation';
+import { decodeSegment, MAX_IMPORT_JSON_BODY } from './http/validation';
 import { WorkerHub, type WorkerSocketData } from './http/workerHub';
 import { BackendIdempotency } from './idempotency';
 import { BackendInvitations } from './invitations';
@@ -59,12 +58,6 @@ import type { BackendStore } from './store';
 import type { BackendWeb } from './web';
 
 export { isLocalPeer, isLoopbackAddress };
-
-// Callers may pass an untrusted `email` (tested by backend-remote-setup); recovery always mails the confirmed account email.
-const clientTrustRecoverySchema = z.strictObject({
-    requestId: z.string(),
-    email: z.string().optional(),
-});
 
 export interface BackendServeOptions {
     port?: number;
@@ -361,25 +354,6 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             `principal:${actor.kind === 'client' ? actor.userId : digest(token)}`,
                             AUTH_RATE_ACCOUNT_LIMIT
                         );
-                    if (request.method === 'POST' && url.pathname === '/v1/client-trust/recovery') {
-                        if (!publicAuth?.mailer) throw new BackendError('forbidden');
-                        const rawBody = await readJson(request);
-                        const { expiresAt, ...message } = await store.db.write(async tx => {
-                            const current = await store.authenticate(tx, token);
-                            if (current.kind !== 'client') throw new BackendError('forbidden');
-                            browserAuth.limiter.consume(`trust-recovery:${current.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
-                            const { requestId } = parseJson(rawBody, clientTrustRecoverySchema);
-                            return clientTrust.recovery(
-                                tx,
-                                current.userId,
-                                await store.credentialId(tx, token),
-                                requestId,
-                                publicAuth.config.publicOrigin ?? url.origin
-                            );
-                        });
-                        await publicAuth.mailer.send(message);
-                        return Response.json({ ok: true, expiresAt });
-                    }
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
                         if (suppliedOrigin !== null) throw new BackendError('forbidden');
                         await store.db.write(async tx => {

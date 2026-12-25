@@ -10,6 +10,7 @@ import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { type RemotePrompt, setupRemoteAccess } from '../src/backend/worker/remoteSetup';
 import { WorkerStore } from '../src/backend/worker/store';
+import { interactiveClient } from './backend-interactive-helper';
 
 import type { BackendMailer, BackendMailMessage } from '../src/backend/mail';
 
@@ -19,7 +20,7 @@ afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function setupServerAndUser(mailer?: BackendMailer) {
+async function setupServerAndUser(mailer?: BackendMailer, publicOrigin?: string) {
     const backendDir = mkdtempSync(join(tmpdir(), 'clowdy-remote-backend-'));
     const workerDir = mkdtempSync(join(tmpdir(), 'clowdy-remote-worker-'));
     cleanup.push(
@@ -39,7 +40,7 @@ async function setupServerAndUser(mailer?: BackendMailer) {
 
     const server = startBackend(store, {
         web: { respond: () => undefined },
-        ...(mailer && { publicAuth: { config: { registration: false }, mailer } }),
+        ...(mailer && { publicAuth: { config: { registration: false, publicOrigin }, mailer } }),
     });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
@@ -213,40 +214,67 @@ test('cancelling remote setup aborts polling, drops the server authorization tra
     expect(lateApprove.status).toBe(409);
 });
 
-test('client recovery emails the confirmed address and keeps the code out of the HTTP response', async () => {
-    const letters: BackendMailMessage[] = [];
-    const { store, local, origin } = await setupServerAndUser({ send: async letter => void letters.push(letter) });
-    const email = 'verified@example.test';
-    await store.db.write(tx =>
-        tx.execute('INSERT INTO account_emails VALUES ($1,$2,$3)', [local.user.id, email, Date.now()])
-    );
-    const client = await store.db.write(tx =>
-        store.issue(tx, { backendId: store.backendId, kind: 'client', userId: local.user.id })
-    );
-    const call = (path: string, body: object) =>
-        fetch(`${origin}/v1/client-trust/${path}`, {
-            method: 'POST',
-            headers: {
-                authorization: `Bearer ${client.token}`,
-                'content-type': 'application/json',
-                'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
-            },
-            body: JSON.stringify(body),
-        });
+test.each([
+    { transport: 'HTTP', publicOrigin: undefined },
+    { transport: 'HTTP', publicOrigin: 'https://cloud.example.test' },
+    { transport: 'WebSocket', publicOrigin: undefined },
+    { transport: 'WebSocket', publicOrigin: 'https://cloud.example.test' },
+])(
+    'client recovery over $transport uses the confirmed email and trusted origin ($publicOrigin)',
+    async ({ transport, publicOrigin }) => {
+        const letters: BackendMailMessage[] = [];
+        const { store, local, origin } = await setupServerAndUser(
+            { send: async letter => void letters.push(letter) },
+            publicOrigin
+        );
+        const email = 'verified@example.test';
+        await store.db.write(tx =>
+            tx.execute('INSERT INTO account_emails VALUES ($1,$2,$3)', [local.user.id, email, Date.now()])
+        );
+        const client = await store.db.write(tx =>
+            store.issue(tx, { backendId: store.backendId, kind: 'client', userId: local.user.id })
+        );
+        const socket = transport === 'WebSocket' ? await interactiveClient(origin, client.token) : undefined;
+        if (socket) cleanup.push(() => socket.socket.close());
+        const call = async (path: string, body: object) => {
+            if (socket) {
+                const response = await socket.request('POST', `/v1/client-trust/${path}`, body);
+                expect(response.type).toBe('response');
+                return { status: response.status, body: response.body };
+            }
+            const response = await fetch(`${origin}/v1/client-trust/${path}`, {
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${client.token}`,
+                    'content-type': 'application/json',
+                    'x-clowdy-backend-protocol': String(BACKEND_PROTOCOL_VERSION),
+                },
+                body: JSON.stringify(body),
+            });
+            return { status: response.status, body: await response.json() };
+        };
 
-    const requested = await call('request', { name: 'New browser' });
-    expect(requested.status).toBe(200);
-    const { id: requestId } = (await requested.json()) as { id: string };
-    const recovered = await call('recovery', { requestId, email: 'unverified@example.test' });
-    expect({ status: recovered.status, reply: await recovered.json() }).toEqual({
-        status: 200,
-        reply: { ok: true, expiresAt: expect.any(Number) },
-    });
-    expect(letters.map(letter => letter.to)).toEqual([email]);
-    const code = letters[0]?.text.match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0];
-    expect(code).toBeDefined();
-    expect(letters[0]?.html).toContain(`cid:${MAIL_LOGO_CID}`);
-    expect(letters[0]?.html).toContain(`>${code!}</p>`);
-    expect(letters[0]?.html).toContain('Confirm remote access');
-    expect((await call('confirm', { requestId, code })).status).toBe(200);
-});
+        const requested = await call('request', { name: 'New browser' });
+        expect(requested.status).toBe(200);
+        const { id: requestId } = requested.body as { id: string };
+        const recovered = await call('recovery', { requestId, email: 'unverified@example.test' });
+        expect({ status: recovered.status, reply: recovered.body }).toEqual({
+            status: 200,
+            reply: { ok: true, expiresAt: expect.any(Number) },
+        });
+        expect(letters.map(letter => letter.to)).toEqual([email]);
+        const code = letters[0]?.text.match(/[A-Z2-9]{4}-[A-Z2-9]{4}/)?.[0];
+        expect(code).toBeDefined();
+        expect(letters[0]?.html).toContain(`cid:${MAIL_LOGO_CID}`);
+        expect(letters[0]?.html).toContain(`>${code!}</p>`);
+        expect(letters[0]?.html).toContain(`href="${publicOrigin ?? origin}/login"`);
+        expect(await call('confirm', { requestId, code })).toEqual({ status: 200, body: { ok: true } });
+        if (socket) {
+            expect(await socket.request('GET', '/v1/client-trust')).toMatchObject({
+                type: 'response',
+                status: 200,
+                body: { trusted: true },
+            });
+        }
+    }
+);

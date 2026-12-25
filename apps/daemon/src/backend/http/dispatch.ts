@@ -1,4 +1,5 @@
 import { BACKEND_PROTOCOL_VERSION, INTERACTIVE_SUBPROTOCOL, MAX_ATTACHMENT_BYTES } from '@clowdy/protocol';
+import { z } from 'zod';
 
 import { InteractiveSession } from '../../http/interactive-session';
 import { BackendError } from '../errors';
@@ -14,6 +15,7 @@ import {
     executionHeaders,
     MAX_IMPORT_JSON_BODY,
     MAX_JSON_BODY,
+    parseJson,
     readBytes,
     readJson,
 } from './validation';
@@ -24,6 +26,14 @@ import type { BackendTransaction } from '../database';
 import type { BackendMachines } from '../machines';
 import type { WorkerSocketData } from './workerHub';
 
+// Callers may pass an untrusted `email` (tested by backend-remote-setup); recovery always mails the confirmed account email.
+const clientTrustRecoverySchema = z.strictObject({
+    requestId: z.string(),
+    email: z.string().optional(),
+});
+
+const CLIENT_TRUST_RECOVERY_ROUTE = '/v1/client-trust/recovery';
+
 const TASK_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/;
 const GITHUB_EXECUTE_ROUTE = /^\/v1\/spaces\/([^/]+)\/github\/execute$/;
 
@@ -32,7 +42,7 @@ const SPACE_ICON_ROUTE = /^\/v1\/spaces\/([^/]+)\/icon$/;
 const READ_ATTACHMENT_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments\/([^/]+)$/;
 
 export function createBackendDispatcher(services: BackendRouteServices, routes: readonly RouteEntry[]) {
-    const { store, tasks } = services;
+    const { store, tasks, publicAuth, clientTrust, limiter } = services;
 
     const withTaskFileEffects = async <T>(
         work: (tx: BackendTransaction, files: BackendTaskFileEffects) => Promise<T>
@@ -70,9 +80,34 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
         }
     };
 
-    const dispatch = async (request: Request, token: string, activeMachines: BackendMachines): Promise<Response> => {
+    const dispatch = async (
+        request: Request,
+        token: string,
+        activeMachines: BackendMachines,
+        recoveryOrigin = new URL(request.url).origin
+    ): Promise<Response> => {
         const url = new URL(request.url);
         const idempotencyKey = parseIdempotencyHeader(request);
+        if (request.method === 'POST' && url.pathname === CLIENT_TRUST_RECOVERY_ROUTE) {
+            if (!publicAuth?.mailer) throw new BackendError('forbidden');
+            const rawBody = await readJson(request);
+            const { expiresAt, ...message } = await store.db.write(async tx => {
+                const current = await store.authenticate(tx, token);
+                if (current.kind !== 'client') throw new BackendError('forbidden');
+                limiter.consume(`trust-recovery:${current.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { requestId } = parseJson(rawBody, clientTrustRecoverySchema);
+                return clientTrust.recovery(
+                    tx,
+                    current.userId,
+                    await store.credentialId(tx, token),
+                    requestId,
+                    publicAuth.config.publicOrigin ?? recoveryOrigin
+                );
+            });
+            await publicAuth.mailer.send(message);
+            return Response.json({ ok: true, expiresAt });
+        }
+
         const githubMatch = GITHUB_EXECUTE_ROUTE.exec(url.pathname);
         if (request.method === 'POST' && githubMatch) {
             const body = await readJson(request);
@@ -291,7 +326,8 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                     if (
                         !routes.some(([m, pattern]) => m === method && pattern.test(path)) &&
                         !(method === 'DELETE' && TASK_ROUTE.test(path)) &&
-                        !(method === 'POST' && GITHUB_EXECUTE_ROUTE.test(path))
+                        !(method === 'POST' && GITHUB_EXECUTE_ROUTE.test(path)) &&
+                        !(method === 'POST' && path === CLIENT_TRUST_RECOVERY_ROUTE)
                     )
                         return;
                     if (path.includes('/local-chats')) return;
@@ -316,7 +352,8 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                             services.limiter.consume(`peer:${peer}`, AUTH_RATE_PEER_LIMIT);
                             services.limiter.consume(`principal:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
                         }
-                        const answer = await dispatch(req, token, activeMachines);
+                        // Socket requests have a synthetic URL; mail links use the guarded upgrade origin instead.
+                        const answer = await dispatch(req, token, activeMachines, new URL(request.url).origin);
                         if (req.method !== 'GET') void services.tunnel.sweep();
                         return answer;
                     } catch (error) {
