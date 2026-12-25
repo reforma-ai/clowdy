@@ -3,7 +3,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/8';
-import { Check, Close, Globe, Page, Terminal, Tool } from '@clowdy/icons/14';
+import { Check, Close, Globe, Mcp, Page, Terminal, Tool } from '@clowdy/icons/14';
 import { Fragment, useState } from 'react';
 
 import styles from './ApprovalCard.module.css';
@@ -26,31 +26,29 @@ const CLIP_LINES = 4;
 /** Deny stands at the left of the row, the lasting answer beside the main one, which is the button that says yes once. */
 const BUTTONS: readonly {
     decision: ApprovalDecision;
-    label: string;
+    label: (approval: ApprovalBody) => string;
     variant: 'ghost' | 'bordered' | 'filled';
     color: 'secondary' | 'danger' | 'contrast';
 }[] = [
     {
         decision: 'reject',
-        get label() {
-            return m.desktop_conversation_deny();
-        },
+        label: () => m.desktop_conversation_deny(),
         variant: 'ghost',
         color: 'danger',
     },
     {
         decision: 'allow_always',
-        get label() {
-            return m.desktop_conversation_allow_for_session();
-        },
+        label: ({ subject }) =>
+            subject.kind === 'site'
+                ? m.desktop_conversation_allow_for_this_chat()
+                : m.desktop_conversation_allow_for_session(),
         variant: 'bordered',
         color: 'secondary',
     },
     {
         decision: 'allow_once',
-        get label() {
-            return m.desktop_conversation_allow_once();
-        },
+        label: ({ decisions }) =>
+            decisions.includes('allow_always') ? m.desktop_conversation_allow_once() : m.desktop_conversation_allow(),
         variant: 'filled',
         color: 'contrast',
     },
@@ -74,6 +72,20 @@ const SUBJECT_ICONS: Record<ApprovalSubject['kind'], ComponentType<SVGProps<SVGS
     site: Globe,
     tool_use: Tool,
 };
+
+function iconOf({ subject, toolCallId }: ApprovalBody) {
+    if (subject.kind === 'tool_use') {
+        // Older daemons put registration requests directly in the stream with these names and a server summary.
+        const legacyMcpRegistration =
+            !toolCallId &&
+            (subject.tool === 'Add MCP server' || subject.tool === 'Replace MCP server') &&
+            subject.detail?.startsWith('Server: ');
+
+        if (subject.icon === 'mcp' || legacyMcpRegistration) return Mcp;
+    }
+
+    return SUBJECT_ICONS[subject.kind];
+}
 
 /** What is asked, in one phrase. */
 function headingOf(subject: ApprovalSubject): string {
@@ -211,7 +223,7 @@ function Outcome({ approval }: { approval: ApprovalBody }) {
 export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
     const { subject, title, decisions, state } = approval;
     const [pending, setPending] = useState<ApprovalDecision | null>(null);
-    const Icon = SUBJECT_ICONS[subject.kind];
+    const Icon = iconOf(approval);
     const isOpen = state === 'open';
 
     const decide = async (decision: ApprovalDecision) => {
@@ -257,9 +269,7 @@ export function ApprovalCard({ approval, onDecide }: ApprovalCardProps) {
                                 isDisabled={pending !== null && pending !== decision}
                                 onPress={() => void decide(decision)}
                             >
-                                {subject.kind === 'site' && decision === 'allow_always'
-                                    ? m.desktop_conversation_allow_for_this_chat()
-                                    : label}
+                                {label(approval)}
                             </Button>
                         )
                     )}

@@ -415,6 +415,7 @@
     "desktop_conversation_additional_note": "Comentario adicional",
     "desktop_conversation_add_to_queue": "Añadir a la cola",
     "desktop_conversation_deny": "Denegar",
+    "desktop_conversation_allow": "Permitir",
     "desktop_conversation_allow_for_session": "Permitir durante la sesión",
     "desktop_conversation_allow_once": "Permitir una vez",
     "desktop_conversation_allowed_once": "Permitido una vez",

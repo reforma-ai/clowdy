@@ -430,6 +430,7 @@
     "desktop_conversation_additional_note": "Дополнительный комментарий",
     "desktop_conversation_add_to_queue": "Добавить в очередь",
     "desktop_conversation_deny": "Запретить",
+    "desktop_conversation_allow": "Разрешить",
     "desktop_conversation_allow_for_session": "Разрешить на время сеанса",
     "desktop_conversation_allow_once": "Разрешить один раз",
     "desktop_conversation_allowed_once": "Разрешено один раз",

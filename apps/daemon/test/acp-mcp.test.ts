@@ -296,6 +296,7 @@ describe('Daemon + RunDriver MCP wiring', () => {
             expect(pending).toMatchObject({
                 subject: {
                     kind: 'tool_use',
+                    icon: 'mcp',
                     detail: `Server: design\nMachine: ${hostname()}\nScope: Space ("Design")\nURL: "${url}"`,
                 },
                 decisions: ['allow_once', 'reject'],
