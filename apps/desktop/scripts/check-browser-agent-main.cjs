@@ -67,19 +67,26 @@ app.whenReady().then(async () => {
     installBrowserPermissions(browserSession, () => window);
     const views = new BrowserViews(window, browserSession, () => {});
     views.execute({ type: 'space', space: 'p' });
-    views.execute({ type: 'bounds', bounds: { x: 0, y: 0, width: 600, height: 368 } });
+    const bounds = { x: 0, y: 0, width: 600, height: 368 };
     const agent = new BrowserAgent(() => {});
     const address = `http://127.0.0.1:${server.address().port}/`;
-    await agent.execute(request('l', { type: 'open', url: address }), views);
-    await new Promise(resolve => setTimeout(resolve, 300));
-    const tabId = views.state().selectedId;
-    const tab = views.agentTab('p', tabId);
     if (process.env.CLOWDY_AGENT_FIXTURE === 'background') {
-        const previousProcess = tab.contents.getOSProcessId();
         const otherUrl = `http://[::1]:${otherServer.address().port}/`;
         views.execute({ type: 'space', space: 'background-check' });
         views.execute({ type: 'new' });
         const foregroundTab = views.state().selectedId;
+        const opened = await agent.execute(request('l', { type: 'open', url: address, newTab: true }), views, false);
+        const tabId = opened.tabId;
+        const tab = views.agentTab('p', tabId, false, false, true);
+        const previousProcess = tab.contents.getOSProcessId();
+        const viewport = views.agentViewport(tabId);
+        assert(
+            opened.url === address &&
+                viewport.width === 1280 &&
+                viewport.height === 800 &&
+                views.state().selectedId === foregroundTab,
+            'opening in a hidden space did not use the default viewport or changed the foreground tab'
+        );
         const moved = await agent.execute(request('l', { type: 'navigate', url: otherUrl }), views);
         assert(moved.url === otherUrl && moved.title === 'Other origin', 'cross-origin navigation failed');
         assert(tab.contents.getOSProcessId() !== previousProcess, 'navigation did not cross renderer processes');
@@ -102,14 +109,31 @@ app.whenReady().then(async () => {
         await agent.execute(request('resumed', { type: 'open', url: otherUrl, resume: true }), views, false);
         assert(views.state().selectedId === foregroundTab, 'resuming a background lease changed the foreground tab');
         views.execute({ type: 'space', space: 'p' });
+        views.execute({ type: 'bounds', bounds });
         assert(views.state().selectedId === tabId, 'returning to the space did not restore the controlled tab');
-        assert(BaseWindow.getAllWindows().length === 1, 'the background window survived return to the space');
+        assert(
+            BaseWindow.getAllWindows().length === 1,
+            `the background window survived return to the space (window ${window.webContents.mainFrame.visibilityState}, tab visible ${views.agentVisible(tabId, 'p')})`
+        );
         views.onAgentCommand(tabId, 'pause');
         const paused = await agent
             .execute(request('resumed', { type: 'observe', full: true }), views)
             .catch(error => error);
         assert(paused instanceof Error, 'the agent still controlled the tab after Stop');
         views.onAgentCommand(tabId, 'resume');
+        views.execute({ type: 'bounds', bounds: null });
+        await tab.contents.executeJavaScript('window.inputEvents = []');
+        await agent.execute(request('resumed', { type: 'click', target: { x: 20, y: 20 } }), views);
+        assert(
+            !views.agentVisible(tabId, 'p') &&
+                (await tab.contents.executeJavaScript('window.inputEvents.includes("click")')),
+            'the agent could not click without opening the panel'
+        );
+        views.execute({ type: 'bounds', bounds });
+        window.hide();
+        const hiddenCapture = await agent.execute(request('resumed', { type: 'screenshot' }), views);
+        assert(hiddenCapture.image && !window.isVisible(), 'capture required the main window to be visible');
+        window.showInactive();
         views.execute({ type: 'space', space: 'background-check' });
         await agent.execute(request('resumed', { type: 'click', target: { x: 20, y: 20 } }), views);
         await agent.execute(request('resumed', { type: 'handoff', reason: 'other' }), views);
@@ -120,6 +144,11 @@ app.whenReady().then(async () => {
         app.exit(0);
         return;
     }
+    views.execute({ type: 'bounds', bounds });
+    await agent.execute(request('l', { type: 'open', url: address }), views);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    const tabId = views.state().selectedId;
+    const tab = views.agentTab('p', tabId);
     tab.contents.setBackgroundThrottling(false);
     // Chromium may need more time to make an off-screen HTTP view interactive.
     await new Promise(resolve => setTimeout(resolve, 1500));
@@ -171,15 +200,10 @@ app.whenReady().then(async () => {
     await agent.execute(request('l2', { type: 'open', url: address }), views);
     assert(views.state().selectedId === tabId, 'next run did not reattach');
     views.execute({ type: 'bounds', bounds: null });
-    let occludedError = '';
-    try {
-        await agent.execute(request('l2', { type: 'screenshot' }), views);
-    } catch (error) {
-        occludedError = error instanceof Error ? error.message : '';
-    }
+    const occludedCapture = await agent.execute(request('l2', { type: 'screenshot' }), views);
     assert(
-        occludedError === 'The browser tab is not visible. Ask the user to bring it back.',
-        'an occluded browser did not refuse capture as hidden'
+        occludedCapture.image && !views.agentVisible(tabId, 'p'),
+        'an occluded browser did not capture in the background'
     );
     views.execute({ type: 'bounds', bounds: { x: 0, y: 0, width: 600, height: 368 } });
     const previousProcess = tab.contents.getOSProcessId();
@@ -196,12 +220,17 @@ app.whenReady().then(async () => {
     const selected = views.agentTab('p', fileTab);
     if (selected.contents.getURL() !== fileUrl)
         await new Promise(resolve => selected.contents.once('did-finish-load', resolve));
-    const attached = await agent.execute(
-        request('l3', { type: 'open', url: 'about:blank', attachSelected: true }),
-        views
+    const attachSelected = request('l3', { type: 'open', url: 'about:blank', attachSelected: true });
+    window.isMinimized = () => true;
+    const hiddenAttachment = await agent.execute(attachSelected, views).catch(error => error);
+    delete window.isMinimized;
+    assert(
+        hiddenAttachment.message === 'The browser tab is not visible. Ask the user to bring it back.' &&
+            !selected.contents.debugger.isAttached(),
+        'the agent attached the selected file without a visible panel'
     );
+    const attached = await agent.execute(attachSelected, views);
     assert(attached.url === fileUrl && views.state().selectedId === fileTab, 'selected local page was not attached');
-    agent.endAll();
     let otherChatError = '';
     try {
         await agent.execute(
@@ -215,6 +244,7 @@ app.whenReady().then(async () => {
         otherChatError === 'This browser tab belongs to another chat' && views.state().selectedId === fileTab,
         'another chat took the selected page'
     );
+    agent.endAll();
     let otherSpaceError = '';
     try {
         await agent.execute(
@@ -237,21 +267,15 @@ app.whenReady().then(async () => {
     const existingHidden = views.state().selectedId;
     views.execute({ type: 'space', space: 'p' });
     const hidden = { ...request('hidden', { type: 'open', url: address }), chatId: 'other', spaceId: 'q' };
-    let refusal = '';
-    try {
-        await agent.execute(hidden, views, false);
-    } catch (error) {
-        refusal = error instanceof Error ? error.message : '';
-    }
+    const hiddenOpened = await agent.execute(hidden, views, false);
     assert(
-        refusal === 'The browser tab is not visible. Ask the user to bring it back.' &&
-            views.state().selectedId === fileTab,
+        hiddenOpened.url === address && views.state().selectedId === fileTab,
         'hidden space changed the visible page'
     );
     views.execute({ type: 'space', space: 'q' });
     const hiddenTab = views.state().selectedId;
     assert(
-        hiddenTab && hiddenTab !== fileTab && hiddenTab !== existingHidden,
+        hiddenTab === hiddenOpened.tabId && hiddenTab !== fileTab && hiddenTab !== existingHidden,
         'agent tab was not selected in its space'
     );
     await agent.execute(hidden, views);
@@ -289,19 +313,13 @@ app.whenReady().then(async () => {
     agent.endAll();
     views.execute({ type: 'space', space: 'p' });
     const sameSpace = { ...request('same-space', { type: 'open', url: address }), chatId: 'third' };
-    refusal = '';
-    try {
-        await agent.execute(sameSpace, views, false);
-    } catch (error) {
-        refusal = error instanceof Error ? error.message : '';
-    }
+    const sameSpaceOpened = await agent.execute(sameSpace, views, false);
     assert(
-        refusal === 'The browser tab is not visible. Ask the user to bring it back.' &&
-            views.state().selectedId === fileTab,
+        sameSpaceOpened.url === address && views.state().selectedId === fileTab,
         'another chat changed the selected tab'
     );
     await agent.execute(sameSpace, views, true);
-    assert(views.state().selectedId !== fileTab, 'the chat could not resume its own tab');
+    assert(views.state().selectedId === sameSpaceOpened.tabId, 'the chat could not show its own tab');
     agent.endAll();
     await waitForDebuggerRelease(views.agentTab('p', views.state().selectedId).contents);
     // A fresh lease exercises actions through the same public interface as the agent.

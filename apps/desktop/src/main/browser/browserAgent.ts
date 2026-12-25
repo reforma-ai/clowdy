@@ -32,7 +32,6 @@ type SavedBrowserTab = {
     created: boolean;
     /** Attached to an existing user tab rather than created or navigated by the chat. */
     userTab?: boolean;
-    backgroundReady?: boolean;
     handoff?: 'pending' | 'done';
     marker?: 'deliverable' | 'handoff';
     local?: { url: string; frame: string; generation: number };
@@ -204,13 +203,9 @@ export class BrowserAgent {
     }
 
     bind(view: BrowserViews): void {
-        view.agentHasBackgroundLease = id =>
+        view.hasBackgroundLease = id =>
             [...this.#leases.values()].some(
-                lease =>
-                    lease.view === view &&
-                    lease.tab === id &&
-                    !lease.ended &&
-                    this.#savedTab(lease.chat, id)?.backgroundReady
+                lease => lease.view === view && lease.tab === id && !lease.awaitingSelectedPage
             );
         view.onAgentInput = contents => {
             for (const lease of this.#leases.values())
@@ -499,7 +494,8 @@ export class BrowserAgent {
     }
     #canAct(lease: Lease): boolean {
         return (
-            lease.view.agentVisible(lease.tab, lease.space) || !!lease.view.agentInBackground?.(lease.tab, lease.space)
+            lease.view.agentVisible(lease.tab, lease.space) ||
+            (!lease.awaitingSelectedPage && !!lease.view.agentInBackground?.(lease.tab, lease.space))
         );
     }
 
@@ -508,9 +504,9 @@ export class BrowserAgent {
         if (!this.#canAct(lease)) throw new Error(BROWSER_ERROR.tabHidden);
     }
 
-    /** Give the panel and compact preview time to hand over the same native page. */
-    #waitForVisibility(lease: Lease, epoch: number, timeoutMs: number): Promise<boolean> | undefined {
-        return lease.view.waitForAgentVisible?.(
+    /** Give the render surfaces time to hand over the same native page. */
+    #waitForSurface(lease: Lease, epoch: number, timeoutMs: number): Promise<boolean> | undefined {
+        return lease.view.waitForAgentSurface?.(
             lease.tab,
             lease.space,
             timeoutMs,
@@ -617,7 +613,7 @@ export class BrowserAgent {
             this.setCallTitle(lease.id, request.callTitle);
             if (request.action.type !== 'open' && !this.#canAct(lease)) {
                 const epoch = lease.epoch;
-                await this.#waitForVisibility(lease, epoch, 1000);
+                await this.#waitForSurface(lease, epoch, 1000);
                 this.#check(lease, epoch);
             }
         }
@@ -946,6 +942,7 @@ export class BrowserAgent {
                 contents: tab.contents,
                 view,
                 phase: 'active',
+                ...(request.action.attachSelected && { awaitingSelectedPage: true }),
                 epoch: 0,
                 controlEpoch: 0,
                 running: false,
@@ -1022,8 +1019,7 @@ export class BrowserAgent {
         }
         const epoch = lease.epoch;
         try {
-            if (request.action.type === 'open' && !this.#canAct(lease))
-                await this.#waitForVisibility(lease, epoch, 3000);
+            if (request.action.type === 'open' && !this.#canAct(lease)) await this.#waitForSurface(lease, epoch, 3000);
             this.#check(lease, epoch);
             if (pendingTabOwner) {
                 const previousOwner = this.#otherOwnerToRelease(lease.chat, lease.view, lease.tab, lease.id);
@@ -1050,14 +1046,12 @@ export class BrowserAgent {
                     cleanup: () => lease.contents.off('destroyed', forget),
                     created,
                     ...(userTab && { userTab: true }),
-                    ...(saved?.backgroundReady && { backgroundReady: true }),
                     ...(saved?.local && { local: saved.local }),
                     ...(saved?.marker && { marker: saved.marker }),
                 });
                 this.#lastTabs.set(lease.chat, lease.tab);
+                lease.awaitingSelectedPage = undefined;
             }
-            const saved = this.#savedTab(lease.chat, lease.tab);
-            if (saved && lease.view.agentVisible(lease.tab, lease.space)) saved.backgroundReady = true;
         } catch (error) {
             if (createdLease) this.end(lease.id);
             throw error;
