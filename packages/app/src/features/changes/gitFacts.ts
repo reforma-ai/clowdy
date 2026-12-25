@@ -2,6 +2,7 @@ import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observableRef, runInAction } from 'mobx';
 
 import { type PlaceRef, type Transport, TransportError } from '../../daemon/transport';
+import { type BranchPullRequests, branchPullRequestsOf } from './branchPullRequests';
 import { keepEqual } from './keepEqual';
 
 import type {
@@ -84,6 +85,7 @@ export class Fact<T> {
     loading = false;
     settled = false;
     #request = 0;
+    #inFlight: Promise<void> | undefined;
     pending = false;
 
     constructor(private readonly read: () => Promise<T>) {
@@ -91,44 +93,51 @@ export class Fact<T> {
     }
 
     /** Reads again. Never rejects: a failure is `stale` and `error`. A `quiet` read does not say it is loading, so what disables itself while a read is on its way does not blink at a read made on a timer. Pass `force` to supersede an in-flight read even when `quiet`. */
-    async refresh(quiet = false, force = false): Promise<void> {
-        if (quiet && !force && this.pending) return;
+    refresh(quiet = false, force = false): Promise<void> {
+        if (quiet && !force && this.#inFlight) return this.#inFlight;
 
         const request = ++this.#request;
         this.pending = true;
 
         if (!quiet) this.loading = true;
 
-        try {
-            const value = await this.read();
+        const run = (async () => {
+            try {
+                const value = await this.read();
 
-            if (request !== this.#request) return;
+                if (request !== this.#request) return;
 
-            runInAction(() => {
-                // An answer that says what the last one said keeps its objects, so what draws them is not drawn again.
-                this.value = keepEqual<T | undefined>(this.value, value);
-                this.stale = false;
-                this.error = undefined;
-                this.errorStatus = undefined;
-                this.loading = false;
-                this.settled = true;
-            });
-        } catch (error) {
-            if (request !== this.#request) return;
-
-            runInAction(() => {
-                this.stale = true;
-                this.error = errorMessage(error);
-                this.errorStatus = error instanceof TransportError ? error.status : undefined;
-                this.loading = false;
-                this.settled = true;
-            });
-        } finally {
-            if (request === this.#request)
                 runInAction(() => {
-                    this.pending = false;
+                    // An answer that says what the last one said keeps its objects, so what draws them is not drawn again.
+                    this.value = keepEqual<T | undefined>(this.value, value);
+                    this.stale = false;
+                    this.error = undefined;
+                    this.errorStatus = undefined;
+                    this.loading = false;
+                    this.settled = true;
                 });
-        }
+            } catch (error) {
+                if (request !== this.#request) return;
+
+                runInAction(() => {
+                    this.stale = true;
+                    this.error = errorMessage(error);
+                    this.errorStatus = error instanceof TransportError ? error.status : undefined;
+                    this.loading = false;
+                    this.settled = true;
+                });
+            } finally {
+                if (request === this.#request)
+                    runInAction(() => {
+                        this.pending = false;
+                    });
+            }
+        })();
+        this.#inFlight = run;
+        void run.finally(() => {
+            if (this.#inFlight === run) this.#inFlight = undefined;
+        });
+        return run;
     }
 }
 
@@ -243,6 +252,10 @@ interface Slot {
     facts: PlaceFacts;
     /** How many components read this place now. */
     observers: number;
+    /** How many lightweight status-only readers (such as the sidebar checkout badge) keep this slot from eviction. */
+    statusObservers: number;
+    statusReading: boolean;
+    statusRefreshAgain: boolean;
     /** A branch operation may have moved this checkout while it was idle. */
     invalidated?: true;
     /** When the newest round of reads started. */
@@ -273,7 +286,10 @@ export class GitFacts {
     #listening = false;
     #lastWindowRead = Number.NEGATIVE_INFINITY;
 
-    constructor(private readonly transport: Pick<Transport, 'getGitStatus' | 'getGitChanges' | 'getGitPullRequest'>) {}
+    constructor(
+        private readonly transport: Pick<Transport, 'getGitStatus' | 'getGitChanges' | 'getGitPullRequest'> &
+            Partial<Pick<Transport, 'getGitBranchPullRequests'>>
+    ) {}
 
     /** The facts of a place, made when it is first asked for. Asking reads nothing: `observe` does. */
     of(key: GitPlaceKey): PlaceFacts {
@@ -314,11 +330,57 @@ export class GitFacts {
         };
     }
 
+    /** Keeps a place's `status` slot alive without triggering `changes` or `pullRequest` reads. */
+    observeStatus(key: GitPlaceKey): () => void {
+        const slot = this.#slot(key);
+        slot.statusObservers++;
+        let released = false;
+
+        return () => {
+            if (released) return;
+
+            released = true;
+            slot.statusObservers--;
+            if (slot.observers === 0 && slot.statusObservers === 0) this.#trimIdle(key, slot);
+        };
+    }
+
+    /** Refreshes `status` quietly without dropping triggers that land while another read is in flight. */
+    async refreshStatus(key: GitPlaceKey): Promise<void> {
+        const slot = this.#slot(key);
+        if (slot.statusReading) {
+            slot.statusRefreshAgain = true;
+            return;
+        }
+        slot.statusReading = true;
+        try {
+            do {
+                slot.statusRefreshAgain = false;
+                const { facts } = slot;
+                if (facts.status.pending) {
+                    // Another read was already in flight before this trigger: wait for it, then read once more so no newer change is dropped.
+                    slot.statusRefreshAgain = true;
+                    await facts.status.refresh(true);
+                    continue;
+                }
+                const before = facts.status.value;
+                const generation = facts.generation;
+                await facts.status.refresh(true);
+                if (facts.generation === generation && facts.status.value !== before) {
+                    if (slot.observers > 0) this.#readAll(slot, true);
+                    else slot.invalidated = true;
+                }
+            } while (this.#slots.get(keyText(key)) === slot && slot.statusReading && slot.statusRefreshAgain);
+        } finally {
+            slot.statusReading = false;
+        }
+    }
+
     /** Reads the place again now, when something observes it and the window is visible. */
     refresh(key: GitPlaceKey): void {
         const slot = this.#slots.get(keyText(key));
 
-        if (slot && slot.observers > 0) this.#readAll(slot);
+        if (slot && slot.observers > 0) this.#readAll(slot, false, true);
     }
 
     /**
@@ -357,7 +419,7 @@ export class GitFacts {
             if (key.projectId !== projectId || key.folderId !== folderId) continue;
 
             slot.invalidated = true;
-            if (slot.observers > 0) this.#readAll(slot);
+            if (slot.observers > 0) this.#readAll(slot, false, true);
         }
     }
 
@@ -365,7 +427,7 @@ export class GitFacts {
     refreshAll(): void {
         for (const slot of this.#slots.values()) {
             slot.invalidated = true;
-            if (slot.observers > 0) this.#readAll(slot);
+            if (slot.observers > 0) this.#readAll(slot, false, true);
         }
     }
 
@@ -385,6 +447,9 @@ export class GitFacts {
             slot = {
                 facts: new PlaceFacts({ ...key }, this.transport),
                 observers: 0,
+                statusObservers: 0,
+                statusReading: false,
+                statusRefreshAgain: false,
                 startedAt: Number.NEGATIVE_INFINITY,
                 watchFailures: 0,
                 nextWatchAt: 0,
@@ -404,6 +469,12 @@ export class GitFacts {
         clearTimeout(slot.timer);
         slot.timer = undefined;
 
+        if (slot.statusObservers === 0) this.#trimIdle(key, slot);
+
+        if (![...this.#slots.values()].some(candidate => candidate.observers > 0)) this.#unlisten();
+    }
+
+    #trimIdle(key: GitPlaceKey, slot: Slot): void {
         // Idle places stay in the order they were left, the one left longest ago first, and only the latest few are kept.
         const text = keyText(key);
 
@@ -412,11 +483,11 @@ export class GitFacts {
             this.#slots.set(text, slot);
         }
 
-        const idle = [...this.#slots].filter(([, candidate]) => candidate.observers === 0);
+        const idle = [...this.#slots].filter(
+            ([, candidate]) => candidate.observers === 0 && candidate.statusObservers === 0
+        );
 
         for (const [name] of idle.slice(0, Math.max(0, idle.length - MAX_IDLE_PLACES))) this.#slots.delete(name);
-
-        if (![...this.#slots.values()].some(candidate => candidate.observers > 0)) this.#unlisten();
     }
 
     readonly #onWindow = (): void => {
@@ -447,8 +518,13 @@ export class GitFacts {
         document.removeEventListener('visibilitychange', this.#onWindow);
     }
 
+    #branchPullRequests(): BranchPullRequests | undefined {
+        if (typeof this.transport.getGitBranchPullRequests !== 'function') return undefined;
+        return branchPullRequestsOf(this.transport as Pick<Transport, 'getGitBranchPullRequests'>);
+    }
+
     /** `watched` is a round that goes on from a status `watch` has just read: it does not read the status again, and leaves the pull request, which goes to the network, to the end of the run. */
-    #readAll(slot: Slot, watched = false): void {
+    #readAll(slot: Slot, watched = false, refreshBranches = false): void {
         if (isHidden()) return;
 
         slot.invalidated = undefined;
@@ -456,12 +532,38 @@ export class GitFacts {
         slot.nextWatchAt = 0;
         const { facts } = slot;
         const wasNoRepository = facts.isRepository === false;
+        const previousBranch =
+            facts.status.value?.isRepository && facts.status.value.head.kind === 'branch'
+                ? facts.status.value.head.name
+                : undefined;
 
         facts.startRound();
+
+        if (refreshBranches && !watched && previousBranch) {
+            this.#branchPullRequests()?.refreshBranch(
+                { projectId: facts.key.projectId, folderId: facts.key.folderId, branch: previousBranch },
+                true
+            );
+        }
 
         const status = watched ? Promise.resolve() : facts.status.refresh();
 
         slot.startedAt = Date.now();
+
+        if (refreshBranches && !watched) {
+            void status.then(() => {
+                const nextBranch =
+                    facts.status.value?.isRepository && facts.status.value.head.kind === 'branch'
+                        ? facts.status.value.head.name
+                        : undefined;
+                if (nextBranch && nextBranch !== previousBranch) {
+                    this.#branchPullRequests()?.refreshBranch(
+                        { projectId: facts.key.projectId, folderId: facts.key.folderId, branch: nextBranch },
+                        true
+                    );
+                }
+            });
+        }
 
         if (!wasNoRepository) return this.#readRest(slot, watched);
 
@@ -478,7 +580,17 @@ export class GitFacts {
     }
 
     #readPullRequest(slot: Slot): void {
-        void slot.facts.pullRequest.refresh().then(() => this.#schedule(slot));
+        void slot.facts.pullRequest.refresh().then(() => {
+            const { facts } = slot;
+            if (!facts.pullRequest.stale && facts.repo && facts.pr) {
+                this.#branchPullRequests()?.noteCurrent(
+                    { projectId: facts.key.projectId, folderId: facts.key.folderId, branch: facts.pr.head },
+                    facts.repo,
+                    facts.pr
+                );
+            }
+            this.#schedule(slot);
+        });
     }
 
     /** Waits for the next read of the pull request when a check is not finished and somebody is looking. The wait is not renewed while the window is hidden: the window's return reads again, and that renews it. */
@@ -502,7 +614,8 @@ const stores = new WeakMap<object, GitFacts>();
 
 /** The git facts of a transport: made on first use and kept while the app runs, so the Info tab and the Changes tab read the same ones. */
 export function gitFactsOf(
-    transport: Pick<Transport, 'getGitStatus' | 'getGitChanges' | 'getGitPullRequest'>
+    transport: Pick<Transport, 'getGitStatus' | 'getGitChanges' | 'getGitPullRequest'> &
+        Partial<Pick<Transport, 'getGitBranchPullRequests'>>
 ): GitFacts {
     let store = stores.get(transport);
 

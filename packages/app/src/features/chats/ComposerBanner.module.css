@@ -44,13 +44,18 @@
 }
 
 .listNote {
-    padding: var(--spacing-2) var(--spacing-lg);
+    padding: var(--spacing-2) var(--spacing-md) var(--spacing-xs);
 }
 
-.stepEnd {
-    display: inline-flex;
+.stepTitle {
+    display: flex;
     align-items: center;
     gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.stepTitleText {
+    min-width: 0;
 }
 
 .segments {

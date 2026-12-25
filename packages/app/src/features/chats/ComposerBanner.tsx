@@ -70,19 +70,21 @@ export function ComposerBannerList({
     if (variant === 'popover')
         return (
             <CollapsibleMotionContent>
-                {header && <div className={styles.listNote}>{header}</div>}
-                <div className={styles.listRows}>{list}</div>
+                <div className={styles.listRows}>
+                    {header && <div className={styles.listNote}>{header}</div>}
+                    {list}
+                </div>
             </CollapsibleMotionContent>
         );
 
     return (
         <CollapsibleMotionContent>
-            {header && <div className={styles.listNote}>{header}</div>}
             <Scrollable
                 className={styles.listViewport}
                 containerClass={styles.listScroll}
                 contentClass={styles.listRows}
             >
+                {header && <div className={styles.listNote}>{header}</div>}
                 {list}
             </Scrollable>
         </CollapsibleMotionContent>

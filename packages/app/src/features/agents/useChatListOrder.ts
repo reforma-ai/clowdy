@@ -10,6 +10,9 @@ import type { DragEvent } from 'react';
 const CHAT_DRAG_TYPE = 'application/x-clowdy-chat-order';
 const CARD_DRAG_TYPE = 'application/x-clowdy-worktree-order';
 const CHAT_ROW = '[role="row"][data-depth]';
+const ROW_OFFSET_PROP = '--reorder-offset';
+const CARD_OFFSET_PROP = '--card-reorder-offset';
+const MAX_GAP_BRIDGE_PX = 8;
 type Position = 'before' | 'after';
 
 interface Block {
@@ -26,16 +29,19 @@ interface Block {
 interface Preview {
     container: HTMLElement;
     collection: HTMLElement;
+    offsetProperty: typeof ROW_OFFSET_PROP | typeof CARD_OFFSET_PROP;
+    daemonId?: string;
     blocks: Block[];
 }
 
 function clearPreview(preview: Preview | null, committed = false) {
-    for (const block of preview?.blocks ?? []) {
+    if (!preview) return;
+    for (const block of preview.blocks) {
         for (const element of block.elements) {
             // React will place these nodes at their new positions on a successful
             // drop. Do not animate the old offset against that new layout.
             if (committed) element.style.transition = 'none';
-            element.style.removeProperty('--reorder-offset');
+            element.style.removeProperty(preview.offsetProperty);
             delete element.dataset.reorderSource;
             if (committed) requestAnimationFrame(() => element.style.removeProperty('transition'));
         }
@@ -46,6 +52,7 @@ interface DropTarget {
     targetId: ChatId;
     indicatorId: ChatId;
     position: Position;
+    daemonId?: string;
 }
 
 /** A drop on a thread goes after its root's entire block of visible rows. */
@@ -101,6 +108,8 @@ export function useChatListOrder(
     const project = useProjectState();
     const { folders } = project.project;
     const source = useRef<ChatId | null>(null);
+    const sourceDaemon = useRef<string | undefined>(undefined);
+    const sourceElementRef = useRef<HTMLElement | null>(null);
     const [drop, setDrop] = useState<DropTarget | null>(null);
     const [placeDrop, setPlaceDrop] = useState<string>();
     const preview = useRef<Preview | null>(null);
@@ -169,8 +178,10 @@ export function useChatListOrder(
         );
     };
 
-    const cardSiblings = (id: string) => {
-        const card = shownCards.find(candidate => candidate.key === id);
+    const cardSiblings = (id: string, daemonId = sourceDaemon.current) => {
+        const card = shownCards.find(
+            candidate => candidate.key === id && (daemonId === undefined || candidate.daemonId === daemonId)
+        );
         return card && !card.main
             ? shownCards.filter(
                   candidate =>
@@ -179,8 +190,8 @@ export function useChatListOrder(
             : [];
     };
 
-    const moveCard = (id: string, targetId: string, position: Position) => {
-        const siblings = cardSiblings(id).map(card => card.key);
+    const moveCard = (id: string, targetId: string, position: Position, daemonId = sourceDaemon.current) => {
+        const siblings = cardSiblings(id, daemonId).map(card => card.key);
         const from = siblings.indexOf(id);
         const to = siblings.indexOf(targetId);
         if (from < 0 || to < 0 || from === to) return;
@@ -192,12 +203,17 @@ export function useChatListOrder(
         );
         const saved = [...new Set(ui.worktreeOrder.map(key => aliases.get(key) ?? key))];
         const known = new Set(saved);
-        const slots = [...saved, ...cards.map(card => card.key).filter(key => !known.has(key))];
+        const cardKeys = [...new Set(cards.map(card => card.key))];
+        const slots = [...saved, ...cardKeys.filter(key => !known.has(key))];
         let index = 0;
         const moved = slots.map(key => (inGroup.has(key) ? siblings[index++] : key));
         ui.markWorktreesMoved(
             cards
-                .filter(card => card.key === id || card.key === targetId)
+                .filter(
+                    card =>
+                        (daemonId === undefined || card.daemonId === daemonId) &&
+                        (card.key === id || card.key === targetId)
+                )
                 .flatMap(card => [card.key, ...(card.orderAliases ?? [])])
         );
         ui.setWorktreeOrder([
@@ -209,18 +225,26 @@ export function useChatListOrder(
     // does not follow the animated rows and remains stable while the list scrolls.
     const measure = (container: HTMLElement, cardDrag: boolean): Preview | null => {
         if (!source.current) return null;
+        const daemonId = cardDrag ? sourceDaemon.current : undefined;
         const ids = new Set(
             cardDrag
-                ? cardSiblings(source.current).map(card => card.key)
+                ? cardSiblings(source.current, daemonId).map(card => card.key)
                 : siblingsOf(source.current).map(chat => chat.id)
         );
         const selector = cardDrag ? '[data-worktree-card]' : `${CHAT_ROW}[data-depth="0"]`;
-        const roots = Array.from(container.querySelectorAll<HTMLElement>(selector)).filter(element =>
-            ids.has((cardDrag ? element.dataset.worktreeCard : element.dataset.key) ?? '')
+        const roots = Array.from(container.querySelectorAll<HTMLElement>(selector)).filter(
+            element =>
+                ids.has((cardDrag ? element.dataset.worktreeCard : element.dataset.key) ?? '') &&
+                (!cardDrag ||
+                    daemonId === undefined ||
+                    element.dataset.worktreeDaemon === undefined ||
+                    element.dataset.worktreeDaemon === daemonId)
         );
-        const sourceElement = roots.find(
-            element => (cardDrag ? element.dataset.worktreeCard : element.dataset.key) === source.current
-        );
+        const sourceElement =
+            (sourceElementRef.current && roots.includes(sourceElementRef.current)
+                ? sourceElementRef.current
+                : undefined) ??
+            roots.find(element => (cardDrag ? element.dataset.worktreeCard : element.dataset.key) === source.current);
         const collection = sourceElement?.parentElement;
         if (!collection) return null;
         // Only siblings sharing a collection may move together.
@@ -257,7 +281,15 @@ export function useChatListOrder(
             // including the last one, which has no following top to measure.
             last.extent += previous.extent - (previous.bottom - previous.top);
         }
-        return blocks.some(block => block.extent <= 0) ? null : { container, collection, blocks };
+        return blocks.some(block => block.extent <= 0)
+            ? null
+            : {
+                  container,
+                  collection,
+                  offsetProperty: cardDrag ? CARD_OFFSET_PROP : ROW_OFFSET_PROP,
+                  daemonId,
+                  blocks,
+              };
     };
 
     const previewTarget = (event: DragEvent, snapshot: Preview): DropTarget | null => {
@@ -267,8 +299,36 @@ export function useChatListOrder(
         const block = snapshot.blocks.find(
             block => x >= block.left && x <= block.right && y >= block.top && y <= block.bottom
         );
-        if (!block || block.id === source.current) return null;
-        return { targetId: block.id, indicatorId: block.id, position: y < block.middle ? 'before' : 'after' };
+        if (block) {
+            if (block.id === source.current) return null;
+            return {
+                targetId: block.id,
+                indicatorId: block.id,
+                position: y < block.middle ? 'before' : 'after',
+                daemonId: snapshot.daemonId,
+            };
+        }
+        // Keep the preview stable across the narrow flex gap between adjacent sibling blocks.
+        for (let i = 0; i < snapshot.blocks.length - 1; i++) {
+            const current = snapshot.blocks[i]!;
+            const next = snapshot.blocks[i + 1]!;
+            if (
+                x >= Math.min(current.left, next.left) &&
+                x <= Math.max(current.right, next.right) &&
+                y > current.bottom &&
+                y < next.top &&
+                next.top - current.bottom <= MAX_GAP_BRIDGE_PX
+            ) {
+                if (current.id === source.current || next.id === source.current) return null;
+                return {
+                    targetId: current.id,
+                    indicatorId: current.id,
+                    position: 'after',
+                    daemonId: snapshot.daemonId,
+                };
+            }
+        }
+        return null;
     };
 
     const showPreview = (snapshot: Preview, target: DropTarget | null) => {
@@ -283,7 +343,7 @@ export function useChatListOrder(
         let top = blocks[0]!.top;
         for (const block of ordered) {
             for (const element of block.elements) {
-                element.style.setProperty('--reorder-offset', `${top - block.top}px`);
+                element.style.setProperty(snapshot.offsetProperty, `${top - block.top}px`);
                 if (block.id === source.current) element.dataset.reorderSource = '';
             }
             top += block.extent;
@@ -296,11 +356,15 @@ export function useChatListOrder(
             if (snapshot) return previewTarget(event, snapshot);
             const card = (event.target as Element).closest<HTMLElement>('[data-worktree-card]');
             const targetId = card?.dataset.worktreeCard;
+            const targetDaemon = card?.dataset.worktreeDaemon;
             if (
                 !card ||
                 !targetId ||
                 targetId === source.current ||
-                !cardSiblings(source.current).some(candidate => candidate.key === targetId)
+                (sourceDaemon.current !== undefined &&
+                    targetDaemon !== undefined &&
+                    targetDaemon !== sourceDaemon.current) ||
+                !cardSiblings(source.current, sourceDaemon.current).some(candidate => candidate.key === targetId)
             )
                 return null;
             const box = card.getBoundingClientRect();
@@ -308,6 +372,7 @@ export function useChatListOrder(
                 targetId,
                 indicatorId: targetId,
                 position: event.clientY < box.top + box.height / 2 ? ('before' as const) : ('after' as const),
+                daemonId: sourceDaemon.current,
             };
         }
         if (source.current === null || !event.dataTransfer.types.includes(CHAT_DRAG_TYPE)) return null;
@@ -343,6 +408,8 @@ export function useChatListOrder(
         clearPreview(preview.current, committed);
         preview.current = null;
         source.current = null;
+        sourceDaemon.current = undefined;
+        sourceElementRef.current = null;
         setDrop(null);
         setPlaceDrop(undefined);
     };
@@ -350,23 +417,31 @@ export function useChatListOrder(
     return {
         drop,
         placeDrop,
-        startCard(event: DragEvent<HTMLElement>, key: string) {
+        startCard(event: DragEvent<HTMLElement>, key: string, daemonId?: string) {
+            clearPreview(preview.current);
+            preview.current = null;
             source.current = key;
             event.dataTransfer.setData(CARD_DRAG_TYPE, key);
             event.dataTransfer.effectAllowed = 'move';
 
             const card = event.currentTarget.closest<HTMLElement>('[data-worktree-card]');
+            sourceDaemon.current = daemonId ?? card?.dataset.worktreeDaemon;
+            sourceElementRef.current = card;
             if (card) {
                 const box = card.getBoundingClientRect();
                 event.dataTransfer.setDragImage(card, event.clientX - box.left, event.clientY - box.top);
             }
         },
         start(event: DragEvent<HTMLElement>, id: ChatId) {
+            clearPreview(preview.current);
+            preview.current = null;
             source.current = id;
+            sourceDaemon.current = undefined;
             event.dataTransfer.setData(CHAT_DRAG_TYPE, id);
             event.dataTransfer.effectAllowed = 'move';
 
             const row = event.currentTarget.closest<HTMLElement>(CHAT_ROW);
+            sourceElementRef.current = row;
 
             if (row) {
                 const box = row.getBoundingClientRect();
@@ -399,7 +474,9 @@ export function useChatListOrder(
                 if (isCard || isChat) event.dataTransfer.dropEffect = target ? 'move' : 'none';
 
                 setDrop(current =>
-                    current?.indicatorId === target?.indicatorId && current?.position === target?.position
+                    current?.indicatorId === target?.indicatorId &&
+                    current?.position === target?.position &&
+                    current?.daemonId === target?.daemonId
                         ? current
                         : target
                 );

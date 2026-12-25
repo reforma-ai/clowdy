@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fixtureGitChanges, fixtureGitPullRequest, fixtureGitStatus } from '../../daemon/fixtureData';
 import { TransportError } from '../../daemon/transport';
+import { branchPullRequestsOf } from './branchPullRequests';
 import { GIT_COALESCE_MS, GIT_POLL_MS, GitFacts, type GitPlaceKey, summarize } from './gitFacts';
 
-import type { GitChanges, GitPullRequestInfo, GitStatus } from '@clowdy/protocol';
+import type { GitBranchPullRequests, GitChanges, GitPullRequestInfo, GitStatus } from '@clowdy/protocol';
 
 const head = { remoteUrl: 'git@github.com:acme/car-rental.git', branch: 'clowdy/ab12cd34' };
 const workspace = { branch: 'clowdy/ab12cd34' };
@@ -673,6 +674,103 @@ describe('GitFacts', () => {
 
         add.mockRestore();
         remove.mockRestore();
+    });
+
+    it('publishes discovered current PRs and refreshes observed branch PRs on subsequent rounds', async () => {
+        const daemon = stub();
+        const getGitBranchPullRequests = vi.fn(
+            async (): Promise<GitBranchPullRequests> => ({
+                branch: 'clowdy/ab12cd34',
+                access: 'ready',
+                repo: { host: 'github.com', owner: 'acme', name: 'car-rental' },
+                pullRequests: [],
+            })
+        );
+        const transport = { ...daemon.transport, getGitBranchPullRequests };
+        const branches = branchPullRequestsOf(transport);
+        const branchKey = { projectId: KEY.projectId, folderId: KEY.folderId, branch: 'clowdy/ab12cd34' };
+        const stopBadge = branches.observe(branchKey, 'badge');
+        await settle();
+
+        expect(getGitBranchPullRequests).toHaveBeenCalledTimes(1);
+        expect(branches.of(branchKey, 'badge').visiblePullRequests).toEqual([]);
+
+        facts = new GitFacts(transport);
+        const stopFacts = facts.observe(KEY);
+        await settle();
+
+        // Initial observe populates current PR onto BranchPullRequests without an extra branch history call.
+        expect(getGitBranchPullRequests).toHaveBeenCalledTimes(1);
+        expect(branches.of(branchKey, 'badge').visiblePullRequests[0]?.number).toBe(128);
+
+        // Subsequent explicit refresh triggers a forced refresh on observed branch PR views too.
+        facts.refresh(KEY);
+        await settle();
+        expect(getGitBranchPullRequests).toHaveBeenCalledTimes(2);
+
+        // Watched status ticks (even when status changes and triggers a watched round) and re-observing do not trigger branch PR reads.
+        const watchedStatus = statusOf();
+        if (!watchedStatus.isRepository) throw new Error('expected repository status');
+        daemon.answers.status = {
+            ...watchedStatus,
+            entries: [{ path: 'watched.ts', unstaged: 'modified' }],
+        };
+        facts.watch(KEY);
+        await settle();
+        stopFacts();
+        const stopAgain = facts.observe(KEY);
+        await settle();
+        expect(getGitBranchPullRequests).toHaveBeenCalledTimes(2);
+
+        stopAgain();
+        stopBadge();
+    });
+
+    it('keeps status-only slots alive, coalesces refreshStatus over pending reads, and triggers a watched round when status changes', async () => {
+        const daemon = stub();
+
+        facts = new GitFacts(daemon.transport);
+
+        const kept = facts.of(OTHER);
+        const stopStatus = facts.observeStatus(OTHER);
+
+        for (let index = 0; index < 10; index++) facts.observe({ projectId: 'p-1', folderId: `f-${index + 10}` })();
+        await settle();
+
+        expect(facts.of(OTHER)).toBe(kept);
+        expect(daemon.calls.status).toBe(10);
+
+        daemon.holdBack();
+        const first = facts.refreshStatus(OTHER);
+        await settle();
+        expect(daemon.calls.status).toBe(11);
+
+        // Triggering again while a read is pending queues one follow-up rather than firing immediately or dropping it.
+        const second = facts.refreshStatus(OTHER);
+        expect(daemon.calls.status).toBe(11);
+
+        daemon.release();
+        await settle();
+        expect(daemon.calls.status).toBe(12);
+        daemon.release();
+        await Promise.all([first, second]);
+
+        // If a full observer is attached and refreshStatus observes a new status, it advances changes too.
+        const stopFull = facts.observe(KEY);
+        await settle();
+        const changesBefore = daemon.calls.changes;
+        const nextStatus = statusOf();
+        if (!nextStatus.isRepository) throw new Error('expected repository status');
+        daemon.answers.status = {
+            ...nextStatus,
+            entries: [{ path: 'dirty.ts', unstaged: 'modified' }],
+        };
+        await facts.refreshStatus(KEY);
+        await settle();
+        expect(daemon.calls.changes).toBe(changesBefore + 1);
+
+        stopFull();
+        stopStatus();
     });
 });
 

@@ -318,8 +318,15 @@
         max-width: 100%;
     }
 
-    /* Top-level tables in the stream may expand past the reading column while keeping 28px side clearance from the scroll edge and TurnRail. */
-    [data-streamdown='table-container'][data-breakout='true'] {
+    /*
+     * Top-level wide tables (4+ columns) in the stream may expand up to 12.5rem (200px) past the reading column,
+     * while keeping 28px side clearance from the scroll edge and TurnRail. Turning off wrapping lets any
+     * top-level table expand across the available stream width.
+     */
+    [data-streamdown='table-container'][data-breakout='true']:is(
+        :has([data-streamdown='table'] > * > tr > :nth-child(4)),
+        :has([data-streamdown='table'][data-wrap='false'])
+    ) {
         left: 50%;
         translate: -50% 0;
         width: max-content;
@@ -327,12 +334,19 @@
         max-width: max(100%, calc(100cqi - var(--spacing-28) * 2));
     }
 
+    [data-streamdown='table-container'][data-breakout='true']:has(
+        [data-streamdown='table'][data-wrap='true'] > * > tr > :nth-child(4)
+    ) {
+        max-width: max(100%, min(calc(100% + 12.5rem), calc(100cqi - var(--spacing-28) * 2)));
+    }
+
     /*
      * The button floats over the header's end corner, so the table keeps its place and its scrollbars. The header's last cell leaves room for it,
-     * and its fill is the ghost button's tint laid on the header's own background, so a table scrolled under it does not show through.
+     * and its fill is the filling button's tint laid on the header's own background, so a table scrolled under it does not show through.
      */
     [data-streamdown='table-container'] > [data-table-wrap] {
-        --table-wrap-fill: var(--color-secondary-muted-light);
+        --table-wrap-fill: transparent;
+        --table-wrap-hover: transparent;
         --clowdy-button-bg: var(--color-background);
         --clowdy-button-bg--hover: var(--color-background);
 
@@ -340,11 +354,16 @@
         inset-block-start: calc(var(--spacing-xs) + 1px);
         inset-inline-end: calc(var(--spacing-xs) + 1px);
         z-index: 1;
-        background-image: linear-gradient(var(--table-wrap-fill), var(--table-wrap-fill));
+        background-image:
+            linear-gradient(var(--table-wrap-hover), var(--table-wrap-hover)),
+            linear-gradient(var(--table-wrap-fill), var(--table-wrap-fill));
     }
 
-    [data-streamdown='table-container'] > [data-table-wrap][data-hovered='true'],
-    [data-streamdown='table-container'] > [data-table-wrap][data-pressed='true'] {
+    [data-streamdown='table-container'] > [data-table-wrap][data-hovered='true'] {
+        --table-wrap-hover: var(--color-secondary-muted-light);
+    }
+
+    [data-streamdown='table-container'] > [data-table-wrap][aria-pressed='true'] {
         --table-wrap-fill: var(--color-secondary-muted);
     }
 

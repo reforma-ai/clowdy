@@ -22,11 +22,12 @@ it('starts wrapped and toggles wrapping independently for each table', async () 
     const buttons = container.querySelectorAll('button');
     const tables = container.querySelectorAll('table');
 
-    expect([buttons[0].getAttribute('aria-pressed'), tables[0].dataset.wrap, tables[1].dataset.wrap]).toEqual([
-        'true',
-        'true',
-        'true',
-    ]);
+    expect([
+        buttons[0].dataset.variant,
+        buttons[0].getAttribute('aria-pressed'),
+        tables[0].dataset.wrap,
+        tables[1].dataset.wrap,
+    ]).toEqual(['filling', 'true', 'true', 'true']);
 
     await act(async () => buttons[0].click());
     expect([buttons[0].getAttribute('aria-pressed'), tables[0].dataset.wrap, tables[1].dataset.wrap]).toEqual([

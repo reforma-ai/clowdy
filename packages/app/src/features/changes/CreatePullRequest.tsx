@@ -10,7 +10,7 @@ import { observable, runInAction } from 'mobx';
 
 import { TransportError } from '../../daemon/transport';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { openEffects } from '../openWith';
+import { openEffects, refreshFolderGit } from '../openWith';
 import {
     canCreatePullRequest,
     commitsWords,
@@ -305,6 +305,7 @@ export function usePullRequestCreation({
                 facts.creatingPullRequest = false;
             });
             gitFacts.refresh(facts.key);
+            refreshFolderGit(facts.key.projectId, facts.key.folderId);
             release();
         }
     };
