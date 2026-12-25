@@ -14,14 +14,20 @@ function flushFrames(): void {
     for (const frame of pending) frame();
 }
 
-function setup(freeze: (() => Promise<string | null>) | undefined) {
+function setup(freeze: (() => Promise<string | null>) | undefined, painting?: Promise<void>) {
     const events: string[] = [];
     const freezer = createPageFreezer({
         send: bounds => events.push(bounds ? 'shown' : 'hidden'),
-        freeze,
+        freeze:
+            freeze &&
+            (async () => {
+                const image = await freeze();
+                return image ? { image, area: BOUNDS } : null;
+            }),
         show: (page: FrozenPage | null) => events.push(page ? `picture:${page.image}` : 'no picture'),
-        painted: async () => {
+        painted: () => {
             events.push('painted');
+            return painting ?? Promise.resolve();
         },
     });
 
@@ -105,6 +111,30 @@ describe('page freezer', () => {
         await Promise.resolve();
         flushFrames();
         expect(events).toEqual(['shown', 'shown']);
+    });
+
+    it('clears the picture after restoring the page even if painting has not finished', async () => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const { freezer, events } = setup(async () => 'data:image/png;base64,AA', promise);
+        freezer.update(BOUNDS, false);
+        freezer.update(null, true);
+        await vi.waitFor(() => expect(events).toContain('painted'));
+        freezer.update(BOUNDS, false);
+        flushFrames();
+        resolve();
+        await promise;
+        expect(events.slice(-2)).toEqual(['shown', 'no picture']);
+    });
+
+    it('clears the picture after two bounds updates in the same frame', async () => {
+        const { freezer, events } = setup(async () => 'data:image/png;base64,AA');
+        freezer.update(BOUNDS, false);
+        freezer.update(null, true);
+        await vi.waitFor(() => expect(events).toContain('hidden'));
+        freezer.update(BOUNDS, false);
+        freezer.update({ ...BOUNDS, width: 320 }, false);
+        flushFrames();
+        expect(events.slice(-2)).toEqual(['shown', 'no picture']);
     });
 
     it('lets the picture go with the page when the panel closes behind an overlay', async () => {

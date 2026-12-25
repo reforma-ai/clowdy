@@ -946,15 +946,27 @@ it('keeps the page in view as a picture while a menu covers it, and lets it go w
                 canGoBack: false,
                 canGoForward: false,
                 error: null,
+                viewport: { width: 600, height: 400, mobile: false, deviceScaleFactor: 1 },
             },
         ],
     };
     const bounds = { x: 400, y: 100, width: 300, height: 400 };
     const command = vi.fn().mockResolvedValue(state);
     const freeze = vi.fn().mockResolvedValue('data:image/png;base64,AA');
+    let update: (state: BrowserState) => void = () => {};
     Object.defineProperty(window, 'desktop', {
         configurable: true,
-        value: { browser: { command, freeze, onState: () => () => {}, onFocusAddress: () => () => {} } },
+        value: {
+            browser: {
+                command,
+                freeze,
+                onState: (listener: typeof update) => {
+                    update = listener;
+                    return () => {};
+                },
+                onFocusAddress: () => () => {},
+            },
+        },
     });
     const container = document.createElement('div');
     document.body.append(container);
@@ -972,9 +984,19 @@ it('keeps the page in view as a picture while a menu covers it, and lets it go w
         expect(picture?.getAttribute('src')).toBe('data:image/png;base64,AA');
         // It has the size the native page had, not the one the overlay leaves.
         expect(container.querySelector<HTMLElement>('[data-frozen-page]')?.style.height).toBe('400px');
+        await act(async () =>
+            update({
+                ...state,
+                tabs: [
+                    { ...state.tabs[0], viewport: { width: 200, height: 400, mobile: false, deviceScaleFactor: 1 } },
+                ],
+            })
+        );
+        expect([picture?.style.width, picture?.style.height, picture?.style.top]).toEqual(['300px', '200px', '100px']);
 
-        await act(async () => watcher.report(bounds, false));
-        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds });
+        const resized = { ...bounds, height: 300 };
+        await act(async () => watcher.report(resized, false));
+        expect(command).toHaveBeenLastCalledWith({ type: 'bounds', bounds: resized });
         await vi.waitFor(() => expect(container.querySelector('[data-frozen-page]')).toBeNull());
     } finally {
         await act(async () => root.unmount());
