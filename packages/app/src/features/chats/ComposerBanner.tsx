@@ -254,7 +254,7 @@ export function ComposerBannerStatus({
 }
 
 interface ComposerBannerHeaderProps extends ButtonProps {
-    summary: ReactNode;
+    summary?: ReactNode;
     expanded: boolean;
     /** A separate control, such as Stop all, that does not toggle the rows. */
     action?: ReactNode;
