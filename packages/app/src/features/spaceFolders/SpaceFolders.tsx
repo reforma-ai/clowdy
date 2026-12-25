@@ -68,6 +68,13 @@ const OpenedSpaceFolders = observer(function OpenedSpaceFolders({
     const [setup] = useState(create);
     const [open, setOpen] = useState(Boolean(root.selectedProject?.backendOnly));
     const settingsOpen = root.ui.settingsOpen;
+    const isResolved =
+        setup.status === 'ready' &&
+        !setup.busy &&
+        !setup.error &&
+        setup.rows.length > 0 &&
+        setup.rows.every(row => row.linked && project.folders.some(folder => folder.path === row.path));
+
     useEffect(() => {
         void setup.load();
         const stop = reaction(
@@ -87,10 +94,17 @@ const OpenedSpaceFolders = observer(function OpenedSpaceFolders({
             void setup.refreshTargets();
         }
     }, [setup, root, open, settingsOpen]);
+    useEffect(() => {
+        if (!isResolved) return;
+        const refresh = () => void setup.find(false);
+        window.addEventListener('focus', refresh);
+        return () => window.removeEventListener('focus', refresh);
+    }, [isResolved, setup]);
     const sourceControl = () => {
         root.ui.setSettingsDaemonId(root.daemons.primaryId);
         root.ui.openSettings('source-control');
     };
+    if (isResolved) return null;
     return (
         <section className={styles.setup} data-testid="space-folder-setup">
             <Box direction="row" align="center" gap="sm">

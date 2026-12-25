@@ -268,9 +268,26 @@ export class SpaceFolderSetup {
                 this.attaching = false;
             });
         }
-        if (!this.isCurrent()) return;
+        if (!this.isCurrent() || operation !== this.operation) return;
         runInAction(() => {
             for (const folder of folders) this.update(folder.id, { linked: true, selected: false, failure: undefined });
+        });
+        // An alias can resolve to a different local path. Read only the bindings just attached.
+        const localFolders = this.root.selectedProject?.project.folders ?? [];
+        const aliases = folders.filter(folder => !localFolders.some(local => local.path === folder.path));
+        if (!aliases.length) return;
+        const result = await this.transport
+            .discoverSpaceFolders({
+                backendId: this.backendId,
+                spaceId: this.spaceId,
+                folders: aliases.map(folder => ({ id: folder.id, git: null })),
+            })
+            .catch(() => undefined);
+        if (!result || !this.isCurrent() || operation !== this.operation) return;
+        runInAction(() => {
+            for (const folder of result.folders) {
+                if (folder.linkedPath) this.update(folder.folderId, { path: folder.linkedPath });
+            }
         });
     }
 
