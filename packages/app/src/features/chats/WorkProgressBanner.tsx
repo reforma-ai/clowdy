@@ -124,22 +124,22 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                             ) : undefined
                                         }
                                         endAffix={
-                                            <span className={styles.stepEnd}>
-                                                {priority && <PriorityMark priority={priority} />}
-                                                <Chip shape="pill" tone={tone}>
-                                                    {statusLabel}
-                                                </Chip>
-                                            </span>
+                                            <Chip shape="pill" tone={tone}>
+                                                {statusLabel}
+                                            </Chip>
                                         }
                                     >
-                                        <Text
-                                            slot="label"
-                                            variant="xs"
-                                            truncate
-                                            title={title}
-                                            aria-current={active && status === 'in_progress' ? 'step' : undefined}
-                                        >
-                                            {title}
+                                        <Text slot="label" variant="xs" className={styles.stepTitle}>
+                                            <Text
+                                                variant="xs"
+                                                truncate
+                                                className={styles.stepTitleText}
+                                                title={title}
+                                                aria-current={active && status === 'in_progress' ? 'step' : undefined}
+                                            >
+                                                {title}
+                                            </Text>
+                                            {priority && <PriorityMark priority={priority} />}
                                         </Text>
                                     </GridListItem>
                                 );

@@ -304,7 +304,8 @@ describe('ConversationView, the live line', () => {
         expect(group()?.textContent).toContain('Run tests');
         expect(group()?.textContent).toContain('Verify build');
         expect(group()?.textContent).toContain('Check mapper and UI specs');
-        expect(group()?.querySelector('[role="grid"] [role="img"][aria-label]')).not.toBeNull();
+        expect(group()?.querySelector('[role="grid"] [slot="label"] [role="img"][aria-label]')).not.toBeNull();
+        expect(group()?.querySelector('[role="grid"] [slot="endAffix"] [role="img"][aria-label]')).toBeNull();
         expect(group()?.querySelector('[role="grid"]')?.hasAttribute('data-interactive')).toBe(false);
         const expandedPills = [...(group()?.querySelectorAll<HTMLElement>('[role="grid"] [data-shape="pill"]') ?? [])];
         expect(expandedPills.map(pill => pill.dataset.tone)).toEqual(['accent', 'neutral']);
