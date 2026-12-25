@@ -21,6 +21,7 @@ import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { newChatDraftKey } from '../chats/composerDrafts';
 import { setFiles } from '../chats/composerFiles';
+import { projectsInfoOf, refreshFolderGit, useFolderGit } from '../openWith';
 import { press } from '../remote/testing';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
@@ -31,6 +32,7 @@ import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { Screen } from './Screen';
+import { type EnrolledBindingsData, useEnrolledBindingsData } from './useSpaceBindingsData';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
 import { worktreeKey } from './worktreeCards';
 
@@ -954,6 +956,86 @@ describe('Enrolled machines in one Space', () => {
         expect(latest.info.has(FIXTURE_PROJECT_ID)).toBe(true);
         expect(remoteInfoSpy).toHaveBeenCalledTimes(2);
         root.dispose();
+    });
+
+    it('useEnrolledBindingsData shares ProjectsInfoStore with useFolderGit and refreshes infoByDaemon on onFolderGitRefresh', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+
+            let remoteBranch = 'main';
+            vi.spyOn(remoteWrapped, 'getGitHead').mockImplementation(async () => ({ branch: remoteBranch }));
+            const remoteInfoSpy = vi.spyOn(remoteWrapped, 'getProjectsInfo').mockImplementation(async () => [
+                {
+                    projectId: 'prj_remote',
+                    chats: 0,
+                    tasks: 0,
+                    activeRuns: 0,
+                    folders: [{ folderId: 'fld_remote', exists: true, git: true, branch: remoteBranch, chats: 0 }],
+                    workspaces: [],
+                },
+            ]);
+
+            let latestData: EnrolledBindingsData | undefined;
+            function Probe() {
+                const bindings = root.projectBindings(FIXTURE_PROJECT_ID);
+                latestData = useEnrolledBindingsData(root, bindings, false, true);
+                const git = useFolderGit('prj_remote', 'fld_remote');
+                return (
+                    <div>
+                        <span data-daemon-branch>
+                            {latestData.infoByDaemon.get('enrolled:team:machine_build')?.folders[0]?.branch ?? 'none'}
+                        </span>
+                        <span data-folder-branch>{git?.branch ?? 'none'}</span>
+                    </div>
+                );
+            }
+
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <PlaceTransportProvider value={remoteWrapped}>
+                            <Probe />
+                        </PlaceTransportProvider>
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() => expect(container.querySelector('[data-daemon-branch]')?.textContent).toBe('main'));
+            expect(container.querySelector('[data-folder-branch]')?.textContent).toBe('main');
+
+            // Refreshing via refreshFolderGit updates both infoByDaemon and useFolderGit via a single coalesced RPC.
+            remoteInfoSpy.mockClear();
+            remoteBranch = 'feat/remote-branch';
+            await act(async () => {
+                refreshFolderGit('prj_remote', 'fld_remote');
+            });
+            await vi.waitFor(() =>
+                expect(container.querySelector('[data-daemon-branch]')?.textContent).toBe('feat/remote-branch')
+            );
+            expect(container.querySelector('[data-folder-branch]')?.textContent).toBe('feat/remote-branch');
+            expect(remoteInfoSpy).toHaveBeenCalledTimes(1);
+            expect(remoteInfoSpy).toHaveBeenCalledWith('prj_remote');
+            expect(latestData?.infoByDaemon.get('enrolled:team:machine_build')).toBe(
+                projectsInfoOf(remoteWrapped).get('prj_remote')
+            );
+
+            // Identical answer on focus preserves infoByDaemon Map identity.
+            const infoMapBeforeFocus = latestData?.infoByDaemon;
+            await act(async () => void window.dispatchEvent(new Event('focus')));
+            expect(latestData?.infoByDaemon).toBe(infoMapBeforeFocus);
+        } finally {
+            root.dispose();
+        }
     });
 
     it('creates a Space directly on an online remote machine and adds remote folders via projectById', async () => {

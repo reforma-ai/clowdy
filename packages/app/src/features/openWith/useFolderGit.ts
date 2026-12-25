@@ -2,6 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { keepEqual } from '../changes/keepEqual';
+import { type ProjectsInfoStore, projectsInfoOf } from './projectsInfoStore';
 import { type WorkspaceRef, workspaceHead } from './workspaceHead';
 
 import type { FolderId, ProjectId, ProjectWorkspaceInfo } from '@clowdy/protocol';
@@ -15,36 +16,103 @@ interface Read {
     head?: { branch?: string; detached?: boolean };
 }
 
-/** Last answers belong to a transport and a particular place, and idle places are bounded. */
+interface PlaceEntry {
+    projectId: ProjectId;
+    folderId: FolderId;
+    workspaceId?: string;
+    read?: Read;
+    head?: { branch?: string; detached?: boolean };
+    /** `ProjectsInfoStore` request sequence associated with `head`. */
+    headRefreshSeq: number;
+    /** True while the latest refresh's `getGitHead` call for this place is still in flight. */
+    headPending: boolean;
+    request: number;
+    /** Suppresses cached `ProjectInfo` until `projectsInfo.appliedSeq(projectId) > invalidatedAtSeq`. */
+    invalidatedAtSeq?: number;
+    listeners: Set<() => void>;
+}
+
+/**
+ * Per-transport overlay for `useFolderGit`: reads `ProjectInfo` from the shared `ProjectsInfoStore` and layers the
+ * fast `getGitHead` answer per place on top. Idle place overlays are bounded.
+ */
 class FolderGitStore {
-    private entries = new Map<string, { read?: Read; request: number; listeners: Set<() => void> }>();
+    private entries = new Map<string, PlaceEntry>();
+    private coalescedKeys = new Set<string>();
+    private readonly projectsInfo: ProjectsInfoStore;
+    private stopProjectsInfo: (() => void) | undefined;
 
-    constructor(private transport: Transport) {}
+    constructor(private readonly transport: Transport) {
+        this.projectsInfo = projectsInfoOf(transport);
+    }
 
-    entry(key: string) {
+    entry(key: string, projectId: ProjectId, folderId: FolderId, workspaceId?: string): PlaceEntry {
         let entry = this.entries.get(key);
         if (!entry) {
-            entry = { request: 0, listeners: new Set() };
+            entry = {
+                projectId,
+                folderId,
+                workspaceId,
+                headRefreshSeq: 0,
+                headPending: false,
+                request: 0,
+                listeners: new Set(),
+            };
             this.entries.set(key, entry);
         }
         return entry;
     }
 
-    subscribe(key: string, listener: () => void): () => void {
-        const entry = this.entry(key);
+    subscribe(
+        key: string,
+        projectId: ProjectId,
+        folderId: FolderId,
+        workspaceId: string | undefined,
+        listener: () => void
+    ): () => void {
+        const entry = this.entry(key, projectId, folderId, workspaceId);
         entry.listeners.add(listener);
+        if (!this.stopProjectsInfo) {
+            this.stopProjectsInfo = this.projectsInfo.subscribe(() => this.onProjectsInfoChange());
+        }
         return () => {
             entry.listeners.delete(listener);
             this.trim();
+            if (this.stopProjectsInfo && !this.hasActiveListeners()) {
+                this.stopProjectsInfo();
+                this.stopProjectsInfo = undefined;
+            }
         };
     }
 
-    invalidate(key: string) {
-        const entry = this.entries.get(key);
+    snapshot(key: string, projectId: ProjectId, folderId: FolderId, workspaceId?: string): Read | undefined {
+        const entry = this.entry(key, projectId, folderId, workspaceId);
+        const next = this.computeRead(entry);
+        const kept = keepEqual(entry.read, next);
+        if (kept !== entry.read) entry.read = kept;
+        return entry.read;
+    }
+
+    invalidate(key: string, projectId: ProjectId, folderId: FolderId, workspaceId?: string) {
+        const existing = this.entries.get(key);
+        const entry =
+            existing ??
+            (this.projectsInfo.get(projectId) ? this.entry(key, projectId, folderId, workspaceId) : undefined);
         if (!entry) return;
         entry.request++;
+        entry.head = undefined;
+        entry.headRefreshSeq = 0;
+        entry.headPending = false;
+        entry.invalidatedAtSeq = this.projectsInfo.appliedSeq(projectId);
         entry.read = undefined;
         for (const listener of entry.listeners) listener();
+    }
+
+    private hasActiveListeners(): boolean {
+        for (const entry of this.entries.values()) {
+            if (entry.listeners.size > 0) return true;
+        }
+        return false;
     }
 
     private trim() {
@@ -52,25 +120,91 @@ class FolderGitStore {
         for (const [key] of idle.slice(0, Math.max(0, idle.length - 8))) this.entries.delete(key);
     }
 
+    private computeRead(entry: PlaceEntry): Read | undefined {
+        const appliedSeq = this.projectsInfo.appliedSeq(entry.projectId);
+        if (entry.invalidatedAtSeq !== undefined && appliedSeq > entry.invalidatedAtSeq) {
+            entry.invalidatedAtSeq = undefined;
+        }
+        const suppressed = entry.invalidatedAtSeq !== undefined && appliedSeq <= entry.invalidatedAtSeq;
+        const info = suppressed ? undefined : this.projectsInfo.get(entry.projectId);
+        const folder = info?.folders.find(candidate => candidate.folderId === entry.folderId);
+        const git: FolderGit | undefined = folder && {
+            remoteUrl: folder.remoteUrl,
+            branch: folder.branch,
+            detached: folder.detached,
+        };
+        const foundWorkspace =
+            entry.workspaceId !== undefined
+                ? info?.workspaces?.find(row => row.workspaceId === entry.workspaceId)
+                : undefined;
+        const missing = folder?.exists === false || foundWorkspace?.exists === false;
+
+        if (entry.head && (missing || (!entry.headPending && appliedSeq > entry.headRefreshSeq))) {
+            entry.head = undefined;
+        }
+
+        const head = entry.head;
+        const redundantHead =
+            head !== undefined &&
+            (entry.workspaceId === undefined
+                ? git !== undefined && head.branch === git.branch && Boolean(head.detached) === Boolean(git.detached)
+                : foundWorkspace?.exists === true &&
+                  head.branch === foundWorkspace.branch &&
+                  Boolean(head.detached) === Boolean(foundWorkspace.detached));
+        const effectiveHead = redundantHead ? undefined : head;
+        const workspaces =
+            entry.workspaceId !== undefined && effectiveHead?.branch && info?.workspaces
+                ? info.workspaces.map(row => (row.workspaceId === entry.workspaceId ? { ...row, exists: true } : row))
+                : info?.workspaces;
+
+        if (git === undefined && workspaces === undefined && effectiveHead === undefined) return undefined;
+        return { git, workspaces, head: effectiveHead };
+    }
+
     /** Keeps the last answer when the new one says the same, and tells the views only of what changed: they are not drawn again for a read that found nothing. */
-    private settle(entry: { read?: Read; listeners: Set<() => void> }, read: Read) {
-        const kept = keepEqual(entry.read, read);
-
+    private syncEntry(entry: PlaceEntry) {
+        const next = this.computeRead(entry);
+        const kept = keepEqual(entry.read, next);
         if (kept === entry.read) return;
-
         entry.read = kept;
         for (const listener of entry.listeners) listener();
     }
 
-    refresh(key: string, projectId: ProjectId, folderId: FolderId, workspace?: WorkspaceRef) {
-        const entry = this.entry(key);
+    private onProjectsInfoChange() {
+        for (const entry of this.entries.values()) {
+            if (entry.listeners.size > 0) this.syncEntry(entry);
+        }
+    }
+
+    refresh(
+        key: string,
+        projectId: ProjectId,
+        folderId: FolderId,
+        workspace?: WorkspaceRef,
+        options?: { coalesce?: boolean }
+    ) {
+        const coalesce = options?.coalesce ?? true;
+        if (coalesce && this.coalescedKeys.has(key)) return;
+
+        const entry = this.entry(key, projectId, folderId, workspace?.id);
         // Move recently used places to the end of the idle eviction order.
         this.entries.delete(key);
         this.entries.set(key, entry);
         this.trim();
+
+        this.coalescedKeys.add(key);
+        queueMicrotask(() => {
+            this.coalescedKeys.delete(key);
+        });
+
         const request = ++entry.request;
-        let answeredHead = false;
+        let headState: 'none' | 'pending' | 'answered' | 'failed' = 'none';
+        let projectSettled = false;
+        let refreshSeq = 0;
+
         if ((!workspace || workspace.ready) && typeof this.transport.getGitHead === 'function') {
+            headState = 'pending';
+            entry.headPending = true;
             void this.transport
                 .getGitHead(projectId, {
                     folderId,
@@ -79,37 +213,37 @@ class FolderGitStore {
                 .then(
                     head => {
                         if (request !== entry.request || this.entries.get(key) !== entry) return;
-                        answeredHead = true;
-                        const workspaces = entry.read?.workspaces;
-                        this.settle(entry, {
-                            git: entry.read?.git,
-                            workspaces:
-                                workspace && head.branch && workspaces
-                                    ? workspaces.map(row =>
-                                          row.workspaceId === workspace.id ? { ...row, exists: true } : row
-                                      )
-                                    : workspaces,
-                            head: head.branch ? head : undefined,
-                        });
+                        headState = 'answered';
+                        entry.headPending = false;
+                        entry.head = keepEqual(entry.head, head.branch ? head : undefined);
+                        entry.headRefreshSeq = refreshSeq;
+                        this.syncEntry(entry);
                     },
-                    () => undefined
+                    () => {
+                        if (request !== entry.request || this.entries.get(key) !== entry) return;
+                        headState = 'failed';
+                        entry.headPending = false;
+                        if (projectSettled) {
+                            entry.head = undefined;
+                            this.syncEntry(entry);
+                        }
+                    }
                 );
+        } else {
+            entry.headPending = false;
         }
-        this.transport.getProjectsInfo(projectId).then(
-            infos => {
-                if (request !== entry.request || this.entries.get(key) !== entry) return;
-                const info = infos.find(candidate => candidate.projectId === projectId);
-                const folder = info?.folders.find(candidate => candidate.folderId === folderId);
-                const foundWorkspace = workspace && info?.workspaces?.find(row => row.workspaceId === workspace.id);
-                const missing = folder?.exists === false || foundWorkspace?.exists === false;
-                this.settle(entry, {
-                    git: folder && { remoteUrl: folder.remoteUrl, branch: folder.branch, detached: folder.detached },
-                    workspaces: info?.workspaces,
-                    head: answeredHead && !missing ? entry.read?.head : undefined,
-                });
-            },
-            () => undefined
-        );
+
+        const projectPromise = this.projectsInfo.refreshProject(projectId, options);
+        refreshSeq = this.projectsInfo.latestRequestSeq(projectId);
+        void projectPromise.then(result => {
+            if (!result.ok) return;
+            if (request !== entry.request || this.entries.get(key) !== entry) return;
+            projectSettled = true;
+            if (headState === 'none' || headState === 'failed') {
+                entry.head = undefined;
+            }
+            this.syncEntry(entry);
+        });
     }
 }
 
@@ -158,25 +292,38 @@ export function useFolderGit(
 ): (FolderGit & { checkoutBranch?: string }) | undefined {
     const store = storeOf(usePlaceTransport());
     const key = JSON.stringify([projectId, folderId, workspace?.id ?? null, workspace?.ready ?? null]);
-    const subscribe = useCallback((listener: () => void) => store.subscribe(key, listener), [store, key]);
-    const snapshot = useCallback(() => store.entry(key).read, [store, key]);
+    const workspaceId = workspace?.id;
+    const subscribe = useCallback(
+        (listener: () => void) => store.subscribe(key, projectId, folderId, workspaceId, listener),
+        [store, key, projectId, folderId, workspaceId]
+    );
+    const snapshot = useCallback(
+        () => store.snapshot(key, projectId, folderId, workspaceId),
+        [store, key, projectId, folderId, workspaceId]
+    );
     const current = useSyncExternalStore(subscribe, snapshot);
 
     useEffect(() => {
         if (!enabled) return;
-        const readGit = () => store.refresh(key, projectId, folderId, workspace);
+        const readGit = (coalesce: boolean) => store.refresh(key, projectId, folderId, workspace, { coalesce });
+        const onEvent = () => readGit(true);
         const onRefresh = (changedProject: ProjectId, changedFolder: FolderId) => {
-            if (changedProject === projectId && changedFolder === folderId) readGit();
+            if (changedProject === projectId && changedFolder === folderId) readGit(true);
         };
 
         if (workspace && !workspace.ready) {
-            store.invalidate(JSON.stringify([projectId, folderId, workspace.id, true]));
+            store.invalidate(
+                JSON.stringify([projectId, folderId, workspace.id, true]),
+                projectId,
+                folderId,
+                workspace.id
+            );
         }
-        readGit();
-        window.addEventListener('focus', readGit);
+        readGit(false);
+        window.addEventListener('focus', onEvent);
         listeners.add(onRefresh);
         return () => {
-            window.removeEventListener('focus', readGit);
+            window.removeEventListener('focus', onEvent);
             listeners.delete(onRefresh);
         };
     }, [store, projectId, folderId, key, workspace?.id, workspace?.ready, workspace?.branch, enabled]);
