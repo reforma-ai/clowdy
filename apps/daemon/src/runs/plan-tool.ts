@@ -39,7 +39,7 @@ const planUpdateSchema = z.object({
 export function planUpdateTool({ runs }: Pick<ToolDeps, 'runs'>, run: Run): ToolDefinition {
     return defineTool(
         PLAN_UPDATE,
-        'Updates the live Work Progress checklist shown to the user above the composer. Main orchestrator or thread only (never call from a sub-agent). Send the complete ordered list of steps on each change; pass an empty array to clear.',
+        'Updates the live Work progress checklist shown to the user above the composer (the current chat’s execution order, separate from durable Clowdy Tasks). Main orchestrator or thread only (never call from a sub-agent). Start one on multi-step work (3+ steps or staged orchestration, even when Tasks exist) and update statuses as you go; send the complete ordered list on each change, or [] to clear.',
         planUpdateSchema,
         input => {
             const currentId = input.steps.length === 0 ? runs.require(run.id).workPlan?.id : undefined;
