@@ -139,6 +139,8 @@
     "daemon_provider_start": "No se pudo iniciar {name}",
     "daemon_copilot_signin": "Inicia sesión en Copilot con copilot login",
     "daemon_antigravity_signin": "Para iniciar sesión en Antigravity, ejecuta agy acp --login en una terminal",
+    "daemon_antigravity_disable_telemetry": "Desactivar telemetría",
+    "daemon_antigravity_disable_telemetry_desc": "Deja de enviar telemetría de Antigravity en las sesiones nuevas que inicia Clowdy",
     "daemon_hermes_no_models": "Hermes no devolvió la lista de modelos",
     "daemon_copilot_no_login": "Clowdy necesita una cuenta de GitHub para que Copilot genere texto. Inicia sesión con copilot login o gh auth login.",
     "daemon_copilot_no_default": "Copilot no indicó su modelo inicial",
