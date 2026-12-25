@@ -1,0 +1,47 @@
+const marker = process.env.MARKER;
+const port = Number(process.env.HTTP_PORT);
+
+const workerFetch = `async path => (await fetch(path, { cache: 'no-store' })).text()`;
+const scripts = {
+    '/subresource.js': `window.subresourceMarker = ${JSON.stringify(marker)};`,
+    '/dedicated.js': `onmessage = async e => postMessage(await (${workerFetch})(e.data).catch(() => 'blocked'))`,
+    '/shared.js': `onconnect = ({ ports: [port] }) => {
+        port.onmessage = async e => port.postMessage(await (${workerFetch})(e.data).catch(() => 'blocked'));
+    }`,
+    '/service.js': `
+        self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
+        self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+        self.addEventListener('message', event => event.waitUntil(
+            (${workerFetch})(event.data).catch(() => 'blocked').then(value => event.ports[0].postMessage(value))
+        ));
+    `,
+};
+
+function fetch(request, server) {
+    const { pathname } = new URL(request.url);
+    if (marker === 'egress') return new Response(server.requestIP(request)?.address);
+    if (pathname === '/socket' && server.upgrade(request)) return;
+    const headers = { 'cache-control': 'no-store', 'content-type': 'text/plain' };
+    if (Object.hasOwn(scripts, pathname)) {
+        return new Response(scripts[pathname], { headers: { ...headers, 'content-type': 'application/javascript' } });
+    }
+    if (pathname === '/page') {
+        return new Response(
+            `<!doctype html><title>${marker}</title><link rel="icon" href="data:,"><script src="/subresource.js"></script><button onclick="this.dataset.clicked = 'yes'">Fixture button</button>`,
+            { headers: { ...headers, 'content-type': 'text/html' } }
+        );
+    }
+    return new Response(marker, { headers });
+}
+
+const websocket = { message(ws, value) { ws.send(`${marker}:${value}`); } };
+Bun.serve({ hostname: marker === 'egress' ? '0.0.0.0' : '127.0.0.1', port, fetch, websocket });
+if (marker === 'remote-a') {
+    Bun.serve({
+        hostname: '127.0.0.1',
+        port: Number(process.env.TLS_PORT),
+        tls: { key: Bun.file('/probe/tls.key'), cert: Bun.file('/probe/tls.crt') },
+        fetch,
+        websocket,
+    });
+}
