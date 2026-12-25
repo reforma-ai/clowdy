@@ -338,6 +338,7 @@
     "desktop_conversation_update_remote_session_handoff": "Обновите удалённый сервер и машину, чтобы менять провайдера или обновлять контекст в этом чате",
     "desktop_conversation_input_device": "Устройство ввода",
     "desktop_conversation_it_reports_what_it_chose_and_stops_only_when_it_needs_something_from_you": "Агент сообщает о своих решениях и ждёт только тогда, когда нужен ваш ответ",
+    "desktop_conversation_jump_to_last_prompt": "Перейти к последнему запросу",
     "desktop_conversation_layout": "Расположение",
     "desktop_conversation_loading_messages": "Загружаем сообщения…",
     "desktop_conversation_local_address_on_the_remote_server": "Локальный адрес на удалённом сервере",

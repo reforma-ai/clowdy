@@ -333,6 +333,7 @@
     "desktop_conversation_hand_off_to_a_new_chat": "Continuar en un chat nuevo",
     "desktop_conversation_input_device": "Dispositivo de entrada",
     "desktop_conversation_it_reports_what_it_chose_and_stops_only_when_it_needs_something_from_you": "Informa de sus decisiones y solo se detiene cuando necesita algo de ti",
+    "desktop_conversation_jump_to_last_prompt": "Ir a la última instrucción",
     "desktop_conversation_layout": "Diseño",
     "desktop_conversation_loading_messages": "Cargando mensajes…",
     "desktop_conversation_local_address_on_the_remote_server": "Dirección local en el servidor remoto",

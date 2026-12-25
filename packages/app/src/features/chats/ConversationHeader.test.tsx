@@ -40,11 +40,15 @@ const open = async (change?: (data: FixtureData) => void) => {
 const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
 const chatOf = (id: string): Chat => store.selectedProject!.chats.get(id)!;
 const runOf = (id: string): Run => store.selectedProject!.runs.get(id)!;
-const draw = (chat: Chat | undefined, subagent?: Run) =>
+const draw = (
+    chat: Chat | undefined,
+    subagent?: Run,
+    extra?: { canJumpToLastPrompt?: boolean; onJumpToLastPrompt?: () => void }
+) =>
     act(async () =>
         reactRoot.render(
             <RootStoreProvider value={store}>
-                <ConversationHeader chat={chat} subagent={subagent} />
+                <ConversationHeader chat={chat} subagent={subagent} {...extra} />
             </RootStoreProvider>
         )
     );
@@ -464,5 +468,36 @@ describe('ConversationHeader, Info access', () => {
         expect(container.querySelector('button[aria-label="Chat summary"]')).toBeNull();
         await draw(chatOf('c-1'), runOf('r-na-02'));
         expect(container.querySelector('button[aria-label="Chat summary"]')).toBeNull();
+    });
+});
+
+describe('ConversationHeader, jump to last prompt', () => {
+    it('shows the jump button on the right when enabled and calls the handler on press', async () => {
+        const onJump = vi.fn();
+
+        await draw(chatOf('c-1'), undefined, { canJumpToLastPrompt: false, onJumpToLastPrompt: onJump });
+        expect(container.querySelector('button[aria-label="Jump to last prompt"]')).toBeNull();
+
+        await draw(chatOf('c-1'), undefined, { canJumpToLastPrompt: true, onJumpToLastPrompt: onJump });
+        const button = container.querySelector<HTMLButtonElement>('button[aria-label="Jump to last prompt"]');
+        expect(button).not.toBeNull();
+
+        await act(async () => button!.click());
+        expect(onJump).toHaveBeenCalledOnce();
+    });
+
+    it('renders beside the delegation role badge on a thread', async () => {
+        const onJump = vi.fn();
+
+        await draw({ ...chatOf('c-6a'), delegationRole: { id: 'research', label: 'Research' } }, undefined, {
+            canJumpToLastPrompt: true,
+            onJumpToLastPrompt: onJump,
+        });
+        const badge = container.querySelector('[data-slot="delegation-role"]');
+        const button = container.querySelector('button[aria-label="Jump to last prompt"]');
+
+        expect(badge).not.toBeNull();
+        expect(button).not.toBeNull();
+        expect(badge!.compareDocumentPosition(button!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 });

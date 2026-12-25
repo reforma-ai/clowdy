@@ -35,7 +35,7 @@ import { captureScrollPosition, LATEST_THRESHOLD, restoreScrollPosition, type Sc
 import { ToolGroup } from './ToolGroup';
 import { TurnRail } from './TurnRail';
 import { classifyTool } from './toolView';
-import { turnMarks } from './turnMarks';
+import { scrollStreamToTurn, turnMarks } from './turnMarks';
 import { forkPointId, hasMessageActions, type StreamBlock, streamBlocks } from './turns';
 import { ViewedImages } from './ViewedImages';
 import { WorkingLine } from './WorkingLine';
@@ -88,6 +88,7 @@ export interface StreamEditing {
 /** An explicit request to follow new messages, for example when the person sends one. */
 export interface StreamViewHandle {
     followLatest: () => void;
+    scrollToLastPrompt: () => void;
 }
 
 export interface StreamViewProps {
@@ -99,6 +100,8 @@ export interface StreamViewProps {
     /** Reveal a referenced message after the stream and any collapsed work have mounted. */
     revealMessage?: string;
     onMessageRevealed?: (found: boolean) => void;
+    /** Reports whether the person's latest prompt has scrolled above the top of the stream. */
+    onCanJumpToLastPromptChange?: (canJump: boolean) => void;
     /** Live user messages which should animate once when shown. */
     entranceIds?: readonly string[];
     onEntrancesShown?: (ids: readonly string[]) => void;
@@ -205,6 +208,7 @@ export const StreamView = observer(function StreamView({
     idleNoticeAfter,
     revealMessage,
     onMessageRevealed,
+    onCanJumpToLastPromptChange,
     ref,
 }: StreamViewProps) {
     const cutoff = useMemo(() => {
@@ -341,9 +345,37 @@ export const StreamView = observer(function StreamView({
             scroll.removeEventListener('pointerdown', cancelOnUserGesture);
         };
     }, [hasOpenQuestion, openQuestionId]);
-    useImperativeHandle(ref, () => ({ followLatest: () => scrollToBottom({ animation: 'instant' }) }), [
-        scrollToBottom,
-    ]);
+    const latestPromptId = useMemo(
+        () => items.findLast(item => item.body.kind === 'user' && !item.body.from)?.id,
+        [items]
+    );
+    const lastCanJumpRef = useRef(false);
+    const onCanJumpChangeRef = useRef(onCanJumpToLastPromptChange);
+    onCanJumpChangeRef.current = onCanJumpToLastPromptChange;
+
+    const reportCanJump = useCallback((next: boolean) => {
+        if (lastCanJumpRef.current === next) return;
+        lastCanJumpRef.current = next;
+        onCanJumpChangeRef.current?.(next);
+    }, []);
+
+    useEffect(() => () => reportCanJump(false), [reportCanJump]);
+
+    const scrollToLastPrompt = useCallback(() => {
+        const scroll = scroller.current;
+        if (!scroll || !latestPromptId) return;
+        stopScroll();
+        scrollStreamToTurn(scroll, latestPromptId);
+    }, [latestPromptId, stopScroll]);
+
+    useImperativeHandle(
+        ref,
+        () => ({
+            followLatest: () => scrollToBottom({ animation: 'instant' }),
+            scrollToLastPrompt,
+        }),
+        [scrollToBottom, scrollToLastPrompt]
+    );
     const scrollRef = useCallback(
         (node: HTMLDivElement | null) => {
             const previous = scroller.current;
@@ -379,6 +411,41 @@ export const StreamView = observer(function StreamView({
     const childCalls = childCallsRef.current;
     const marks = useMemo(() => turnMarks(items), [items]);
     const blocks = useMemo(() => streamBlocks(items, active, childCalls), [items, active, childCalls]);
+    const trackPromptJump = onCanJumpToLastPromptChange !== undefined;
+
+    useEffect(() => {
+        const scroll = scroller.current;
+        if (!trackPromptJump || !scroll || !latestPromptId) {
+            reportCanJump(false);
+            return;
+        }
+
+        const read = () => {
+            const message = scroll.querySelector<HTMLElement>(`[data-turn="${CSS.escape(latestPromptId)}"]`);
+            if (!message) {
+                reportCanJump(false);
+                return;
+            }
+            const scrollRect = scroll.getBoundingClientRect();
+            const messageRect = message.getBoundingClientRect();
+            if (scrollRect.height === 0 && messageRect.height === 0) {
+                reportCanJump(false);
+                return;
+            }
+            reportCanJump(messageRect.top < scrollRect.top);
+        };
+
+        read();
+        scroll.addEventListener('scroll', read, { passive: true });
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(read);
+        observer?.observe(scroll);
+        if (scroll.firstElementChild) observer?.observe(scroll.firstElementChild);
+
+        return () => {
+            scroll.removeEventListener('scroll', read);
+            observer?.disconnect();
+        };
+    }, [latestPromptId, editing?.itemId, trackPromptJump, reportCanJump]);
     useEffect(() => {
         if (!revealMessage) return;
         const scroll = scroller.current;
