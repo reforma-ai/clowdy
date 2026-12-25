@@ -137,7 +137,6 @@
     "desktop_settings_copy_base_branch": "Базовая ветка",
     "desktop_settings_copy_command": "Команда",
     "desktop_settings_copy_usage": "Использование",
-    "desktop_settings_copy_capabilities": "Возможности",
     "desktop_settings_copy_program": "Программа",
     "desktop_settings_copy_environment": "Окружение",
     "desktop_settings_copy_reset": "Сбросить",
@@ -2675,25 +2674,6 @@
         }
     ],
     "desktop_settings_provider_cli_desc": "Инструменты командной строки, которые используют провайдеры",
-    "desktop_settings_provider_model_count": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} модель",
-                "category=few": "{count} модели",
-                "category=many": "{count} моделей",
-                "category=*": "{count} модели"
-            }
-        }
-    ],
-    "desktop_settings_provider_reasoning": "Настройки рассуждений",
-    "desktop_settings_provider_fast_mode": "Быстрый режим",
-    "desktop_settings_provider_images": "Изображения",
-    "desktop_settings_provider_load_sessions": "Загрузка сеансов",
-    "desktop_settings_provider_compact_context": "Сжатие контекста",
-    "desktop_settings_provider_chat_titles": "Названия чатов",
-    "desktop_settings_provider_commit_messages": "Сообщения коммитов",
     "desktop_settings_provider_checking_capabilities": "Проверка возможностей…",
     "desktop_settings_provider_model_check_failed": "Не удалось проверить модели",
     "desktop_settings_provider_model_list_unavailable": "Список моделей недоступен",

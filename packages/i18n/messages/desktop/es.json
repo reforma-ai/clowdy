@@ -135,7 +135,6 @@
     "desktop_settings_copy_base_branch": "Rama base",
     "desktop_settings_copy_command": "Comando",
     "desktop_settings_copy_usage": "Uso",
-    "desktop_settings_copy_capabilities": "Capacidades",
     "desktop_settings_copy_program": "Programa",
     "desktop_settings_copy_environment": "Entorno",
     "desktop_settings_copy_reset": "Restablecer",
@@ -2588,23 +2587,6 @@
         }
     ],
     "desktop_settings_provider_cli_desc": "Las herramientas de línea de comandos que usan los proveedores",
-    "desktop_settings_provider_model_count": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} modelo",
-                "category=*": "{count} modelos"
-            }
-        }
-    ],
-    "desktop_settings_provider_reasoning": "Opciones de razonamiento",
-    "desktop_settings_provider_fast_mode": "Modo rápido",
-    "desktop_settings_provider_images": "Imágenes",
-    "desktop_settings_provider_load_sessions": "Cargar sesiones",
-    "desktop_settings_provider_compact_context": "Compactar contexto",
-    "desktop_settings_provider_chat_titles": "Títulos de chat",
-    "desktop_settings_provider_commit_messages": "Mensajes de commit",
     "desktop_settings_provider_checking_capabilities": "Comprobando capacidades…",
     "desktop_settings_provider_model_check_failed": "No se pudieron comprobar los modelos",
     "desktop_settings_provider_model_list_unavailable": "Lista de modelos no disponible",

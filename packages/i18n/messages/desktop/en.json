@@ -135,7 +135,6 @@
     "desktop_settings_copy_base_branch": "Base branch",
     "desktop_settings_copy_command": "Command",
     "desktop_settings_copy_usage": "Usage",
-    "desktop_settings_copy_capabilities": "Capabilities",
     "desktop_settings_copy_program": "Program",
     "desktop_settings_copy_environment": "Environment",
     "desktop_settings_copy_reset": "Reset",
@@ -2595,23 +2594,6 @@
         }
     ],
     "desktop_settings_provider_cli_desc": "The command line tools behind the providers",
-    "desktop_settings_provider_model_count": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} model",
-                "category=*": "{count} models"
-            }
-        }
-    ],
-    "desktop_settings_provider_reasoning": "Reasoning options",
-    "desktop_settings_provider_fast_mode": "Fast mode",
-    "desktop_settings_provider_images": "Images",
-    "desktop_settings_provider_load_sessions": "Load sessions",
-    "desktop_settings_provider_compact_context": "Compact context",
-    "desktop_settings_provider_chat_titles": "Chat titles",
-    "desktop_settings_provider_commit_messages": "Commit messages",
     "desktop_settings_provider_checking_capabilities": "Checking capabilities…",
     "desktop_settings_provider_model_check_failed": "Model check failed",
     "desktop_settings_provider_model_list_unavailable": "Model list unavailable",
