@@ -1,5 +1,7 @@
 # Browser automation and visual feedback
 
+[Native Desktop browser on a remote device](../remote-next/native-desktop-plan.md) tracks the device binding, network containment, and agent admission work for CLO-544. The [same-carrier and DNS checks](native-ssh-prototype.md#follow-up-on-the-devices-worktree) record the result for the devices worktree.
+
 ## Remote browser runtime (2026-12-25)
 
 [Browser placement for remote worktrees and the web client](remote-browser-runtime.md) compares the current Electron path, Orca's remote viewer, and a host-owned Chromium runtime. This research follows up on CLO-544. The earlier desktop proxy investigation is preserved under [remote-next](../remote-next/index.md).

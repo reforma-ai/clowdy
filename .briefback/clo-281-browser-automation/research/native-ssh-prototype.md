@@ -39,3 +39,17 @@ An early run returned `DIRECT` immediately after awaiting Electron's `setProxy`.
 - A Docker bridge confirms source attribution on the peer's route for the controlled request. Public egress through a deployed remote machine, Windows, and other Clowdy transports still need coverage. HTTPS and WSS were exercised while connected.
 - WebRTC, QUIC, WebTransport, speculative DNS, and other traffic outside the measured HTTP(S) and WebSocket flows still need containment checks. Chromium's SOCKS5 path carries TCP and provides no SOCKS authentication. [Chromium SOCKS5 documentation](https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md#socks-v5), [Earlier network isolation investigation](../remote-next/index.md).
 - Check persistent login across process restarts, visible UI, real remote command admission, and takeover with outstanding input. Remote agent actions remain disabled in the product.
+
+## Follow-up on the devices worktree
+
+For CLO-934, the current fixture runs one foreground SSH process for each peer. Each process owns a fixed port forward, which stands in for the daemon connection, and a SOCKS listener on a Unix socket in a private directory. The fixture changes A's working alias to point to B after both connections start. Both forwards still reach A and B respectively. After killing A, its fixed forward and browser navigation fail, existing WebSocket traffic stops, and both of B's forwards still answer. The browser-facing relay stays bound to the same port. Authorization on that local relay and the actual Clowdy daemon and device binding remain production work. [OpenSSH forwarding options](https://man.openbsd.org/ssh#D).
+
+On OpenSSH 10.6p1, an exploratory attempt to attach the Unix SOCKS forward to an existing master using `-O forward` exited 255 with `Invalid forwarding request`. Passing both forwards when starting the foreground process worked. Keep both forwards on the same authenticated carrier when integrating the product path.
+
+The current fixture also has an opt-in DNS containment check for CLO-935. Run it with the following command.
+
+```sh
+clowdy with-lock tests -- env CLOWDY_CHECK_BROWSER_DNS_PREFETCH=1 bash .briefback/clo-281-browser-automation/research/native-ssh-fixture/run.sh
+```
+
+The macOS arm64 run on Electron 45.2.1 exited 1 because Chromium attempted a Desktop DNS transaction for the proxied tab's speculative DNS hint. The local control attempted a DNS transaction too. Ordinary navigation to the remote-only name through SOCKS passes. An exploratory response-header override with `X-DNS-Prefetch-Control: off` on the remote session still logged transaction attempts in the page and an inline frame. This checks Chromium's network log during a 2.5-second window. It does not capture packets or verify receipt by a DNS server. The names use the reserved `.invalid` suffix and the fixture deletes Chromium's diagnostic log with the temporary profile.

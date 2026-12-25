@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { X509Certificate } = require('node:crypto');
+const { randomUUID, X509Certificate } = require('node:crypto');
 const { lookup } = require('node:dns/promises');
 const { readFileSync } = require('node:fs');
 const { createServer: createHttpServer } = require('node:http');
@@ -47,10 +47,10 @@ async function makeViews(partition) {
 }
 
 async function remoteSession(label) {
-    const socksPort = Number(readFileSync(path.join(root, `socks-${label}`), 'utf8'));
+    const socksPath = path.join(root, `socks-${label}`);
     // Hold the browser-facing port for this run, including after OpenSSH's listener disappears.
     const relay = createServer(client => {
-        const upstream = createConnection(socksPort, '127.0.0.1');
+        const upstream = createConnection(socksPath);
         client.on('error', () => upstream.destroy());
         upstream.on('error', () => client.destroy());
         upstream.on('close', () => client.destroy());
@@ -75,6 +75,37 @@ function execute(contents, script) {
 
 function openTab(views) {
     return views.agentTab('fixture').contents;
+}
+
+async function daemonMarker(label) {
+    const daemonPort = Number(readFileSync(path.join(root, `daemon-${label}`), 'utf8'));
+    const response = await fetch(`http://127.0.0.1:${daemonPort}/marker`, { signal: AbortSignal.timeout(3000) });
+    assert.equal(response.status, 200);
+    return response.text();
+}
+
+async function checkDnsPrefetch(localTab, remoteTab) {
+    const netLog = remoteTab.session.netLog;
+    const file = path.join(root, 'dns-netlog.json');
+    const nonce = randomUUID();
+    const direct = `direct-${nonce}.invalid`;
+    const remote = `remote-${nonce}.invalid`;
+    await netLog.startLogging(file);
+    try {
+        for (const [tab, name] of [[localTab, direct], [remoteTab, remote]]) {
+            const hints = `<meta http-equiv="x-dns-prefetch-control" content="on"><link rel="dns-prefetch" href="//${name}">`;
+            await execute(tab, `document.head.insertAdjacentHTML('beforeend', ${JSON.stringify(hints)})`);
+        }
+        await new Promise(resolve => setTimeout(resolve, 2500));
+    } finally {
+        await netLog.stopLogging();
+    }
+    const log = JSON.parse(readFileSync(file, 'utf8'));
+    const query = log.constants.logEventTypes.DNS_TRANSACTION_QUERY;
+    const hasQuery = name => log.events.some(event => event.type === query && JSON.stringify(event.params ?? {}).includes(name));
+    assert(hasQuery(direct), 'DNS containment check is inconclusive: the Desktop control did not record a DNS query');
+    assert(!hasQuery(remote), 'The proxied page caused a Desktop DNS prefetch query');
+    console.log('PASS no Desktop DNS prefetch query for the proxied page');
 }
 
 async function run() {
@@ -121,6 +152,8 @@ async function run() {
     await action({ type: 'click', target: { ref: Number(button[1]) } });
     assert.equal(await execute(aTab, 'document.querySelector("button").dataset.clicked'), 'yes');
     console.log('PASS remote A localhost and real BrowserAgent observe/click on the same native tab with the panel hidden');
+
+    if (process.env.CLOWDY_CHECK_BROWSER_DNS_PREFETCH === '1') await checkDnsPrefetch(localTab, aTab);
 
     assert.deepEqual(await a.cookies.get({ url: origin, name: 'desktop_profile' }), []);
     await a.cookies.set({ url: origin, name: 'remote_profile', value: 'a' });
@@ -199,7 +232,8 @@ async function run() {
     await bTab.loadURL(page);
     assert.equal(bTab.getTitle(), 'remote-b');
     assert.equal(await execute(aTab, 'marker()'), 'remote-a');
-    console.log('PASS selecting a second fixture session keeps each partition on its own peer');
+    assert.deepEqual(await Promise.all([daemonMarker('a'), daemonMarker('b')]), ['remote-a', 'remote-b']);
+    console.log('PASS both forwards stay with their original peers after the A alias is retargeted to B');
 
     execFileSync('docker', ['kill', `${name}-a`], { timeout: 10_000, stdio: 'pipe' });
     const failed = await execute(aTab, `(async () => ({
@@ -217,6 +251,8 @@ async function run() {
     await assert.rejects(namedTab.loadURL(`${page}?disconnect=1`), /ERR_(SOCKS|PROXY|CONNECTION|EMPTY)/);
     await bTab.loadURL(`${page}?other=1`);
     assert.equal(bTab.getTitle(), 'remote-b');
+    await assert.rejects(daemonMarker('a'), TypeError);
+    assert.equal(await daemonMarker('b'), 'remote-b');
     assert.deepEqual(desktopHits.slice(hitsBeforeRemote), [], 'unexpected requests reached Desktop');
     console.log('PASS killing A closes the live WebSocket and blocks new navigation, fetch, worker and WebSocket traffic');
     console.log('PASS B remains reachable and the desktop listener receives zero remote-fixture requests');

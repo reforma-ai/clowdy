@@ -45,7 +45,7 @@ tls_port="$(free_port)"
 while [[ "$tls_port" == "$http_port" ]]; do tls_port="$(free_port)"; done
 
 start_peer() {
-    local label="$1" container="$name-$1" user_port socks_port host_key
+    local label="$1" container="$name-$1" user_port daemon_port host_key
     containers+=("$container")
     docker run --pull never -d --name "$container" --network "$name" --network-alias "remote-$label" \
         --add-host "remote-$label.test:127.0.0.1" -p '127.0.0.1::22' \
@@ -70,11 +70,18 @@ start_peer() {
     done
     [[ -n "$host_key" ]]
     printf '[127.0.0.1]:%s %s\n' "$user_port" "$host_key" >> "$scratch/known_hosts"
-    local ssh_args=(-F /dev/null -p "$user_port" -i "$scratch/client" -o IdentitiesOnly=yes -o IdentityAgent=none
+    cat > "$scratch/ssh-$label.conf" <<EOF
+Host fixture-$label
+    HostName 127.0.0.1
+    Port $user_port
+    User clowdy
+    IdentityFile $scratch/client
+EOF
+    local ssh_args=(-F "$scratch/ssh-$label.conf" -o IdentitiesOnly=yes -o IdentityAgent=none
         -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=3)
     local ready=false
     for _ in $(seq 1 30); do
-        if ssh "${ssh_args[@]}" -o "UserKnownHostsFile=$scratch/known_hosts" clowdy@127.0.0.1 true \
+        if ssh "${ssh_args[@]}" -o "UserKnownHostsFile=$scratch/known_hosts" "fixture-$label" true \
             2>"$scratch/ssh-$label.log"; then ready=true; break; fi
         sleep 0.1
     done
@@ -82,7 +89,7 @@ start_peer() {
 
     if [[ "$label" == a ]]; then
         printf '[127.0.0.1]:%s %s\n' "$user_port" "$(cat "$scratch/client.pub")" > "$scratch/wrong_hosts"
-        if ssh "${ssh_args[@]}" -o "UserKnownHostsFile=$scratch/wrong_hosts" clowdy@127.0.0.1 true \
+        if ssh "${ssh_args[@]}" -o "UserKnownHostsFile=$scratch/wrong_hosts" "fixture-$label" true \
             >"$scratch/wrong.log" 2>&1; then
             echo 'Unexpected success with the wrong SSH host key' >&2
             return 1
@@ -92,19 +99,27 @@ start_peer() {
         docker exec "$container" sh -c '. /etc/os-release; echo "$PRETTY_NAME $(uname -m)"; /usr/sbin/sshd -V; /probe/bun --version'
     fi
 
-    socks_port="$(free_port)"
+    daemon_port="$(free_port)"
+    # Both forwards belong to this one foreground SSH process, with the SOCKS socket in the private scratch directory.
     ssh "${ssh_args[@]}" -o "UserKnownHostsFile=$scratch/known_hosts" -o ExitOnForwardFailure=yes \
-        -N -D "127.0.0.1:$socks_port" clowdy@127.0.0.1 &
+        -o ControlMaster=no -o ControlPath=none -o StreamLocalBindMask=0177 -o StreamLocalBindUnlink=no \
+        -NT -L "127.0.0.1:$daemon_port:127.0.0.1:$http_port" -D "$scratch/socks-$label" "fixture-$label" &
     pids+=("$!")
-    curl --noproxy '' --proxy "socks5h://127.0.0.1:$socks_port" --retry 8 --retry-connrefused \
-        --retry-delay 1 --max-time 4 --fail --silent "http://localhost:$http_port/marker" \
-        > "$scratch/ready-$label"
-    [[ "$(cat "$scratch/ready-$label")" == "remote-$label" ]]
-    printf '%s\n' "$socks_port" > "$scratch/socks-$label"
+    local marker
+    marker="$(curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 1 --max-time 4 --fail --silent \
+        "http://127.0.0.1:$daemon_port/marker")"
+    [[ "$marker" == "remote-$label" && -S "$scratch/socks-$label" ]]
+    printf '%s\n' "$daemon_port" > "$scratch/daemon-$label"
+    echo "PASS known-host-checked $label alias carries both the daemon-port marker and a private SOCKS socket"
 }
 
 start_peer a
 start_peer b
+# Change the saved alias after the forwards are live. The established connection must keep reaching A.
+sed 's/^Host fixture-b$/Host fixture-a/' "$scratch/ssh-b.conf" > "$scratch/ssh-a.conf"
+ssh -F "$scratch/ssh-a.conf" -o IdentitiesOnly=yes -o IdentityAgent=none -o StrictHostKeyChecking=yes \
+    -o "UserKnownHostsFile=$scratch/known_hosts" -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes \
+    -o ConnectTimeout=3 -T fixture-a true
 containers+=("$name-sink")
 docker run --pull never -d --name "$name-sink" --network "$name" --network-alias egress.probe.test \
     --mount "type=bind,src=$guest,dst=/probe,readonly" -e "HTTP_PORT=$http_port" -e MARKER=egress \
