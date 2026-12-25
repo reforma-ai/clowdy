@@ -1,5 +1,11 @@
 # Browser automation and visual feedback
 
+## Remote browser runtime (2026-12-25)
+
+[Browser placement for remote worktrees and the web client](remote-browser-runtime.md) compares the current Electron path, Orca's remote viewer, and a host-owned Chromium runtime. This research follows up on CLO-544. The earlier desktop proxy investigation is preserved under [remote-next](../remote-next/index.md).
+
+## Initial investigation
+
 Snapshot: 2026-11-28, with a current source update on 2026-12-04. Scope: CLO-281 research, covering agent browser control, visible observation, takeover, feedback, session boundaries and remote Linux. This is not an implementation plan or evidence that the task is complete.
 
 Clowdy has agent tool registration, chat image attachments and local daemon transports, but the inspected code does not establish a managed browser session, live preview, takeover or annotation feature. BB's guide separates a fresh browser with a live thread preview from its desktop Browser tab, where sign-in, takeover and element annotations are available. Browser automation and safely sharing control are distinct problems.
