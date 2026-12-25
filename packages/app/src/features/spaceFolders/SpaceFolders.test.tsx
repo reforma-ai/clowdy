@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { Window as HappyWindow } from 'happy-dom';
 import { act } from 'react';
@@ -15,9 +16,11 @@ import { socketOverFetch } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { Shell } from '../../shell/Shell';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { SpaceSwitcher } from '../agents/SpaceSwitcher';
 import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, mockBackends, ok, refused } from '../backends/testing';
 import { press } from '../remote/testing';
+import { spaceFolderSetupAccount } from './SpaceFolderSetup';
 import { SpaceFolders } from './SpaceFolders';
 
 import type { BackendFolder, WorkerSpaceFolderDiscoveryResult } from '@clowdy/protocol';
@@ -40,7 +43,8 @@ beforeEach(() => {
     choose = vi.fn(async () => ['/existing/notes']);
     vi.stubGlobal('desktop', { platform: 'darwin', chooseDirectories: choose, onFindCommand: () => () => undefined });
 });
-afterEach(() => {
+afterEach(async () => {
+    for (const modal of [...Modal.opened].reverse()) await act(async () => modal.close(false));
     act(() => reactRoot.unmount());
     root?.dispose();
     stop?.();
@@ -100,11 +104,23 @@ async function open(
     };
     const selected = root.navigationProjects.find(project => root.spaceForUiProject(project.id)?.spaceId === 's1')!;
     root.selectProject(selected.id, { instant: true });
+    const space = root.spaceForUiProject(selected.id);
+    const scope = space && { ...space, account: spaceFolderSetupAccount(connection) };
     await act(async () =>
         reactRoot.render(
-            <RootStoreProvider value={root}>{options.shell ? <Shell /> : <SpaceFolders />}</RootStoreProvider>
+            <RootStoreProvider value={root}>
+                {options.shell ? (
+                    <>
+                        <Shell />
+                        <SpaceSwitcher />
+                    </>
+                ) : (
+                    <SpaceFolders scope={scope} projectName={selected.name} />
+                )}
+            </RootStoreProvider>
         )
     );
+    if (options.shell) return { transport, bridge, backends, connection, clone, attach, discover };
     const toggle = container.querySelector('[data-testid="space-folder-toggle"]');
     if (!toggle)
         throw new Error(
@@ -122,17 +138,39 @@ async function select(name: string) {
 const byLabel = (name: string, within: ParentNode = container) =>
     [...within.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === name)!;
 
-it('opens an unresolved desktop Space through Shell with Tasks usable and no clone or attach', async () => {
+it('keeps the Shell clear and offers local folder setup inside Edit folders', async () => {
     const { clone, attach } = await open({ shell: true });
-    await vi.waitFor(() => expect(container.querySelectorAll('[role="row"][data-key^="f_"]')).toHaveLength(3));
+    expect(container.querySelector('[data-testid="space-folder-setup"]')).toBeNull();
+
+    const create = Modal.create.bind(Modal);
+    vi.spyOn(Modal, 'create').mockImplementation(options => create({ ...options, animate: false }));
+    const space = [...container.querySelectorAll('button')].find(button =>
+        button.getAttribute('aria-label')?.startsWith('Opened Space')
+    )!;
+    await act(async () => {
+        space.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    const edit = [...document.querySelectorAll('[role="menuitem"]')].find(
+        item => item.textContent === m.desktop_settings_edit_space_folders_action()
+    );
+    await press(edit ?? null);
+    const dialog = Modal.opened.at(-1)?.windowEl;
+    await vi.waitFor(() => expect(dialog?.querySelectorAll('[role="row"][data-key^="f_"]')).toHaveLength(3));
     expect({
         tasks: root.selectedProject?.source?.loaded,
         localFolders: root.selectedProject?.project.folders,
         clone: clone.mock.calls,
         attach: attach.mock.calls,
-        connectDisabled: button('space-folders-connect').disabled,
-        cloneDisabled: button('space-folders-clone').disabled,
+        connectDisabled: dialog?.querySelector<HTMLButtonElement>('[data-testid="space-folders-connect"]')?.disabled,
+        cloneDisabled: dialog?.querySelector<HTMLButtonElement>('[data-testid="space-folders-clone"]')?.disabled,
     }).toEqual({ tasks: true, localFolders: [], clone: [], attach: [], connectDisabled: true, cloneDisabled: true });
+
+    await press(byLabel(m.desktop_connections_locate(), dialog!.querySelector('[role="row"][data-key="f_plain"]')!));
+    await press(dialog!.querySelector('[data-testid="space-folders-connect"]'));
+    await vi.waitFor(() => {
+        expect(dialog?.querySelector('[data-folder-path="/existing/notes"]')).not.toBeNull();
+        expect(dialog?.querySelector('[role="row"][data-key="f_app"]')).not.toBeNull();
+    });
 });
 it.each([
     { failed: true, empty: false },
@@ -284,7 +322,11 @@ it('cancels a clone on account replacement and never attaches its late result', 
     const signal = clone.mock.calls[0]![2]!;
     await act(async () => bridge.send([{ ...connection, user: { id: 'other', name: 'Other' } }]));
     await act(async () => finish('/late/app'));
-    expect({ attach: attach.mock.calls, aborted: signal.aborted }).toEqual({ attach: [], aborted: true });
+    expect({
+        attach: attach.mock.calls,
+        aborted: signal.aborted,
+        setup: container.querySelector('[data-testid="space-folder-setup"]'),
+    }).toEqual({ attach: [], aborted: true, setup: null });
 });
 
 it('requires fresh approval when the exact clone destination changes before starting', async () => {

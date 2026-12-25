@@ -4,6 +4,8 @@ import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 
 import { RootStoreProvider } from '../../../stores';
+import { spaceFolderSetupAccount } from '../../spaceFolders/SpaceFolderSetup';
+import { type SpaceFolderSetupScope, SpaceFolders, spaceFolderSetupConnection } from '../../spaceFolders/SpaceFolders';
 import styles from './SpaceFoldersDialog.module.css';
 import { SpaceFoldersEditor, type SpaceFoldersEditorProps } from './SpaceFoldersEditor';
 import { useProjectsInfo } from './useProjectsInfo';
@@ -14,6 +16,10 @@ export function openSpaceFoldersDialog(options: SpaceFoldersEditorProps): void {
     const close = () => {
         lifecycle.active = false;
     };
+    const space = options.root.spaceForUiProject(options.project.id);
+    const connection = spaceFolderSetupConnection(options.root, space);
+    const scope = space && connection ? { ...space, account: spaceFolderSetupAccount(connection) } : undefined;
+    const setupOnly = options.root.selectedProjectId === options.project.id && options.root.backendOnlySelected;
 
     Modal.create({
         width: 460,
@@ -27,7 +33,7 @@ export function openSpaceFoldersDialog(options: SpaceFoldersEditorProps): void {
         onClose: close,
         component: (
             <RootStoreProvider value={options.root}>
-                <SpaceFoldersDialog {...options} lifecycle={lifecycle} />
+                <SpaceFoldersDialog {...options} scope={scope} setupOnly={setupOnly} lifecycle={lifecycle} />
             </RootStoreProvider>
         ),
     });
@@ -35,15 +41,31 @@ export function openSpaceFoldersDialog(options: SpaceFoldersEditorProps): void {
 
 const SpaceFoldersDialog = observer(function SpaceFoldersDialog({
     lifecycle,
+    scope,
+    setupOnly,
     ...options
-}: SpaceFoldersEditorProps & { lifecycle: { active: boolean } }) {
-    const projectId = options.project.id;
-    const live = options.root.projectById(projectId) ?? options.project;
-    const { info } = useProjectsInfo({ refreshProjectId: projectId, reloadKey: JSON.stringify(live.folders) });
+}: SpaceFoldersEditorProps & { scope?: SpaceFolderSetupScope; setupOnly: boolean; lifecycle: { active: boolean } }) {
+    const { root, project } = options;
+    const current =
+        spaceFolderSetupConnection(root, scope, scope?.account) &&
+        root.projects.find(project => project.id === root.selectedProjectId);
+    const editable = current || (setupOnly ? undefined : (root.projectById(project.id) ?? project));
+    const { info } = useProjectsInfo({ refreshProjectId: editable?.id, reloadKey: JSON.stringify(editable?.folders) });
+    const isOpen = () => lifecycle.active;
     return (
         <div className={styles.dialog}>
             <Text variant="heading-3">{m.desktop_settings_edit_space_folders()}</Text>
-            <SpaceFoldersEditor {...options} info={info.get(projectId)} isOpen={() => lifecycle.active} />
+            <SpaceFolders scope={scope} projectName={project.name} isOpen={isOpen}>
+                {editable && (
+                    <SpaceFoldersEditor
+                        key={editable.id}
+                        {...options}
+                        project={editable}
+                        info={info.get(editable.id)}
+                        isOpen={isOpen}
+                    />
+                )}
+            </SpaceFolders>
         </div>
     );
 });
