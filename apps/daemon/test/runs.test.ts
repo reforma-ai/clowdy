@@ -13,6 +13,8 @@ import { getProject } from '../src/db/projects';
 import { listRuns, runningCounts, upsertRun } from '../src/db/runs';
 import { createChat } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
+import { EngineFailure } from '../src/errors';
+import { openWorkPlanMessage, PULL_REQUEST_ATTRIBUTION_TURN, stripOpenWorkPlanMessage } from '../src/runs/prompts';
 import { QUEUE_REASON } from '../src/runs/scheduler';
 import { describeItem, threadState } from '../src/runs/threads';
 import { BACKGROUND_REASON, canTransition, NEEDS_REASON, TRANSITIONS } from '../src/runs/transitions';
@@ -142,6 +144,95 @@ test('the checklist survives non-succeeded terminals and promptless resume, and 
 
     runs.handOffSession(runId);
     expect(h.run(runId).workPlan).toBeUndefined();
+});
+
+test('unfinished checklist survives the next user message with a single turn reminder and clears once closed', async () => {
+    const unfinished: WorkPlan = {
+        steps: [
+            { title: 'Audit tokens', status: 'completed' },
+            { title: 'Update banner', status: 'in_progress' },
+            { title: 'Run checks', status: 'pending' },
+        ],
+    };
+    const closed: WorkPlan = {
+        steps: [
+            { title: 'Audit tokens', status: 'completed' },
+            { title: 'Update banner', status: 'completed' },
+            { title: 'Run checks', status: 'cancelled' },
+        ],
+    };
+    let attempt = 0;
+    const engine = new ScriptEngine(async function* () {
+        attempt += 1;
+        if (attempt === 1) {
+            yield { type: 'work_plan', plan: unfinished };
+            yield { type: 'done', result: 'Paused mid-plan' };
+            return;
+        }
+        if (attempt === 2) {
+            throw new EngineFailure('Temporary overload', true);
+        }
+        if (attempt === 3) {
+            yield { type: 'work_plan', plan: closed };
+            yield { type: 'done', result: 'Finished or cancelled remaining steps' };
+            return;
+        }
+        yield { type: 'done', result: 'Started fresh' };
+    });
+    const h = await startHarness({ timings: SHORT_TIMINGS }, { engines: scriptEngines(engine) });
+    harnesses.push(h);
+    const { id: projectId } = h.openRepo();
+    const { chat } = h.ok('chat.create', { projectId, mode: 'default' });
+    const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start the task' });
+
+    await waitFor(() => h.run(runId).status === 'succeeded', 'turn 1 to finish');
+    expect(h.run(runId).workPlan).toEqual(unfinished);
+
+    h.ok('chat.send', { chatId: chat.id, text: 'Continue or switch' });
+    expect(h.run(runId).workPlan).toEqual(unfinished);
+    await waitFor(() => attempt === 3 && h.run(runId).status === 'succeeded', 'turn 2 retry to finish');
+
+    const expectedTag = openWorkPlanMessage(unfinished, 'mcp');
+    expect(engine.turns[1]?.prompt).toContain(expectedTag);
+    expect(engine.turns[1]?.prompt.endsWith(`\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`)).toBe(true);
+    expect(engine.turns[2]?.prompt.match(/<clowdy-work-plan>/g)?.length).toBe(1);
+    const literalUserTag = 'Earlier\n\n<clowdy-work-plan>\nuser text\n</clowdy-work-plan>\n\nmore';
+    expect(stripOpenWorkPlanMessage(`${literalUserTag}\n\n${expectedTag}`)).toBe(literalUserTag);
+    expect(h.run(runId).workPlan).toEqual(closed);
+
+    h.ok('chat.send', { chatId: chat.id, text: 'Brand new request' });
+    expect(h.run(runId).workPlan).toBeUndefined();
+    await waitFor(() => attempt === 4 && h.run(runId).status === 'succeeded', 'turn 3 to finish');
+    expect(engine.turns[3]?.prompt).not.toContain('<clowdy-work-plan>');
+});
+
+test('waiting_background handoff keeps unfinished checklist reminder on the delivered turn', async () => {
+    const unfinished: WorkPlan = {
+        steps: [{ title: 'Background step', status: 'in_progress' }],
+    };
+    const engine = new ScriptEngine(async function* (turn) {
+        yield { type: 'work_plan', plan: unfinished };
+        yield { type: 'background', items: [{ id: 'bg-1', kind: 'command', title: 'bun test' }] };
+        yield { type: 'done', result: 'Waiting in background' };
+        const followUp = await turn.received();
+        if (followUp !== undefined) {
+            yield { type: 'background', items: [] };
+            yield { type: 'done', result: 'Handled in background session' };
+        }
+    });
+    engine.sendAnswer = () => true;
+    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    harnesses.push(h);
+    const { id: projectId } = h.openRepo();
+    const { chat } = h.ok('chat.create', { projectId, mode: 'default' });
+    const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Start background' });
+
+    await waitFor(() => h.run(runId).status === 'waiting_background', 'run to wait in background');
+    h.ok('chat.send', { chatId: chat.id, text: 'Follow up while lingering' });
+    await waitFor(() => engine.sent.length === 1, 'lingering session to receive message');
+
+    expect(engine.sent[0]).toContain(openWorkPlanMessage(unfinished, 'mcp'));
+    await waitFor(() => h.run(runId).status === 'succeeded', 'lingering run to finish');
 });
 
 async function setup(overrides: Parameters<typeof startHarness>[0] = {}) {

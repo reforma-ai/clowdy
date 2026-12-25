@@ -22,6 +22,7 @@ import type {
     Project,
     ProjectFolder,
     Task,
+    WorkPlan,
 } from '@clowdy/protocol';
 
 /**
@@ -620,6 +621,38 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
         'The background work you had running was lost when your session was cut off (stopped, restarted or failed). It did not finish and no result will arrive. Start it again if still needed.',
         ...items.map(item => `- ${BACKGROUND_KINDS[item.kind]}: ${namedTitle(item.title)}`),
     ].join('\n');
+}
+
+const OPEN_WORK_PLAN_TAG = 'work-plan';
+const OPEN_WORK_PLAN_START = `\n\n<${CLOWDY_TAG_PREFIX}${OPEN_WORK_PLAN_TAG}>\n`;
+const OPEN_WORK_PLAN_END = `\n</${CLOWDY_TAG_PREFIX}${OPEN_WORK_PLAN_TAG}>`;
+
+/** Strips any trailing open-checklist reminder added on an earlier attempt so retries do not duplicate it. */
+export function stripOpenWorkPlanMessage(text: string): string {
+    if (!text.endsWith(OPEN_WORK_PLAN_END)) return text;
+    const start = text.lastIndexOf(OPEN_WORK_PLAN_START);
+    if (start < 0) return text;
+    const body = text.slice(start + OPEN_WORK_PLAN_START.length, -OPEN_WORK_PLAN_END.length);
+    return body.includes(OPEN_WORK_PLAN_END) ? text : text.slice(0, start);
+}
+
+/** Reminds the agent when a turn starts with an unfinished Work Progress checklist still visible in the UI. */
+export function openWorkPlanMessage(plan: WorkPlan, planChannel: 'cli' | 'mcp' = 'mcp'): string {
+    const unfinished = plan.steps.filter(step => step.status === 'pending' || step.status === 'in_progress').length;
+    const updateTool = planChannel === 'cli' ? '`clowdy plan update`' : '`plan_update`';
+    const clearHint =
+        planChannel === 'cli' ? '`clowdy plan update` with an empty list' : '`plan_update` with `steps: []`';
+
+    return clowdyTagged(
+        OPEN_WORK_PLAN_TAG,
+        [
+            '',
+            `The Work Progress checklist is still shown in the UI (${unfinished} of ${plan.steps.length} unfinished):`,
+            ...plan.steps.map(step => `- [${step.status}] ${namedTitle(step.title)}`),
+            `If you continue this work, keep it updated with ${updateTool} (or your native checklist tool). If the user switched to a new task or dropped this one, replace it or clear it via ${clearHint}.`,
+            '',
+        ].join('\n')
+    );
 }
 
 /** The link added to a pull request when attribution is on. Generation and the turn instruction share it. */

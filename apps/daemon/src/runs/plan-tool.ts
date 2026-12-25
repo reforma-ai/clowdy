@@ -42,7 +42,8 @@ export function planUpdateTool({ runs }: Pick<ToolDeps, 'runs'>, run: Run): Tool
         'Updates the live Work Progress checklist shown to the user above the composer. Main orchestrator or thread only (never call from a sub-agent). Send the complete ordered list of steps on each change; pass an empty array to clear.',
         planUpdateSchema,
         input => {
-            const plan = normalizeWorkPlan(input.steps, { explanation: input.explanation });
+            const currentId = input.steps.length === 0 ? runs.require(run.id).workPlan?.id : undefined;
+            const plan = normalizeWorkPlan(input.steps, { id: currentId, explanation: input.explanation });
             runs.setWorkPlan(run.id, plan);
             return plan.steps.length > 0 ? `Checklist updated (${plan.steps.length} steps)` : 'Checklist cleared';
         },

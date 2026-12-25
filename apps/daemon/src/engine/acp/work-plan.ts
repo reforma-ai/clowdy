@@ -26,6 +26,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const optionalString = (value: unknown): string | undefined =>
     typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 
+export function hasOpenWorkPlanSteps(plan: WorkPlan | undefined): boolean {
+    return plan?.steps.some(step => step.status === 'pending' || step.status === 'in_progress') ?? false;
+}
+
 export function normalizeWorkPlanStatus(status: string | null | undefined): WorkPlanStep['status'] {
     switch (status?.trim().toLowerCase()) {
         case 'completed':
