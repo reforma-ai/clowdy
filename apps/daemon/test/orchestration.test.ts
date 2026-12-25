@@ -286,11 +286,11 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('`clowdy chat read <id>`');
         expect(chat).toContain('`cht_<id>`');
         expect(chat).toContain(':::recap');
-        expect(chat).toContain('use ordinary Markdown between `:::recap` and `:::` on their own lines');
-        expect(chat).toContain('Skip focused answers and proposals even across paragraphs');
+        expect(chat).toContain('skip for normal answers, proposals, and task reports');
+        expect(chat).toContain('never put the body or lists inside it');
         expect(chat).toContain('send follow-ups to that agent');
         expect(chat).not.toContain('clowdy thread tell');
-        expect(chat.length).toBeLessThan(3150);
+        expect(chat.length).toBeLessThan(3400);
 
         // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
         expect(thread).toContain('"Plan the release"');

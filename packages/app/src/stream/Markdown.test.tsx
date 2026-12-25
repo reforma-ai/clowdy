@@ -96,6 +96,42 @@ describe('Markdown', () => {
             expect(out).toContain(':::recap');
             expect(out).not.toContain('data-message-recap');
         });
+
+        it('renders a closed recap cleanly even when sections follow it', () => {
+            const out = reply(
+                'Summary line.\n\n:::recap\n- First bullet\n- Second bullet\n:::\n\n### Verification & Notes\n\n- Passed'
+            );
+
+            expect(out).not.toContain(':::');
+            expect(out).toMatch(
+                /Summary line\..*data-message-recap[^>]*>.*First bullet.*Second bullet.*<\/div>.*<h3[^>]*>Verification &amp; Notes<\/h3>.*Passed/s
+            );
+        });
+
+        it('keeps streaming trailing content after a recap closes', () => {
+            const out = reply('Intro.\n\n:::recap\nShort takeaway.\n:::\n\n### Notes\n\nStill **streaming', true);
+
+            expect(out).not.toContain(':::');
+            expect(out).toMatch(
+                /Intro\..*data-message-recap[^>]*>.*Short takeaway\..*<h3[^>]*>.*Notes.*<\/h3>.*data-streamdown="strong".*streaming/s
+            );
+        });
+
+        it('keeps surrounding sections in a single Markdown root when the recap is empty or hidden', () => {
+            const empty = reply('Intro.\n\n:::recap\n\n:::\n\n### Notes\n\nDone');
+
+            expect(empty).not.toContain('data-message-recap');
+            expect(empty).not.toContain(':::');
+            expect(empty.match(/streamdown:root/g)).toHaveLength(1);
+            expect(empty).toMatch(/Intro\..*<h3[^>]*>Notes<\/h3>.*Done/s);
+        });
+
+        it('keeps 4-space indented recap syntax literal', () => {
+            const out = reply('    :::recap\n    Example\n    :::');
+
+            expect(out).toContain(':::recap');
+            expect(out).not.toContain('data-message-recap');
+        });
     });
 
     it('renders emphasis, lists and links as elements', () => {

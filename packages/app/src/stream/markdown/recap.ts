@@ -20,36 +20,54 @@ function stepFence(line: string, current: Fence | undefined): { fence: Fence | u
     return { fence: undefined, fenced: false };
 }
 
-/** A single trailing recap. Delimiters in fenced code are part of the message. */
+/** A recap block (`:::recap` ... `:::`) outside fenced and 4-space indented code, trailing or followed by content. */
 export function extractRecap(
     text: string,
     streaming: boolean
-): { body: string; recap: string; open: boolean } | undefined {
+): { body: string; recap: string; after: string; open: boolean } | undefined {
     if (!text.includes(RECAP_OPEN)) return;
 
     const lines = text.trimEnd().split(/\r?\n/);
     let fence: Fence | undefined;
     let start = -1;
-    let end = lines.length;
+    let closed: { start: number; end: number } | undefined;
     for (const [index, line] of lines.entries()) {
         const next = stepFence(line, fence);
         fence = next.fence;
         if (next.fenced) continue;
 
-        const marker = line.trimEnd();
-        if (marker === RECAP_OPEN) start = index;
-        if (marker === RECAP_CLOSE && start !== -1) {
-            if (index === lines.length - 1) end = index;
-            else start = -1;
+        const marker = line.replace(/^ {0,3}/, '').trimEnd();
+        if (marker === RECAP_OPEN) {
+            start = index;
+        } else if (marker === RECAP_CLOSE && start !== -1) {
+            closed = { start, end: index };
+            break;
         }
     }
 
-    const open = end === lines.length;
-    if (start === -1 || (open && !streaming)) return;
-    if (open && !fence && /^:{1,2}$/.test(lines[end - 1])) end--;
-    return {
-        body: lines.slice(0, start).join('\n').trimEnd(),
-        recap: lines.slice(start + 1, end).join('\n'),
-        open,
-    };
+    if (closed) {
+        return {
+            body: lines.slice(0, closed.start).join('\n').trimEnd(),
+            recap: lines.slice(closed.start + 1, closed.end).join('\n'),
+            after: lines
+                .slice(closed.end + 1)
+                .join('\n')
+                .replace(/^(?:[ \t]*\r?\n)+/, ''),
+            open: false,
+        };
+    }
+
+    // While streaming an unclosed trailing recap, treat the open tail as the recap.
+    if (start !== -1 && streaming) {
+        let end = lines.length;
+        if (!fence && /^ {0,3}:{1,2}[ \t]*$/.test(lines[end - 1])) end--;
+        return {
+            body: lines.slice(0, start).join('\n').trimEnd(),
+            recap: lines.slice(start + 1, end).join('\n'),
+            after: '',
+            open: true,
+        };
+    }
+
+    return undefined;
 }
