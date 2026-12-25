@@ -1,0 +1,15 @@
+meta {
+  name: Get Profile
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/v1/profile
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal only. Returns the caller's profile (`id`, `name`, `email`, `avatar`, `preferredLocale`).
+}

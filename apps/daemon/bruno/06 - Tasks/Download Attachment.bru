@@ -1,0 +1,21 @@
+meta {
+  name: Download Attachment
+  type: http
+  seq: 26
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/attachments/:attachment
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+  attachment: attachment-id
+}
+
+docs {
+Downloads the raw attachment payload with its stored Content-Type.
+}

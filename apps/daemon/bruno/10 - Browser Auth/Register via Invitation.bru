@@ -1,0 +1,29 @@
+meta {
+  name: Register via Invitation
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/auth/invitations/register
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "token": "invitation-token",
+    "name": "Bob",
+    "login": "bob",
+    "password": "your-password"
+  }
+}
+
+docs {
+Atomically creates an account, sets its password, and accepts the invitation.
+}

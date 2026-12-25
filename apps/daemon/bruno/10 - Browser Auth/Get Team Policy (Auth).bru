@@ -1,0 +1,25 @@
+meta {
+  name: Get Team Policy (Auth)
+  type: http
+  seq: 45
+}
+
+get {
+  url: {{baseUrl}}/auth/policy?teamId={{teamId}}
+  body: none
+  auth: none
+}
+
+params:query {
+  teamId: {{teamId}}
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Reads Organization policy settings via the web console.
+}

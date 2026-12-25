@@ -1,0 +1,22 @@
+meta {
+  name: Create Team
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/v1/teams
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Engineering",
+    "adminUserId": "{{userId}}"
+  }
+}
+
+docs {
+Requires server `admin` principal (local peer only). Creates an Organization with its initial administrator.
+}

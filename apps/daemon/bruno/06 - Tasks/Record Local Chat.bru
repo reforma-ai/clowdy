@@ -1,0 +1,31 @@
+meta {
+  name: Record Local Chat
+  type: http
+  seq: 35
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/local-chats
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  x-clowdy-chat: {{chatId}}
+  ~x-clowdy-chat-owner: {{userId}}
+}
+
+body:json {
+  {
+    "runStatus": "running"
+  }
+}
+
+docs {
+Worker principal only. Registers or updates a native machine chat's metadata link to a task.
+}

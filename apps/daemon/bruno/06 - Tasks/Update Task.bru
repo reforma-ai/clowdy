@@ -1,0 +1,32 @@
+meta {
+  name: Update Task
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  ~Idempotency-Key: update-task-001
+}
+
+body:json {
+  {
+    "status": "active",
+    "priority": "urgent",
+    "expectedRevision": 1
+  }
+}
+
+docs {
+Updates task fields. Pass `expectedRevision` for optimistic compare-and-set locking (returns 409 `conflict` if the task moved on).
+}

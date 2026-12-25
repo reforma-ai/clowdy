@@ -1,0 +1,26 @@
+meta {
+  name: Create Label
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/labels
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "name": "Backend",
+    "color": "#5e6ad2"
+  }
+}
+
+docs {
+Member `client` only. Creates a label in the Space (names are unique case-insensitively). Allowed colors come from `TASK_LABEL_COLORS`.
+}

@@ -1,0 +1,27 @@
+meta {
+  name: Update Space Memory Note
+  type: http
+  seq: 11
+}
+
+patch {
+  url: {{baseUrl}}/v1/spaces/:space/memory/:note
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  note: deploy-checklist
+}
+
+body:json {
+  {
+    "body": "Run tests and typecheck before tagging.",
+    "expectedRevision": 1
+  }
+}
+
+docs {
+Updates a Space memory note.
+}

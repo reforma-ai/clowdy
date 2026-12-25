@@ -1,0 +1,28 @@
+meta {
+  name: Authorize Space GitHub
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/github/authorizations
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "identity": "team",
+    "machineId": "{{machineId}}",
+    "operation": "fetch",
+    "repository": "owner/repo"
+  }
+}
+
+docs {
+Authorizes a Team GitHub lease for a granted machine and repository operation.
+}

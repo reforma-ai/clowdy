@@ -1,0 +1,32 @@
+meta {
+  name: Import Space Memory Notes
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/memory/import
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "notes": [
+      {
+        "name": "architecture-overview",
+        "description": "High-level system map",
+        "type": "reference",
+        "body": "See README.md for service layout."
+      }
+    ]
+  }
+}
+
+docs {
+Bulk-imports Space memory notes, skipping existing names and notes past the 200-note limit.
+}

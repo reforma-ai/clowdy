@@ -1,0 +1,28 @@
+meta {
+  name: Unarchive Task
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/unarchive
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  ~Idempotency-Key: unarchive-task-001
+}
+
+body:json {
+  {}
+}
+
+docs {
+Restores an archived task's batch back to the board. Fails with 400 if its parent is still archived.
+}

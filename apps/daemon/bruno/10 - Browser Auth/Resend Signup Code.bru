@@ -1,0 +1,27 @@
+meta {
+  name: Resend Signup Code
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/auth/register/resend
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{signupCookie}}
+}
+
+body:json {
+  {
+    "locale": "en"
+  }
+}
+
+docs {
+Resends the verification code for an in-flight signup bound by the signup cookie.
+}

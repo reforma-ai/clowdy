@@ -1,0 +1,34 @@
+meta {
+  name: Set Member (Auth)
+  type: http
+  seq: 48
+}
+
+post {
+  url: {{baseUrl}}/auth/members
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "userId": "{{userId}}",
+    "membership": {
+      "role": "member",
+      "spaceAccess": "all"
+    }
+  }
+}
+
+docs {
+Organization admin. Updates or removes a membership via the web console.
+}

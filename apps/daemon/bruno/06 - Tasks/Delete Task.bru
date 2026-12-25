@@ -1,0 +1,24 @@
+meta {
+  name: Delete Task
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  ~Idempotency-Key: delete-task-001
+}
+
+docs {
+Member `client` only (refuses `worker` with 403). Permanently deletes a task. Returns 409 if the task has a live claim.
+}

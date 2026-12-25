@@ -1,0 +1,24 @@
+meta {
+  name: List Archived Tasks
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/archive
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~limit: 25
+  ~after: 
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+docs {
+Pages archived tasks, newest batch first. Pass `nextCursor` in `after`; `limit` is 1..100 (default 25).
+}

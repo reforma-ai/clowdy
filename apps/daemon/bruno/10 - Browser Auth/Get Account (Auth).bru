@@ -1,0 +1,21 @@
+meta {
+  name: Get Account (Auth)
+  type: http
+  seq: 28
+}
+
+get {
+  url: {{baseUrl}}/auth/account
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Returns account ID, name, login username, and verified email.
+}

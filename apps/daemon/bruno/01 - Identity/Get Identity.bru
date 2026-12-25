@@ -1,0 +1,15 @@
+meta {
+  name: Get Identity
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/v1/identity
+  body: none
+  auth: inherit
+}
+
+docs {
+Returns the backend ID, protocol version (1), authenticated principal (`client`, `worker`, or `admin`), and user profile when authenticated as a client.
+}

@@ -1,0 +1,21 @@
+meta {
+  name: Delete Task Location
+  type: http
+  seq: 24
+}
+
+delete {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/locations/:location
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+  location: location-id
+}
+
+docs {
+Member or granted worker. Removes a work location entry from a task.
+}

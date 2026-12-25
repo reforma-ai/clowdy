@@ -1,0 +1,15 @@
+meta {
+  name: List Teams
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/v1/teams
+  body: none
+  auth: inherit
+}
+
+docs {
+Lists Organizations (`teams`). Server admin sees all; client sees Organizations they belong to.
+}

@@ -1,0 +1,20 @@
+meta {
+  name: Get Task Chat Activity
+  type: http
+  seq: 34
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/chats
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+docs {
+Lists lightweight chat activity metadata working on or linked to the task.
+}

@@ -1,0 +1,15 @@
+meta {
+  name: Get Client Trust Status
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/v1/client-trust
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal only. Returns whether the caller's credential is approved for remote workspace control, plus pending requests and trusted clients.
+}

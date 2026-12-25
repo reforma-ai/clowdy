@@ -1,0 +1,31 @@
+meta {
+  name: Worker Delete Origin Branch
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/v1/worker/github/delete-origin
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "spaceId": "{{spaceId}}",
+    "folderId": "{{folderId}}",
+    "operationId": "op-id",
+    "journalId": "journal-id",
+    "fingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+    "repository": "owner/repo",
+    "origin": {
+      "branch": "feat/example",
+      "commit": "0000000000000000000000000000000000000000",
+      "url": "https://github.com/owner/repo.git"
+    }
+  }
+}
+
+docs {
+Worker principal only. Deletes an origin branch alongside a recorded worktree removal.
+}

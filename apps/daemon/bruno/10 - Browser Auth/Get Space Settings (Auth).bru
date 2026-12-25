@@ -1,0 +1,25 @@
+meta {
+  name: Get Space Settings (Auth)
+  type: http
+  seq: 41
+}
+
+get {
+  url: {{baseUrl}}/auth/space-settings?spaceId={{spaceId}}
+  body: none
+  auth: none
+}
+
+params:query {
+  spaceId: {{spaceId}}
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Reads resolved Space settings via the web console.
+}

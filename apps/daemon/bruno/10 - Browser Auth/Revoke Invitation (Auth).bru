@@ -1,0 +1,30 @@
+meta {
+  name: Revoke Invitation (Auth)
+  type: http
+  seq: 51
+}
+
+post {
+  url: {{baseUrl}}/auth/invitations/revoke
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "id": "invitation-id"
+  }
+}
+
+docs {
+Organization admin. Revokes a pending invitation via the web console.
+}

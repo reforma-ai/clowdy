@@ -1,0 +1,28 @@
+meta {
+  name: Poll Desktop Auth
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{baseUrl}}/auth/desktop/poll
+  body: json
+  auth: none
+}
+
+headers {
+  x-clowdy-backend-protocol: {{protocolVersion}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "id": "desktop-auth-id",
+    "pollSecret": "poll-secret",
+    "state": "random-32-to-128-char-state-string-000001"
+  }
+}
+
+docs {
+Native desktop flow (no `Origin`). Polls for browser authorization completion and returns a 90-day client `credential` once authorized.
+}

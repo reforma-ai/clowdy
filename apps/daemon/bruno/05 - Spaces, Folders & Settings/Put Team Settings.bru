@@ -1,0 +1,28 @@
+meta {
+  name: Put Team Settings
+  type: http
+  seq: 16
+}
+
+put {
+  url: {{baseUrl}}/v1/teams/:team/settings
+  body: json
+  auth: inherit
+}
+
+params:path {
+  team: {{teamId}}
+}
+
+body:json {
+  {
+    "values": {
+      "pullRequestAttribution": true
+    },
+    "revision": 0
+  }
+}
+
+docs {
+Organization admin only. Replaces Organization policy settings using compare-and-set `revision`.
+}

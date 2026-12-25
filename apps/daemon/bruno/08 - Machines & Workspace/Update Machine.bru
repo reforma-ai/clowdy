@@ -1,0 +1,25 @@
+meta {
+  name: Update Machine
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/v1/machines/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{machineId}}
+}
+
+body:json {
+  {
+    "name": "Build Host"
+  }
+}
+
+docs {
+Owner only. Renames the machine or updates `controllerRequired`.
+}

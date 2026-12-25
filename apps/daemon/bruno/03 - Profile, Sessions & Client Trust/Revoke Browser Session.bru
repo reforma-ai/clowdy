@@ -1,0 +1,21 @@
+meta {
+  name: Revoke Browser Session
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/v1/sessions/revoke
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "id": "session-id"
+  }
+}
+
+docs {
+Client principal only. Revokes a specific browser session and its derived bearer tokens.
+}

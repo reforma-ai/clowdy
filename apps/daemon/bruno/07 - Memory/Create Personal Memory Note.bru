@@ -1,0 +1,28 @@
+meta {
+  name: Create Personal Memory Note
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/v1/memory
+  body: json
+  auth: inherit
+}
+
+headers {
+  ~Idempotency-Key: memory-create-001
+}
+
+body:json {
+  {
+    "name": "preferred-stack",
+    "description": "Default runtime and package manager preferences",
+    "type": "user",
+    "body": "Use Bun and TypeScript."
+  }
+}
+
+docs {
+Creates a personal memory note at revision 1. `name` must be kebab-case up to 64 chars (not `summary` or `import`).
+}

@@ -1,0 +1,20 @@
+meta {
+  name: Get Task Detail
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+docs {
+Returns full task details (`task`, `comments`, `attachments`, `events`, `children`, `dependents`). `:task` accepts either the task UUID or its key (e.g. `CLW-12`).
+}

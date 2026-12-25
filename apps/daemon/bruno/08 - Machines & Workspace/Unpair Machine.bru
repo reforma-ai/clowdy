@@ -1,0 +1,19 @@
+meta {
+  name: Unpair Machine
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/v1/machines/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{machineId}}
+}
+
+docs {
+Owner or server admin. Revokes the worker credential, closes active sockets, releases live claims, and fails open requests.
+}

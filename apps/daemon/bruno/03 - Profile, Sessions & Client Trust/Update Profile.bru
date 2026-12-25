@@ -1,0 +1,25 @@
+meta {
+  name: Update Profile
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/v1/profile
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Alice",
+    "avatar": {
+      "kind": "gaze"
+    },
+    "preferredLocale": "en"
+  }
+}
+
+docs {
+Client principal only. Updates display name, avatar (`gaze`, `gravatar`, or `{ kind: "upload", dataUrl }`), and `preferredLocale` (`en`, `es`, or `ru`).
+}

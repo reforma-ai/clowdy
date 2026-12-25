@@ -1,0 +1,45 @@
+meta {
+  name: Create Task
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+headers {
+  ~Idempotency-Key: create-task-001
+  ~x-clowdy-chat: {{chatId}}
+  ~x-clowdy-run: {{runId}}
+}
+
+body:json {
+  {
+    "title": "Investigate checkout webhook failure",
+    "description": "Created from external monitoring system",
+    "status": "todo",
+    "priority": "high",
+    "estimate": "m",
+    "labels": [
+      "Bug"
+    ],
+    "references": [
+      {
+        "kind": "url",
+        "url": "https://example.com/alerts/123",
+        "title": "Alert #123"
+      }
+    ]
+  }
+}
+
+docs {
+Creates a task in the Space (member `client` or granted `worker`). `status` accepts status ID, name, or category (`backlog`, `todo`, `active`, `review`, `done`, `canceled`). Missing `labels` are created automatically. Supports `Idempotency-Key` header or `idempotencyKey` body field.
+}

@@ -1,0 +1,25 @@
+meta {
+  name: List Members (Auth)
+  type: http
+  seq: 47
+}
+
+get {
+  url: {{baseUrl}}/auth/members?teamId={{teamId}}
+  body: none
+  auth: none
+}
+
+params:query {
+  teamId: {{teamId}}
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Organization admin. Lists members and memberships for `teamId`.
+}

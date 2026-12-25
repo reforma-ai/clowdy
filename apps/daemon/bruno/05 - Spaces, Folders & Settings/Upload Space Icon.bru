@@ -1,0 +1,27 @@
+meta {
+  name: Upload Space Icon
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{baseUrl}}/v1/spaces/:id/icon
+  body: file
+  auth: inherit
+}
+
+params:path {
+  id: {{spaceId}}
+}
+
+headers {
+  Content-Type: image/png
+}
+
+body:file {
+  file: @file(path/to/file.bin) @contentType(image/png)
+}
+
+docs {
+Organization admin. Uploads raw icon bytes (`image/png`, `image/jpeg`, `image/webp`).
+}

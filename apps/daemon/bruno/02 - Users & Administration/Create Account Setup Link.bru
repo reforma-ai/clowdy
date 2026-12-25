@@ -1,0 +1,23 @@
+meta {
+  name: Create Account Setup Link
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/v1/users/:id/setup
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{userId}}
+}
+
+body:json {
+  {}
+}
+
+docs {
+Requires server `admin` principal (local peer only). Issues a 30-minute one-time setup/recovery token to use in `<backendOrigin>/#setup=<token>` and `POST /auth/setup`.
+}

@@ -1,0 +1,29 @@
+meta {
+  name: Decline Invitation (Auth)
+  type: http
+  seq: 53
+}
+
+post {
+  url: {{baseUrl}}/auth/invitations/decline
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "id": "invitation-id"
+  }
+}
+
+docs {
+Declines an invitation by ID.
+}

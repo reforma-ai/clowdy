@@ -1,0 +1,24 @@
+meta {
+  name: Set Membership
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/v1/memberships
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "userId": "{{userId}}",
+    "role": "member",
+    "spaceAccess": "all"
+  }
+}
+
+docs {
+Server admin (can add or update) or Organization admin (updates existing members or removes with `role: null`). Set `spaceAccess: "selected"` and `spaceIds: [...]` to restrict access to specific Spaces.
+}

@@ -1,0 +1,21 @@
+meta {
+  name: Send Client Trust Recovery Email
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/v1/client-trust/recovery
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "requestId": "request-id"
+  }
+}
+
+docs {
+Client principal only (requires mailer configured). Sends a client-trust recovery email to the account's confirmed email address.
+}

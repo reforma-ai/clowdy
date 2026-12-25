@@ -1,0 +1,29 @@
+meta {
+  name: Accept Invitation (Auth)
+  type: http
+  seq: 52
+}
+
+post {
+  url: {{baseUrl}}/auth/invitations/accept
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {
+    "token": "invitation-token"
+  }
+}
+
+docs {
+Accepts an invitation as the signed-in user by `{ token }` or `{ id }`.
+}

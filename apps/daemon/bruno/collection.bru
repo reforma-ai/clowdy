@@ -1,0 +1,17 @@
+headers {
+  x-clowdy-backend-protocol: {{protocolVersion}}
+}
+
+auth {
+  mode: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+docs {
+  Clowdy Collaboration Backend API (protocol v1).
+  All native /v1/* endpoints require `Authorization: Bearer {{token}}` and `x-clowdy-backend-protocol: 1` (except `POST /v1/pair`, which uses the one-time pairing code).
+  Browser-boundary /auth/* routes use session cookies, `Origin`, `x-clowdy-proof`, and `x-clowdy-csrf` (except `/auth/desktop/start|poll|cancel`).
+}

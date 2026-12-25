@@ -1,0 +1,19 @@
+meta {
+  name: Get Personal Memory Note
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/v1/memory/:note
+  body: none
+  auth: inherit
+}
+
+params:path {
+  note: preferred-stack
+}
+
+docs {
+Reads one personal memory note including its markdown `body`. `:note` may be the note ID or kebab-case name.
+}

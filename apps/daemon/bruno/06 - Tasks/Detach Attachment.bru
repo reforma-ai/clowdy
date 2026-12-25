@@ -1,0 +1,21 @@
+meta {
+  name: Detach Attachment
+  type: http
+  seq: 28
+}
+
+delete {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/attachments/:attachment
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+  attachment: attachment-id
+}
+
+docs {
+Detaches an attachment from the task (quota continues to count detached bytes until swept).
+}

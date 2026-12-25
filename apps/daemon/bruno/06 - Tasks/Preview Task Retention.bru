@@ -1,0 +1,25 @@
+meta {
+  name: Preview Task Retention
+  type: http
+  seq: 32
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/task-retention/preview
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "deleteAfterDays": 30
+  }
+}
+
+docs {
+Organization admin only. Previews how many tasks would be affected and when the first deletion would occur.
+}

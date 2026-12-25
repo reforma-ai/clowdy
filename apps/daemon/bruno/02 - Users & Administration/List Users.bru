@@ -1,0 +1,19 @@
+meta {
+  name: List Users
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/v1/users
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~teamId: {{teamId}}
+}
+
+docs {
+Server admin: lists all accounts. With `teamId`: Organization admin sees all active members; regular member sees only themselves and members who share at least one Space.
+}

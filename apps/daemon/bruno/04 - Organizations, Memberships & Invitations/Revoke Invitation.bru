@@ -1,0 +1,22 @@
+meta {
+  name: Revoke Invitation
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/v1/invitations/revoke
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "id": "invitation-id"
+  }
+}
+
+docs {
+Organization admin. Revokes a pending invitation.
+}

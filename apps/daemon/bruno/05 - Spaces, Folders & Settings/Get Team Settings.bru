@@ -1,0 +1,19 @@
+meta {
+  name: Get Team Settings
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/v1/teams/:team/settings
+  body: none
+  auth: inherit
+}
+
+params:path {
+  team: {{teamId}}
+}
+
+docs {
+Reads Organization-level policy settings document and revision.
+}

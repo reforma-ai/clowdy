@@ -1,0 +1,19 @@
+meta {
+  name: Get Space Settings
+  type: http
+  seq: 17
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/settings
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+docs {
+Reads Space-level override settings document and revision.
+}

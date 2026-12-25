@@ -1,0 +1,15 @@
+meta {
+  name: Get User Settings
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/v1/settings/user
+  body: none
+  auth: inherit
+}
+
+docs {
+Reads the caller's personal settings document and revision.
+}

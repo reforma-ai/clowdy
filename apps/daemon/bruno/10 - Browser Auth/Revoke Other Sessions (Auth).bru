@@ -1,0 +1,27 @@
+meta {
+  name: Revoke Other Sessions (Auth)
+  type: http
+  seq: 23
+}
+
+post {
+  url: {{baseUrl}}/auth/revoke-others
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+  x-clowdy-csrf: {{browserCsrf}}
+}
+
+body:json {
+  {}
+}
+
+docs {
+Revokes all other browser sessions and desktop credentials except the current browser session.
+}

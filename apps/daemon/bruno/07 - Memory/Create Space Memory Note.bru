@@ -1,0 +1,28 @@
+meta {
+  name: Create Space Memory Note
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/memory
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "name": "deploy-checklist",
+    "description": "Release checklist for this Space",
+    "type": "project",
+    "body": "Run tests before tagging a release."
+  }
+}
+
+docs {
+Creates a Space memory note. Fails with 409 if the Space is archived or the name already exists.
+}

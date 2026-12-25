@@ -1,0 +1,15 @@
+meta {
+  name: Get Memory Summary
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/v1/memory/summary
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal only. Returns personal note count and note counts for every accessible Space.
+}

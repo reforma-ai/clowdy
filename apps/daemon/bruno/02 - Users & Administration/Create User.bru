@@ -1,0 +1,21 @@
+meta {
+  name: Create User
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/v1/users
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Alice"
+  }
+}
+
+docs {
+Requires server `admin` principal (local peer only). Creates a user account and returns a one-time non-expiring client bearer credential.
+}

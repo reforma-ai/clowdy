@@ -1,0 +1,24 @@
+meta {
+  name: Issue Invitation
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/v1/invitations
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "role": "member",
+    "spaceAccess": "all",
+    "expiresIn": 86400000
+  }
+}
+
+docs {
+Organization admin. Issues a one-time invitation and returns its secret `token` once. Optional `email` notifies an existing verified user; `expiresIn` is 60000..604800000 ms.
+}

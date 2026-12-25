@@ -1,0 +1,19 @@
+meta {
+  name: Get Space
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{spaceId}}
+}
+
+docs {
+Returns metadata for a single accessible Space.
+}

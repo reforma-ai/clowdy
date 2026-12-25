@@ -1,0 +1,20 @@
+meta {
+  name: Get Machine Request
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/v1/machines/:id/requests/:request
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{machineId}}
+  request: ping-001
+}
+
+docs {
+Requester only. Polls the status (`pending`, `delivered`, `accepted`, `completed`, `failed`, `expired`) and result of a machine request.
+}

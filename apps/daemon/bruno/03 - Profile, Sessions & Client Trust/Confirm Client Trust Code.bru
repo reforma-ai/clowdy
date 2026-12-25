@@ -1,0 +1,22 @@
+meta {
+  name: Confirm Client Trust Code
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/v1/client-trust/confirm
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "requestId": "request-id",
+    "code": "123456"
+  }
+}
+
+docs {
+Client principal (requesting client). Submits the confirmation code to approve this credential.
+}

@@ -1,0 +1,34 @@
+meta {
+  name: Put Space GitHub Grant
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/v1/spaces/:space/github
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "repository": "owner/repo",
+    "installationId": 123456,
+    "repositoryId": 987654,
+    "operations": [
+      "clone",
+      "fetch",
+      "push",
+      "create_pull_request"
+    ],
+    "revision": 0
+  }
+}
+
+docs {
+Organization admin only. Creates or updates a Team GitHub repository grant for the Space using compare-and-set `revision`.
+}

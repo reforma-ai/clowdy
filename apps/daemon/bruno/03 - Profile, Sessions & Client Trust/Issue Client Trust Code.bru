@@ -1,0 +1,22 @@
+meta {
+  name: Issue Client Trust Code
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/v1/client-trust/code
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "requestId": "request-id",
+    "ifUnissued": true
+  }
+}
+
+docs {
+Client principal (already-trusted client). Issues a short-lived confirmation code for a pending trust request.
+}

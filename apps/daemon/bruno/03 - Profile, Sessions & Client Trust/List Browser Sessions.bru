@@ -1,0 +1,15 @@
+meta {
+  name: List Browser Sessions
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/v1/sessions
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal only. Lists active browser sessions for the authenticated user.
+}

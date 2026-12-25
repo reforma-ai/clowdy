@@ -1,0 +1,21 @@
+meta {
+  name: Delete Task Comment
+  type: http
+  seq: 13
+}
+
+delete {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/comments/:comment
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+  comment: comment-id
+}
+
+docs {
+Deletes a comment. Allowed for the author or an Organization admin.
+}

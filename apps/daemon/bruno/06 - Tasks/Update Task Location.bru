@@ -1,0 +1,32 @@
+meta {
+  name: Update Task Location
+  type: http
+  seq: 23
+}
+
+patch {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/locations/:location
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+  location: location-id
+}
+
+headers {
+  x-clowdy-chat: {{chatId}}
+  x-clowdy-run: {{runId}}
+}
+
+body:json {
+  {
+    "prUrl": "https://github.com/org/repo/pull/42"
+  }
+}
+
+docs {
+Worker of the location's machine only. Updates `path` or `prUrl` (pass `null` to clear).
+}

@@ -1,0 +1,27 @@
+meta {
+  name: Update Space Folder
+  type: http
+  seq: 11
+}
+
+patch {
+  url: {{baseUrl}}/v1/spaces/:space/folders/:folder
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  folder: {{folderId}}
+}
+
+body:json {
+  {
+    "name": "app",
+    "gitUrl": null
+  }
+}
+
+docs {
+Space member. Updates a folder's name or `gitUrl` (pass `null` to clear).
+}

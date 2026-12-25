@@ -1,0 +1,21 @@
+meta {
+  name: Get Preferences (Auth)
+  type: http
+  seq: 43
+}
+
+get {
+  url: {{baseUrl}}/auth/preferences
+  body: none
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Reads personal preferences via the web console.
+}

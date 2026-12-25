@@ -1,0 +1,15 @@
+meta {
+  name: List My Invitations
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/v1/invitations/mine
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal. Lists pending invitations addressed to the caller's verified email.
+}

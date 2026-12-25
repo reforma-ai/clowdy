@@ -1,0 +1,33 @@
+meta {
+  name: Upload Attachment
+  type: http
+  seq: 25
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/attachments?name=screenshot.png
+  body: file
+  auth: inherit
+}
+
+params:query {
+  name: screenshot.png
+  ~sourceAttachmentId: 
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  Content-Type: image/png
+}
+
+body:file {
+  file: @file(path/to/file.bin) @contentType(image/png)
+}
+
+docs {
+Uploads raw binary attachment bytes (up to `MAX_ATTACHMENT_BYTES`) and attaches it to the task.
+}

@@ -1,0 +1,19 @@
+meta {
+  name: Daemon Tunnel Request
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/v1/machines/:id/daemon/v1/health
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{machineId}}
+}
+
+docs {
+Approved `client` principal. Proxies HTTP (`GET`, `PUT`, `POST`, `DELETE`), SSE (`/events`), and WebSocket upgrades (`interactive`, `terminals/:id/stream`, `projects/:id/fs/watch-socket`) to the enrolled machine's local daemon.
+}

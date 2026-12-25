@@ -1,0 +1,30 @@
+meta {
+  name: Add Task Comment
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/tasks/:task/comments
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  task: {{taskRef}}
+}
+
+headers {
+  ~Idempotency-Key: comment-001
+}
+
+body:json {
+  {
+    "body": "Automated status update from CI pipeline."
+  }
+}
+
+docs {
+Adds a comment to a task as the authenticated member or worker execution.
+}

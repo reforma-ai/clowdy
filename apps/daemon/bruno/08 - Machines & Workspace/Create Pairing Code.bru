@@ -1,0 +1,19 @@
+meta {
+  name: Create Pairing Code
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/v1/pairings
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {}
+}
+
+docs {
+Creates a 10-minute single-use machine pairing code. A client creates a code for itself; a server admin may pass `{ ownerUserId }`.
+}

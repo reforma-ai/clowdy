@@ -1,0 +1,19 @@
+meta {
+  name: Get Machine
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/v1/machines/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{machineId}}
+}
+
+docs {
+Owner only (returns 404 to everyone else). Returns machine capabilities, online state, and workspace access status.
+}

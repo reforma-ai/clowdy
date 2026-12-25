@@ -1,0 +1,26 @@
+meta {
+  name: Inspect Registration Link
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/auth/register/inspect
+  body: json
+  auth: none
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "token": "registration-token"
+  }
+}
+
+docs {
+Inspects a registration link token before completing account creation.
+}

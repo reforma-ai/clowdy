@@ -1,0 +1,24 @@
+meta {
+  name: Transfer Space
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/transfer
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "teamId": "{{teamId}}",
+    "name": "Imported Space",
+    "sourceBackendId": "source-backend-id",
+    "sourceSpaceId": "source-space-id"
+  }
+}
+
+docs {
+Creates a destination Space linked to a transfer provenance (`sourceBackendId`, `sourceSpaceId`) before calling `POST /v1/spaces/:space/import`.
+}

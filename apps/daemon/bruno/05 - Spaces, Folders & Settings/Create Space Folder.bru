@@ -1,0 +1,26 @@
+meta {
+  name: Create Space Folder
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/v1/spaces/:space/folders
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "name": "app",
+    "gitUrl": "https://github.com/org/repo.git"
+  }
+}
+
+docs {
+Space member. Adds a portable folder to the Space. Omit `gitUrl` for a folder mapped locally per machine.
+}

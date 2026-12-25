@@ -1,0 +1,25 @@
+meta {
+  name: List Invitations (Auth)
+  type: http
+  seq: 49
+}
+
+get {
+  url: {{baseUrl}}/auth/invitations?teamId={{teamId}}
+  body: none
+  auth: none
+}
+
+params:query {
+  teamId: {{teamId}}
+}
+
+headers {
+  Origin: {{baseUrl}}
+  Cookie: {{sessionCookie}}
+  x-clowdy-proof: {{browserProof}}
+}
+
+docs {
+Organization admin. Lists Organization invitations via the web console.
+}

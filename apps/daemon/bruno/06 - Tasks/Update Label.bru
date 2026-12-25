@@ -1,0 +1,27 @@
+meta {
+  name: Update Label
+  type: http
+  seq: 15
+}
+
+patch {
+  url: {{baseUrl}}/v1/spaces/:space/labels/:label
+  body: json
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+  label: label-id
+}
+
+body:json {
+  {
+    "name": "Backend API",
+    "color": "#26b5ce"
+  }
+}
+
+docs {
+Member `client` only. Updates a label's name or color.
+}

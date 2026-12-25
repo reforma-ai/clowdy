@@ -1,0 +1,19 @@
+meta {
+  name: Get Attachment Usage
+  type: http
+  seq: 29
+}
+
+get {
+  url: {{baseUrl}}/v1/spaces/:space/task-attachment-usage
+  body: none
+  auth: inherit
+}
+
+params:path {
+  space: {{spaceId}}
+}
+
+docs {
+Returns Organization-wide attachment storage usage (`usedBytes`, `limitBytes`).
+}

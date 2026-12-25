@@ -1,0 +1,26 @@
+meta {
+  name: Ensure Space on Machine
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/v1/machines/:id/spaces/:space/ensure
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{machineId}}
+  space: {{spaceId}}
+}
+
+body:json {
+  {
+    "gitIdentities": {}
+  }
+}
+
+docs {
+Approved `client` principal with workspace + Space access. Provisions Space folders on the remote machine over its workspace tunnel and returns the machine's `projectId`.
+}
