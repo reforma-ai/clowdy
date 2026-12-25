@@ -4,7 +4,6 @@ import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { BackgroundTask, Completed, TaskCanceled, TaskPlaned2 } from '@clowdy/icons/14';
 import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
@@ -14,16 +13,12 @@ import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './Comp
 import styles from './ComposerBanner.module.css';
 
 import type { Run, WorkPlan, WorkPlanStep } from '@clowdy/protocol';
-import type { ComponentType, SVGProps } from 'react';
 
-const STATUS_VIEW: Record<
-    WorkPlanStep['status'],
-    { label: () => string; icon: ComponentType<SVGProps<SVGSVGElement>>; tone: ChipTone }
-> = {
-    completed: { label: m.desktop_conversation_done, icon: Completed, tone: 'success' },
-    in_progress: { label: m.desktop_conversation_in_progress, icon: BackgroundTask, tone: 'primary' },
-    pending: { label: m.desktop_conversation_pending, icon: TaskPlaned2, tone: 'neutral' },
-    cancelled: { label: m.desktop_status_cancelled, icon: TaskCanceled, tone: 'neutral' },
+const STATUS_VIEW: Record<WorkPlanStep['status'], { label: () => string; tone: ChipTone }> = {
+    completed: { label: m.desktop_conversation_done, tone: 'success' },
+    in_progress: { label: m.desktop_conversation_in_progress, tone: 'accent' },
+    pending: { label: m.desktop_conversation_pending, tone: 'neutral' },
+    cancelled: { label: m.desktop_status_cancelled, tone: 'neutral' },
 };
 
 /** A provider's work-progress checklist for the current or latest finished turn. */
@@ -54,7 +49,8 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                         onClick={() => setExpanded(value => !value)}
                                     >
                                         {plan.steps.map(({ id, title, status }, index) => {
-                                            const statusLabel = STATUS_VIEW[status].label();
+                                            const { label, tone } = STATUS_VIEW[status];
+                                            const statusLabel = label();
                                             return (
                                                 <Tooltip
                                                     key={`${index}-${id ?? title}`}
@@ -65,9 +61,13 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                                     content={
                                                         <span className={styles.segmentTip}>
                                                             <span>{title}</span>
-                                                            <span className={styles.segmentTipStatus}>
+                                                            <Chip
+                                                                shape="pill"
+                                                                tone={tone}
+                                                                className={styles.segmentTipStatus}
+                                                            >
                                                                 {statusLabel}
-                                                            </span>
+                                                            </Chip>
                                                         </span>
                                                     }
                                                 >
@@ -90,6 +90,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                         </CollapsibleTrigger>
                         <ComposerBannerList
                             label={title}
+                            interactive={false}
                             header={
                                 plan.explanation ? (
                                     <Text variant="xs" color="secondary">
@@ -99,11 +100,13 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                             }
                         >
                             {plan.steps.map(({ id, title, status, priority, description }, index) => {
-                                const { label, icon: Icon, tone } = STATUS_VIEW[status];
+                                const { label, tone } = STATUS_VIEW[status];
                                 const statusLabel = label();
                                 return (
                                     <GridListItem
                                         key={`${index}-${id ?? title}`}
+                                        plateless="always"
+                                        className={styles.staticStep}
                                         textValue={title}
                                         aria-label={`${title}, ${statusLabel}`}
                                         stacked={Boolean(description)}
@@ -123,7 +126,7 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                         endAffix={
                                             <span className={styles.stepEnd}>
                                                 {priority && <PriorityMark priority={priority} />}
-                                                <Chip shape="pill" tone={tone} icon={<Icon width={14} height={14} />}>
+                                                <Chip shape="pill" tone={tone}>
                                                     {statusLabel}
                                                 </Chip>
                                             </span>

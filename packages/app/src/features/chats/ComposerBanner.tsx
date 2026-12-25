@@ -38,6 +38,7 @@ export function ComposerBannerRows({ children }: { children: ReactNode }) {
 export function ComposerBannerList({
     label,
     header,
+    interactive = true,
     onAction,
     children,
     onDragStart,
@@ -45,6 +46,7 @@ export function ComposerBannerList({
 }: {
     label: string;
     header?: ReactNode;
+    interactive?: boolean;
     onAction?: (id: string) => void;
     children: ReactNode;
     onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
@@ -56,6 +58,7 @@ export function ComposerBannerList({
             <GridList
                 aria-label={label}
                 size="sm"
+                interactive={interactive}
                 className={styles.list}
                 onAction={onAction ? key => onAction(String(key)) : undefined}
             >
