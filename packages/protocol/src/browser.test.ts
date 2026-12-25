@@ -10,6 +10,7 @@ import {
     browserDesktopMessageSchema,
     browserRequestSchema,
     browserResultSchema,
+    safeBrowserError,
 } from './browser';
 
 const valid = {
@@ -232,6 +233,8 @@ describe('the contract', () => {
             BROWSER_ERROR.paused,
             BROWSER_ERROR.userIntervened,
             BROWSER_ERROR.revoked,
+            BROWSER_ERROR.otherChat,
+            BROWSER_ERROR.debuggerUnavailable,
             BROWSER_ERROR.updateRequired,
         ]).toEqual([
             'Ref 12 is stale: the page changed. Read the page again.',
@@ -244,7 +247,24 @@ describe('the contract', () => {
             'The user paused the browser. Ask in chat before continuing.',
             'The user interacted with this tab. Read the current page before continuing.',
             'Browser control was revoked',
+            'This browser tab belongs to another chat',
+            'Browser debugger is unavailable',
             'Update Clowdy to use the browser',
         ]);
+    });
+
+    it('passes through fixed contract errors and masks unknown desktop strings', () => {
+        expect(safeBrowserError(BROWSER_ERROR.otherChat)).toBe(BROWSER_ERROR.otherChat);
+        expect(safeBrowserError(BROWSER_ERROR.debuggerUnavailable)).toBe(BROWSER_ERROR.debuggerUnavailable);
+        expect(safeBrowserError(BROWSER_ERROR.localAttachmentRequired)).toBe(BROWSER_ERROR.localAttachmentRequired);
+        expect(safeBrowserError(BROWSER_ERROR.optionUnavailable)).toBe(BROWSER_ERROR.optionUnavailable);
+        expect(safeBrowserError(BROWSER_ERROR.dialogOpen)).toBe(BROWSER_ERROR.dialogOpen);
+        expect(safeBrowserError(BROWSER_ERROR.staleRef(7), { type: 'click', target: { ref: 7 } })).toBe(
+            BROWSER_ERROR.staleRef(7)
+        );
+        expect(safeBrowserError(BROWSER_ERROR.staleRef(7), { type: 'click', target: { ref: 8 } })).toBe(
+            'Browser action failed'
+        );
+        expect(safeBrowserError('https://private.example/secret')).toBe('Browser action failed');
     });
 });

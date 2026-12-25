@@ -167,7 +167,7 @@ describe('computer_js with the built-in browser turned off', () => {
 describe('the browser tools', () => {
     const run = { id: 'run-1', chatId: 'chat-1' } as never;
 
-    test('the browser tool is gone and computer_js says the browser is off while the switch is off', () => {
+    test('only computer_js is registered and its description reflects the browser switch', () => {
         const { broker } = desktop();
         const off = browserTools(broker, run, undefined, undefined, false, () => false);
         expect(off.map(tool => tool.name)).toEqual(['computer_js']);
@@ -178,22 +178,25 @@ describe('the browser tools', () => {
         expect(withSkill[0]!.description).toContain(OFF);
         expect(withSkill[0]!.description).not.toContain('embedded browser');
         const on = browserTools(broker, run, undefined, undefined, false, () => true);
-        expect(on.map(tool => tool.name)).toEqual(['browser', 'computer_js']);
-        expect(on[1]!.description).toContain('embedded browser');
+        expect(on.map(tool => tool.name)).toEqual(['computer_js']);
+        expect(on[0]!.description).toContain('embedded browser');
     });
 
-    test('a browser tool that a chat already holds refuses when the switch turns off meanwhile', async () => {
+    test('computer_js refuses browser actions as soon as the switch turns off', async () => {
         const { broker, sent } = desktop();
         let enabled = true;
-        const [browser, computer] = browserTools(broker, run, undefined, undefined, false, () => enabled);
-        expect(String(await browser!.execute({ title: 'Read', code: 'return 7' }, signal()))).toContain('7');
+        const [computer] = browserTools(broker, run, undefined, undefined, false, () => enabled);
+        expect(String(await computer!.execute({ title: 'Tabs', code: 'await cua.listTabs()' }, signal()))).toContain(
+            '[]'
+        );
         enabled = false;
-        await expect(browser!.execute({ title: 'Read', code: 'return 7' }, signal())).rejects.toThrow(OFF);
         await expect(computer!.execute({ title: 'Tabs', code: 'await cua.listTabs()' }, signal())).rejects.toThrow(OFF);
         const asked = sent.length;
         enabled = true;
-        expect(String(await browser!.execute({ title: 'Read', code: 'return 8' }, signal()))).toContain('8');
-        expect(sent.length).toBeGreaterThanOrEqual(asked);
+        expect(String(await computer!.execute({ title: 'Tabs', code: 'await cua.listTabs()' }, signal()))).toContain(
+            '[]'
+        );
+        expect(sent.length).toBeGreaterThan(asked);
     });
 });
 
@@ -213,12 +216,12 @@ describe('toolsFor and the system prompt follow the stored switch', () => {
         return { h, run, runs };
     }
 
-    test('the browser tool follows the setting for the next turn, and computer_js stays', async () => {
+    test('toolsFor leaves out the browser MCP tool and computer_js follows the stored switch', async () => {
         const { h, run, runs } = await chatRun();
         const { broker } = desktop();
         const names = () =>
             toolsFor({ ...toolDeps(h.daemon.services), browser: broker }, run, runs.modeOf(run)).map(tool => tool.name);
-        expect(names()).toContain('browser');
+        expect(names()).not.toContain('browser');
         expect(names()).toContain('computer_js');
         h.store.db.query("INSERT INTO app_settings (key, value) VALUES ('browserEnabled', 'false')").run();
         expect(names()).not.toContain('browser');
@@ -228,16 +231,18 @@ describe('toolsFor and the system prompt follow the stored switch', () => {
         )!;
         await expect(computer.execute({ title: 'Tabs', code: 'await cua.listTabs()' }, signal())).rejects.toThrow(OFF);
         h.store.db.query("UPDATE app_settings SET value = 'true' WHERE key = 'browserEnabled'").run();
-        expect(names()).toContain('browser');
+        expect(String(await computer.execute({ title: 'Tabs', code: 'await cua.listTabs()' }, signal()))).toContain(
+            '[]'
+        );
     });
 
-    test('a tool list built while the switch was on refuses once the setting turns off', async () => {
+    test('a computer_js tool built while the switch was on refuses browser actions once the setting turns off', async () => {
         const { h, run, runs } = await chatRun();
         const { broker } = desktop();
         const tools = toolsFor({ ...toolDeps(h.daemon.services), browser: broker }, run, runs.modeOf(run));
-        const browser = tools.find(tool => tool.name === 'browser')!;
+        const computer = tools.find(tool => tool.name === 'computer_js')!;
         h.store.db.query("INSERT INTO app_settings (key, value) VALUES ('browserEnabled', 'false')").run();
-        await expect(browser.execute({ title: 'Read', code: 'return 7' }, signal())).rejects.toThrow(OFF);
+        await expect(computer.execute({ title: 'Tabs', code: 'await cua.listTabs()' }, signal())).rejects.toThrow(OFF);
     });
 
     test('the computer-use prompt does not promise the browser while it is off', () => {

@@ -103,7 +103,7 @@ describe('the MCP server an agent starts', () => {
             access.dispose();
         }
     });
-    test('the browser tool carries its text and only its requested capture through MCP', async () => {
+    test('computer_js delivers captures through the CLI bridge while leaving MCP off without MCP tools', async () => {
         const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aV8AAAAASUVORK5CYII=';
         const broker = new BrowserBroker();
         const connection: BrowserConnection = {
@@ -163,57 +163,34 @@ describe('the MCP server an agent starts', () => {
             actions: [...BROWSER_ACTION_TYPES],
         });
         const runs = { approveSite: async () => true } as unknown as Parameters<typeof browserTools>[2];
-        // With the computer-use skill installed, the first call carries no guide ahead of its result.
         const tools = [
             ...browserTools(broker, { id: 'run-1', chatId: 'chat-1' } as Run, runs, undefined, true),
             computerCleanupTool(),
         ];
         const access = bridge.register(tools, new AbortController().signal);
-        access.setImageCapability(true);
-        const mcp = pipe(access);
+        expect(access.server).toBeUndefined();
+        access.setImageCapability(false);
         try {
-            mcp.send({
-                id: 1,
-                method: 'tools/call',
-                params: {
-                    name: 'browser',
-                    arguments: { title: 'Open page', code: 'await tab.goto("https://example.test/");' },
-                },
-            });
-            await until(() => mcp.received().length === 1, 'first browser result');
-            expect(mcp.received()[0].result.content).toHaveLength(1);
-            mcp.send({
-                id: 2,
-                method: 'tools/call',
-                params: {
-                    name: 'browser',
-                    arguments: { title: 'Capture', code: 'await tab.screenshot(); return "hello";' },
-                },
-            });
-            await until(() => mcp.received().length === 2, 'capture result');
-            expect(mcp.received()[1].result.content).toEqual([
-                { type: 'text', text: 'hello' },
-                { type: 'image', mimeType: 'image/png', data },
-            ]);
-            mcp.send({
-                id: 3,
-                method: 'tools/call',
-                params: {
-                    name: 'browser',
-                    arguments: {
-                        title: 'Two captures',
-                        code: 'const a = await tab.screenshot(); const b = await tab.screenshot(); return [a, b];',
-                    },
-                },
-            });
-            await until(() => mcp.received().length === 3, 'two capture result');
-            expect(mcp.received()[2].result.content).toEqual([
-                { type: 'text', text: '["",""]' },
-                { type: 'image', mimeType: 'image/png', data },
-                { type: 'image', mimeType: 'image/png', data },
-            ]);
-            access.setImageCapability(false);
             const { url, auth } = access.cli!;
+            const browserResponse = await fetch(`${url}/call`, {
+                method: 'POST',
+                headers: { authorization: `Bearer ${auth}` },
+                body: JSON.stringify({
+                    name: 'computer_js',
+                    arguments: {
+                        title: 'Capture',
+                        code: 'await tab.goto("https://example.test/"); await tab.screenshot(); "hello";',
+                    },
+                }),
+            });
+            expect(await browserResponse.json()).toEqual({
+                isError: false,
+                text: 'hello\npage text',
+                content: [
+                    { type: 'text', text: 'hello\npage text' },
+                    { type: 'image', mimeType: 'image/png', data },
+                ],
+            });
             const response = await fetch(`${url}/call`, {
                 method: 'POST',
                 headers: { authorization: `Bearer ${auth}` },
@@ -272,7 +249,6 @@ describe('the MCP server an agent starts', () => {
                 await rm(dirname(cli.imagePath), { recursive: true, force: true });
             }
         } finally {
-            await mcp.finish();
             access.dispose();
             broker.stop();
         }

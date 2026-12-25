@@ -19,6 +19,8 @@ import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { newChatDraftKey } from '../chats/composerDrafts';
+import { setFiles } from '../chats/composerFiles';
 import { press } from '../remote/testing';
 import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
@@ -1632,4 +1634,329 @@ describe('Enrolled machines in one Space', () => {
             }
         }
     );
+
+    it('shows Spinner + target machine name while ensuring, names failed machine in error, and retries that machine', async () => {
+        const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        let rejectEnsure!: (error: Error) => void;
+        let attempts = 0;
+        let provisioned = false;
+        const baseSnapshot = await remoteWrapped.getRootSnapshot();
+        const remoteTransportForTest = overrideTransport(remoteWrapped, {
+            getRootSnapshot: async () =>
+                provisioned ? baseSnapshot : { home: '/home/build', projects: [], spaceLinks: [], cursor: 1 },
+        });
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteTransportForTest,
+        });
+        const baseRequest = bridge.request;
+        bridge.request = (async args => {
+            if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
+                attempts++;
+                if (attempts === 1) {
+                    return await new Promise((_, reject) => {
+                        rejectEnsure = reject;
+                    });
+                }
+                provisioned = true;
+            }
+            return baseRequest(args);
+        }) as BackendsBridge['request'];
+
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.get('enrolled:team:machine_build')?.phase).toBe('ready'));
+            root.ui.forProject(FIXTURE_PROJECT_ID).openDraft([]);
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            const machineTrigger = container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement;
+            expect(machineTrigger).not.toBeNull();
+            await press(machineTrigger);
+            const dockerRow = [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                el.textContent?.includes('Build box')
+            ) as HTMLElement;
+            expect(dockerRow.getAttribute('aria-disabled')).toBeNull();
+            await press(dockerRow);
+            await vi.waitFor(() => expect(attempts).toBe(1));
+
+            const connectingTrigger = container.querySelector(
+                `[aria-label="${m.desktop_connecting_name({ name: 'Build box' })}"]`
+            ) as HTMLButtonElement;
+            expect(connectingTrigger).not.toBeNull();
+            expect(connectingTrigger.textContent).toBe('Build box');
+            expect(connectingTrigger.querySelector('[role="status"]')).not.toBeNull();
+            expect(connectingTrigger.textContent).not.toContain('This Mac');
+
+            await act(async () => {
+                rejectEnsure(
+                    new Error(
+                        'SSH could not verify the Git server on this machine. Verify its host key for the account running Clowdy and try again.'
+                    )
+                );
+            });
+
+            expect(container.textContent).toContain(
+                m.desktop_conversation_couldn_t_prepare_machine({ name: 'Build box' })
+            );
+            expect(container.textContent).toContain('SSH could not verify the Git server on this machine');
+            const setUpGitBtn = [...container.querySelectorAll('button')].find(
+                b => b.textContent === m.desktop_conversation_set_up_git()
+            )!;
+            expect(setUpGitBtn).toBeDefined();
+            await press(setUpGitBtn);
+            expect(root.ui.settingsOpen).toBe(true);
+            expect(root.ui.settingsPage).toBe('source-control');
+            expect(root.ui.settingsDaemonId).toBe('enrolled:team:machine_build');
+
+            const tryAgainBtn = [...container.querySelectorAll('button')].find(
+                b => b.textContent === m.web_try_again()
+            )!;
+            await press(tryAgainBtn);
+            await vi.waitFor(() => expect(attempts).toBe(2));
+            await vi.waitFor(() =>
+                expect(root.ui.forProject(FIXTURE_PROJECT_ID).draftDaemonId).toBe('enrolled:team:machine_build')
+            );
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('keeps machine selector enabled with files, transfers them on device switch, and drops failed ones', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const remoteUpload = vi.spyOn(remoteWrapped, 'uploadAttachment').mockImplementation(async (_prj, file) => {
+            if (file.name === 'drop.png') throw new Error('Too big for remote');
+            return { id: 'att_remote_kept', name: file.name, mediaType: file.type, size: file.size };
+        });
+        const localDelete = vi.spyOn(localTransport, 'deleteAttachment').mockResolvedValue(undefined);
+        const ObservedScreen = observer(Screen);
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([]);
+            const draftKey = `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${ui.draftId!}`;
+            const keptFile = new File(['hello'], 'kept.txt', { type: 'text/plain' });
+            const droppedFile = new File(['img'], 'drop.png', { type: 'image/png' });
+            setFiles(draftKey, [
+                {
+                    key: 'f_kept',
+                    name: 'kept.txt',
+                    mediaType: 'text/plain',
+                    size: 5,
+                    status: 'ready',
+                    source: keptFile,
+                    attachment: { id: 'att_local_1', name: 'kept.txt', mediaType: 'text/plain', size: 5 },
+                },
+                {
+                    key: 'f_drop',
+                    name: 'drop.png',
+                    mediaType: 'image/png',
+                    size: 3,
+                    status: 'ready',
+                    source: droppedFile,
+                    attachment: { id: 'att_local_2', name: 'drop.png', mediaType: 'image/png', size: 3 },
+                },
+            ]);
+            ui.newChatDrafts.updateFiles(ui.draftId!, [
+                {
+                    key: 'f_kept',
+                    name: 'kept.txt',
+                    mediaType: 'text/plain',
+                    size: 5,
+                    status: 'ready',
+                    attachment: { id: 'att_local_1', name: 'kept.txt', mediaType: 'text/plain', size: 5 },
+                },
+                {
+                    key: 'f_drop',
+                    name: 'drop.png',
+                    mediaType: 'image/png',
+                    size: 3,
+                    status: 'ready',
+                    attachment: { id: 'att_local_2', name: 'drop.png', mediaType: 'image/png', size: 3 },
+                },
+            ]);
+
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            const machineTrigger = container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement;
+            expect(machineTrigger.disabled).toBe(false);
+            await press(machineTrigger);
+            const dockerRow = [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                el.textContent?.includes('Build box')
+            ) as HTMLElement;
+            await press(dockerRow);
+
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
+            await vi.waitFor(() => expect(remoteUpload).toHaveBeenCalledTimes(2));
+            await vi.waitFor(() => {
+                const transferred = ui.newChatDrafts.get(ui.draftId!)?.files ?? [];
+                expect(transferred.map(f => f.name)).toEqual(['kept.txt']);
+                expect(transferred[0]?.attachment?.id).toBe('att_remote_kept');
+            });
+            expect(localDelete).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_local_1');
+            expect(localDelete).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_local_2');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('settles transferred draft files after navigating away and preserves restored attachments across rapid device switches', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        let resolveFetch!: (blob: Blob) => void;
+        let transferFetchCount = 0;
+        vi.spyOn(localTransport as import('../../daemon/transport').Transport, 'getAttachment').mockImplementation(
+            (_pid, _id, signal) => {
+                if (signal) return Promise.resolve(new Blob(['data'], { type: 'text/plain' }));
+                transferFetchCount++;
+                return new Promise(resolve => {
+                    resolveFetch = resolve;
+                });
+            }
+        );
+        const deleteLocal = vi.spyOn(localTransport, 'deleteAttachment').mockResolvedValue(undefined);
+        const uploadLocal = vi.spyOn(localTransport, 'uploadAttachment').mockResolvedValue({
+            id: 'att_local_back',
+            name: 'restored.txt',
+            mediaType: 'text/plain',
+            size: 4,
+        });
+        const uploadRemote = vi.spyOn(remoteWrapped, 'uploadAttachment').mockResolvedValue({
+            id: 'att_remote_unused',
+            name: 'restored.txt',
+            mediaType: 'text/plain',
+            size: 4,
+        });
+        const ObservedScreen = observer(Screen);
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(
+                    root.projectBindings(FIXTURE_PROJECT_ID).some(b => b.daemonId === 'enrolled:team:machine_build')
+                ).toBe(true)
+            );
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            ui.openDraft([]);
+            const draftId = ui.draftId!;
+            const draftKey = `${newChatDraftKey(FIXTURE_PROJECT_ID)}:${draftId}`;
+            const restoredAttachment = {
+                id: 'att_restored',
+                name: 'restored.txt',
+                mediaType: 'text/plain',
+                size: 4,
+            };
+            setFiles(draftKey, [
+                {
+                    key: 'f_restored',
+                    name: 'restored.txt',
+                    mediaType: 'text/plain',
+                    size: 4,
+                    status: 'ready',
+                    attachment: restoredAttachment,
+                },
+            ]);
+            ui.newChatDrafts.updateFiles(draftId, [
+                {
+                    key: 'f_restored',
+                    name: 'restored.txt',
+                    mediaType: 'text/plain',
+                    size: 4,
+                    status: 'ready',
+                    attachment: restoredAttachment,
+                },
+            ]);
+
+            await act(async () => {
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+
+            // Switch Local -> Build box (starts fetching restored attachment from Local)
+            await press(container.querySelector('[aria-label="Machine: This Mac"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('Build box')
+                ) as HTMLElement
+            );
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
+            expect(transferFetchCount).toBe(1);
+
+            // Immediately switch Build box -> Local before fetch resolves, then navigate away to a chat
+            await press(container.querySelector('[aria-label="Machine: Build box"]') as HTMLButtonElement);
+            await press(
+                [...document.querySelectorAll('[role="menuitemradio"]')].find(el =>
+                    el.textContent?.includes('This Mac')
+                ) as HTMLElement
+            );
+            await vi.waitFor(() => expect(ui.draftDaemonId).toBeNull());
+            await act(async () => {
+                ui.openChat('cht_remote_1');
+            });
+
+            // Now resolve the original fetch: only the winning draft target (Local) uploads and settles the draft
+            await act(async () => {
+                resolveFetch(new Blob(['data'], { type: 'text/plain' }));
+            });
+
+            await vi.waitFor(() => {
+                const settled = ui.newChatDrafts.get(draftId)?.files ?? [];
+                expect(settled).toHaveLength(1);
+                expect(settled[0]?.attachment?.id).toBe('att_local_back');
+            });
+            expect(uploadRemote).not.toHaveBeenCalled();
+            expect(uploadLocal).toHaveBeenCalledTimes(1);
+            expect(deleteLocal).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, 'att_restored');
+        } finally {
+            root.dispose();
+        }
+    });
 });

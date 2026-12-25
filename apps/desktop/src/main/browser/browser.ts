@@ -671,17 +671,23 @@ export class BrowserViews {
             if (rect) {
                 if (background) this.#hostBackgroundTab(tab, rect.width, rect.height);
                 // Emulated pages have square corners; the compact preview stays rounded, and the normal page meets the toolbar with square top corners.
-                const radius = tab.emulation.viewport && !rect.preview ? 0 : BROWSER_RADIUS;
-                const above = visible && rect.y === this.#bounds?.y && !rect.preview ? radius : 0;
-                tab.mask.setBorderRadius(radius);
+                // Keep the mask radius fixed (setting 0 blanks the child WebContentsView on macOS) and expand the mask past the view when square.
+                const square = Boolean(tab.emulation.viewport && !rect.preview);
+                const margin = square ? BROWSER_RADIUS : 0;
+                const top = square || (visible && rect.y === this.#bounds?.y && !rect.preview) ? BROWSER_RADIUS : 0;
                 tab.container.setBounds({
                     x: background ? 0 : rect.x,
                     y: background ? 0 : rect.y,
                     width: rect.width,
                     height: rect.height,
                 });
-                tab.mask.setBounds({ x: 0, y: -above, width: rect.width, height: rect.height + above });
-                tab.view.setBounds({ x: 0, y: above, width: rect.width, height: rect.viewHeight });
+                tab.mask.setBounds({
+                    x: -margin,
+                    y: -top,
+                    width: rect.width + margin * 2,
+                    height: rect.height + top + margin,
+                });
+                tab.view.setBounds({ x: margin, y: top, width: rect.width, height: rect.viewHeight });
                 tab.emulation.set(tab.emulation.viewport, rect.scale, rect.drawn);
             } else if (!tab.emulation.viewport && (tab.id !== this.#selected || tab.space !== this.#space))
                 // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
@@ -712,8 +718,8 @@ export class BrowserViews {
         );
         const container = new View();
         const mask = new View();
-        // A layer makes the rounded mask apply to the child WebContentsView. Its top
-        // extends above the page, leaving the page's top corners square.
+        // A layer makes the rounded mask apply to the child WebContentsView. Extending the mask
+        // past the view on the top (or all sides when emulated) keeps those corners square.
         mask.setBackgroundBlur(0);
         mask.setBorderRadius(BROWSER_RADIUS);
         container.addChildView(mask);

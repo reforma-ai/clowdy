@@ -4447,5 +4447,9 @@
     "desktop_task_event_run_failed": "failed",
     "desktop_task_event_run_cancelled": "was cancelled",
     "desktop_task_event_run_interrupted": "was interrupted",
-    "desktop_task_events_failed": "Activity did not load"
+    "desktop_task_events_failed": "Activity did not load",
+    "desktop_conversation_couldn_t_prepare_machine": "Couldn’t prepare {name}",
+    "desktop_conversation_set_up_git": "Set up Git",
+    "desktop_conversation_remove_browser_comments_to_switch_device": "Remove browser comments to switch devices",
+    "desktop_conversation_file_dropped_on_device_switch": "Couldn’t move {name} to {device}, so it was removed"
 }

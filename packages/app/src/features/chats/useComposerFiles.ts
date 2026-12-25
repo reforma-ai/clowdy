@@ -17,7 +17,7 @@ import {
     useDraftFiles,
 } from './composerFiles';
 
-import type { ProjectId } from '@clowdy/protocol';
+import type { Attachment, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 /** What a tile says of a file the daemon no longer has. */
@@ -76,6 +76,168 @@ export function addDraftFiles(
     }
     for (const file of added) void uploadDraftFile(targetKey, file.key, file.source!, projectId, transport);
     return { key: targetKey, files: added };
+}
+
+export interface TransferDraftFilesOptions {
+    key: string;
+    targetDeviceName: string;
+    sourceProjectId?: ProjectId;
+    sourceTransport?: Transport;
+    targetProjectId?: ProjectId;
+    targetTransport: Transport;
+    fallbackAttachments?: readonly Attachment[];
+    setHasFiles?: (value: boolean) => void;
+    isStillTarget?: () => boolean;
+}
+
+interface PendingTransferSource {
+    promise: Promise<File>;
+    originProjectId?: ProjectId;
+    originTransport?: Transport;
+    originAttachment?: Attachment;
+    originSent?: boolean;
+}
+
+const pendingTransferSources = new Map<string, PendingTransferSource>();
+
+/**
+ * Moves a new-chat draft's attached files onto a newly selected device by re-uploading local `File`
+ * bytes or fetching bytes from the previous daemon. Files that cannot be transferred are removed from the draft.
+ */
+export async function transferDraftFiles({
+    key,
+    targetDeviceName,
+    sourceProjectId,
+    sourceTransport,
+    targetProjectId,
+    targetTransport,
+    fallbackAttachments,
+    setHasFiles,
+    isStillTarget,
+}: TransferDraftFilesOptions): Promise<void> {
+    const existing = filesOf(key);
+    const current =
+        existing.length > 0
+            ? existing
+            : (fallbackAttachments ?? []).map(
+                  (attachment): DraftFile => ({
+                      key: attachment.id,
+                      name: attachment.name,
+                      mediaType: attachment.mediaType,
+                      size: attachment.size,
+                      status: 'ready',
+                      attachment,
+                  })
+              );
+    if (current.length === 0) return;
+
+    const transfers = current.map(file => {
+        const nextKey = crypto.randomUUID();
+        const inherited = pendingTransferSources.get(file.key);
+        if (inherited) pendingTransferSources.delete(file.key);
+
+        const sourceMeta: PendingTransferSource = inherited ?? {
+            promise: file.source
+                ? Promise.resolve(file.source)
+                : file.attachment && sourceProjectId && sourceTransport
+                  ? sourceTransport
+                        .getAttachment(sourceProjectId, file.attachment.id)
+                        .then(blob => new File([blob], file.name, { type: file.mediaType }))
+                  : Promise.reject(new Error('Missing file source')),
+            originProjectId: sourceProjectId,
+            originTransport: sourceTransport,
+            originAttachment: file.attachment,
+            originSent: file.sent,
+        };
+        // Avoid unhandled rejection logs when a rapid device switch supersedes an already-failing fetch.
+        void sourceMeta.promise.catch(() => undefined);
+        pendingTransferSources.set(nextKey, sourceMeta);
+
+        return {
+            previous: file,
+            sourceMeta,
+            next: {
+                ...file,
+                key: nextKey,
+                status: 'uploading' as const,
+                error: undefined,
+                attachment: undefined,
+            } satisfies DraftFile,
+        };
+    });
+
+    setFiles(
+        key,
+        transfers.map(item => item.next)
+    );
+    setHasFiles?.(true);
+
+    const cleanupOrigin = (sourceMeta: PendingTransferSource) => {
+        if (
+            sourceMeta.originAttachment &&
+            !sourceMeta.originSent &&
+            sourceMeta.originProjectId &&
+            sourceMeta.originTransport
+        ) {
+            void sourceMeta.originTransport
+                .deleteAttachment(sourceMeta.originProjectId, sourceMeta.originAttachment.id)
+                .catch(() => undefined);
+        }
+    };
+
+    await Promise.all(
+        transfers.map(async ({ previous, sourceMeta, next }) => {
+            try {
+                const sourceFile = await sourceMeta.promise;
+
+                if (isStillTarget && !isStillTarget()) return;
+                if (!filesOf(key).some(item => item.key === next.key)) {
+                    if (pendingTransferSources.get(next.key) === sourceMeta) cleanupOrigin(sourceMeta);
+                    return;
+                }
+                if (!targetProjectId) throw new Error('Missing target project');
+
+                const uploaded = await targetTransport.uploadAttachment(targetProjectId, sourceFile);
+                if (isStillTarget && !isStillTarget()) {
+                    void targetTransport.deleteAttachment(targetProjectId, uploaded.id).catch(() => undefined);
+                    return;
+                }
+
+                const patched = patchFile(key, next.key, {
+                    status: 'ready',
+                    error: undefined,
+                    attachment: uploaded,
+                    source: sourceFile,
+                });
+                if (!patched) {
+                    void targetTransport.deleteAttachment(targetProjectId, uploaded.id).catch(() => undefined);
+                    if (pendingTransferSources.get(next.key) === sourceMeta) cleanupOrigin(sourceMeta);
+                    return;
+                }
+
+                cleanupOrigin(sourceMeta);
+            } catch {
+                if (isStillTarget && !isStillTarget()) return;
+                if (!filesOf(key).some(item => item.key === next.key)) {
+                    if (pendingTransferSources.get(next.key) === sourceMeta) cleanupOrigin(sourceMeta);
+                    return;
+                }
+                const remaining = filesOf(key).filter(item => item.key !== next.key);
+                setFiles(key, remaining);
+                setHasFiles?.(remaining.length > 0);
+                releaseFiles([next]);
+                cleanupOrigin(sourceMeta);
+                toast.warning({
+                    message: m.desktop_conversation_file_dropped_on_device_switch({
+                        name: previous.name,
+                        device: targetDeviceName,
+                    }),
+                });
+            } finally {
+                pendingTransferSources.delete(next.key);
+            }
+        })
+    );
 }
 
 /**

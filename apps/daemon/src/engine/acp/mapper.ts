@@ -91,8 +91,6 @@ export interface MapperOptions {
     model?: string;
     /** The tool names the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     toolNames: readonly string[];
-    /** Child sessions retain provider rows because their daemon-owned row belongs to the parent run. */
-    suppressBrowserRows?: boolean;
     /** Child mappers on v1 sub-agent routes keep checklist calls visible instead of dropping parent-scoped plans. */
     suppressPlanRows?: boolean;
     /** Existing run checklist when resuming or continuing across turns so partial native updates preserve state. */
@@ -135,7 +133,7 @@ export class UpdateMapper {
         this.workPlans = suppressPlan ? new NativeWorkPlanTracker(options.initialWorkPlan) : undefined;
         this.tools = new ToolLedger(
             options.toolNames,
-            [...(options.suppressBrowserRows === false ? [] : ['browser']), ...(suppressPlan ? ['plan_update'] : [])],
+            suppressPlan ? ['plan_update'] : [],
             this.workPlans,
             suppressPlan ? options.getWorkPlan : undefined
         );

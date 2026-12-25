@@ -149,7 +149,7 @@ To try the macOS script without a public repository, download `latest-mac.yml` a
 
 ## Daily Dev publication
 
-`release-dev.yml` runs at 06:23 UTC daily and by manual dispatch only. Install the
+`release-dev.yml` runs daily at 06:00 in `America/Montevideo` and by manual dispatch. Install the
 workflow on the default branch: GitHub schedules run there, but checkout explicitly
 selects `next` with full history. Release targets use that checkout's HEAD SHA,
 not the default branch event SHA. Runs serialize independently of Stable and alpha.

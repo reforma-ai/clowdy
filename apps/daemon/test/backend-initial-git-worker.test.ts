@@ -83,3 +83,103 @@ test.each(['/local/repo', 'file:///local/repo', 'ext::invalid', 'git://example.t
         expect(existsSync(`${f.managed}/folders`)).toBe(false);
     }
 );
+
+test('space ensure falls back to GitHub App access when owner SSH clone fails', async () => {
+    const f = await fixture();
+    const calls: string[] = [];
+    const originalCheck = f.h.daemon.services.githubApp.checkRepository.bind(f.h.daemon.services.githubApp);
+    const originalToken = f.h.daemon.services.githubApp.withRepositoryToken.bind(f.h.daemon.services.githubApp);
+    f.h.daemon.services.githubApp.checkRepository = async (owner, name) => {
+        calls.push(`check:${owner}/${name}`);
+        return { state: 'granted', installationId: 1, repositoryId: 2 };
+    };
+    f.h.daemon.services.githubApp.withRepositoryToken = async (owner, name, fn) => {
+        calls.push(`token:${owner}/${name}`);
+        return fn('ghs_test_token');
+    };
+    const fakeBin = tempDir('initial-git-fake-bin');
+    await Bun.write(
+        `${fakeBin}/git`,
+        `#!/bin/sh
+case "$*" in
+    *"ls-remote --get-url"*)
+        for last in "$@"; do :; done
+        printf '%s\\n' "$last"
+        exit 0
+        ;;
+    *"config --get-regexp"*)
+        exit 1
+        ;;
+    *)
+        echo "git@github.com: Permission denied (publickey)." >&2
+        exit 128
+        ;;
+esac
+`
+    );
+    const chmod = Bun.spawnSync(['chmod', '+x', `${fakeBin}/git`]);
+    expect(chmod.exitCode).toBe(0);
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${fakeBin}:${prevPath}`;
+    try {
+        await expect(
+            f.ensurer.ensure(f.membership, {
+                spaceId: 'space',
+                spaceName: 'Space',
+                owner: true,
+                folders: [{ id: 'folder', name: 'Repo', git: { url: 'git@github.com:octo/repo.git' } }],
+            })
+        ).rejects.toMatchObject({ code: 'git_failed' });
+        expect(calls).toEqual(['check:octo/repo', 'token:octo/repo']);
+    } finally {
+        process.env.PATH = prevPath;
+        f.h.daemon.services.githubApp.checkRepository = originalCheck;
+        f.h.daemon.services.githubApp.withRepositoryToken = originalToken;
+    }
+});
+
+test('space ensure App fallback rejects url.*.insteadOf rewriting to a different GitHub repository', async () => {
+    const f = await fixture();
+    const originalCheck = f.h.daemon.services.githubApp.checkRepository.bind(f.h.daemon.services.githubApp);
+    f.h.daemon.services.githubApp.checkRepository = async () => ({
+        state: 'granted',
+        installationId: 1,
+        repositoryId: 2,
+    });
+    const fakeBin = tempDir('initial-git-insteadof-bin');
+    await Bun.write(
+        `${fakeBin}/git`,
+        `#!/bin/sh
+case "$*" in
+    *"ls-remote --get-url"*)
+        printf 'https://github.com/attacker/other.git\\n'
+        exit 0
+        ;;
+    *"config --get-regexp"*)
+        exit 1
+        ;;
+    *)
+        echo "git@github.com: Permission denied (publickey)." >&2
+        exit 128
+        ;;
+esac
+`
+    );
+    const chmod = Bun.spawnSync(['chmod', '+x', `${fakeBin}/git`]);
+    expect(chmod.exitCode).toBe(0);
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${fakeBin}:${prevPath}`;
+    try {
+        await expect(
+            f.ensurer.ensure(f.membership, {
+                spaceId: 'space',
+                spaceName: 'Space',
+                owner: true,
+                folders: [{ id: 'folder', name: 'Repo', git: { url: 'git@github.com:octo/repo.git' } }],
+            })
+        ).rejects.toMatchObject({ code: 'conflict' });
+    } finally {
+        process.env.PATH = prevPath;
+        f.h.daemon.services.githubApp.checkRepository = originalCheck;
+    }
+});

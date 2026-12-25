@@ -439,6 +439,21 @@ export const BROWSER_ERROR = {
     paused: 'The user paused the browser. Ask in chat before continuing.',
     userIntervened: 'The user interacted with this tab. Read the current page before continuing.',
     revoked: 'Browser control was revoked',
+    otherChat: 'This browser tab belongs to another chat',
+    debuggerUnavailable: 'Browser debugger is unavailable',
+    tabUnavailable: 'Browser tab is unavailable',
+    previousPageUnavailable: 'The previous browser page is unavailable',
+    tooManyTabs: 'Too many browser tabs are controlled or waiting to finish',
+    tabBusy: 'Browser tab is busy',
+    dialogOpen: 'A browser dialog is open. Answer it before continuing.',
+    noDialogOpen: 'No browser dialog is open',
+    dialogBusy: 'Browser dialog is busy',
+    unsupportedDialog: 'Unsupported browser dialogs can only be dismissed',
+    promptUnsupported: 'Prompt dialogs are not supported',
+    dialogsNotClosed: 'Browser dialogs did not close',
+    localAttachmentRequired: 'Local pages require an existing selected-file attachment',
+    optionUnavailable: 'Option is not available',
+    tabClosing: 'Browser tab close is still pending',
     /** The daemon or the desktop speaks another version of this contract, or the desktop does not list the action. */
     updateRequired: 'Update Clowdy to use the browser',
     /** The desktop answers it for an action it lists but has not built yet. The broker checks the list first, so a model does not read it. */
@@ -446,3 +461,80 @@ export const BROWSER_ERROR = {
     invalidAction: 'Invalid browser action',
     remoteUnavailable: 'Browser control is unavailable for remote environments',
 } as const;
+
+const SAFE_STATIC_BROWSER_ERRORS: readonly string[] = [
+    BROWSER_ERROR.tabHidden,
+    BROWSER_ERROR.noSelectedPage,
+    BROWSER_ERROR.paused,
+    BROWSER_ERROR.userIntervened,
+    BROWSER_ERROR.updateRequired,
+    BROWSER_ERROR.remoteUnavailable,
+    BROWSER_ERROR.unsupported,
+    BROWSER_ERROR.invalidAction,
+    BROWSER_ERROR.revoked,
+    BROWSER_ERROR.otherChat,
+    BROWSER_ERROR.debuggerUnavailable,
+    BROWSER_ERROR.tabUnavailable,
+    BROWSER_ERROR.previousPageUnavailable,
+    BROWSER_ERROR.tooManyTabs,
+    BROWSER_ERROR.tabBusy,
+    BROWSER_ERROR.dialogOpen,
+    BROWSER_ERROR.noDialogOpen,
+    BROWSER_ERROR.dialogBusy,
+    BROWSER_ERROR.unsupportedDialog,
+    BROWSER_ERROR.promptUnsupported,
+    BROWSER_ERROR.dialogsNotClosed,
+    BROWSER_ERROR.localAttachmentRequired,
+    BROWSER_ERROR.optionUnavailable,
+    BROWSER_ERROR.tabClosing,
+    'The owned blank tab is unavailable',
+    'Blank creation requires a new browser tab',
+    'Invalid blank-tab navigation',
+    'A resumed tab cannot attach a selected page',
+    'A new tab cannot reuse an existing browser lease',
+    'A browser tab is already controlled',
+    'Browser lease is unavailable',
+    'Browser frame inventory is unavailable',
+    'Browser context changed',
+    'Page changed during drag',
+    'Could not inspect drag source',
+    'Native drag and drop is not available for this element.',
+    'Browser cursor is unavailable',
+    'Browser cleanup was uncertain',
+    'Browser object cleanup failed',
+    'Browser space changed',
+    'Browser is closing',
+    'No space is open',
+    'Invalid browser address',
+    'This element does not support text selection',
+    'Secure fields require user input',
+    'Text selection must match exactly once',
+    'Text selection failed',
+];
+
+/** Returns `message` when it is a fixed, page-free contract error for `action`, else `'Browser action failed'`. */
+export function safeBrowserError(message: string, action?: BrowserAction): string {
+    if (SAFE_STATIC_BROWSER_ERRORS.includes(message)) return message;
+    if (action) {
+        const refs = [
+            'ref' in action ? action.ref : undefined,
+            'target' in action && 'ref' in action.target ? action.target.ref : undefined,
+            'from' in action && 'ref' in action.from ? action.from.ref : undefined,
+            'to' in action && 'ref' in action.to ? action.to.ref : undefined,
+        ];
+        for (const ref of refs) {
+            if (
+                typeof ref === 'number' &&
+                [
+                    BROWSER_ERROR.staleRef(ref),
+                    BROWSER_ERROR.missingRef(ref),
+                    BROWSER_ERROR.offscreenRef(ref),
+                    BROWSER_ERROR.disabledRef(ref),
+                    BROWSER_ERROR.hiddenRef(ref),
+                ].includes(message)
+            )
+                return message;
+        }
+    }
+    return 'Browser action failed';
+}

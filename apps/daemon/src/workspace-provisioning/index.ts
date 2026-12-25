@@ -100,10 +100,17 @@ export class WorkspaceProvisioner {
         failureMessage = 'Git could not prepare the workspace'
     ): Promise<string> {
         const env = inheritedEnv();
+        const useAcceptNew = (args[0] === 'clone' || args[0] === 'fetch') && !env.GIT_SSH_COMMAND;
+        if (useAcceptNew && env.HOME) {
+            await mkdir(join(env.HOME, '.ssh'), { recursive: true, mode: 0o700 }).catch(() => undefined);
+        }
         const result = await runProgram('git', ['-c', 'core.hooksPath=', ...args], {
             cwd,
             env: {
                 ...env,
+                ...(useAcceptNew && {
+                    GIT_SSH_COMMAND: 'ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes',
+                }),
                 GIT_ALLOW_PROTOCOL: 'https:ssh',
                 GIT_TERMINAL_PROMPT: '0',
                 GCM_INTERACTIVE: 'never',

@@ -30,6 +30,8 @@ type SavedBrowserTab = {
     space: string;
     cleanup: () => void;
     created: boolean;
+    /** Attached to an existing user tab rather than created or navigated by the chat. */
+    userTab?: boolean;
     backgroundReady?: boolean;
     handoff?: 'pending' | 'done';
     marker?: 'deliverable' | 'handoff';
@@ -79,6 +81,36 @@ export class BrowserAgent {
         this.#tabs.get(key)?.cleanup();
         this.#tabs.delete(key);
         if (this.#lastTabs.get(chat) === tab) this.#lastTabs.delete(chat);
+    }
+
+    /** Returns another owner's saved entry if it can be released after attachment succeeds, or throws if that chat owns or is still using the tab. */
+    #otherOwnerToRelease(
+        chatId: string,
+        view: BrowserViews,
+        tabId: string,
+        ignoreLeaseId?: string
+    ): SavedBrowserTab | undefined {
+        const activeOther = [...this.#leases.values()].some(
+            item => !item.ended && item.chat !== chatId && item.view === view && item.tab === tabId
+        );
+        if (activeOther) throw new Error(BROWSER_ERROR.otherChat);
+        const other = [...this.#tabs.values()].find(
+            owned => owned.chat !== chatId && owned.view === view && owned.tab === tabId
+        );
+        if (!other) return undefined;
+        const active = [...this.#leases.values()].some(
+            item => item.id !== ignoreLeaseId && !item.ended && item.view === view && item.tab === tabId
+        );
+        const quarantined = [...this.#quarantined].some(item => item.view === view && item.tab === tabId);
+        if (
+            !other.userTab ||
+            active ||
+            quarantined ||
+            other.handoff === 'pending' ||
+            this.#closing.has(this.#tabKey(other.chat, tabId))
+        )
+            throw new Error(BROWSER_ERROR.otherChat);
+        return other;
     }
 
     /** Close only this chat's explicitly created tab after all control resources have detached. */
@@ -708,9 +740,9 @@ export class BrowserAgent {
         if (lease?.dialog) {
             this.#check(lease, lease.epoch);
             if (request.action.type === 'logs') return this.#result(lease, this.#readLogs(lease, request.action));
-            throw new Error('A browser dialog is open. Answer it before continuing.');
+            throw new Error(BROWSER_ERROR.dialogOpen);
         }
-        if (this.#dialogWaiters.has(request.leaseId)) throw new Error('Browser tab is busy');
+        if (this.#dialogWaiters.has(request.leaseId)) throw new Error(BROWSER_ERROR.tabBusy);
         let notify!: () => void;
         const opened = new Promise<'dialog'>(resolve => {
             notify = () => resolve('dialog');
@@ -807,6 +839,9 @@ export class BrowserAgent {
         let lease = this.#leases.get(request.leaseId);
         const createdLease = !lease;
         let completedHandoff = false;
+        let pendingTabOwner:
+            | { previous: SavedBrowserTab | undefined; newTab: boolean; attachSelected: boolean; tabId?: string }
+            | undefined;
         if (
             request.action.type === 'open' &&
             request.action.blank &&
@@ -832,12 +867,11 @@ export class BrowserAgent {
         if (lease && request.action.type === 'open' && activate) view.selectAgentTab(lease.tab, lease.space);
         if (!lease) {
             if (request.action.type !== 'open') throw new Error('Browser lease is unavailable');
-            if (this.#leases.size + this.#quarantined.size >= 16)
-                throw new Error('Too many browser tabs are controlled or waiting to finish');
+            if (this.#leases.size + this.#quarantined.size >= 16) throw new Error(BROWSER_ERROR.tooManyTabs);
             const requestedTab = request.action.tabId;
             const closingTab = requestedTab ?? this.#lastTabs.get(request.chatId);
             if (!request.action.newTab && closingTab && this.#closing.has(this.#tabKey(request.chatId, closingTab)))
-                throw new Error('Browser tab close is still pending');
+                throw new Error(BROWSER_ERROR.tabClosing);
             const previous = request.action.newTab ? undefined : this.#savedTab(request.chatId, request.action.tabId);
             const last = this.#savedTab(request.chatId);
             if (request.action.newTab && last?.handoff === 'pending') throw new Error(BROWSER_ERROR.paused);
@@ -847,15 +881,9 @@ export class BrowserAgent {
                 !request.action.tabId &&
                 (!previous || previous.view !== view || previous.space !== request.spaceId)
             )
-                throw new Error('The previous browser page is unavailable');
+                throw new Error(BROWSER_ERROR.previousPageUnavailable);
             completedHandoff = previous?.handoff === 'done';
-            if (
-                requestedTab &&
-                [...this.#tabs.values()].some(
-                    owned => owned.chat !== request.chatId && owned.view === view && owned.tab === requestedTab
-                )
-            )
-                throw new Error('This browser tab belongs to another chat');
+            if (requestedTab) this.#otherOwnerToRelease(request.chatId, view, requestedTab);
             const tab = view.agentTab(
                 request.spaceId,
                 request.action.tabId ??
@@ -864,7 +892,7 @@ export class BrowserAgent {
                 activate,
                 request.action.resume || !!request.action.tabId
             );
-            if (requestedTab && tab.id !== requestedTab) throw new Error('Browser tab is unavailable');
+            if (requestedTab && tab.id !== requestedTab) throw new Error(BROWSER_ERROR.tabUnavailable);
             if (
                 request.action.navigateSelected &&
                 (!previous?.created ||
@@ -874,19 +902,14 @@ export class BrowserAgent {
             )
                 throw new Error('The owned blank tab is unavailable');
             if ([...this.#quarantined].some(item => item.contents === tab.contents))
-                throw new Error('Browser debugger is unavailable');
-            if (
-                [...this.#tabs.values()].some(
-                    owned => owned.chat !== request.chatId && owned.view === view && owned.tab === tab.id
-                )
-            )
-                throw new Error('This browser tab belongs to another chat');
+                throw new Error(BROWSER_ERROR.debuggerUnavailable);
+            this.#otherOwnerToRelease(request.chatId, view, tab.id);
             if (request.action.tabId && tab.contents.getURL().startsWith('file:') && !previous?.local)
-                throw new Error('Local pages require an existing selected-file attachment');
+                throw new Error(BROWSER_ERROR.localAttachmentRequired);
             // A page drawn at a chosen size is carried by the tab's own debugger session. That session makes room for this lease's, and the size goes through the new one.
             view.lendDebugger?.(tab.id);
             try {
-                if (tab.contents.debugger.isAttached()) throw new Error('Browser debugger is unavailable');
+                if (tab.contents.debugger.isAttached()) throw new Error(BROWSER_ERROR.debuggerUnavailable);
                 tab.contents.debugger.attach('1.3');
             } catch (error) {
                 view.restoreEmulation?.(tab.id);
@@ -972,24 +995,12 @@ export class BrowserAgent {
                 },
             });
             this.#leases.set(request.leaseId, lease);
-            const saved = this.#savedTab(request.chatId, tab.id);
-            saved?.cleanup();
-            const forget = () => {
-                this.#forgetTab(request.chatId, tab.id);
+            pendingTabOwner = {
+                previous,
+                newTab: !!request.action.newTab,
+                attachSelected: !!request.action.attachSelected,
+                tabId: request.action.tabId,
             };
-            tab.contents.once('destroyed', forget);
-            this.#tabs.set(this.#tabKey(request.chatId, tab.id), {
-                chat: request.chatId,
-                view,
-                tab: tab.id,
-                space: request.spaceId,
-                cleanup: () => tab.contents.off('destroyed', forget),
-                created: !!request.action.newTab || !!saved?.created,
-                ...(saved?.backgroundReady && { backgroundReady: true }),
-                ...(saved?.local && { local: saved.local }),
-                ...(saved?.marker && { marker: saved.marker }),
-            });
-            this.#lastTabs.set(request.chatId, tab.id);
             this.bind(view);
             view.agentChanged();
             if (typeof tab.contents.debugger.on === 'function') {
@@ -1014,13 +1025,44 @@ export class BrowserAgent {
             if (request.action.type === 'open' && !this.#canAct(lease))
                 await this.#waitForVisibility(lease, epoch, 3000);
             this.#check(lease, epoch);
+            if (pendingTabOwner) {
+                const previousOwner = this.#otherOwnerToRelease(lease.chat, lease.view, lease.tab, lease.id);
+                if (previousOwner) this.#forgetTab(previousOwner.chat, lease.tab);
+                const saved = this.#savedTab(lease.chat, lease.tab);
+                saved?.cleanup();
+                const chat = lease.chat;
+                const tabId = lease.tab;
+                const forget = () => {
+                    this.#forgetTab(chat, tabId);
+                };
+                lease.contents.once('destroyed', forget);
+                const created = pendingTabOwner.newTab || !!saved?.created;
+                const userTab =
+                    !created &&
+                    (saved
+                        ? !!saved.userTab
+                        : pendingTabOwner.attachSelected || (!!pendingTabOwner.tabId && !pendingTabOwner.previous));
+                this.#tabs.set(this.#tabKey(lease.chat, lease.tab), {
+                    chat: lease.chat,
+                    view: lease.view,
+                    tab: lease.tab,
+                    space: lease.space,
+                    cleanup: () => lease.contents.off('destroyed', forget),
+                    created,
+                    ...(userTab && { userTab: true }),
+                    ...(saved?.backgroundReady && { backgroundReady: true }),
+                    ...(saved?.local && { local: saved.local }),
+                    ...(saved?.marker && { marker: saved.marker }),
+                });
+                this.#lastTabs.set(lease.chat, lease.tab);
+            }
             const saved = this.#savedTab(lease.chat, lease.tab);
             if (saved && lease.view.agentVisible(lease.tab, lease.space)) saved.backgroundReady = true;
         } catch (error) {
             if (createdLease) this.end(lease.id);
             throw error;
         }
-        if (lease.running) throw new Error('Browser tab is busy');
+        if (lease.running) throw new Error(BROWSER_ERROR.tabBusy);
         lease.running = true;
         lease.navigating = request.action.type === 'open' || request.action.type === 'navigate';
         lease.objects = { group: `clowdy:${request.leaseId}:${request.actionId}`, sessions: new Set() };

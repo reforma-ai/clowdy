@@ -4,7 +4,7 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 ## Decisions
 
-- Publish the current head of `next` once a day at 06:23 UTC and on demand. Build OTA bundles and Linux x64 and arm64 packages. Skip repeat runs of the same revision and keep the alpha backend deployment independent.
+- Publish the current head of `next` once a day at 06:00 in `America/Montevideo` and on demand. Build OTA bundles and Linux x64 and arm64 packages. Skip repeat runs of the same revision and keep the alpha backend deployment independent.
 - Keep Stable as the default. Dev uses a dedicated signing key and the `ota-dev` desktop feed. Linux packages use a separate moving `server-dev` announcement and immutable `server-dev-<version>` prereleases. A host or SSH bootstrap can find the latest Dev Linux package even when desktop OTA is ineligible. Both moving feeds use signed `manifest.json`. A release source has an optional `channel: 'dev'`. Its absence means Stable and preserves existing installations. Neither signing key is available to the build step.
 - Use the count of all commits reachable from the release commit for new bundles in both channels. A later Stable merge containing a published Dev commit can advance past it. Preserve existing immutable releases and their manifests. The desktop must never start a lower bundle against a database left by a newer daemon.
 - Keep the current shell compatibility gate. An incompatible change can still publish Linux packages. A compatible desktop shell must include the selector and public key once through the existing regular release process. The scheduled workflow never builds or publishes a desktop shell.

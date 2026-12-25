@@ -144,15 +144,15 @@ export interface NewChatDraft {
     readonly taskId?: string;
 }
 
+/** Browser captures and draft comments belong to the daemon's annotation journal where they started. */
+export function hasAnnotationDraftContent(draft?: NewChatDraft): boolean {
+    return Boolean(draft?.annotations?.length || draft?.annotationEdit || draft?.annotationCaptures?.length);
+}
+
 /** Uploads and captures belong to the device on which they started. */
 export function hasDeviceDraftContent(draft?: NewChatDraft): boolean {
     return Boolean(
-        draft?.annotations?.length ||
-            draft?.annotationEdit ||
-            draft?.annotationCaptures?.length ||
-            draft?.files?.length ||
-            draft?.attachments?.length ||
-            draft?.hasFiles
+        hasAnnotationDraftContent(draft) || draft?.files?.length || draft?.attachments?.length || draft?.hasFiles
     );
 }
 

@@ -185,7 +185,7 @@ export class V1Subagents {
                 const prompt = typeof fields.prompt === 'string' ? fields.prompt : notice.task;
                 const description = typeof fields.description === 'string' ? fields.description : undefined;
                 child = {
-                    mapper: new UpdateMapper({ ...this.options, suppressBrowserRows: false, suppressPlanRows: false }),
+                    mapper: new UpdateMapper({ ...this.options, suppressPlanRows: false }),
                     name: notice.name || 'Sub-agent',
                     parent,
                     call: notice.toolCallId,

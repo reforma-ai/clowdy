@@ -4599,5 +4599,9 @@
     "desktop_task_event_run_failed": "ошибка",
     "desktop_task_event_run_cancelled": "работа отменена",
     "desktop_task_event_run_interrupted": "работа прервана",
-    "desktop_task_events_failed": "Не удалось загрузить историю действий"
+    "desktop_task_events_failed": "Не удалось загрузить историю действий",
+    "desktop_conversation_couldn_t_prepare_machine": "Не удалось подготовить {name}",
+    "desktop_conversation_set_up_git": "Настроить Git",
+    "desktop_conversation_remove_browser_comments_to_switch_device": "Удалите комментарии браузера, чтобы сменить устройство",
+    "desktop_conversation_file_dropped_on_device_switch": "Не удалось перенести {name} на {device}, файл удалён из черновика"
 }

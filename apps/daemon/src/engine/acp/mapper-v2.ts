@@ -146,7 +146,7 @@ export class UpdateMapperV2 {
         this.workPlans = suppressPlan ? new NativeWorkPlanTracker(options.initialWorkPlan) : undefined;
         this.tools = new ToolLedger(
             options.toolNames,
-            [...(options.suppressBrowserRows === false ? [] : ['browser']), ...(suppressPlan ? ['plan_update'] : [])],
+            suppressPlan ? ['plan_update'] : [],
             this.workPlans,
             suppressPlan ? options.getWorkPlan : undefined
         );
