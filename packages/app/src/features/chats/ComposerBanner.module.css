@@ -76,9 +76,7 @@
     height: var(--spacing-4);
     border-radius: var(--radius-full);
     background-color: var(--color-light-300);
-    transition:
-        background-color var(--transition-duration-fast) ease-out,
-        transform var(--transition-duration-fast) ease-out;
+    transition: background-color var(--transition-duration-fast) ease-out;
 }
 
 :global(.dark) .segment {
@@ -90,7 +88,7 @@
 }
 
 .segmentHit[data-status='in_progress'] .segment {
-    background-color: var(--color-primary);
+    background-color: var(--color-accent);
 }
 
 .segmentHit[data-status='cancelled'] .segment {
@@ -104,10 +102,6 @@
 }
 
 @media (hover: hover) {
-    .segmentHit:hover .segment {
-        transform: scaleY(1.35);
-    }
-
     .header[data-has-action]:has(.segments):has(.headerAction:hover) .disclosure {
         background-color: var(--clowdy-button-bg--hover);
     }
@@ -115,20 +109,51 @@
 
 .segmentTip {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--spacing-sm);
 }
 
+/* Status pills inside the inverted tooltip surface need explicit contrast in both themes. */
 .segmentTipStatus {
     flex-shrink: 0;
-    white-space: nowrap;
-    opacity: 0.7;
+    margin-block: calc(-1 * var(--spacing-2));
+    --clowdy-chip-bg: color-mix(in oklab, var(--color-tooltip-foreground) 16%, transparent);
+    --clowdy-chip-color: color-mix(in oklab, var(--color-tooltip-foreground) 80%, transparent);
+}
+
+.segmentTipStatus[data-tone='success'] {
+    --clowdy-chip-bg: var(--color-success-a30);
+    --clowdy-chip-color: var(--color-success-200);
+}
+
+.segmentTipStatus[data-tone='accent'] {
+    --clowdy-chip-bg: var(--color-accent-a30);
+    --clowdy-chip-color: var(--color-accent-200);
+}
+
+:global(.dark) .segmentTipStatus {
+    --clowdy-chip-bg: color-mix(in oklab, var(--color-tooltip-foreground) 10%, transparent);
+    --clowdy-chip-color: color-mix(in oklab, var(--color-tooltip-foreground) 72%, transparent);
+}
+
+:global(.dark) .segmentTipStatus[data-tone='success'] {
+    --clowdy-chip-bg: var(--color-success-a15);
+    --clowdy-chip-color: var(--color-success-700);
+}
+
+:global(.dark) .segmentTipStatus[data-tone='accent'] {
+    --clowdy-chip-bg: var(--color-accent-a15);
+    --clowdy-chip-color: var(--color-accent-600);
 }
 
 /* The label sits 8px inside the hover plate, which is 4px inside the banner. */
 .list {
     --clowdy-listbox-item-padding-inline: var(--spacing-md);
     --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
+}
+
+.staticStep {
+    cursor: default;
 }
 
 .agentRows {

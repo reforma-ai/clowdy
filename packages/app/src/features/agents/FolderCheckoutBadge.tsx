@@ -7,6 +7,7 @@ import { type BranchComparison, BranchPullRequestBadge } from './BranchPullReque
 import type { ProjectFolder, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { BranchPullRequestKey } from '../changes/branchPullRequests';
+import type { ComparisonAheadMenuTarget } from './ComparisonAheadMenu';
 
 /** Use the Source Control comparison, including on daemons that omit it from the worktree list. */
 export function FolderCheckoutBadge({
@@ -16,6 +17,7 @@ export function FolderCheckoutBadge({
     folder,
     transport,
     worktree,
+    aheadMenu,
 }: {
     branchKey?: BranchPullRequestKey;
     className?: string;
@@ -23,6 +25,7 @@ export function FolderCheckoutBadge({
     folder: ProjectFolder;
     transport: Transport;
     worktree?: BranchComparison;
+    aheadMenu?: ComparisonAheadMenuTarget;
 }) {
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
     const [comparison, setComparison] = useState<BranchComparison | null>();
@@ -103,6 +106,7 @@ export function FolderCheckoutBadge({
                 visible
                 crossWorktree={false}
                 worktree={current ?? undefined}
+                aheadMenu={aheadMenu}
             />
         </>
     );

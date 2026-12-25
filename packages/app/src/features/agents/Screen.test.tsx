@@ -3018,6 +3018,224 @@ describe('a chat that works in a worktree', () => {
         expect(reads.mock.calls.filter(([, , name]) => name === 'feature/current')).toHaveLength(1);
     });
 
+    it('opens a lazy Push, GitHub, and Merge into branch menu from the worktree ahead badge', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const folderId = workspace.folderId;
+        const folderPath = data.projects
+            .find(project => project.id === FIXTURE_PROJECT_ID)!
+            .folders.find(folder => folder.id === folderId)!.path;
+        const branch = workspace.branch!;
+        data.branchPullRequests = { [folderPath]: { [branch]: [] } };
+        data.pullRequests = { [folderPath]: { worktree: 'none' } };
+
+        const transport = new FixtureTransport({
+            data,
+            gitWrites: { remote: 'ahead' },
+        });
+        const readWorktrees = transport.getProjectWorktrees.bind(transport);
+        vi.spyOn(transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(folder => ({
+                ...folder,
+                worktrees: folder.worktrees.map(tree =>
+                    tree.path === workspace.path
+                        ? { ...tree, comparisonAhead: { base: 'origin/main', count: 2 } }
+                        : tree
+                ),
+            }))
+        );
+        const statusReads = vi.spyOn(transport, 'getGitStatus');
+        const originalPr = transport.getGitPullRequest.bind(transport);
+        const prReads = vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalPr(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+        const pushSpy = vi.spyOn(transport, 'pushGit');
+        const createPrSpy = vi.spyOn(transport, 'createGitPullRequest');
+
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().setGroupByWorktree(true);
+        });
+
+        const cardKey = chatWorktreeKey(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!)!;
+        const aheadButton = () => rowOf(cardKey).querySelector<HTMLButtonElement>('button[data-comparison-ahead]');
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+
+        // Sidebar rows do not fetch full git status or PR creation metadata while closed.
+        expect(statusReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id)).toHaveLength(0);
+        expect(prReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id)).toHaveLength(0);
+
+        await press(aheadButton()!);
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBeNull());
+        // Opening the pill does not collapse the worktree card.
+        expect(rowOf(FIXTURE_WORKSPACE_CHAT_ID)).not.toBeNull();
+        expect(
+            statusReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id).length
+        ).toBeGreaterThan(0);
+        expect(prReads.mock.calls.filter(([, place]) => place?.workspaceId === workspace.id).length).toBeGreaterThan(0);
+
+        expect(menuItem('Push origin').textContent).toContain('2 commits');
+        await vi.waitFor(() => expect(menuItem('GitHub')).toBeDefined());
+        expect(menuItem(m.desktop_git_merge_into_branch())).toBeDefined();
+        expect(document.body.querySelector('[role="menuitem"][data-key="fetch"]')).toBeNull();
+        expect(document.body.querySelector('[role="menuitem"][data-key="pull"]')).toBeNull();
+        expect(document.body.querySelector('[role="menuitem"][data-key="merge-from"]')).toBeNull();
+
+        await press(menuItem('Push origin'));
+        await vi.waitFor(() => expect(pushSpy).toHaveBeenCalledOnce());
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+
+        // Re-opening after pushing shows Push origin disabled, and GitHub submenu actions work.
+        await press(aheadButton()!);
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBe('true'));
+        await act(async () => {
+            menuItem('GitHub').dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+            );
+        });
+        await vi.waitFor(() => expect(menuItem('Generate PR')).toBeDefined());
+        expect(menuItem('Create PR on GitHub')).toBeDefined();
+        await press(menuItem('Generate PR'));
+        await vi.waitFor(() => expect(createPrSpy).toHaveBeenCalledOnce());
+
+        // Re-opening and choosing Merge into branch opens the branch merge dialog.
+        await press(aheadButton()!);
+        await vi.waitFor(() =>
+            expect(menuItem(m.desktop_git_merge_into_branch()).getAttribute('aria-disabled')).toBeNull()
+        );
+        await press(menuItem(m.desktop_git_merge_into_branch()));
+        await vi.waitFor(() =>
+            expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(`Merge ${branch} into`)
+        );
+    });
+
+    it('supports keyboard navigation and resets menu state when the ahead badge disappears', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const folderId = workspace.folderId;
+        const folderPath = data.projects
+            .find(project => project.id === FIXTURE_PROJECT_ID)!
+            .folders.find(folder => folder.id === folderId)!.path;
+        const branch = workspace.branch!;
+        data.branchPullRequests = { [folderPath]: { [branch]: [] } };
+        data.pullRequests = { [folderPath]: { worktree: 'none' } };
+
+        const transport = new FixtureTransport({
+            data,
+            gitWrites: { remote: 'ahead' },
+        });
+        let comparisonAhead: { base: string; count: number } | undefined = { base: 'origin/main', count: 2 };
+        const readWorktrees = transport.getProjectWorktrees.bind(transport);
+        vi.spyOn(transport, 'getProjectWorktrees').mockImplementation(async (...args) =>
+            (await readWorktrees(...args)).map(folder => ({
+                ...folder,
+                worktrees: folder.worktrees.map(tree =>
+                    tree.path === workspace.path ? { ...tree, comparisonAhead } : tree
+                ),
+            }))
+        );
+
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().setGroupByWorktree(true);
+        });
+
+        const cardKey = chatWorktreeKey(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!)!;
+        const aheadButton = () => rowOf(cardKey).querySelector<HTMLButtonElement>('button[data-comparison-ahead]');
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+
+        await act(async () => {
+            aheadButton()!.focus();
+            aheadButton()!.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+            );
+            aheadButton()!.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true }));
+            aheadButton()!.click();
+        });
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBeNull());
+        await act(async () => {
+            document.activeElement?.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+            );
+        });
+        expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
+        expect(rowOf(cardKey).getAttribute('data-open')).toBe('true');
+
+        // Removing the ahead count while open closes the menu and clears data-open so it stays closed if count returns.
+        comparisonAhead = undefined;
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folderId));
+        await vi.waitFor(() => expect(aheadButton()).toBeNull());
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+        expect(rowOf(cardKey).getAttribute('data-open')).toBeNull();
+
+        comparisonAhead = { base: 'origin/main', count: 2 };
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folderId));
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    });
+
+    it('opens the lazy branch menu from the main checkout ahead badge', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const folder = data.projects.find(project => project.id === FIXTURE_PROJECT_ID)!.folders[0];
+        const branch = data.git[folder.path].branch!;
+        data.branchPullRequests = { [folder.path]: { [branch]: [] } };
+        data.pullRequests = { [folder.path]: { checkout: 'none', worktree: 'open' } };
+
+        const transport = new FixtureTransport({
+            data,
+            gitWrites: { remote: 'ahead' },
+        });
+        const originalStatus = transport.getGitStatus.bind(transport);
+        const statusReads = vi.spyOn(transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const status = await originalStatus(projectId, place);
+            if (!place?.workspaceId && status.isRepository && status.base.state === 'ready') {
+                return { ...status, base: { ...status.base, ahead: 3 } };
+            }
+            return status;
+        });
+        const originalPr = transport.getGitPullRequest.bind(transport);
+        vi.spyOn(transport, 'getGitPullRequest').mockImplementation(async (...args) => {
+            const info = await originalPr(...args);
+            return info.isRepository ? { ...info, gitHubCreate: true } : info;
+        });
+
+        act(() => reactRoot.unmount());
+        store.dispose();
+        reactRoot = createRoot(container);
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().setGroupByWorktree(true);
+        });
+
+        const aheadButton = () =>
+            rowOf(worktreeKey(folder.id, folder.path))?.querySelector<HTMLButtonElement>(
+                'button[data-comparison-ahead]'
+            );
+        await vi.waitFor(() => expect(aheadButton()).not.toBeNull());
+        const readsForMain = () =>
+            statusReads.mock.calls.filter(([, place]) => place?.folderId === folder.id && !place?.workspaceId).length;
+        const before = readsForMain();
+
+        await press(aheadButton()!);
+        await vi.waitFor(() => expect(menuItem('Push origin').getAttribute('aria-disabled')).toBeNull());
+        expect(readsForMain()).toBeGreaterThan(before);
+        await vi.waitFor(() => expect(menuItem('GitHub')).toBeDefined());
+        expect(menuItem(m.desktop_git_merge_into_branch())).toBeDefined();
+    });
+
     it('hides finished cross-worktree thread placeholders when completed threads are hidden unless open', async () => {
         await restart();
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;

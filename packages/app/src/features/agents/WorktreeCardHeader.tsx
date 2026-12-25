@@ -100,6 +100,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     const contextTransport = usePlaceTransport({ projectId: project.id });
     const cardTransport = card.transport ?? contextTransport;
     const [archiveOpen, setArchiveOpen] = useState(false);
+    const [aheadMenuOpen, setAheadMenuOpen] = useState(false);
     const rowRef = useRef<HTMLDivElement>(null);
     const contextMenu = useRowContextMenu({ rowSelector: '[role="row"][data-key]' });
     const secondaryReady = typeof root.secondaryDataReady === 'boolean' ? root.secondaryDataReady : true;
@@ -161,6 +162,31 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         event.stopPropagation();
         contextMenu.areaProps.onContextMenu(event);
     };
+    const aheadMenu =
+        cardAvailable && daemonConnected && !card.missing
+            ? {
+                  projectId: project.id,
+                  folder: card.folder,
+                  transport: cardTransport,
+                  main: card.main,
+                  workspace: card.main
+                      ? undefined
+                      : (card.workspace ??
+                        (card.actual?.workspaceId
+                            ? {
+                                  id: card.actual.workspaceId,
+                                  folderId: card.folder.id,
+                                  path: card.path,
+                                  branch: card.branch,
+                                  managed: card.actual.managed,
+                                  ready: true,
+                              }
+                            : undefined)),
+                  worktreePath: card.main ? undefined : card.path,
+                  checkoutBranch: card.group?.worktrees.find(tree => tree.main)?.branch,
+                  onOpenChange: setAheadMenuOpen,
+              }
+            : undefined;
     return (
         <GroupHeader
             ref={rowRef}
@@ -191,7 +217,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
             className={styles.worktreeHeader}
             data-missing={card.missing || undefined}
             data-pending={card.pending || undefined}
-            data-open={contextMenu.isOpen || archiveOpen || undefined}
+            data-open={contextMenu.isOpen || archiveOpen || aheadMenuOpen || undefined}
             onContextMenu={openContextMenu}
             render={props => <div {...props} onKeyDownCapture={contextMenu.areaProps.onKeyDown} />}
             endAffix={
@@ -282,6 +308,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             folder={card.folder}
                             transport={cardTransport}
                             worktree={card.actual}
+                            aheadMenu={aheadMenu}
                         />
                     ) : (
                         <BranchPullRequestBadge
@@ -290,6 +317,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             visible
                             crossWorktree={false}
                             worktree={card.missing ? undefined : card.actual}
+                            aheadMenu={aheadMenu}
                         />
                     )}
                 </RowControls>

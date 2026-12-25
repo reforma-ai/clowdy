@@ -304,7 +304,11 @@ describe('ConversationView, the live line', () => {
         expect(group()?.textContent).toContain('Run tests');
         expect(group()?.textContent).toContain('Verify build');
         expect(group()?.textContent).toContain('Check mapper and UI specs');
-        expect(group()?.querySelector('[role="img"][aria-label]')).not.toBeNull();
+        expect(group()?.querySelector('[role="grid"] [role="img"][aria-label]')).not.toBeNull();
+        expect(group()?.querySelector('[role="grid"]')?.hasAttribute('data-interactive')).toBe(false);
+        const expandedPills = [...(group()?.querySelectorAll<HTMLElement>('[role="grid"] [data-shape="pill"]') ?? [])];
+        expect(expandedPills.map(pill => pill.dataset.tone)).toEqual(['accent', 'neutral']);
+        expect(expandedPills.every(pill => pill.querySelector('svg') === null)).toBe(true);
     });
 
     it('keeps the checklist visible after the run finishes without duplicating child-agent status', async () => {
@@ -371,9 +375,11 @@ describe('ConversationView, the live line', () => {
             segments[0]?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
         });
         await vi.waitFor(() => {
-            const tip = document.querySelector('[role="tooltip"]')?.textContent;
-            expect(tip).toContain('Run the integration checks');
-            expect(tip).toContain(m.desktop_conversation_done());
+            const tip = document.querySelector('[role="tooltip"]');
+            expect(tip?.textContent).toContain('Run the integration checks');
+            const tipPill = tip?.querySelector<HTMLElement>('[data-shape="pill"]');
+            expect(tipPill?.textContent).toBe(m.desktop_conversation_done());
+            expect(tipPill?.dataset.tone).toBe('success');
         });
 
         await draw({

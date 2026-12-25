@@ -177,14 +177,17 @@ export class RemoteActions {
     }
 
     /** Push only the branch and commit the menu offered, and never queue behind another write. */
-    push(target: { branch: string; commit: string }): Promise<RemoteOutcome> {
+    push(
+        target: { branch: string; commit: string },
+        { report = true }: { report?: boolean } = {}
+    ): Promise<RemoteOutcome> {
         if (this.busy) return Promise.resolve(this.#switching('push'));
 
         const { key } = this.facts;
         return this.#track(
             { id: 'push' },
             enqueueRepoAction(this.transport, key.projectId, key.folderId, () =>
-                this.#perform('push', () => this.transport.pushGit(key.projectId, placeRef(key), target), true)
+                this.#perform('push', () => this.transport.pushGit(key.projectId, placeRef(key), target), report)
             )
         );
     }

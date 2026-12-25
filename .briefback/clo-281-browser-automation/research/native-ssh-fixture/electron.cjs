@@ -1,0 +1,230 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { X509Certificate } = require('node:crypto');
+const { lookup } = require('node:dns/promises');
+const { readFileSync } = require('node:fs');
+const { createServer: createHttpServer } = require('node:http');
+const { createConnection, createServer } = require('node:net');
+const path = require('node:path');
+const { app, BrowserWindow, session } = require('electron');
+
+const root = process.env.CLO932_DIR;
+assert(root && path.isAbsolute(root));
+const { BrowserViews, installBrowserPermissions } = require(path.join(root, 'views.cjs'));
+const { BrowserAgent } = require(path.join(root, 'agent.cjs'));
+const name = process.env.CLO932_NAME;
+const port = Number(process.env.CLO932_HTTP);
+const tlsPort = Number(process.env.CLO932_TLS);
+const origin = `http://localhost:${port}`;
+const page = `${origin}/page`;
+
+app.setPath('userData', path.join(root, 'profile'));
+app.on('window-all-closed', () => {});
+setTimeout(() => {
+    console.error('Electron fixture timed out');
+    app.exit(1);
+}, 55_000).unref();
+
+async function listen(server, wantedPort = 0) {
+    await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(wantedPort, '127.0.0.1', resolve);
+    });
+    return server.address().port;
+}
+
+async function makeViews(partition) {
+    const window = new BrowserWindow({ show: false, focusable: false, x: -3000, width: 640, height: 480 });
+    window.setOpacity(0);
+    window.setIgnoreMouseEvents(true);
+    await window.loadURL('data:text/html,<title>fixture host</title>');
+    window.showInactive();
+    assert.equal(window.isFocused(), false);
+    installBrowserPermissions(partition, () => window);
+    const views = new BrowserViews(window, partition, () => {});
+    views.execute({ type: 'space', space: 'fixture' });
+    return views;
+}
+
+async function remoteSession(label) {
+    const socksPort = Number(readFileSync(path.join(root, `socks-${label}`), 'utf8'));
+    // Hold the browser-facing port for this run, including after OpenSSH's listener disappears.
+    const relay = createServer(client => {
+        const upstream = createConnection(socksPort, '127.0.0.1');
+        client.on('error', () => upstream.destroy());
+        upstream.on('error', () => client.destroy());
+        upstream.on('close', () => client.destroy());
+        client.on('close', () => upstream.destroy());
+        client.pipe(upstream).pipe(client);
+    });
+    const relayPort = await listen(relay);
+    const partition = session.fromPartition(`persist:fixture-peer-${label}`);
+    await partition.setProxy({
+        mode: 'fixed_servers',
+        proxyRules: `socks5://127.0.0.1:${relayPort}`,
+        proxyBypassRules: '<-loopback>',
+    });
+    await partition.forceReloadProxyConfig();
+    assert.equal(await partition.resolveProxy(page), `SOCKS5 127.0.0.1:${relayPort}`);
+    return partition;
+}
+
+function execute(contents, script) {
+    return contents.executeJavaScript(script);
+}
+
+function openTab(views) {
+    return views.agentTab('fixture').contents;
+}
+
+async function run() {
+    app.setActivationPolicy('accessory');
+    const desktopHits = [];
+    const desktop = createHttpServer((req, res) => {
+        desktopHits.push(req.url);
+        res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
+        res.end('<title>desktop</title><link rel="icon" href="data:,">');
+    });
+    desktop.on('upgrade', (request, socket) => {
+        desktopHits.push(request.url);
+        socket.destroy();
+    });
+    await listen(desktop, port);
+    console.log(`Electron ${process.versions.electron}, Chromium ${process.versions.chrome}, ${process.platform}/${process.arch}`);
+
+    const local = session.fromPartition('persist:fixture-desktop');
+    await local.setProxy({ mode: 'direct' });
+    const localTab = openTab(await makeViews(local));
+    await localTab.loadURL(page);
+    assert.equal(localTab.getTitle(), 'desktop');
+    await local.cookies.set({ url: origin, name: 'desktop_profile', value: 'local' });
+    const hitsBeforeRemote = desktopHits.length;
+    assert(hitsBeforeRemote > 0);
+    console.log('PASS desktop tab reaches desktop localhost at the same URL and port');
+
+    const a = await remoteSession('a');
+    const aViews = await makeViews(a);
+    const agent = new BrowserAgent(() => {});
+    const action = input => agent.execute({
+        type: 'action', actionId: input.type, leaseId: 'fixture-lease',
+        runId: 'fixture-run', chatId: 'fixture-chat', spaceId: 'fixture', action: input,
+    }, aViews);
+    const opened = await action({ type: 'open', url: page, newTab: true });
+    const aTab = aViews.agentTab('fixture', opened.tabId, false, false, true).contents;
+    assert.equal(aTab.getTitle(), 'remote-a');
+    assert.equal(await execute(aTab, 'window.subresourceMarker'), 'remote-a');
+    assert.equal(aViews.controlVisible, false);
+    assert.equal(aViews.agentVisible(opened.tabId, 'fixture'), false);
+    const observed = await action({ type: 'observe', full: true });
+    const button = observed.text.match(/(\d+) button "Fixture button"/);
+    assert(button, observed.text);
+    await action({ type: 'click', target: { ref: Number(button[1]) } });
+    assert.equal(await execute(aTab, 'document.querySelector("button").dataset.clicked'), 'yes');
+    console.log('PASS remote A localhost and real BrowserAgent observe/click on the same native tab with the panel hidden');
+
+    assert.deepEqual(await a.cookies.get({ url: origin, name: 'desktop_profile' }), []);
+    await a.cookies.set({ url: origin, name: 'remote_profile', value: 'a' });
+    assert.deepEqual(await local.cookies.get({ url: origin, name: 'remote_profile' }), []);
+    assert.equal((await a.cookies.get({ url: origin, name: 'remote_profile' }))[0].value, 'a');
+    console.log('PASS same-origin cookies isolated between desktop and remote A');
+
+    const routes = await execute(aTab, `(async () => {
+        window.marker = async () => (await fetch('/marker', { cache: 'no-store' })).text();
+        window.fromWorker = (worker, path = '/marker') => new Promise(resolve => {
+            worker.onmessage = event => resolve(event.data);
+            worker.postMessage(path);
+        });
+        window.dedicated = new Worker('/dedicated.js');
+        window.shared = new SharedWorker('/shared.js').port;
+        await navigator.serviceWorker.register('/service.js');
+        window.service = (await navigator.serviceWorker.ready).active;
+        window.fromService = () => new Promise(resolve => {
+            const { port1, port2 } = new MessageChannel();
+            port1.onmessage = event => { port1.close(); resolve(event.data); };
+            service.postMessage('/marker', [port2]);
+        });
+        window.openFixtureSocket = endpoint => new Promise((resolve, reject) => {
+            window.socket = new WebSocket(endpoint);
+            socket.onopen = () => socket.send('ping');
+            socket.onmessage = event => resolve(event.data);
+            socket.onerror = () => reject(new Error('WebSocket connect failed'));
+            window.socketClosed = new Promise(done => socket.onclose = event => done(event.code));
+        });
+        return {
+            fetch: await marker(),
+            dedicated: await fromWorker(dedicated),
+            shared: await fromWorker(shared),
+            service: await fromService(),
+            ws: await openFixtureSocket(${JSON.stringify(`ws://localhost:${port}/socket`)}),
+        };
+    })()`);
+    assert.deepEqual(routes, {
+        fetch: 'remote-a', dedicated: 'remote-a', shared: 'remote-a', service: 'remote-a', ws: 'remote-a:ping',
+    });
+    console.log('PASS page script, fetch, DedicatedWorker, SharedWorker, Service Worker and WebSocket reached A');
+
+    await assert.rejects(lookup('remote-a.test'), { code: 'ENOTFOUND' });
+    const namedTab = openTab(aViews);
+    await namedTab.loadURL(`http://127.0.0.1:${port}/page`);
+    assert.equal(namedTab.getTitle(), 'remote-a');
+    await namedTab.loadURL(`http://remote-a.test:${port}/page`);
+    assert.equal(namedTab.getTitle(), 'remote-a');
+    console.log('PASS host-only name resolves remotely and fails Desktop lookup');
+
+    const fingerprint = new X509Certificate(readFileSync(path.join(root, 'guest/tls.crt'))).fingerprint256;
+    a.setCertificateVerifyProc(({ hostname, certificate }, callback) => {
+        const leaf = new X509Certificate(certificate.data);
+        callback(hostname === 'remote-a.test' && leaf.fingerprint256 === fingerprint ? 0 : -3);
+    });
+    await namedTab.loadURL(`https://remote-a.test:${tlsPort}/page`);
+    assert.equal(namedTab.getTitle(), 'remote-a');
+    assert.equal(await execute(namedTab,
+        `new Promise((resolve, reject) => {
+            const ws = new WebSocket('wss://remote-a.test:${tlsPort}/socket');
+            ws.onopen = () => ws.send('secure');
+            ws.onmessage = event => { ws.close(); resolve(event.data); };
+            ws.onerror = () => reject(new Error('Secure WebSocket failed'));
+        })`), 'remote-a:secure');
+    console.log('PASS HTTPS and secure WebSocket with a per-session, hostname-scoped fixture certificate pin');
+
+    await assert.rejects(lookup('egress.probe.test'), { code: 'ENOTFOUND' });
+    await namedTab.loadURL(`http://egress.probe.test:${port}/`);
+    const seen = await execute(namedTab, 'document.body.innerText.trim()');
+    assert.equal(seen, process.env.CLO932_PEER_IP);
+    console.log(`PASS Docker DNS name reached a separate egress endpoint, which saw the SSH host bridge address ${seen}`);
+
+    const b = await remoteSession('b');
+    const bTab = openTab(await makeViews(b));
+    assert.deepEqual(await b.cookies.get({ url: origin, name: 'remote_profile' }), []);
+    await bTab.loadURL(page);
+    assert.equal(bTab.getTitle(), 'remote-b');
+    assert.equal(await execute(aTab, 'marker()'), 'remote-a');
+    console.log('PASS selecting a second fixture session keeps each partition on its own peer');
+
+    execFileSync('docker', ['kill', `${name}-a`], { timeout: 10_000, stdio: 'pipe' });
+    const failed = await execute(aTab, `(async () => ({
+        fetch: await marker().catch(() => 'blocked'),
+        dedicated: await fromWorker(dedicated),
+        shared: await fromWorker(shared),
+        service: await fromService(),
+        existingWebSocket: await socketClosed,
+        newWebSocket: await openFixtureSocket(${JSON.stringify(`ws://localhost:${port}/socket`)}).catch(() => 'blocked'),
+    }))()`);
+    assert.deepEqual(failed, {
+        fetch: 'blocked', dedicated: 'blocked', shared: 'blocked', service: 'blocked',
+        existingWebSocket: 1006, newWebSocket: 'blocked',
+    });
+    await assert.rejects(namedTab.loadURL(`${page}?disconnect=1`), /ERR_(SOCKS|PROXY|CONNECTION|EMPTY)/);
+    await bTab.loadURL(`${page}?other=1`);
+    assert.equal(bTab.getTitle(), 'remote-b');
+    assert.deepEqual(desktopHits.slice(hitsBeforeRemote), [], 'unexpected requests reached Desktop');
+    console.log('PASS killing A closes the live WebSocket and blocks new navigation, fetch, worker and WebSocket traffic');
+    console.log('PASS B remains reachable and the desktop listener receives zero remote-fixture requests');
+
+    agent.end('fixture-lease');
+}
+
+app.whenReady().then(run).then(() => app.exit(0), error => {
+    console.error(error);
+    app.exit(1);
+});
