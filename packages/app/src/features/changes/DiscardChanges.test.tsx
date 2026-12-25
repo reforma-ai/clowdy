@@ -24,6 +24,7 @@ import { overrideTransport } from '../../daemon/testing';
 import { type Transport, TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { kindOnDisk } from '../files/openInFiles';
+import { onFolderGitRefresh } from '../openWith';
 import ChangesTab from './ChangesTab';
 import { DiscardButton } from './DiscardButton';
 import { gitFactsOf } from './gitFacts';
@@ -981,14 +982,21 @@ describe('the confirmation', () => {
         await start();
 
         const discard = vi.spyOn(transport, 'discardGit');
+        const refreshed = vi.fn();
+        const stop = onFolderGitRefresh((projectId, folderId) => refreshed(projectId, folderId));
 
-        await press(cardButton('src/limits.ts'));
-        await settleDialog();
-        await press(dialogButton('Discard changes'));
-        await settleDialog();
+        try {
+            await press(cardButton('src/limits.ts'));
+            await settleDialog();
+            await press(dialogButton('Discard changes'));
+            await settleDialog();
 
-        expect(discard).toHaveBeenCalledTimes(1);
-        expect(discard).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, PLACE, ['src/limits.ts']);
+            expect(discard).toHaveBeenCalledTimes(1);
+            expect(discard).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, PLACE, ['src/limits.ts']);
+            expect(refreshed).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, PLACE.folderId);
+        } finally {
+            stop();
+        }
     });
 
     it("says the daemon's own line inside the dialog when it refuses, closes nothing, and reads the place again all the same", async () => {

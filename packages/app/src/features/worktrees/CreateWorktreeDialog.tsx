@@ -12,6 +12,7 @@ import { useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
 import { messageWithPart } from '../../shared/messageWithPart';
+import { gitFactsOf } from '../changes/gitFacts';
 import { branchPrefix } from '../chats/branchPrefix';
 import { refreshFolderGit } from '../openWith';
 import styles from './ManageWorktrees.module.css';
@@ -55,7 +56,10 @@ function CreateWorktreeForm({ root, projectId, folderId, reload, moveChat }: Cre
             ? (result.error.details as { createdWorktree?: CreatedWorktree } | undefined)?.createdWorktree
             : undefined;
 
-        if (result.ok || created) refreshFolderGit(projectId, folderId);
+        if (result.ok || created) {
+            refreshFolderGit(projectId, folderId);
+            gitFactsOf(root.transportFor({ projectId })).refreshFolder({ projectId, folderId });
+        }
 
         await reload?.();
         setPending(false);
