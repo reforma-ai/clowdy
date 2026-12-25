@@ -1,14 +1,16 @@
 import { Button } from '@clowdy/components/Button';
+import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { MergeInto, WorktreeFolder } from '@clowdy/icons/14';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { baseDisplayName } from '../changes/baseName';
 import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/branchPullRequests';
 import { CommitCountBadge } from '../changes/CommitCountBadge';
 import { useNearViewport } from '../changes/useNearViewport';
 import { openEffects } from '../openWith';
+import { ComparisonAheadMenu, type ComparisonAheadMenuTarget } from './ComparisonAheadMenu';
 
 import type { WorktreeInfo } from '@clowdy/protocol';
 
@@ -22,6 +24,7 @@ export function BranchPullRequestBadge({
     hoverOnly = false,
     className,
     worktree,
+    aheadMenu,
 }: {
     branchKey?: BranchPullRequestKey;
     visible: boolean;
@@ -31,8 +34,10 @@ export function BranchPullRequestBadge({
     /** The room the row gives it, and the colours of its states (`data-pr-state`, `data-stale`). */
     className?: string;
     worktree?: BranchComparison;
+    aheadMenu?: ComparisonAheadMenuTarget;
 }) {
     const [row, setRow] = useState<HTMLElement | null>(null);
+    const [menuOpen, setMenuOpen] = useState(false);
     // Observe the row even before the badge has anything to render.
     const setAnchor = useCallback((anchor: HTMLSpanElement | null) => {
         setRow(anchor?.closest<HTMLElement>('[role="row"]') ?? anchor?.parentElement ?? null);
@@ -40,10 +45,27 @@ export function BranchPullRequestBadge({
     const { near } = useNearViewport(row, '0px');
     const fact = useBranchPullRequests(visible && near ? branchKey : undefined, 'badge');
     const target = fact?.visiblePullRequests[0];
-    if (!visible) return null;
-    const marker = branchKey && <span ref={setAnchor} hidden />;
     const ahead = worktree?.comparisonAhead;
     const branch = worktree?.branch;
+    const showingAheadButton = Boolean(
+        visible && !target && ahead && branch && (!branchKey || branchKey.branch === branch) && aheadMenu
+    );
+    const onOpenChangeRef = useRef(aheadMenu?.onOpenChange);
+    onOpenChangeRef.current = aheadMenu?.onOpenChange;
+    const onMenuOpenChange = useCallback((open: boolean) => {
+        setMenuOpen(open);
+        onOpenChangeRef.current?.(open);
+    }, []);
+    const closeMenu = useCallback(() => onMenuOpenChange(false), [onMenuOpenChange]);
+    useEffect(() => {
+        if (!showingAheadButton && menuOpen) {
+            setMenuOpen(false);
+            onOpenChangeRef.current?.(false);
+        }
+    }, [showingAheadButton, menuOpen]);
+    useEffect(() => () => onOpenChangeRef.current?.(false), []);
+    if (!visible) return null;
+    const marker = branchKey && <span ref={setAnchor} hidden />;
     if (!target && ahead && branch && (!branchKey || branchKey.branch === branch)) {
         const label = m.desktop_workspace_comparison_base_ahead({
             current: branch,
@@ -54,11 +76,32 @@ export function BranchPullRequestBadge({
         return (
             <>
                 {marker}
-                <Tooltip content={label} nonInteractiveTrigger>
-                    <span className={className} data-comparison-ahead role="img" aria-label={label}>
-                        <CommitCountBadge ahead={ahead.count} />
-                    </span>
-                </Tooltip>
+                {aheadMenu ? (
+                    <PopoverTrigger isOpen={menuOpen} onOpenChange={onMenuOpenChange}>
+                        <Button
+                            variant="transparent"
+                            color="secondary"
+                            size="unset"
+                            preventFocusOnPress
+                            className={className}
+                            data-comparison-ahead
+                            aria-label={label}
+                            tooltip={label}
+                            tooltipDisabled={menuOpen}
+                        >
+                            <CommitCountBadge ahead={ahead.count} />
+                        </Button>
+                        <Popover placement="bottom end" spacing="xs">
+                            <ComparisonAheadMenu target={aheadMenu} onClose={closeMenu} />
+                        </Popover>
+                    </PopoverTrigger>
+                ) : (
+                    <Tooltip content={label} nonInteractiveTrigger>
+                        <span className={className} data-comparison-ahead role="img" aria-label={label}>
+                            <CommitCountBadge ahead={ahead.count} />
+                        </span>
+                    </Tooltip>
+                )}
             </>
         );
     }

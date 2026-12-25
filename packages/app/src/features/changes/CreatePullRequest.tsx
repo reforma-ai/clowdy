@@ -394,9 +394,11 @@ export function usePullRequestCreation({
 export function CreatePullRequest({
     actions: { generation, browser, ProviderIcon, menuLabel },
     inline,
+    onAction,
 }: {
     actions: ReturnType<typeof usePullRequestCreation>;
     inline: boolean;
+    onAction?: () => void;
 }) {
     if (!generation && !browser) return null;
 
@@ -445,7 +447,7 @@ export function CreatePullRequest({
                 endAffix={<ChevronRight aria-hidden="true" />}
             />
             <Popover spacing="xs" width={240}>
-                <Menu aria-label={menuLabel} size="sm">
+                <Menu aria-label={menuLabel} size="sm" onAction={() => onAction?.()}>
                     {rows}
                 </Menu>
             </Popover>

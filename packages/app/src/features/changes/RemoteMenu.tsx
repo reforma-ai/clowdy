@@ -20,6 +20,7 @@ import {
     githubBaseName,
     isFetchFirst,
     lastFetchedWords,
+    type RemoteActionView,
     remoteActions,
     type SyncView,
     syncButton,
@@ -36,6 +37,7 @@ import { useRemoteActions } from './useRemoteActions';
 import type { ReactNode } from 'react';
 import type { GitHubAccessController } from '../../shared/GitHubRepositoryAccess';
 import type { PlaceFacts } from './gitFacts';
+import type { RemoteActions } from './RemoteActions';
 
 const ICONS: Record<'fetch' | 'pull' | 'push', ReactNode> = {
     fetch: <Refresh />,
@@ -92,6 +94,125 @@ function SyncWords({ label, line, tone }: SyncCopy) {
     );
 }
 
+/** Target branch and commit for an explicit push from a branch menu. */
+export function pushTargetOf(facts: PlaceFacts): { branch: string; commit: string } | undefined {
+    const status = facts.status.value;
+    if (
+        facts.creatingPullRequest ||
+        facts.status.loading ||
+        facts.status.stale ||
+        !status?.isRepository ||
+        status.head.kind !== 'branch'
+    ) {
+        return undefined;
+    }
+    return { branch: status.head.name, commit: status.head.commit };
+}
+
+/** Shared Fetch / Pull / Push menu row rendered by Source Control and worktree branch menus. */
+export function RemoteActionMenuItem({
+    action,
+    facts,
+    remote,
+    creating,
+}: {
+    action: RemoteActionView;
+    facts: PlaceFacts;
+    remote: RemoteActions;
+    creating: boolean;
+}) {
+    return (
+        <MenuItem
+            id={action.id}
+            icon={ICONS[action.id]}
+            text={action.label}
+            endAffix={
+                action.count !== undefined ? (
+                    <Text variant="xs" color="secondary">
+                        {commitsWords(action.count)}
+                    </Text>
+                ) : undefined
+            }
+            isDisabled={
+                action.disabled ||
+                creating ||
+                (action.id === 'push'
+                    ? remote.busy || facts.status.loading || facts.status.stale
+                    : remote.isPending(action.id))
+            }
+        />
+    );
+}
+
+/** Shared GitHub submenu (access toggle, open repository, and PR creation items). */
+export function GitHubMenuSubmenu({
+    githubRepository,
+    remoteBusy,
+    creating,
+    showPullRequestActions,
+    requestActions,
+    loadingPullRequest = false,
+    onAction,
+}: {
+    githubRepository: { url: string; access: GitHubAccessController };
+    remoteBusy: boolean;
+    creating: boolean;
+    showPullRequestActions: boolean;
+    requestActions: ReturnType<typeof usePullRequestCreation>;
+    loadingPullRequest?: boolean;
+    onAction?: () => void;
+}) {
+    const githubPopoverId = useId();
+
+    return (
+        <SubmenuTrigger>
+            <MenuItem
+                id="github"
+                icon={<Github size={14} aria-hidden="true" />}
+                text="GitHub"
+                endAffix={<ChevronRight aria-hidden="true" />}
+                render={props =>
+                    'href' in props ? (
+                        <a {...props} />
+                    ) : (
+                        <div
+                            {...props}
+                            aria-haspopup="dialog"
+                            aria-controls={props['aria-expanded'] === 'true' ? githubPopoverId : undefined}
+                        />
+                    )
+                }
+            />
+            <Popover
+                aria-label="GitHub"
+                spacing="xs"
+                width={260}
+                render={props => <div {...props} id={githubPopoverId} />}
+            >
+                <GitHubModeMenu controller={githubRepository.access} disabled={remoteBusy || creating} />
+                <Menu aria-label="GitHub" size="sm" autoFocus={false} onAction={() => onAction?.()}>
+                    <MenuItem
+                        id="open-github-repository"
+                        text={m.desktop_connections_open_in_github()}
+                        icon={<Github size={14} aria-hidden="true" />}
+                        onAction={() => openEffects.openUrl(githubRepository.url)}
+                    />
+                    {loadingPullRequest ? (
+                        <MenuItem
+                            id="loading-pull-request"
+                            icon={<Spinner size="xxs" aria-hidden="true" />}
+                            text={m.desktop_loading_details()}
+                            isDisabled
+                        />
+                    ) : (
+                        showPullRequestActions && <CreatePullRequest actions={requestActions} inline />
+                    )}
+                </Menu>
+            </Popover>
+        </SubmenuTrigger>
+    );
+}
+
 /**
  * One split button recommends the next action. Its menu keeps explicit Fetch, Pull, Push and branch merges available.
  */
@@ -118,7 +239,6 @@ export function RemoteMenu({
     const now = useNow();
     const mergeRequest = useRef<AbortController | undefined>(undefined);
     const detailId = useId();
-    const githubPopoverId = useId();
     const status = facts.status.value;
     const current = status?.isRepository && status.head.kind === 'branch' ? status.head.name : undefined;
     const baseName = status?.isRepository ? githubBaseName(status.base) : undefined;
@@ -237,16 +357,8 @@ export function RemoteMenu({
                 openBranchMergeDialog({ ...options, direction: key === 'merge-from' ? 'from' : 'into' });
             }
         } else if (key === 'push') {
-            if (
-                !facts.creatingPullRequest &&
-                !facts.status.loading &&
-                !facts.status.stale &&
-                status?.isRepository &&
-                status.head.kind === 'branch'
-            ) {
-                const { name: branch, commit } = status.head;
-                void remote.push({ branch, commit });
-            }
+            const target = pushTargetOf(facts);
+            if (target) void remote.push(target);
         } else if (key === 'fetch' || key === 'pull') {
             void remote.run(key);
         }
@@ -300,69 +412,22 @@ export function RemoteMenu({
                         onAction={key => run(String(key))}
                     >
                         {actions.map(action => (
-                            <MenuItem
+                            <RemoteActionMenuItem
                                 key={action.id}
-                                id={action.id}
-                                icon={ICONS[action.id]}
-                                text={action.label}
-                                endAffix={
-                                    action.count !== undefined ? (
-                                        <Text variant="xs" color="secondary">
-                                            {commitsWords(action.count)}
-                                        </Text>
-                                    ) : undefined
-                                }
-                                isDisabled={
-                                    action.disabled ||
-                                    creating ||
-                                    (action.id === 'push'
-                                        ? remote.busy || facts.status.loading || facts.status.stale
-                                        : remote.isPending(action.id))
-                                }
+                                action={action}
+                                facts={facts}
+                                remote={remote}
+                                creating={creating}
                             />
                         ))}
                         {githubRepository ? (
-                            <SubmenuTrigger>
-                                <MenuItem
-                                    id="github"
-                                    icon={<Github size={14} aria-hidden="true" />}
-                                    text="GitHub"
-                                    endAffix={<ChevronRight aria-hidden="true" />}
-                                    render={props =>
-                                        'href' in props ? (
-                                            <a {...props} />
-                                        ) : (
-                                            <div
-                                                {...props}
-                                                aria-haspopup="dialog"
-                                                aria-controls={
-                                                    props['aria-expanded'] === 'true' ? githubPopoverId : undefined
-                                                }
-                                            />
-                                        )
-                                    }
-                                />
-                                <Popover
-                                    aria-label="GitHub"
-                                    spacing="xs"
-                                    width={260}
-                                    render={props => <div {...props} id={githubPopoverId} />}
-                                >
-                                    <GitHubModeMenu
-                                        controller={githubRepository.access}
-                                        disabled={remote.busy || creating}
-                                    />
-                                    <Menu aria-label="GitHub" size="sm" autoFocus={false}>
-                                        <MenuItem
-                                            id="open-github-repository"
-                                            text={m.desktop_connections_open_in_github()}
-                                            icon={<Github size={14} aria-hidden="true" />}
-                                            onAction={() => openEffects.openUrl(githubRepository.url)}
-                                        />
-                                        {pullRequest}
-                                    </Menu>
-                                </Popover>
-                            </SubmenuTrigger>
+                            <GitHubMenuSubmenu
+                                githubRepository={githubRepository}
+                                remoteBusy={remote.busy}
+                                creating={creating}
+                                showPullRequestActions={!!showPullRequestActions}
+                                requestActions={requestActions}
+                            />
                         ) : (
                             pullRequest
                         )}
