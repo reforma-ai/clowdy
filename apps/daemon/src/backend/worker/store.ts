@@ -339,6 +339,19 @@ export class WorkerStore {
         );
     }
 
+    /** Claims a materialized project without replacing another Space's assignment. */
+    assignProject(projectId: string, backendId: string, spaceId: string): boolean {
+        if (!this.membership(backendId)) throw new Error('This machine is not paired with that backend');
+        return (
+            this.db
+                .query(`INSERT INTO project_links VALUES (?,?,?)
+            ON CONFLICT(projectId) DO UPDATE SET projectId=excluded.projectId
+            WHERE project_links.backendId=excluded.backendId AND project_links.spaceId=excluded.spaceId
+            RETURNING projectId`)
+                .get(projectId, backendId, spaceId) !== null
+        );
+    }
+
     links(): { projectId: string; backendId: string; spaceId: string }[] {
         return this.db.query('SELECT projectId, backendId, spaceId FROM project_links ORDER BY projectId').all() as {
             projectId: string;
@@ -386,6 +399,14 @@ export class WorkerStore {
             'INSERT INTO folder_links VALUES (?,?,?,?) ON CONFLICT(backendId, spaceId, folderId) DO UPDATE SET rootPath=excluded.rootPath',
             [backendId, spaceId, folderId, rootPath]
         );
+    }
+
+    /** Local discovery seeds, including links whose project was never materialized. */
+    knownFolderRoots(): string[] {
+        const rows = this.db.query('SELECT DISTINCT rootPath FROM folder_links ORDER BY rootPath').all() as {
+            rootPath: string;
+        }[];
+        return rows.map(row => row.rootPath);
     }
 
     folderLinks(backendId: string, spaceId: string): FolderLink[] {

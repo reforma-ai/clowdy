@@ -4,8 +4,9 @@ import { type BackendSpaceEnsureResult, type Project } from '@clowdy/protocol';
 
 import { LOCAL_OWNER_ACTOR } from '../../actor';
 import { executeCommandAsync, type Services } from '../../commands';
-import { getProject } from '../../db/projects';
+import { getProject, getProjectByFolders } from '../../db/projects';
 import { requireProject } from '../../domain/projects';
+import { CommandError, conflict } from '../../errors';
 import { isGitHubComRemote, parseRemote } from '../../git/githubRemote';
 import { GitHubGitTransport } from '../../github/gitTransport';
 import { GitHubRepositoryModes } from '../../github/repositoryModes';
@@ -58,6 +59,72 @@ export async function withSpaceProvisionLock<T>(
     } finally {
         if (spaceProvisionLocks.get(key) === next) spaceProvisionLocks.delete(key);
     }
+}
+
+/** Materializes approved roots only; caller holds the Space lock. Never provisions or publishes folders. */
+export async function materializeSpaceProject(
+    services: Services,
+    worker: WorkerStore,
+    backendId: string,
+    spaceId: string,
+    spaceName: string,
+    rootPaths: string[],
+    relocated: ReadonlyMap<string, string> = new Map()
+): Promise<Project> {
+    const linkedProjectId = worker.projectOf(backendId, spaceId);
+    let project = linkedProjectId ? getProject(services.store.db, linkedProjectId) : undefined;
+
+    if (!project) {
+        if (linkedProjectId) worker.unlink(linkedProjectId);
+        const existing = getProjectByFolders(services.store.db, rootPaths);
+        const otherLink = existing && worker.linkOf(existing.id);
+        if (
+            existing?.personal ||
+            (otherLink && (otherLink.membership.backendId !== backendId || otherLink.spaceId !== spaceId))
+        ) {
+            throw conflict('These folders already belong to another linked Space');
+        }
+        const result = await executeCommandAsync(
+            services,
+            {
+                requestId: crypto.randomUUID(),
+                type: 'project.add',
+                name: spaceName || 'Space',
+                folders: rootPaths,
+            },
+            LOCAL_OWNER_ACTOR
+        );
+        if (!result.ok) throw new CommandError(result.error.code, result.error.message);
+        project = (result.data as { project: Project }).project;
+        if (project.personal || !worker.assignProject(project.id, backendId, spaceId)) {
+            throw conflict('These folders already belong to another linked Space');
+        }
+    } else {
+        const entries = project.folders.map(folder => {
+            const path = relocated.get(realpath(folder.path));
+            return { id: folder.id, ...(path && { path }) };
+        });
+        const known = new Set(
+            project.folders.map(folder => relocated.get(realpath(folder.path)) ?? realpath(folder.path))
+        );
+        const missing = rootPaths.filter(root => !known.has(realpath(root)));
+        if (missing.length > 0 || entries.some(entry => entry.path)) {
+            const updated = await executeCommandAsync(
+                services,
+                {
+                    requestId: crypto.randomUUID(),
+                    type: 'project.update',
+                    projectId: project.id,
+                    folders: [...entries, ...missing.map(path => ({ path }))],
+                },
+                LOCAL_OWNER_ACTOR
+            );
+            if (!updated.ok) throw new CommandError(updated.error.code, updated.error.message);
+        }
+        project = requireProject(services.store, project.id);
+    }
+
+    return project;
 }
 
 /**
@@ -232,44 +299,14 @@ export class WorkerSpaceEnsurer {
                       return [realpath(fallback)];
                   })();
 
-        const linkedProjectId = this.worker.projectOf(backendId, spaceId);
-        let project = linkedProjectId ? getProject(this.services.store.db, linkedProjectId) : undefined;
-
-        if (!project) {
-            const result = await executeCommandAsync(
-                this.services,
-                {
-                    requestId: crypto.randomUUID(),
-                    type: 'project.add',
-                    name: payload.spaceName || 'Space',
-                    folders: rootPaths,
-                },
-                LOCAL_OWNER_ACTOR
-            );
-            if (!result.ok) throw new Error(result.error.message);
-            project = (result.data as { project: Project }).project;
-            this.worker.link(project.id, backendId, spaceId);
-        } else {
-            const known = new Set(project.folders.map(folder => realpath(folder.path)));
-            const missing = rootPaths.filter(root => !known.has(realpath(root)));
-            if (missing.length > 0) {
-                const updated = await executeCommandAsync(
-                    this.services,
-                    {
-                        requestId: crypto.randomUUID(),
-                        type: 'project.update',
-                        projectId: project.id,
-                        folders: [
-                            ...project.folders.map(folder => ({ id: folder.id })),
-                            ...missing.map(path => ({ path })),
-                        ],
-                    },
-                    LOCAL_OWNER_ACTOR
-                );
-                if (!updated.ok) throw new Error(updated.error.message);
-            }
-            project = requireProject(this.services.store, project.id);
-        }
+        const project = await materializeSpaceProject(
+            this.services,
+            this.worker,
+            backendId,
+            spaceId,
+            payload.spaceName,
+            rootPaths
+        );
 
         const resolvedFolders: BackendSpaceEnsureResult['folders'] = [];
         for (const source of payload.folders) {

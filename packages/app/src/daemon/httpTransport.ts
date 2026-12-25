@@ -139,6 +139,10 @@ import type {
     WorkerBackendState,
     WorkerPhysicalClientTrustCode,
     WorkerPhysicalClientTrustRequests,
+    WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderAttachResult,
+    WorkerSpaceFolderDiscoveryRequest,
+    WorkerSpaceFolderDiscoveryResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -1592,6 +1596,25 @@ export class HttpTransport implements Transport {
 
     previewArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionPreview> {
         return this.#get(ROUTES.archiveRetentionPreview(value));
+    }
+
+    async discoverSpaceFolders(
+        request: WorkerSpaceFolderDiscoveryRequest,
+        signal?: AbortSignal
+    ): Promise<WorkerSpaceFolderDiscoveryResult> {
+        this.#requireLocalSpaceFolders();
+        return this.#write(ROUTES.backendWorkerSpaceFoldersDiscover, request, signal);
+    }
+
+    async attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
+        this.#requireLocalSpaceFolders();
+        return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
+    }
+
+    #requireLocalSpaceFolders(): void {
+        if (!this.capabilities.localFilesystem) {
+            throw new TransportError('Open Clowdy on this computer to connect local folders', 403);
+        }
     }
 
     getBackendWorker: Transport['getBackendWorker'] = this.#endpoint('getBackendWorker');

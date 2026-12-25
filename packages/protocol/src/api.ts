@@ -251,6 +251,8 @@ export const ROUTES = {
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
     backendWorker: '/v1/backend-worker',
+    backendWorkerSpaceFoldersDiscover: '/v1/backend-worker/space-folders/discover',
+    backendWorkerSpaceFoldersAttach: '/v1/backend-worker/space-folders/attach',
     backendWorkerPair: '/v1/backend-worker/pair',
     backendWorkerMembership: (backendId: string) => `/v1/backend-worker/memberships/${encodeURIComponent(backendId)}`,
     backendWorkerLink: (projectId: string) => `/v1/backend-worker/links/${encodeURIComponent(projectId)}`,

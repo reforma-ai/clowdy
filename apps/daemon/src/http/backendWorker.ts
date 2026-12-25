@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { assertMachineOwner, requestActor } from '../actor';
 import { BackendPhysicalClientTrust, workerStoreFor } from '../backend/client';
 import { pairWithBackend } from '../backend/worker/pair';
+import { WorkerSpaceFolders } from '../backend/worker/spaceFolders';
 import { getProject } from '../db/projects';
 import { invalid } from '../errors';
+import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { readJson } from './body';
 import { json } from './responses';
 
@@ -43,6 +45,24 @@ const mapFolderBody = z.object({
     rootPath: z.string().min(1).max(4096),
 });
 
+const spaceFolder = z.object({
+    id: z.string().min(1).max(200),
+    git: z.object({ url: z.string().refine(isRemoteGitUrl) }).nullable(),
+});
+const discoveryBody = linkBody.extend({ folders: z.array(spaceFolder).max(500) });
+const attachBody = linkBody.extend({
+    spaceName: z.string().trim().min(1).max(200),
+    folders: z
+        .array(
+            spaceFolder.extend({
+                name: z.string().min(1).max(200),
+                path: z.string().min(1).max(4096),
+            })
+        )
+        .min(1)
+        .max(500),
+});
+
 /** The routes under `/v1/backend-worker`, described in `packages/protocol/src/backendWorker.ts`. Credentials never leave the daemon. */
 export function backendWorkerRoutes(context: RouteContext): Route[] {
     const { store, config } = context.services;
@@ -66,6 +86,29 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
 
     const routes: Route[] = [
         { method: 'GET', pattern: /^\/v1\/backend-worker$/, handle: () => json(state()) },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/space-folders\/discover$/,
+            localOnly: true,
+            handle: async request => {
+                const input = await readJson(request, discoveryBody);
+                const result = await new WorkerSpaceFolders(context.services, workerStore()).discover(
+                    input,
+                    request.signal
+                );
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/space-folders\/attach$/,
+            localOnly: true,
+            handle: async request => {
+                const input = await readJson(request, attachBody);
+                const result = await new WorkerSpaceFolders(context.services, workerStore()).attach(input);
+                return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
         {
             method: 'GET',
             pattern: /^\/v1\/backend-worker\/client-trust\/([^/]+)$/,

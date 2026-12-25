@@ -106,6 +106,10 @@ import type {
     WorkerBackendState,
     WorkerPhysicalClientTrustCode,
     WorkerPhysicalClientTrustRequests,
+    WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderAttachResult,
+    WorkerSpaceFolderDiscoveryRequest,
+    WorkerSpaceFolderDiscoveryResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { TransportCapabilities } from './channelConfig';
@@ -727,6 +731,11 @@ export interface Transport {
     /** How many chats, threads included, the daemon would delete now with that choice. Nothing is deleted. */
     previewArchiveRetention: (value: ArchiveRetention) => Promise<ArchiveRetentionPreview>;
     /** The collaboration backends this daemon is a machine of, and the local projects linked to a backend Space. Credentials never come with it. */
+    discoverSpaceFolders: (
+        request: WorkerSpaceFolderDiscoveryRequest,
+        signal?: AbortSignal
+    ) => Promise<WorkerSpaceFolderDiscoveryResult>;
+    attachSpaceFolders: (request: WorkerSpaceFolderAttachRequest) => Promise<WorkerSpaceFolderAttachResult>;
     getBackendWorker: () => Promise<WorkerBackendState>;
     /** Reads pending client confirmation requests from this computer's saved enrollment. */
     listPhysicalClientTrustRequests: (backendId: string) => Promise<WorkerPhysicalClientTrustRequests>;

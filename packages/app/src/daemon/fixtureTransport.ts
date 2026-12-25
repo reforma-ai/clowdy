@@ -214,6 +214,10 @@ import type {
     WorkerBackendState,
     WorkerPhysicalClientTrustCode,
     WorkerPhysicalClientTrustRequests,
+    WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderAttachResult,
+    WorkerSpaceFolderDiscoveryRequest,
+    WorkerSpaceFolderDiscoveryResult,
     WorkspaceId,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
@@ -3182,6 +3186,55 @@ export class FixtureTransport implements Transport {
     }
 
     #backendWorker: WorkerBackendState = { memberships: [], links: [] };
+    #spaceFolderPaths = new Map<string, Map<string, string>>();
+
+    async discoverSpaceFolders(
+        request: WorkerSpaceFolderDiscoveryRequest,
+        signal?: AbortSignal
+    ): Promise<WorkerSpaceFolderDiscoveryResult> {
+        signal?.throwIfAborted();
+        const paths = this.#spaceFolderPaths.get(JSON.stringify([request.backendId, request.spaceId]));
+        return {
+            folders: request.folders.map(folder => ({
+                folderId: folder.id,
+                ...(paths?.get(folder.id) && { linkedPath: paths.get(folder.id) }),
+                candidates: [],
+            })),
+        };
+    }
+
+    async attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
+        if (!this.#backendWorker.memberships.some(item => item.backendId === request.backendId)) {
+            throw new TransportError('This computer is not paired with that backend', 400);
+        }
+        const key = JSON.stringify([request.backendId, request.spaceId]);
+        const paths = new Map(this.#spaceFolderPaths.get(key));
+        for (const folder of request.folders) paths.set(folder.id, folder.path);
+        const linked = this.#backendWorker.links.find(
+            item => item.backendId === request.backendId && item.spaceId === request.spaceId
+        );
+        const project = linked && this.#data.projects.find(item => item.id === linked.projectId);
+        const roots = [...new Set(paths.values())];
+        const result = await this.command(
+            project
+                ? {
+                      type: 'project.update',
+                      projectId: project.id,
+                      folders: [
+                          ...project.folders.map(folder => ({ id: folder.id })),
+                          ...roots
+                              .filter(path => !project.folders.some(folder => folder.path === path))
+                              .map(path => ({ path })),
+                      ],
+                  }
+                : { type: 'project.add', name: request.spaceName, folders: roots }
+        );
+        if (!result.ok) throw new TransportError(result.error.message, 400);
+        const attached = (result.data as { project: Project }).project;
+        await this.linkProjectToBackend(attached.id, { backendId: request.backendId, spaceId: request.spaceId });
+        this.#spaceFolderPaths.set(key, paths);
+        return { projectId: attached.id };
+    }
 
     async getBackendWorker(): Promise<WorkerBackendState> {
         return structuredClone(this.#backendWorker);
@@ -3217,6 +3270,9 @@ export class FixtureTransport implements Transport {
     }
 
     async leaveBackendWorker(backendId: string): Promise<void> {
+        for (const key of this.#spaceFolderPaths.keys()) {
+            if (JSON.parse(key)[0] === backendId) this.#spaceFolderPaths.delete(key);
+        }
         this.#backendWorker = {
             memberships: this.#backendWorker.memberships.filter(membership => membership.backendId !== backendId),
             links: this.#backendWorker.links.filter(link => link.backendId !== backendId),

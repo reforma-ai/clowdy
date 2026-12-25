@@ -59,3 +59,26 @@ export interface WorkerMapFolderRequest {
     folderId: string;
     rootPath: string;
 }
+
+/** Machine-owner local discovery; Git metadata and physical paths never leave this daemon. */
+export interface WorkerSpaceFolderDiscoveryRequest {
+    backendId: string;
+    spaceId: string;
+    folders: { id: string; git: { url: string } | null }[];
+}
+
+export interface WorkerSpaceFolderDiscoveryResult {
+    folders: { folderId: string; linkedPath?: string; candidates: string[] }[];
+}
+
+/** Explicitly selected existing paths. This operation never clones or changes the cloud folder catalog. */
+export interface WorkerSpaceFolderAttachRequest {
+    backendId: string;
+    spaceId: string;
+    spaceName: string;
+    folders: { id: string; name: string; git: { url: string } | null; path: string }[];
+}
+
+export interface WorkerSpaceFolderAttachResult {
+    projectId: string;
+}

@@ -62,10 +62,107 @@ describe('FixtureTransport backend worker', () => {
         const transport = new FixtureTransport();
         const paired = await transport.pairBackendWorker({ url: 'https://b.example', code: 'C' });
 
-        await transport.linkProjectToBackend('p1', { backendId: paired.backendId, spaceId: 's1' });
+        const input = { backendId: paired.backendId, spaceId: 's1', folders: [{ id: 'cloud-folder', git: null }] };
+        const attached = await transport.attachSpaceFolders({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [{ id: 'cloud-folder', name: 'Plain', git: null, path: '/fixture/plain' }],
+        });
+        expect(
+            await transport.attachSpaceFolders({
+                ...input,
+                spaceName: 'Cloud',
+                folders: [{ id: 'cloud-folder', name: 'Plain', git: null, path: '/fixture/plain' }],
+            })
+        ).toEqual(attached);
+        expect(await transport.discoverSpaceFolders(input)).toEqual({
+            folders: [{ folderId: 'cloud-folder', linkedPath: '/fixture/plain', candidates: [] }],
+        });
         expect((await transport.getBackendWorker()).links).toHaveLength(1);
 
         await transport.leaveBackendWorker(paired.backendId);
         expect(await transport.getBackendWorker()).toEqual({ memberships: [], links: [] });
+        await transport.pairBackendWorker({ url: 'https://b.example', code: 'C' });
+        expect(await transport.discoverSpaceFolders(input)).toEqual({
+            folders: [{ folderId: 'cloud-folder', candidates: [] }],
+        });
     });
+});
+
+const request = { backendId: 'backend', spaceId: 'space', folders: [{ id: 'cloud-folder', git: null }] };
+const attach = {
+    ...request,
+    spaceName: 'Cloud',
+    folders: [{ id: 'cloud-folder', name: 'Plain', git: null, path: '/fixture/plain' }],
+};
+
+it('discovers and attaches through authenticated local routes without a cloud folder write', async () => {
+    const calls: { url: string; method: string; authorization: string | null; body: unknown }[] = [];
+    const transport = new TestHttpTransport({
+        url: 'http://127.0.0.1:4310',
+        token: 'fixture',
+        fetch: (async (input, init = {}) => {
+            calls.push({
+                url: String(input),
+                method: init.method ?? 'GET',
+                authorization: new Headers(init.headers).get('authorization'),
+                body: JSON.parse(init.body as string),
+            });
+            return Response.json(
+                String(input).endsWith('/discover')
+                    ? { folders: [{ folderId: 'cloud-folder', candidates: [] }] }
+                    : { projectId: 'local-project' }
+            );
+        }) as typeof fetch,
+    });
+    expect(await transport.discoverSpaceFolders(request)).toEqual({
+        folders: [{ folderId: 'cloud-folder', candidates: [] }],
+    });
+    expect(await transport.attachSpaceFolders(attach)).toEqual({ projectId: 'local-project' });
+    expect(calls).toEqual([
+        {
+            url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/discover',
+            method: 'POST',
+            authorization: 'Bearer fixture',
+            body: request,
+        },
+        {
+            url: 'http://127.0.0.1:4310/v1/backend-worker/space-folders/attach',
+            method: 'POST',
+            authorization: 'Bearer fixture',
+            body: attach,
+        },
+    ]);
+});
+
+it('cancels a local discovery request through its signal', async () => {
+    const controller = new AbortController();
+    const transport = new TestHttpTransport({
+        url: 'http://127.0.0.1:4310',
+        token: 'fixture',
+        fetch: (async (_input, init = {}) =>
+            new Promise((_resolve, reject) => {
+                init.signal?.addEventListener('abort', () => reject(new DOMException('Canceled', 'AbortError')));
+                controller.abort();
+            })) as typeof fetch,
+    });
+    await expect(transport.discoverSpaceFolders(request, controller.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+    });
+});
+
+it('refuses remote folder discovery and attachment before sending physical paths', async () => {
+    const calls: string[] = [];
+    const transport = new HttpTransport({
+        url: 'https://example.test',
+        token: 'fixture',
+        isLocal: false,
+        fetch: (async input => {
+            calls.push(String(input));
+            return Response.json({});
+        }) as typeof fetch,
+    });
+    await expect(transport.discoverSpaceFolders(request)).rejects.toMatchObject({ status: 403 });
+    await expect(transport.attachSpaceFolders(attach)).rejects.toMatchObject({ status: 403 });
+    expect(calls).toEqual([]);
 });

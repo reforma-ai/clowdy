@@ -197,3 +197,85 @@ test('maps folders and cleans up project_links on project.delete', async () => {
     harness.ok('project.delete', { projectId: project.id });
     expect(workerStoreFor(harness.config.dataDir).linkOf(project.id)).toBeUndefined();
 });
+
+test('folder discovery and attachment are physically local owner-only routes with no upstream writes', async () => {
+    const { LOCAL_OWNER_ACTOR, memberActor } = await import('../src/actor');
+    const { startServer } = await import('../src/http/server');
+    const { classifyBackendWorkspaceRoute, ROUTES } = await import('@clowdy/protocol');
+    const { tempDir } = await import('./helpers');
+    const h = await startHarness();
+    cleanup.push(() => h.stop());
+    const upstreamCalls: string[] = [];
+    const upstream = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: request => {
+            upstreamCalls.push(request.method);
+            return Response.json({});
+        },
+    });
+    cleanup.push(() => upstream.stop(true));
+    const worker = workerStoreFor(h.config.dataDir);
+    worker.saveMembership({
+        backendId: 'local-test',
+        url: upstream.url.origin,
+        machineId: 'test',
+        token: 'fixture',
+        ca: null,
+    });
+    const server = startServer({ services: h.daemon.services, startedAt: Date.now(), version: '1.0.0', shutdown() {} });
+    cleanup.push(() => server.stop(true));
+    const root = tempDir('route-attached-plain');
+    const discovery = { backendId: 'local-test', spaceId: 'cloud-space', folders: [{ id: 'cloud-folder', git: null }] };
+    const attachment = {
+        ...discovery,
+        spaceName: 'Cloud',
+        folders: [{ id: 'cloud-folder', name: 'Plain', git: null, path: root }],
+    };
+    const init = (body: unknown, authorized = true) => ({
+        method: 'POST',
+        headers: {
+            'content-type': 'application/json',
+            ...(authorized && { authorization: `Bearer ${h.config.token}` }),
+        },
+        body: JSON.stringify(body),
+    });
+    const url = `http://127.0.0.1:${server.port}`;
+    expect(classifyBackendWorkspaceRoute('POST', ROUTES.backendWorkerSpaceFoldersDiscover, 'http')).toBeNull();
+    expect(classifyBackendWorkspaceRoute('POST', ROUTES.backendWorkerSpaceFoldersAttach, 'http')).toBeNull();
+    expect((await fetch(`${url}${ROUTES.backendWorkerSpaceFoldersDiscover}`, init(discovery, false))).status).toBe(401);
+    expect(
+        (
+            await server.dispatch(
+                new Request(`${url}${ROUTES.backendWorkerSpaceFoldersDiscover}`, init(discovery)),
+                LOCAL_OWNER_ACTOR
+            )
+        ).status
+    ).toBe(403);
+    expect(
+        (
+            await server.dispatch(
+                new Request(`${url}${ROUTES.backendWorkerSpaceFoldersAttach}`, init(attachment)),
+                memberActor('local-test', 'other')
+            )
+        ).status
+    ).toBe(403);
+    expect(
+        (await fetch(`${url}${ROUTES.backendWorkerSpaceFoldersAttach}`, init({ ...attachment, backendId: 'unpaired' })))
+            .status
+    ).toBe(400);
+    const first = await fetch(`${url}${ROUTES.backendWorkerSpaceFoldersDiscover}`, init(discovery));
+    expect(first.headers.get('cache-control')).toBe('no-store');
+    expect(await first.json()).toEqual({ folders: [{ folderId: 'cloud-folder', candidates: [] }] });
+    const attached = await fetch(`${url}${ROUTES.backendWorkerSpaceFoldersAttach}`, init(attachment));
+    expect(attached.status).toBe(200);
+    const result = (await attached.json()) as { projectId: string };
+    expect(worker.projectOf('local-test', 'cloud-space')).toBe(result.projectId);
+    const restored = await fetch(`${url}${ROUTES.backendWorkerSpaceFoldersDiscover}`, init(discovery));
+    expect(await restored.json()).toEqual({
+        folders: [
+            { folderId: 'cloud-folder', linkedPath: (await import('node:fs')).realpathSync(root), candidates: [] },
+        ],
+    });
+    expect(upstreamCalls).toEqual([]);
+});
