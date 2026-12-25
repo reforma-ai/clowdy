@@ -128,17 +128,13 @@ export function ConversationHeader({
                     )}
                     {showJumpToLastPrompt && jumpToLastPrompt && (
                         <Button
-                            variant="bordered"
+                            variant="inline"
                             color="secondary"
-                            size="sm"
-                            iconOnly
-                            rounded
-                            tooltip={m.desktop_conversation_jump_to_last_prompt()}
-                            tooltipPlacement="bottom"
-                            aria-label={m.desktop_conversation_jump_to_last_prompt()}
+                            className={styles.jumpToLastPrompt}
                             onPress={jumpToLastPrompt}
                         >
-                            <ArrowUp />
+                            <ArrowUp aria-hidden />
+                            {m.desktop_conversation_jump_to_last_prompt()}
                         </Button>
                     )}
                 </div>

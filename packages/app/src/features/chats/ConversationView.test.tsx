@@ -532,11 +532,15 @@ describe('ConversationView, jump to last prompt header integration', () => {
         scroll.getBoundingClientRect = () => box(100, 400);
         prompt.getBoundingClientRect = () => box(promptTop, 40);
 
-        expect(container.querySelector('button[aria-label="Jump to last prompt"]')).toBeNull();
+        const jumpButton = () =>
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Jump to last prompt') ??
+            null;
+
+        expect(jumpButton()).toBeNull();
 
         await act(async () => void scroll.dispatchEvent(new Event('scroll')));
 
-        const button = container.querySelector<HTMLButtonElement>('button[aria-label="Jump to last prompt"]');
+        const button = jumpButton();
         expect(button).not.toBeNull();
 
         scroll.scrollTop = 200;
@@ -546,12 +550,12 @@ describe('ConversationView, jump to last prompt header integration', () => {
 
         promptTop = 116;
         await act(async () => void scroll.dispatchEvent(new Event('scroll')));
-        expect(container.querySelector('button[aria-label="Jump to last prompt"]')).toBeNull();
+        expect(jumpButton()).toBeNull();
 
         // When the stream unmounts (e.g. switching to a loading state), the header button resets to hidden.
         promptTop = 20;
         await act(async () => void scroll.dispatchEvent(new Event('scroll')));
-        expect(container.querySelector('button[aria-label="Jump to last prompt"]')).not.toBeNull();
+        expect(jumpButton()).not.toBeNull();
 
         await act(async () => {
             runInAction(() => {
@@ -572,6 +576,6 @@ describe('ConversationView, jump to last prompt header integration', () => {
                 </RootStoreProvider>
             )
         );
-        expect(container.querySelector('button[aria-label="Jump to last prompt"]')).toBeNull();
+        expect(jumpButton()).toBeNull();
     });
 });

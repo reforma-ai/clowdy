@@ -472,15 +472,21 @@ describe('ConversationHeader, Info access', () => {
 });
 
 describe('ConversationHeader, jump to last prompt', () => {
-    it('shows the jump button on the right when enabled and calls the handler on press', async () => {
+    const jumpButton = () =>
+        [...container.querySelectorAll('button')].find(button => button.textContent === 'Jump to last prompt') ?? null;
+
+    it('shows the muted text link on the right when enabled and calls the handler on press', async () => {
         const onJump = vi.fn();
 
         await draw(chatOf('c-1'), undefined, { canJumpToLastPrompt: false, onJumpToLastPrompt: onJump });
-        expect(container.querySelector('button[aria-label="Jump to last prompt"]')).toBeNull();
+        expect(jumpButton()).toBeNull();
 
         await draw(chatOf('c-1'), undefined, { canJumpToLastPrompt: true, onJumpToLastPrompt: onJump });
-        const button = container.querySelector<HTMLButtonElement>('button[aria-label="Jump to last prompt"]');
+        const button = jumpButton();
         expect(button).not.toBeNull();
+        expect(button?.dataset.variant).toBe('inline');
+        expect(button?.dataset.color).toBe('secondary');
+        expect(button?.hasAttribute('aria-label')).toBe(false);
 
         await act(async () => button!.click());
         expect(onJump).toHaveBeenCalledOnce();
@@ -494,7 +500,7 @@ describe('ConversationHeader, jump to last prompt', () => {
             onJumpToLastPrompt: onJump,
         });
         const badge = container.querySelector('[data-slot="delegation-role"]');
-        const button = container.querySelector('button[aria-label="Jump to last prompt"]');
+        const button = jumpButton();
 
         expect(badge).not.toBeNull();
         expect(button).not.toBeNull();
