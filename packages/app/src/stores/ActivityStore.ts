@@ -639,8 +639,12 @@ export class ActivityStore {
             const run = chat.orchestratorRunId ? this.runs.get(chat.orchestratorRunId) : undefined;
             const space = byProject.get(this.#uiProjectId(chat.projectId));
             if (!run || !space) continue;
-            if (!isTerminalRunStatus(run.status)) markAncestors(chat, false);
-            if (working(run) || (run.archivedAt === undefined && shownRunStatus(run) === 'waiting_user')) {
+            if (!isTerminalRunStatus(run.status) || chat.workPending) markAncestors(chat, false);
+            if (
+                working(run) ||
+                (run.archivedAt === undefined && shownRunStatus(run) === 'waiting_user') ||
+                chat.workPending
+            ) {
                 // Older daemons omit the provider from the compact snapshot. Reuse a loaded Space, without opening one for this indicator.
                 const loaded = this.context.projectState(chat.projectId);
                 space.entries.push({

@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-24
 
+- Track total elapsed duration of the current or last agent run across steers, waits, and nested child threads, displayed in the Info panel's Context usage block while preserving the working indicator during pending thread notices (awaiting integration).
 - Desktop now signs in through a browser on a fullscreen login screen before opening a workspace, automatically pairs this computer and Personal Space to your account, and keeps custom server URL selection tucked in the bottom-right corner (awaiting integration).
 - Keep reading and updating tasks, notes, and Space settings when Cloud is unreachable or slow: local persistent caches and ordered outbox queues apply changes immediately and sync once the connection returns, while direct SSH tunnels to Linux hosts continue to work (awaiting integration).
 - Follow an agent's live checklist above the message box across all providers (through Clowdy's own checklist tool/CLI or native checklist fallback). Expand it for step status, priority, descriptions, and plan notes, and see recent child-agent activity as it changes (awaiting integration).

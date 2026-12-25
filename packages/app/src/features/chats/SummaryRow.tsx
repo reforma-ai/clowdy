@@ -81,6 +81,8 @@ export interface SummaryRowProps {
     icon?: ReactNode;
     /** The row's text. */
     children: ReactNode;
+    /** Optional action rendered directly beside the label before `detail`. */
+    inlineAction?: ReactNode;
     /** Numbers or a short status at the row's right, muted. */
     detail?: ReactNode;
     /** What a screen reader hears of the row when the text and the numbers say too little or too much. */
@@ -117,6 +119,7 @@ export interface SummaryRowProps {
 export function SummaryRow({
     icon,
     children,
+    inlineAction,
     detail,
     pressLabel,
     expanded,
@@ -160,9 +163,10 @@ export function SummaryRow({
                     {icon}
                 </span>
             )}
-            <Text variant="xs" className={styles.text}>
+            <Text variant="xs" className={styles.text} data-has-inline-action={inlineAction ? true : undefined}>
                 {children}
             </Text>
+            {inlineAction && <span className={styles.inlineAction}>{inlineAction}</span>}
             {detail && (
                 <Text variant="xs" className={styles.detail}>
                     {detail}

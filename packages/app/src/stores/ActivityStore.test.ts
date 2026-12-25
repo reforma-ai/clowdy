@@ -1213,4 +1213,17 @@ describe('Activity across spaces', () => {
         expect(upsertSpy).not.toHaveBeenCalled();
         legacyRoot.dispose();
     });
+
+    it('keeps space.working true while a chat has workPending after sub-threads finish', async () => {
+        const parentRun = run('r-parent', 'succeeded');
+        const parent = chat('c-parent', parentRun.id);
+        const root = rootWith([{ ...parent, workPending: true }], [parentRun]);
+        await root.load();
+
+        expect(activityOf(root).working).toBe(true);
+
+        root.handleEvent(event({ type: 'chat.upserted', chat: { ...parent, workPending: undefined } }));
+        expect(activityOf(root).working).toBe(false);
+        root.dispose();
+    });
 });

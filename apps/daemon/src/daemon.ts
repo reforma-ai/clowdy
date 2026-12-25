@@ -256,7 +256,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const notices = new ThreadNotices({ store, config, runs, driver, queue, attachments, agents });
         // After the notices, whose status hook it extends: it nudges an Autopilot orchestrator that stopped with its tasks still open.
         const autopilot = new Autopilot({ store, runs, driver, queue, attachments, agents, dataDir: config.dataDir });
-        const completions = new ChatCompletions(store, queue);
+        const completions = new ChatCompletions(store, queue, runId => driver.isCompacting(runId));
         const threads = new ThreadService({
             store,
             config,
