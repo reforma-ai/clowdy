@@ -1663,8 +1663,12 @@ export function AgentList({
                         id={entry.domKey + ':section'}
                         className={styles.worktreeCard}
                         data-worktree-card={entry.card.key}
+                        data-worktree-daemon={entry.card.daemonId}
                         data-drop-position={
-                            order.drop?.indicatorId === entry.card.key ? order.drop.position : undefined
+                            order.drop?.indicatorId === entry.card.key &&
+                            (!order.drop.daemonId || order.drop.daemonId === entry.card.daemonId)
+                                ? order.drop.position
+                                : undefined
                         }
                     >
                         <WorktreeCardHeader
@@ -1683,7 +1687,7 @@ export function AgentList({
                             collapsed={entry.isCollapsed}
                             activity={cardActivity(entry.card)}
                             onToggle={() => ui.toggleWorktreeCollapsed(entry.card.key)}
-                            onDragStart={event => order.startCard(event, entry.card.key)}
+                            onDragStart={event => order.startCard(event, entry.card.key, entry.card.daemonId)}
                         />
                         {entry.drafts.map(renderDraft)}
                         {entry.rows.map(row => renderAgentRow(row, entry.card))}

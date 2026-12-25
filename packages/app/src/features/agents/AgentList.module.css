@@ -33,8 +33,14 @@
 }
 
 /* Keep the accessible grid in place while each visible block previews its new slot. */
-:is(.chatRow, .agentRow, .workingRow, .worktreeCard) {
+:is(.chatRow, .agentRow, .workingRow) {
     transform: translateY(var(--reorder-offset));
+    transition: transform var(--transition-duration-fast) ease-out;
+}
+
+/* Use a separate property so child chat rows inside a moved card do not inherit and double-apply its offset. */
+.worktreeCard {
+    transform: translateY(var(--card-reorder-offset));
     transition: transform var(--transition-duration-fast) ease-out;
 }
 
@@ -49,10 +55,6 @@
 
 @media (prefers-reduced-motion: reduce) {
     :is(.chatRow, .agentRow, .workingRow, .worktreeCard) {
-        transition: none;
-    }
-
-    .workingRow {
         transition: none;
     }
 }

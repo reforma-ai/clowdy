@@ -32,6 +32,7 @@ import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
 import { Screen } from './Screen';
 import { WorktreeCardHeader } from './WorktreeCardHeader';
+import { worktreeKey } from './worktreeCards';
 
 import type { BackendMachineView, Project, RootSnapshot } from '@clowdy/protocol';
 import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
@@ -2542,6 +2543,167 @@ describe('Enrolled machines in one Space', () => {
             await vi.waitFor(() => expect(ensureBodies).toEqual([{ folderIds: ['bf_docs'] }]));
             await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
             expect(ui.draftFolderId).toBe('fld_remote_docs');
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('reorders worktree cards on a secondary device when both devices share the same card key', async () => {
+        const localData = createFixtureData();
+        const remoteData = createFixtureData();
+        const sharedPath = '/Users/dev/shared-wt';
+        const remoteOnlyPath = '/Users/dev/remote-only-wt';
+        const mainKey = worktreeKey('fld_car_rental', '/Users/dev/car-rental');
+        const sharedKey = worktreeKey('fld_car_rental', sharedPath);
+        const remoteOnlyKey = worktreeKey('fld_car_rental', remoteOnlyPath);
+        const localChat = {
+            ...localData.chats[0]!,
+            id: 'cht_local_shared',
+            projectId: FIXTURE_PROJECT_ID,
+            folderId: 'fld_car_rental',
+            workspace: {
+                id: 'ws_local_shared',
+                folderId: 'fld_car_rental',
+                path: sharedPath,
+                branch: 'feature/shared',
+                managed: true,
+                ready: true,
+            },
+        };
+        const remoteSharedChat = {
+            ...remoteData.chats[0]!,
+            id: 'cht_remote_shared',
+            projectId: FIXTURE_PROJECT_ID,
+            folderId: 'fld_car_rental',
+            workspace: {
+                id: 'ws_remote_shared',
+                folderId: 'fld_car_rental',
+                path: sharedPath,
+                branch: 'feature/shared',
+                managed: true,
+                ready: true,
+            },
+        };
+        const remoteOnlyChat = {
+            ...remoteData.chats[0]!,
+            id: 'cht_remote_only',
+            projectId: FIXTURE_PROJECT_ID,
+            folderId: 'fld_car_rental',
+            workspace: {
+                id: 'ws_remote_only',
+                folderId: 'fld_car_rental',
+                path: remoteOnlyPath,
+                branch: 'feature/remote-only',
+                managed: true,
+                ready: true,
+            },
+        };
+        localData.chats = [localChat];
+        localData.runs = [];
+        remoteData.chats = [remoteSharedChat, remoteOnlyChat];
+        remoteData.runs = [];
+
+        const localBase = new FixtureTransport({ data: localData });
+        const remoteBase = new FixtureTransport({ data: remoteData });
+        const remoteWrapped = overrideTransport(remoteBase, {
+            isLocal: false,
+            getRootSnapshot: async () => makeRemoteSnapshot(remoteData.projects[0]!),
+        });
+        const setup = createMultiMachineSetup();
+        setup.root.dispose();
+        const { backends, bridge } = setup;
+        const root = new RootStore(localBase, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () => remoteWrapped,
+        });
+
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [
+                        {
+                            backendId: 'backend_team',
+                            machineId: 'machine_mac',
+                            url: 'https://backend.example:8443',
+                            pinnedCa: false,
+                        },
+                    ],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.has('enrolled:team:machine_build')).toBe(true));
+
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            const spaceProject = root.selectedProject!;
+            const remoteState = root
+                .projectBindings(FIXTURE_PROJECT_ID)
+                .find(binding => binding.daemonId === 'enrolled:team:machine_build')!.state!;
+            await remoteState.load();
+
+            const renderList = async () => {
+                await act(async () =>
+                    reactRoot.render(
+                        <RootStoreProvider value={root}>
+                            <ProjectUiProvider value={ui}>
+                                <ProjectProvider value={spaceProject}>
+                                    <PlaceTransportProvider value={localBase}>
+                                        <AgentList
+                                            selection={{ chat: undefined, run: undefined, draft: false }}
+                                            chats={[...spaceProject.chats.values()]}
+                                            missing={new Set()}
+                                            isCovered={false}
+                                            bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
+                                        />
+                                    </PlaceTransportProvider>
+                                </ProjectProvider>
+                            </ProjectUiProvider>
+                        </RootStoreProvider>
+                    )
+                );
+            };
+
+            act(() => ui.setChatListLayout('worktree'));
+            await renderList();
+
+            const remoteSection = container.querySelector<HTMLElement>(
+                '[data-device-section="enrolled:team:machine_build"]'
+            )!;
+            const remoteCards = () =>
+                [...remoteSection.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(
+                    el => el.dataset.worktreeCard
+                );
+            expect(remoteCards()).toEqual([mainKey, sharedKey, remoteOnlyKey]);
+
+            const sourceCard = remoteSection.querySelector<HTMLElement>(`[data-worktree-card="${sharedKey}"]`)!;
+            const targetCard = remoteSection.querySelector<HTMLElement>(`[data-worktree-card="${remoteOnlyKey}"]`)!;
+            const draggable = sourceCard.querySelector<HTMLElement>('[draggable="true"]')!;
+            const transfer = new DataTransfer();
+            transfer.setDragImage = vi.fn();
+            const dragEvent = (type: string) => {
+                const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: 100 });
+                Object.defineProperty(event, 'dataTransfer', { value: transfer });
+                return event;
+            };
+
+            await act(async () => {
+                draggable.dispatchEvent(dragEvent('dragstart'));
+                targetCard.dispatchEvent(dragEvent('dragover'));
+                targetCard.dispatchEvent(dragEvent('drop'));
+                draggable.dispatchEvent(dragEvent('dragend'));
+            });
+            await renderList();
+
+            expect(remoteCards()).toEqual([mainKey, remoteOnlyKey, sharedKey]);
         } finally {
             root.dispose();
         }

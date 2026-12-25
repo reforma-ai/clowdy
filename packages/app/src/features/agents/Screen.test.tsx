@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { docMentions, emptyComposerDoc, plainTextToDoc } from '@clowdy/components/RichInput';
@@ -43,6 +45,7 @@ import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
+import agentListStyles from './AgentList.module.css';
 import { chatListPreferences } from './chatListPreferences';
 import { openNewChat } from './openNewChat';
 import { Screen } from './Screen';
@@ -4908,6 +4911,71 @@ describe('worktree cards', () => {
         const cards = cardRows();
         await drag(cards[1]!, cards[2]!);
         expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], cards[1]]);
+    });
+
+    it('previews a worktree card drag on the card property without shifting child chat rows', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
+        const cards = cardRows();
+        const cardElements = cards.map(key => container.querySelector<HTMLElement>(`[data-worktree-card="${key}"]`)!);
+        const displacedCard = cardElements[1]!;
+        const childChat = rowOf(FIXTURE_WORKSPACE_CHAT_ID);
+        expect(displacedCard.contains(childChat)).toBe(true);
+
+        const style = document.createElement('style');
+        style.textContent = readFileSync(join(import.meta.dirname, 'AgentList.module.css'), 'utf8').replace(
+            /\.([a-zA-Z_][\w-]*)/g,
+            (match, name: string) => (agentListStyles[name] ? `.${agentListStyles[name]}` : match)
+        );
+        document.head.append(style);
+
+        const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+            this: HTMLElement
+        ) {
+            const index = cardElements.indexOf(this);
+            return index < 0 ? new DOMRect(0, 0, 200, 1000) : new DOMRect(0, index * 80, 200, 78);
+        });
+        try {
+            const transfer = new DataTransfer();
+            transfer.setDragImage = vi.fn();
+            const source = rowOf(cards[2]!).querySelector<HTMLElement>('[draggable="true"]')!;
+            const event = (type: string, y: number) => {
+                const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y });
+                Object.defineProperty(e, 'dataTransfer', { value: transfer });
+                return e;
+            };
+            await act(async () => {
+                source.dispatchEvent(event('dragstart', 165));
+                displacedCard.dispatchEvent(event('dragover', 90));
+            });
+            const cardTransform = getComputedStyle(displacedCard).transform;
+            const childTransform = getComputedStyle(childChat).transform;
+            expect(cardTransform).toBe('translateY(80px)');
+            expect(childTransform).not.toBe(cardTransform);
+            expect(['none', 'translateY()', 'translateY(0px)']).toContain(childTransform);
+            expect({
+                cardOffset: displacedCard.style.getPropertyValue('--card-reorder-offset'),
+                cardRowOffset: displacedCard.style.getPropertyValue('--reorder-offset'),
+                childRowOffset: childChat.style.getPropertyValue('--reorder-offset'),
+                childCardOffset: childChat.style.getPropertyValue('--card-reorder-offset'),
+                sourceMarked: cardElements[2]!.hasAttribute('data-reorder-source'),
+            }).toEqual({
+                cardOffset: '80px',
+                cardRowOffset: '',
+                childRowOffset: '',
+                childCardOffset: '',
+                sourceMarked: true,
+            });
+            await act(async () => source.dispatchEvent(event('dragend', 90)));
+            expect({
+                cardOffset: displacedCard.style.getPropertyValue('--card-reorder-offset'),
+                sourceMarked: cardElements[2]!.hasAttribute('data-reorder-source'),
+            }).toEqual({ cardOffset: '', sourceMarked: false });
+        } finally {
+            style.remove();
+            rect.mockRestore();
+        }
     });
 
     it('places a pending creation first after dragging two other worktrees', async () => {
