@@ -2,7 +2,13 @@
 
 Source snapshot: 2026-12-25, Clowdy `8856817d1ba3b3ab9e391db0cf28ca4454f9b1d6`. Related work: CLO-544 under CLO-281. Scope: where an agent browser runs, how a user sees and controls it, and what to verify before choosing an implementation.
 
-## Recommendation
+## Selected Desktop behavior (2026-12-25)
+
+The user chose native rendering with the network routed through the remote machine as the default where Clowdy Desktop can host the tab. The visible tab and agent actions use Electron. HTTP(S), WebSocket, DNS and `localhost` use the selected remote environment. Sites see its network's public egress IP. Use separate browser storage for the remote environment and bind traffic to the authorized connection, including after reconnect. The first check is the native route prototype in CLO-932. See the [handoff](../handoff.md) and [prior proxy investigation](../remote-next/index.md) for the validation scope and known gaps.
+
+The remainder records the earlier host-owned browser proposal. It is still relevant to web-only access and browser runs without a live Desktop client. It is deferred from the first prototype.
+
+## Host-owned browser option
 
 Run the managed browser with the workspace daemon that executes the agent. If the workspace runs in a container or another network namespace, the browser should run in that environment or explicitly share the dev server's network. That gives `localhost`, private DNS and browser requests the same meaning for the agent and for a viewer. A worktree is a directory. Worktrees on the same machine still share its loopback and need distinct dev server ports unless their networks are isolated.
 
@@ -48,7 +54,7 @@ Source snapshot: Orca main at `ca1d259f3eed164b35690ec631a79cc3f8426871`, access
 | Keep Electron on the client and proxy site traffic | Reuses the native desktop UI. | Requires a live desktop, separate session storage and verified network containment. Earlier Clowdy research found containment and peer-binding gaps. A standalone web viewer still needs a host runtime. |
 | Virtual display with headed Chromium and VNC/noVNC | Fallback if a critical workflow needs native browser UI or behavior unavailable in headless mode. | Extra display processes and display-level streaming/input. A per-session virtual desktop would be needed to bound what it captures. |
 
-## Verification to inform the decision
+## Verification for a host-owned browser and streamed viewer
 
 1. Use a disposable Linux worker without a display and a worktree dev server listening only on its loopback. Serve a different marker on the viewing computer at the same port. From an agent run, navigate, fill a form, take a screenshot and verify the remote marker in the result. Check supported Chromium builds on x64 and arm64 with the sandbox enabled.
 2. Attach a desktop or web viewer after the agent opens a tab. Verify the same form state and emulation viewport. Close both clients, let the agent mutate the page, and reconnect to the same session. Confirm viewer disconnect stops frame work and a slow frame consumer leaves chat and terminal responsive. Measure CPU, memory, bandwidth and input-to-frame latency before deciding on WebRTC.

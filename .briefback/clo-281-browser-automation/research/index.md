@@ -4,7 +4,7 @@
 
 [Browser placement for remote worktrees and the web client](remote-browser-runtime.md) compares the current Electron path, Orca's remote viewer, and a host-owned Chromium runtime. This research follows up on CLO-544. The earlier desktop proxy investigation is preserved under [remote-next](../remote-next/index.md).
 
-[Remote browser handoff](../handoff.md) records the paused state and links to the first prototype, CLO-932.
+[Remote browser handoff](../handoff.md) records the user's choice of native Desktop rendering with remote network egress and links to the first prototype, CLO-932.
 
 ## Initial investigation
 
