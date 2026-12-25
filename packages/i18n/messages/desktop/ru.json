@@ -418,6 +418,7 @@
     "desktop_conversation_where_the_chat_works": "Где работает чат",
     "desktop_conversation_work_in_progress": "В работе",
     "desktop_conversation_work_progress": "Ход работы",
+    "desktop_conversation_work_progress_all_set": "Всё готово",
     "desktop_conversation_work_progress_completed": "Готово {completed} из {total}",
     "desktop_conversation_workspace": "Рабочая область",
     "desktop_conversation_worktree_actions": "Действия с worktree",
