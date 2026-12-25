@@ -20,7 +20,7 @@ import { copyWithToast, sendCommand, startTask } from './commands';
 import { DependenciesProperty } from './DependenciesProperty';
 import { DescriptionField } from './DescriptionField';
 import styles from './DetailPanel.module.css';
-import { Results, Section, TaskChats } from './DetailSections';
+import { Results, TaskChats } from './DetailSections';
 import { EditableText } from './EditableText';
 import { LabelsProperty } from './LabelsProperty';
 import { LocationsSection } from './LocationsSection';
@@ -240,9 +240,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                         />
                     </PropertyPills>
                 </div>
-                <Section title={m.desktop_workspace_description()}>
-                    <DescriptionField value={task.description} onSave={description => update({ description })} />
-                </Section>
+                <DescriptionField value={task.description} onSave={description => update({ description })} />
                 <TaskAttachments key={task.id} taskId={task.id} intake={intake} />
                 <SubtasksSection
                     task={task}
