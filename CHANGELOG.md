@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-25
+
+- Open a shared Space on desktop to find local checkouts, connect existing folders or clone selected repositories into the folders you choose. Shared tasks stay available during setup. When Personal is your only Space, an optional introduction explains how Spaces group folders and share work with a team (awaiting integration).
+
 ## 2026-12-24
 
 - Track total elapsed duration of the current or last agent run across steers, waits, and nested child threads, displayed in the Info panel's Context usage block while preserving the working indicator during pending thread notices (awaiting integration).

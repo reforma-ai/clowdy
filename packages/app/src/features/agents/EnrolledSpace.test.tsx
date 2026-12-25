@@ -123,6 +123,20 @@ describe('Enrolled machines in one Space', () => {
                 if (method === 'GET' && path === '/v1/machines') {
                     return { ok: true, status: 200, body: [remoteMachine] };
                 }
+                if (method === 'GET' && path === '/v1/spaces/space_site/folders') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: [
+                            {
+                                id: 'bf_1',
+                                spaceId: 'space_site',
+                                name: 'car-rental',
+                                git: { url: 'git@github.com:acme/car-rental.git' },
+                            },
+                        ],
+                    };
+                }
                 if (method === 'GET' && path === '/v1/teams') {
                     return { ok: true, status: 200, body: [{ id: 'team_design', name: 'Design team' }] };
                 }
@@ -181,6 +195,67 @@ describe('Enrolled machines in one Space', () => {
         }
         return { root, backends, bridge, remoteWrapped };
     }
+
+    it('opens a desktop cloud Space with an online unprepared device without approving any clone', async () => {
+        const { backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const snapshot = await remoteWrapped.getRootSnapshot();
+        const root = new RootStore(localTransport, {
+            backends,
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'http://127.0.0.1:49999',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: () =>
+                overrideTransport(remoteWrapped, {
+                    getRootSnapshot: async () => ({ ...snapshot, projects: [], spaceLinks: [] }),
+                }),
+        });
+        const request = vi.spyOn(bridge, 'request');
+        const ObservedScreen = observer(Screen);
+        const started = backends.start(bridge);
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            await root.load();
+            runInAction(() => {
+                root.sharedSpaces = [
+                    {
+                        connection: backends.connectionOf('team')!,
+                        space: {
+                            id: 'space_site',
+                            name: 'Remote Site',
+                            teamId: 'team_design',
+                        },
+                    },
+                ];
+            });
+            const project = root.navigationProjects.find(
+                project => root.spaceForUiProject(project.id)?.spaceId === 'space_site'
+            )!;
+            root.selectProject(project.id, { instant: true });
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            await vi.waitFor(() =>
+                expect(root.spaceMachineChoices(project.id).some(choice => choice.online)).toBe(true)
+            );
+            expect({
+                backendOnly: root.selectedProject?.backendOnly,
+                cloneApprovals: request.mock.calls.filter(
+                    ([input]) => input.method === 'POST' && input.path.endsWith('/ensure')
+                ),
+            }).toEqual({ backendOnly: true, cloneApprovals: [] });
+        } finally {
+            root.dispose();
+            started.stop();
+        }
+    });
 
     it('lists local and granted remote machines, ensures Space on selection, and routes active/panel bindings', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();

@@ -110,6 +110,7 @@ import type {
     ProjectUiOrder,
     ProjectUiOrderInput,
     WorkerBackendLink,
+    WorkerSpaceFolderAttachRequest,
     WorkspaceId,
     WorktreeStart,
 } from '@clowdy/protocol';
@@ -809,6 +810,30 @@ export class RootStore {
         pendingInvitations: BackendInvitation[];
         invitationConnections?: Map<string, string>;
     }): void {
+        const selectedSpace = this.selectedProjectId ? this.spaceForUiProject(this.selectedProjectId) : undefined;
+        const selectedShared = this.allSharedSpaces.find(choice => keyOf(choice) === this.selectedProjectId);
+        const materialized =
+            selectedSpace &&
+            selectedShared &&
+            this.#backends &&
+            !sharedConnectionGone(this.#backends, selectedShared.connection) &&
+            this.#backends?.worker.links.find(
+                link => link.backendId === selectedSpace.backendId && link.spaceId === selectedSpace.spaceId
+            );
+        // A link event may beat the local project snapshot. Keep its cloud identity until materialization is visible.
+        if (materialized && !this.projects.some(project => project.id === materialized.projectId)) {
+            const previous = this.allSharedSpaces.find(
+                choice =>
+                    choice.connection.backendId === selectedSpace?.backendId &&
+                    choice.space.id === selectedSpace.spaceId
+            );
+            if (
+                previous &&
+                !spaces.some(choice => keyOf(choice) === keyOf(previous)) &&
+                allSpaces.has(`${materialized.backendId}:${materialized.spaceId}`)
+            )
+                spaces = [...spaces, previous];
+        }
         const sorted = [...spaces].sort(
             (a, b) => Number(Boolean(b.space.personal)) - Number(Boolean(a.space.personal))
         );
@@ -886,6 +911,11 @@ export class RootStore {
         }
         if (this.selectedProjectId && !this.navigationProjects.some(project => project.id === this.selectedProjectId)) {
             if (this.#pendingSelection?.projectId === this.selectedProjectId) return;
+            if (materialized) {
+                if (!this.projects.some(project => project.id === materialized.projectId)) return;
+                this.selectProject(materialized.projectId, { instant: true });
+                return;
+            }
             this.selectedProjectId = null;
             const first = this.navigationProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
@@ -1065,6 +1095,7 @@ export class RootStore {
     #wakeQueued: 'probe' | 'full' | undefined;
     #forcedRetryAt = Number.NEGATIVE_INFINITY;
     readonly #syncedSpaceFolders = new Map<string, string>();
+    readonly #attachingSpaceFolders = new Map<string, number>();
     readonly #syncedSpaceIcons = new Set<string>();
     readonly #pendingReadUpdates = new Map<string, Record<string, string>>();
     readonly #draftSyncProjects = new Set<string>();
@@ -2926,6 +2957,46 @@ export class RootStore {
         }
     }
 
+    /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
+    async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest): Promise<void> {
+        if (this.cloudOnly || !this.transport.isLocal) throw new Error('A local daemon is required');
+        const key = JSON.stringify([input.backendId, input.spaceId]);
+        this.#attachingSpaceFolders.set(key, (this.#attachingSpaceFolders.get(key) ?? 0) + 1);
+        try {
+            await this.transport.attachSpaceFolders(input);
+            await this.refreshAttachedSpace();
+        } finally {
+            for (const project of this.projects) {
+                const link = this.#backends?.linkOf(project.id);
+                if (link?.backendId === input.backendId && link.spaceId === input.spaceId) {
+                    this.#syncedSpaceFolders.set(
+                        project.id,
+                        `${link.backendId}:${link.spaceId}:${project.folders.map(f => `${f.id}:${f.path}`).join('|')}`
+                    );
+                }
+            }
+            const remaining = (this.#attachingSpaceFolders.get(key) ?? 1) - 1;
+            if (remaining) this.#attachingSpaceFolders.set(key, remaining);
+            else this.#attachingSpaceFolders.delete(key);
+        }
+    }
+
+    /** Refreshes local materialization without publishing the folder catalog or changing another Space's selection. */
+    async refreshAttachedSpace(): Promise<void> {
+        if (this.cloudOnly || !this.primarySession || !this.transport.isLocal) return;
+        const snapshot = await this.transport.getRootSnapshot();
+        if (this.disposed) return;
+        runInAction(() => {
+            this.projects = sortProjects(snapshot.projects);
+            for (const project of snapshot.projects) {
+                const state = this.#states.get(project.id);
+                if (state && !state.backendOnly) state.project = project;
+            }
+        });
+        await this.#backends?.refreshWorker();
+        await this.refreshSharedSpaces();
+    }
+
     prepareProject(projectId: ProjectId): ProjectState | undefined {
         const project = this.projectById(projectId);
 
@@ -3229,7 +3300,12 @@ export class RootStore {
                             : undefined;
                         if (signature && this.#syncedSpaceFolders.get(state.id) !== signature) {
                             this.#syncedSpaceFolders.set(state.id, signature);
-                            void this.syncProjectFolders(state.project);
+                            if (
+                                !link ||
+                                !this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]))
+                            ) {
+                                void this.syncProjectFolders(state.project);
+                            }
                         } else if (!signature) {
                             this.#syncedSpaceFolders.delete(state.id);
                         }
@@ -3539,8 +3615,13 @@ export class RootStore {
         options?: { removedFolderNames?: readonly string[] }
     ): Promise<void> {
         if (!this.#backends || this.disposed) return;
+        const isAttaching = () => {
+            const link = this.#backends?.linkOf(project.id);
+            return link && this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]));
+        };
+        if (isAttaching()) return;
         const infos = await this.transport.getProjectsInfo?.(project.id).catch(() => undefined);
-        if (this.disposed) return;
+        if (this.disposed || isAttaching()) return;
         const info = infos?.find(candidate => candidate.projectId === project.id) ?? infos?.[0];
         const folderRemoteUrls = new Map(
             (info?.folders ?? []).map(folder => [folder.folderId, portableGitUrl(folder.remoteUrl)])

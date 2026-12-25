@@ -18,6 +18,7 @@ import { SettingsDialog } from '../features/settings';
 import { FloatingSideChats } from '../features/sideChats/FloatingSideChats';
 import { SidePanelLayout, SidePanelRail, useSidePanel, useWindowFitsHalf } from '../features/sidePanel';
 import { railLabels } from '../features/sidePanel/railLabelsPreference';
+import { SpaceFolders } from '../features/spaceFolders/SpaceFolders';
 import { ChordHud, hotkeys, installDispatcher, useCommands } from '../hotkeys';
 import { ScreenLoader } from '../shared';
 import { useRootStore } from '../stores';
@@ -84,6 +85,7 @@ export const Shell = observer(function Shell() {
                             data-leading-rail-reserved={(reserveRails && hasLeadingRail) || undefined}
                         >
                             <FirstSpaceOffer />
+                            <SpaceFolders />
                             <Outlet />
                         </main>
                     </SidePanelLayout>

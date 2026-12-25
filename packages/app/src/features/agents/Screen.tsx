@@ -11,7 +11,12 @@ import { ProjectSelect } from '../../shell/ProjectSelect';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
 import { connectionName, isConnected } from '../backends/backendsView';
-import { portableGitUrl, resolveBackendFolderId, syncLocalSpaceFolders } from '../backends/spaceSync';
+import {
+    portableGitUrl,
+    resolveBackendFolderId,
+    spaceFolderBindings,
+    syncLocalSpaceFolders,
+} from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
 import { newChatDraftKey } from '../chats/composerDrafts';
 import { transferDraftFiles } from '../chats/useComposerFiles';
@@ -431,12 +436,18 @@ export function Screen() {
                     return;
                 }
 
+                const folderBindings =
+                    root.backends && space
+                        ? await spaceFolderBindings(root.backends, space.backendId, space.spaceId, liveSourceFolders)
+                        : undefined;
+                if (attempt !== pickAttemptRef.current || !canUsePickedFolder()) return;
                 let resolvedFolderId = pickedFolder
                     ? resolveBackendFolderId(
                           liveSourceFolders,
                           effectiveSpaceFolders,
                           pickedFolder.id,
-                          effectiveGitUrls
+                          effectiveGitUrls,
+                          folderBindings
                       )
                     : undefined;
                 if (
@@ -458,7 +469,8 @@ export function Screen() {
                         refreshedSourceFolders,
                         effectiveSpaceFolders,
                         pickedFolder.id,
-                        effectiveGitUrls
+                        effectiveGitUrls,
+                        folderBindings
                     );
                 }
                 const latestSourceCount = spaceProject.source?.folders.size ?? liveSourceFolders.length;
@@ -468,6 +480,11 @@ export function Screen() {
                             ? m.desktop_conversation_folder_no_git_remote()
                             : m.desktop_conversation_couldn_t_prepare_this_machine()
                     );
+                }
+                // Desktop provisioning needs an explicit folder choice. An absent ID means all folders to older servers.
+                if (!root.cloudOnly && options?.auto) return;
+                if (!root.cloudOnly && !resolvedFolderId) {
+                    throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
                 }
                 const ensured = await root.ensureSpaceMachine(
                     spaceProject.id,
@@ -519,6 +536,8 @@ export function Screen() {
 
     const autoEnsureTarget = (() => {
         if (disableRemoteReason) return undefined;
+        // Opening a desktop Space may resume a ready binding, but must never approve a new clone.
+        if (!root.cloudOnly) return undefined;
         if (ui.draft && ui.draftDaemonId && !activeBinding) {
             const connectingTarget =
                 typeof root.isEnrolledDaemonConnecting === 'function' &&

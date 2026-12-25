@@ -1,0 +1,20 @@
+.setup {
+    flex: none;
+    padding: var(--spacing-12);
+    border-bottom: 1px solid var(--color-surface-border);
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+    max-height: 40dvh;
+    overflow: auto;
+    padding-top: var(--spacing-12);
+}
+
+.row {
+    height: auto;
+    min-height: var(--spacing-56);
+    padding-block: var(--spacing-8);
+}

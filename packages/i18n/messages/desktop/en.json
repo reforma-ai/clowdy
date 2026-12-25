@@ -4459,5 +4459,22 @@
     "desktop_first_space_title": "Create your first Space",
     "desktop_first_space_description": "A Space can hold one product with one folder or several related repositories, or a collection such as pet projects. Share the whole Space with teammates and manage shared tasks together. Personal is always available for your own work.",
     "desktop_first_space_create": "Create Space",
-    "desktop_first_space_dismiss": "Keep using Personal"
+    "desktop_first_space_dismiss": "Keep using Personal",
+    "desktop_space_folders_setup": "Set up folders on this computer",
+    "desktop_space_folders_description": "Connect existing folders, or choose repositories to clone on this computer",
+    "desktop_space_folders_loading": "Loading Space folders",
+    "desktop_space_folders_read_failed": "Couldn't read Space folders",
+    "desktop_space_folders_empty": "This Space has no folders",
+    "desktop_space_folders_find": "Find existing folders",
+    "desktop_space_folders_connect": "Connect folders",
+    "desktop_space_folders_clone": "Clone selected repositories",
+    "desktop_space_folders_found": "Found existing folder",
+    "desktop_space_folders_connected": "Connected on this computer",
+    "desktop_space_folders_no_path": "Locate an existing folder or select a repository to clone",
+    "desktop_space_folders_choose_path": "Choose an existing folder",
+    "desktop_space_folders_change_destination": "Change clone destination…",
+    "desktop_space_folders_destination_changed": "The destination changed or is unavailable; review it and retry",
+    "desktop_space_folders_source_control": "Source control sign-in and Git setup…",
+    "desktop_space_folders_retry_hint": "Retry with Clone selected repositories, or Locate an existing folder",
+    "desktop_space_folders_connect_retry_hint": "Retry with Connect folders, or Locate another existing folder"
 }

@@ -78,17 +78,24 @@ test('discovery restores exact non-Git bindings and leaves stale bindings unreso
     expect(f.worker.folderLinks('backend', 'space')).toHaveLength(2);
 });
 
-test('unattended discovery excludes managed roots and directory symlinks', async () => {
+test('unattended discovery includes ordinary Clowdy clones but skips managed roots and directory symlinks', async () => {
     const f = await fixture();
+    const projects = join(f.home, 'projects');
+    mkdirSync(projects);
+    f.h.config.projectsDir = projects;
+    const existing = makeRepo(projects, 'existing');
+    git(existing, 'remote', 'add', 'origin', source.url);
     const managed = join(f.home, 'managed');
     mkdirSync(managed);
-    f.h.config.projectsDir = managed;
+    f.h.config.workspacesDir = managed;
     const hidden = makeRepo(managed, 'clone');
     git(hidden, 'remote', 'add', 'origin', source.url);
     const external = makeRepo(tempDir('outside-home'), 'outside');
     git(external, 'remote', 'add', 'origin', source.url);
     symlinkSync(external, join(f.home, 'symlink'), 'dir');
-    expect(await f.folders.discover(input)).toEqual({ folders: [{ folderId: 'cloud', candidates: [f.repo] }] });
+    expect(await f.folders.discover(input)).toEqual({
+        folders: [{ folderId: 'cloud', candidates: [existing, f.repo].sort() }],
+    });
 });
 
 test('discovery reuses project and worker roots outside home and accepts cancellation', async () => {

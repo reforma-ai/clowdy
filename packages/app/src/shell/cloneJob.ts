@@ -33,6 +33,7 @@ export interface CloneProgress {
  * the folder when it is made, which `result` carries.
  */
 export class CloneJob {
+    failure?: CloneFailure;
     readonly url: string;
     /** Where the repository is cloned to, as the daemon said before the clone: the real folder may be written differently (`result`). */
     readonly path: string;
@@ -103,6 +104,7 @@ export class CloneJob {
         } catch (error) {
             if (!controller.signal.aborted && !isAbort(error)) {
                 const failure = reasonOf(error);
+                this.failure = failure;
 
                 if (gitHubAccessDetails(failure.details)) {
                     showGitFailure(m.desktop_settings_clone_failed(), failure, undefined, transport);

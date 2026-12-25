@@ -4611,5 +4611,22 @@
     "desktop_first_space_title": "Создайте первое пространство",
     "desktop_first_space_description": "Пространство может объединять один продукт с одной папкой или несколькими связанными репозиториями, либо коллекцию, например пет-проекты. Делитесь всем пространством с командой и ведите общие задачи. Личное пространство всегда доступно для вашей работы.",
     "desktop_first_space_create": "Создать пространство",
-    "desktop_first_space_dismiss": "Продолжить в личном"
+    "desktop_first_space_dismiss": "Продолжить в личном",
+    "desktop_space_folders_setup": "Настроить папки на этом компьютере",
+    "desktop_space_folders_description": "Подключите существующие папки или выберите репозитории для клонирования на этот компьютер",
+    "desktop_space_folders_loading": "Загрузка папок Space",
+    "desktop_space_folders_read_failed": "Не удалось прочитать папки Space",
+    "desktop_space_folders_empty": "В этом Space нет папок",
+    "desktop_space_folders_find": "Найти существующие папки",
+    "desktop_space_folders_connect": "Подключить папки",
+    "desktop_space_folders_clone": "Клонировать выбранные репозитории",
+    "desktop_space_folders_found": "Найдена существующая папка",
+    "desktop_space_folders_connected": "Подключено на этом компьютере",
+    "desktop_space_folders_no_path": "Укажите существующую папку или выберите репозиторий для клонирования",
+    "desktop_space_folders_choose_path": "Выберите существующую папку",
+    "desktop_space_folders_change_destination": "Изменить папку клонирования…",
+    "desktop_space_folders_destination_changed": "Папка назначения изменилась или недоступна; проверьте её и повторите попытку",
+    "desktop_space_folders_source_control": "Вход в систему контроля версий и настройка Git…",
+    "desktop_space_folders_retry_hint": "Повторите клонирование выбранных репозиториев или укажите существующую папку",
+    "desktop_space_folders_connect_retry_hint": "Повторите подключение папок или укажите другую существующую папку"
 }

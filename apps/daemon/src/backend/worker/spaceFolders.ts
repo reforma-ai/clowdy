@@ -148,9 +148,7 @@ export class WorkerSpaceFolders {
 
         const { config } = this.services;
         const excluded = await Promise.all(
-            [config.projectsDir, config.workspacesDir, config.dataDir].map(
-                async path => (await directory(path)) ?? resolve(path)
-            )
+            [config.workspacesDir, config.dataDir].map(async path => (await directory(path)) ?? resolve(path))
         );
         const allowed = (path: string) => !excluded.some(root => within(path, root));
         const found = new Map<string, Map<string, string>>();

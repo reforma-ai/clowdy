@@ -4460,5 +4460,22 @@
     "desktop_first_space_title": "Crea tu primer espacio",
     "desktop_first_space_description": "Un espacio puede reunir un producto con una carpeta o varios repositorios relacionados, o una colección como proyectos personales. Comparte todo el espacio con tu equipo y gestionen tareas compartidas. Personal siempre está disponible para tu propio trabajo.",
     "desktop_first_space_create": "Crear espacio",
-    "desktop_first_space_dismiss": "Seguir en Personal"
+    "desktop_first_space_dismiss": "Seguir en Personal",
+    "desktop_space_folders_setup": "Configurar carpetas en este equipo",
+    "desktop_space_folders_description": "Conecta carpetas existentes o elige repositorios para clonar en este equipo",
+    "desktop_space_folders_loading": "Cargando carpetas del Space",
+    "desktop_space_folders_read_failed": "No se pudieron leer las carpetas del Space",
+    "desktop_space_folders_empty": "Este Space no tiene carpetas",
+    "desktop_space_folders_find": "Buscar carpetas existentes",
+    "desktop_space_folders_connect": "Conectar carpetas",
+    "desktop_space_folders_clone": "Clonar repositorios seleccionados",
+    "desktop_space_folders_found": "Carpeta existente encontrada",
+    "desktop_space_folders_connected": "Conectada en este equipo",
+    "desktop_space_folders_no_path": "Localiza una carpeta existente o selecciona un repositorio para clonar",
+    "desktop_space_folders_choose_path": "Elegir una carpeta existente",
+    "desktop_space_folders_change_destination": "Cambiar destino de clonación…",
+    "desktop_space_folders_destination_changed": "El destino cambió o no está disponible; revísalo e inténtalo de nuevo",
+    "desktop_space_folders_source_control": "Inicio de sesión y configuración de Git…",
+    "desktop_space_folders_retry_hint": "Vuelve a clonar los repositorios seleccionados o localiza una carpeta existente",
+    "desktop_space_folders_connect_retry_hint": "Vuelve a conectar las carpetas o localiza otra carpeta existente"
 }

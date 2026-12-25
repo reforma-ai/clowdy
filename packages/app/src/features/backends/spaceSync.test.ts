@@ -34,6 +34,9 @@ describe('spaceSync', () => {
         expect(resolveBackendFolderId(backendFolders, localFolders, 'fld_1', urls)).toBe('bf_web');
         expect(resolveBackendFolderId(backendFolders, localFolders, 'fld_2', urls)).toBe('bf_api');
         expect(resolveBackendFolderId(backendFolders, localFolders, 'bf_web', urls)).toBe('bf_web');
+        expect(
+            resolveBackendFolderId(backendFolders, localFolders, 'fld_1', urls, new Map([['/src/web', 'bf_api']]))
+        ).toBe('bf_api');
     });
 
     it('creates missing folders, updates changed git URLs, deletes removed names, and refreshes taskSource', async () => {
@@ -69,6 +72,7 @@ describe('spaceSync', () => {
             ],
             links: [{ projectId: 'p1', backendId: TEAM_BACKEND.backendId!, spaceId: 's_team' }],
         });
+        Object.assign(daemon.transport, { isLocal: true, discoverSpaceFolders: async () => ({ folders: [] }) });
         const store = new Backends();
         const { stop, loaded } = store.start(bridge, daemon.transport);
         await loaded;
