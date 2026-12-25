@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { BROWSER_ERROR } from '@clowdy/protocol';
+import { BROWSER_ERROR, MAX_BROWSER_IMAGE_CHARS } from '@clowdy/protocol';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('./browserAddressPolicy', () => ({ browserUrl: (url: string) => (url.startsWith('https://') ? url : null) }));
@@ -2354,10 +2354,11 @@ it('reads and finds controls through the browser action interface', async () => 
 /** A tab whose debugger records what the agent sends, and a view that records who has the debugger when. */
 const textOf = (result: unknown) => (result as { text?: string }).text ?? '';
 
-function sizedTab(scale = 1) {
+function sizedTab(scale = 1, zoom = 1) {
     let attached = false;
     const calls: string[] = [];
     const sent: { method: string; params: Record<string, unknown> }[] = [];
+    let captureData = 'cG5n';
     const debug = Object.assign(new EventEmitter(), {
         attach: () => {
             if (attached) throw new Error('Another debugger is attached');
@@ -2371,6 +2372,9 @@ function sizedTab(scale = 1) {
         isAttached: () => attached,
         sendCommand: async (method: string, params: Record<string, unknown> = {}) => {
             sent.push({ method, params });
+            if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { pageX: 12, pageY: 34, zoom } };
+            if (method === 'Page.captureScreenshot')
+                return { data: params.format === 'jpeg' ? '/9j/2Q==' : captureData };
             return {};
         },
     });
@@ -2380,6 +2384,7 @@ function sizedTab(scale = 1) {
         loadURL: async () => {},
         getURL: () => 'https://example.test',
         getTitle: () => 'Example',
+        getZoomFactor: () => zoom,
         capturePage: vi.fn(async () => ({ toPNG: () => Buffer.from('image') })),
     });
     let viewport: { width: number; height: number; mobile: boolean; deviceScaleFactor: number } | undefined;
@@ -2407,7 +2412,7 @@ function sizedTab(scale = 1) {
             deviceScaleFactor: viewport?.deviceScaleFactor ?? 2,
         }),
     } as unknown as BrowserViews;
-    return { view, contents, calls, sent };
+    return { view, contents, calls, sent, setCaptureData: (data: string) => (captureData = data) };
 }
 
 it('makes room for its debugger on a tab drawn at a size, and gives the tab its own session back', async () => {
@@ -2489,12 +2494,38 @@ it('leaves a point where it is when the page is drawn at its own size', async ()
     agent.end('l');
 });
 
-it('captures the part of a scaled-down page that a clip names in the page', async () => {
-    const { view, contents } = sizedTab(0.5);
+it('captures a scaled-down page through the compositor rather than the shrunk view', async () => {
+    const { view, contents, sent, setCaptureData } = sizedTab(0.5, 1.5);
     const agent = new BrowserAgent(() => {});
     await agent.execute(request({ type: 'open', url: 'https://example.test' }), view);
+    await agent.execute(request({ type: 'screenshot' }), view);
+    expect(contents.capturePage).not.toHaveBeenCalled();
+    expect(sent.at(-1)).toEqual({
+        method: 'Page.captureScreenshot',
+        params: { format: 'png', captureBeyondViewport: false },
+    });
     await agent.execute(request({ type: 'screenshot', clip: { x: 100, y: 40, width: 200, height: 80 } }), view);
-    expect(contents.capturePage).toHaveBeenLastCalledWith({ x: 50, y: 20, width: 100, height: 40 });
+    expect(contents.capturePage).not.toHaveBeenCalled();
+    expect(sent.at(-1)).toEqual({
+        method: 'Page.captureScreenshot',
+        params: {
+            format: 'png',
+            captureBeyondViewport: false,
+            clip: { x: 168, y: 111, width: 300, height: 120, scale: 1 },
+        },
+    });
+    setCaptureData('A'.repeat(MAX_BROWSER_IMAGE_CHARS + 1));
+    const jpegShot = await agent.execute(request({ type: 'screenshot' }), view);
+    expect(jpegShot.image).toEqual({ mimeType: 'image/jpeg', data: '/9j/2Q==' });
+    agent.end('l');
+
+    const unscaled = sizedTab(1, 1.5);
+    await agent.execute(request({ type: 'open', url: 'https://example.test' }), unscaled.view);
+    await agent.execute(
+        request({ type: 'screenshot', clip: { x: 100, y: 40, width: 200, height: 80 } }),
+        unscaled.view
+    );
+    expect(unscaled.contents.capturePage).toHaveBeenLastCalledWith({ x: 150, y: 60, width: 300, height: 120 });
     agent.end('l');
 });
 

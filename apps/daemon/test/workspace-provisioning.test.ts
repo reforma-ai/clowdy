@@ -202,3 +202,31 @@ test('a managed checkout replaced by a symlink is refused without touching its t
     await expect(service.prepare(request())).rejects.toMatchObject({ code: 'conflict' });
     expect(await readFile(join(temp, 'seed', 'tracked.txt'), 'utf8')).toBe('committed');
 });
+
+test.skipIf(process.platform === 'win32')(
+    'clone uses StrictHostKeyChecking=accept-new when GIT_SSH_COMMAND is unset',
+    async () => {
+        const log = join(temp, 'git-env.log');
+        await writeFile(
+            join(temp, 'git'),
+            `#!/bin/sh
+printf '%s\\n' "$GIT_SSH_COMMAND" > ${JSON.stringify(log)}
+exit 128
+`,
+            { mode: 0o755 }
+        );
+        const path = process.env.PATH;
+        const previousSsh = process.env.GIT_SSH_COMMAND;
+        process.env.PATH = `${temp}:${path}`;
+        delete process.env.GIT_SSH_COMMAND;
+        try {
+            await expect(new WorkspaceProvisioner(join(temp, 'machine')).prepare(request())).rejects.toMatchObject({
+                code: 'git_failed',
+            });
+            expect(await readFile(log, 'utf8')).toContain('StrictHostKeyChecking=accept-new');
+        } finally {
+            process.env.PATH = path;
+            if (previousSsh !== undefined) process.env.GIT_SSH_COMMAND = previousSsh;
+        }
+    }
+);

@@ -4440,5 +4440,9 @@
     "desktop_task_event_run_failed": "falló",
     "desktop_task_event_run_cancelled": "se canceló",
     "desktop_task_event_run_interrupted": "se interrumpió",
-    "desktop_task_events_failed": "No se pudo cargar la actividad"
+    "desktop_task_events_failed": "No se pudo cargar la actividad",
+    "desktop_conversation_couldn_t_prepare_machine": "No se pudo preparar {name}",
+    "desktop_conversation_set_up_git": "Configurar Git",
+    "desktop_conversation_remove_browser_comments_to_switch_device": "Quita los comentarios del navegador para cambiar de dispositivo",
+    "desktop_conversation_file_dropped_on_device_switch": "No se pudo mover {name} a {device} y se quitó del borrador"
 }

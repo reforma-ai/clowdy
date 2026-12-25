@@ -11,7 +11,12 @@ import {
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { isDraftSending, pendingDraftSend } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
-import { hasDeviceDraftContent, type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
+import {
+    hasAnnotationDraftContent,
+    hasDeviceDraftContent,
+    type NewChatDraftSync,
+    NewChatDrafts,
+} from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
@@ -1260,7 +1265,7 @@ export class ProjectUi {
 
     /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
     setDraftDaemon(daemonId: string | null): void {
-        if (daemonId === this.draftDaemonId || this.draftPlaceLocked() || this.draftDeviceHasContent) return;
+        if (daemonId === this.draftDaemonId || this.draftPlaceLocked() || this.draftHasAnnotations) return;
         if (!this.draft) {
             if (this.chatId !== null || this.runId !== null) return;
             this.draftDaemonId = daemonId;
@@ -1273,6 +1278,10 @@ export class ProjectUi {
         this.draftWorkspaceRow = null;
         this.draftDaemonId = daemonId;
         if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, null, daemonId);
+    }
+
+    get draftHasAnnotations(): boolean {
+        return Boolean(this.draftId && hasAnnotationDraftContent(this.newChatDrafts.get(this.draftId)));
     }
 
     get draftDeviceHasContent(): boolean {

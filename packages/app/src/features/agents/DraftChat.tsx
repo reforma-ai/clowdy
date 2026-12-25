@@ -1,4 +1,4 @@
-import { Alert, AlertAction, AlertDescription } from '@clowdy/components/Alert';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
@@ -32,16 +32,38 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
 
-function MachineErrorBanner({ error, busy, onRetry }: { error?: string | null; busy?: boolean; onRetry?: () => void }) {
+function MachineErrorBanner({
+    machineName,
+    error,
+    busy,
+    onRetry,
+    onSetUpGit,
+}: {
+    machineName?: string;
+    error?: string | null;
+    busy?: boolean;
+    onRetry?: () => void;
+    onSetUpGit?: () => void;
+}) {
     if (!error) return null;
     return (
         <Alert color="danger" className={styles.machineError} role="status">
+            {machineName && (
+                <AlertTitle>{m.desktop_conversation_couldn_t_prepare_machine({ name: machineName })}</AlertTitle>
+            )}
             <AlertDescription>{error}</AlertDescription>
-            {onRetry && (
-                <AlertAction>
-                    <Button size="sm" variant="bordered" onPress={onRetry} isDisabled={busy}>
-                        {m.web_try_again()}
-                    </Button>
+            {(onSetUpGit || onRetry) && (
+                <AlertAction className={styles.machineErrorActions}>
+                    {onSetUpGit && (
+                        <Button size="sm" variant="bordered" onPress={onSetUpGit} isDisabled={busy}>
+                            {m.desktop_conversation_set_up_git()}
+                        </Button>
+                    )}
+                    {onRetry && (
+                        <Button size="sm" variant="bordered" onPress={onRetry} isDisabled={busy}>
+                            {m.web_try_again()}
+                        </Button>
+                    )}
                 </AlertAction>
             )}
         </Alert>
@@ -70,11 +92,13 @@ export function DraftChat({
     deviceReady = true,
     ensuringMachine,
     machineStatusError,
+    machineErrorName,
     deferOpenDraft = false,
     onClaimImplicitDraft,
     onPickMachine,
     onEnsureFolder,
     onRetryMachine,
+    onSetUpMachineGit,
 }: {
     missing: ReadonlySet<FolderId>;
     sidebarWorktrees?: readonly FolderWorktrees[];
@@ -86,11 +110,13 @@ export function DraftChat({
     deviceReady?: boolean;
     ensuringMachine?: string | null;
     machineStatusError?: string | null;
+    machineErrorName?: string;
     deferOpenDraft?: boolean;
     onClaimImplicitDraft?: (draftId: string, navVersion: number) => void;
     onPickMachine?: (choice: DaemonMachineChoice) => void;
     onEnsureFolder?: (folder: ProjectFolder) => void;
     onRetryMachine?: () => void;
+    onSetUpMachineGit?: () => void;
 }) {
     const root = useRootStore();
     const project = useProjectState();
@@ -329,7 +355,13 @@ export function DraftChat({
                                                 choices={machineChoices}
                                                 selectedDaemonId={selectedDaemonId ?? machineChoices[0].daemonId}
                                                 ensuring={Boolean(ensuringMachine)}
-                                                disabled={locked || ui.draftDeviceHasContent}
+                                                ensuringDaemonId={ensuringMachine}
+                                                disabled={locked || ui.draftHasAnnotations}
+                                                disabledReason={
+                                                    ui.draftHasAnnotations && !locked
+                                                        ? m.desktop_conversation_remove_browser_comments_to_switch_device()
+                                                        : undefined
+                                                }
                                                 disableRemoteReason={disableRemoteReason}
                                                 onPick={choice => {
                                                     if (!ui.draft && !ui.chatId && !ui.runId) {
@@ -445,9 +477,11 @@ export function DraftChat({
                             }
                         />
                         <MachineErrorBanner
+                            machineName={machineErrorName}
                             error={machineStatusError}
                             busy={Boolean(ensuringMachine)}
                             onRetry={onRetryMachine}
+                            onSetUpGit={onSetUpMachineGit}
                         />
                     </ContentColumn>
                 </div>
