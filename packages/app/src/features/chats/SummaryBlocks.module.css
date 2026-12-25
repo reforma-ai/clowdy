@@ -27,7 +27,6 @@
     align-items: center;
     gap: var(--spacing-xs);
     color: var(--color-secondary-muted-text);
-    font-variant-numeric: tabular-nums;
     border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
 }

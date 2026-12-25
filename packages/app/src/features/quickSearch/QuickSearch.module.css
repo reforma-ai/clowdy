@@ -101,6 +101,10 @@
     height: var(--spacing-14);
 }
 
+.unavailableIcon {
+    opacity: var(--opacity-disabled);
+}
+
 .chatIcon {
     display: flex;
     flex: none;

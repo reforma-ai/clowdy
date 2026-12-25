@@ -34,7 +34,7 @@ import { canClearBrowsingData, openClearBrowsingData } from './ClearBrowsingData
 import { createPageFreezer } from './pageFreezer';
 import { siteIcons } from './siteIcons';
 
-import type { BrowserCommand, BrowserState } from '../../bridge/browser';
+import type { BrowserBounds, BrowserCommand, BrowserState } from '../../bridge/browser';
 import type { FrozenPage } from './pageFreezer';
 
 const empty: BrowserState = { tabs: [], selectedId: null };
@@ -77,6 +77,11 @@ export default function BrowserTab() {
     const [frozen, setFrozen] = useState<FrozenPage | null>(null);
     const tabCount = state.tabs.length;
     const selected = state.tabs.find(tab => tab.id === state.selectedId);
+    const viewport = selected?.viewport;
+    const selectedViewport = useRef(viewport);
+    useLayoutEffect(() => {
+        selectedViewport.current = viewport;
+    }, [viewport]);
     const draftHolds =
         draft !== null && draft.selectedId === state.selectedId && draft.control === selected?.control?.phase;
 
@@ -227,9 +232,23 @@ export default function BrowserTab() {
     useEffect(() => {
         if (!bridge || !host.current || !canShowPage) return;
         // Something drawn over the page (a menu, a tooltip, a dialog) cannot stand above the native view: the page is taken as a picture and drawn in its place until it is free again.
+        let nativeBounds: BrowserBounds | null = null;
+        const capture = hasSelectedPage ? bridge.freeze : undefined;
         const freezer = createPageFreezer({
-            send: bounds => void bridge.command({ type: 'bounds', bounds }).catch(console.error),
-            freeze: hasSelectedPage ? bridge.freeze : undefined,
+            send: bounds => {
+                nativeBounds = bounds;
+                void bridge.command({ type: 'bounds', bounds }).catch(console.error);
+            },
+            freeze:
+                capture &&
+                (async () => {
+                    if (!nativeBounds) return null;
+                    // Keep the geometry from capture so later panel or viewport changes cannot move the picture.
+                    const { width, height } = nativeBounds;
+                    const viewport = selectedViewport.current;
+                    const image = await capture();
+                    return image ? { image, area: { width, height }, viewport } : null;
+                }),
             show: setFrozen,
         });
         const stop = watchBrowserBounds(
@@ -542,9 +561,7 @@ export default function BrowserTab() {
                 {current?.error && (
                     <div className={styles.message}>{m.desktop_connections_couldn_t_load_this_page()}</div>
                 )}
-                {frozen && !current?.error && (
-                    <BrowserFrozenPage page={frozen} area={area} viewport={current?.viewport} />
-                )}
+                {frozen && !current?.error && <BrowserFrozenPage page={frozen} />}
             </div>
         </div>
     );

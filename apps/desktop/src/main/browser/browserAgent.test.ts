@@ -2541,7 +2541,7 @@ it('waits for the preview to become visible after announcing control before navi
             notify();
         }, 0);
     };
-    (view as unknown as { waitForAgentVisible: () => Promise<boolean> }).waitForAgentVisible = () =>
+    (view as unknown as { waitForAgentSurface: () => Promise<boolean> }).waitForAgentSurface = () =>
         new Promise<boolean>(resolve => {
             if (visible) resolve(true);
             else notify = () => resolve(visible);
@@ -2557,7 +2557,7 @@ it('releases the new lease and debugger when the tab stays invisible on open', a
     const { view, contents } = sizedTab();
     const loadURL = vi.spyOn(contents, 'loadURL');
     (view as unknown as { agentVisible: () => boolean }).agentVisible = () => false;
-    (view as unknown as { waitForAgentVisible: () => Promise<boolean> }).waitForAgentVisible = async () => false;
+    (view as unknown as { waitForAgentSurface: () => Promise<boolean> }).waitForAgentSurface = async () => false;
     const agent = new BrowserAgent(() => {});
     await expect(agent.execute(request({ type: 'open', url: 'https://example.test' }), view)).rejects.toThrow(
         BROWSER_ERROR.tabHidden

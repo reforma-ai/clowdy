@@ -49,6 +49,7 @@ interface Tab {
     view: WebContentsView;
     container: View;
     mask: View;
+    maskRadius: number;
     error: string | null;
     favicon?: string;
     faviconRequest?: AbortController;
@@ -65,7 +66,7 @@ interface Tab {
     findRequests: number;
     /** The size the page is drawn at, which belongs to the tab and is not saved. Its debugger session is kept here for as long as a size is set. */
     emulation: TabEmulation;
-    /** The last on-screen surface, kept while the agent is working in another space. */
+    /** The last on-screen surface, reused in the background to keep the page layout. */
     surface?: TabSurface;
     backgroundWindow?: BaseWindow;
 }
@@ -113,6 +114,8 @@ function firstKeyRepeatDelay(): number {
 }
 
 const BROWSER_RADIUS = 12;
+// A zero radius on the layer-backed mask can blank its WebContentsView on macOS.
+const EMULATED_BROWSER_RADIUS = 1;
 /** What a preview draws a page at when the panel has not been on show in this window yet. */
 const PREVIEW_FALLBACK_AREA = { width: 1280, height: 800 };
 
@@ -165,7 +168,7 @@ export class BrowserViews {
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
     agentState?: (id: string) => BrowserTabState['control'];
-    agentHasBackgroundLease?: (id: string) => boolean;
+    hasBackgroundLease?: (id: string) => boolean;
 
     registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
         return registerControlledPage(contents, callbacks);
@@ -205,9 +208,8 @@ export class BrowserViews {
         for (const notify of [...this.#visibilityWaiters]) notify();
     }
 
-    #agentWindowReady(): boolean {
+    #windowVisible(): boolean {
         return (
-            !this.#closingAll &&
             !this.#window.isDestroyed() &&
             this.#window.isVisible() &&
             !this.#window.isMinimized() &&
@@ -218,7 +220,8 @@ export class BrowserViews {
     #agentReadyWithoutBounds(id: string, space: string): boolean {
         return (
             this.#space === space &&
-            this.#agentWindowReady() &&
+            !this.#closingAll &&
+            this.#windowVisible() &&
             this.#tabs.some(
                 tab => tab.id === id && tab.space === space && !tab.view.webContents.isDestroyed() && tab.error === null
             )
@@ -235,26 +238,25 @@ export class BrowserViews {
     #backgroundSurface(tab: Tab): TabSurface | undefined {
         if (tab.error !== null || (this.#closingAll && !tab.backgroundWindow)) return undefined;
         const state = this.agentState?.(tab.id);
-        if (
-            this.agentHasBackgroundLease?.(tab.id) &&
-            (tab.backgroundWindow || (tab.space !== this.#space && state?.phase === 'active'))
-        )
-            return tab.surface;
-        // Pending cleanup needs frames to remove the cursor and dismiss dialogs, even if the pane is still closed on return.
-        if (!tab.backgroundWindow) return undefined;
-        return state?.phase === 'isolated' && state.isolation !== 'cleanup' ? tab.surface : undefined;
+        const backgroundLease = this.hasBackgroundLease?.(tab.id);
+        // A page already in the background still needs frames for pause, handoff and pending cleanup.
+        const keepHost =
+            tab.backgroundWindow && (backgroundLease || (state?.phase === 'isolated' && state.isolation !== 'cleanup'));
+        if ((backgroundLease && state?.phase === 'active') || keepHost)
+            return (tab.surface ??= { area: { x: 0, y: 0, ...(this.#panelArea ?? PREVIEW_FALLBACK_AREA) } });
+        return undefined;
     }
 
     agentInBackground(id: string, space: string): boolean {
         return (
-            this.#agentWindowReady() &&
-            space !== this.#space &&
-            this.agentHasBackgroundLease?.(id) === true &&
+            !this.#closingAll &&
+            this.hasBackgroundLease?.(id) === true &&
             this.agentState?.(id)?.phase === 'active' &&
             this.#tabs.some(
                 tab =>
                     tab.id === id &&
                     tab.space === space &&
+                    tab.error === null &&
                     !tab.view.webContents.isDestroyed() &&
                     !!tab.backgroundWindow &&
                     !tab.backgroundWindow.isDestroyed() &&
@@ -263,20 +265,22 @@ export class BrowserViews {
         );
     }
 
-    /** Wait until a newly selected tab becomes visible (e.g. after mounting its PiP preview), or fail fast if it cannot. */
-    waitForAgentVisible(
+    /** Allow the panel, preview or background host to supply a render surface before giving up. */
+    waitForAgentSurface(
         id: string,
         space: string,
         timeoutMs = 3000,
         shouldContinue: () => boolean = () => true
     ): Promise<boolean> {
-        if (this.agentVisible(id, space)) return Promise.resolve(true);
+        const ready = () => this.agentVisible(id, space) || this.agentInBackground(id, space);
+        if (!ready() && !this.#window.isDestroyed()) this.#show();
+        if (ready()) return Promise.resolve(true);
         const canWait = () => this.#agentReadyWithoutBounds(id, space) && shouldContinue();
         if (!canWait()) return Promise.resolve(false);
         return new Promise<boolean>(resolve => {
             let settled = false;
             const check = () => {
-                if (this.agentVisible(id, space)) finish(true);
+                if (ready()) finish(true);
                 else if (!canWait()) finish(false);
             };
             const finish = (value: boolean) => {
@@ -289,7 +293,7 @@ export class BrowserViews {
                 this.#window.off('closed', check);
                 resolve(value);
             };
-            const timer = setTimeout(() => finish(this.agentVisible(id, space)), timeoutMs);
+            const timer = setTimeout(() => finish(ready()), timeoutMs);
             this.#visibilityWaiters.add(check);
             this.#window.on('hide', check);
             this.#window.on('minimize', check);
@@ -436,7 +440,7 @@ export class BrowserViews {
     #layout(
         tab: Tab,
         viewport: BrowserViewport | undefined,
-        surface = this.#visibleSurface(tab) ?? this.#backgroundSurface(tab)
+        surface = tab.backgroundWindow ? this.#backgroundSurface(tab) : this.#visibleSurface(tab)
     ) {
         if (!surface) return undefined;
         const { area, preview, previewViewport } = surface;
@@ -491,6 +495,10 @@ export class BrowserViews {
         );
         this.#session = session;
         this.#notify = notify;
+        window.on('hide', this.#windowVisibilityChanged);
+        window.on('show', this.#windowVisibilityChanged);
+        window.on('minimize', this.#windowVisibilityChanged);
+        window.on('restore', this.#windowVisibilityChanged);
         window.once('closed', () => this.dispose());
     }
 
@@ -657,24 +665,33 @@ export class BrowserViews {
         if (!window.isDestroyed()) window.destroy();
     }
 
+    #windowVisibilityChanged = (): void => this.#show();
+
     #show(): void {
         let pageVisible = false;
+        const windowVisible = this.#windowVisible();
         this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         for (const tab of this.#tabs) {
             // The search belongs to the page that is selected: another tab, or another space, ends it.
             if (tab.find && (tab.id !== this.#selected || tab.space !== this.#space)) this.#endFind(tab);
-            const visible = this.#visibleSurface(tab);
+            const surface = this.#visibleSurface(tab);
+            const background = surface && windowVisible ? undefined : this.#backgroundSurface(tab);
+            const visible = background ? undefined : surface;
             if (visible) tab.surface = visible;
-            const background = visible ? undefined : this.#backgroundSurface(tab);
-            const rect = this.#layout(tab, tab.emulation.viewport, visible ?? background);
+            const area = visible ?? background;
+            const rect = area && this.#layout(tab, tab.emulation.viewport, area);
             if (!background) this.#releaseBackgroundTab(tab);
             if (rect) {
                 if (background) this.#hostBackgroundTab(tab, rect.width, rect.height);
-                // Emulated pages have square corners; the compact preview stays rounded, and the normal page meets the toolbar with square top corners.
-                // Keep the mask radius fixed (setting 0 blanks the child WebContentsView on macOS) and expand the mask past the view when square.
-                const square = Boolean(tab.emulation.viewport && !rect.preview);
-                const margin = square ? BROWSER_RADIUS : 0;
-                const top = square || (visible && rect.y === this.#bounds?.y && !rect.preview) ? BROWSER_RADIUS : 0;
+                // Keep the emulated mask inside the viewport so it cannot cover the panel chrome.
+                const emulated = !!tab.emulation.viewport && !rect.preview;
+                const radius = emulated ? EMULATED_BROWSER_RADIUS : BROWSER_RADIUS;
+                if (tab.maskRadius !== radius) {
+                    tab.mask.setBorderRadius(radius);
+                    tab.maskRadius = radius;
+                }
+                // The normal page meets the toolbar with square top corners.
+                const top = !emulated && visible && rect.y === this.#bounds?.y && !rect.preview ? BROWSER_RADIUS : 0;
                 tab.container.setBounds({
                     x: background ? 0 : rect.x,
                     y: background ? 0 : rect.y,
@@ -682,12 +699,12 @@ export class BrowserViews {
                     height: rect.height,
                 });
                 tab.mask.setBounds({
-                    x: -margin,
+                    x: 0,
                     y: -top,
-                    width: rect.width + margin * 2,
-                    height: rect.height + top + margin,
+                    width: rect.width,
+                    height: rect.height + top,
                 });
-                tab.view.setBounds({ x: margin, y: top, width: rect.width, height: rect.viewHeight });
+                tab.view.setBounds({ x: 0, y: top, width: rect.width, height: rect.viewHeight });
                 tab.emulation.set(tab.emulation.viewport, rect.scale, rect.drawn);
             } else if (!tab.emulation.viewport && (tab.id !== this.#selected || tab.space !== this.#space))
                 // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
@@ -718,8 +735,7 @@ export class BrowserViews {
         );
         const container = new View();
         const mask = new View();
-        // A layer makes the rounded mask apply to the child WebContentsView. Extending the mask
-        // past the view on the top (or all sides when emulated) keeps those corners square.
+        // A layer makes the rounded mask apply to the child WebContentsView.
         mask.setBackgroundBlur(0);
         mask.setBorderRadius(BROWSER_RADIUS);
         container.addChildView(mask);
@@ -730,6 +746,7 @@ export class BrowserViews {
             view,
             container,
             mask,
+            maskRadius: BROWSER_RADIUS,
             error: null,
             space,
             findRequests: 0,
@@ -1148,13 +1165,7 @@ export class BrowserViews {
     }
 
     get controlVisible(): boolean {
-        return (
-            (this.#bounds !== null || this.previewShown) &&
-            !this.#window.isDestroyed() &&
-            this.#window.isVisible() &&
-            !this.#window.isMinimized() &&
-            this.#window.webContents.mainFrame.visibilityState === 'visible'
-        );
+        return (this.#bounds !== null || this.previewShown) && this.#windowVisible();
     }
 
     /** Zooms the page one step along Chrome's levels, or back to 100%. Chromium keeps the level for the site, so its other tabs and the next visit have it too. */
@@ -1434,13 +1445,26 @@ export class BrowserViews {
      */
     async freeze(): Promise<string | null> {
         const tab = this.#tabs.find(item => item.id === this.#selected);
-        if (!tab || tab.space !== this.#space || this.#bounds === null || !tab.container.getVisible()) return null;
+        if (
+            !tab ||
+            tab.backgroundWindow ||
+            tab.space !== this.#space ||
+            this.#bounds === null ||
+            !tab.container.getVisible()
+        )
+            return null;
         const contents = tab.view.webContents;
         if (contents.isDestroyed()) return null;
         try {
             const image = await contents.capturePage();
             // The page that was asked for is not the one on screen any more: its picture would be a wrong one.
-            if (image.isEmpty() || this.#selected !== tab.id || !this.#bounds || !tab.container.getVisible())
+            if (
+                image.isEmpty() ||
+                tab.backgroundWindow ||
+                this.#selected !== tab.id ||
+                !this.#bounds ||
+                !tab.container.getVisible()
+            )
                 return null;
             return image.toDataURL();
         } catch {
@@ -1536,6 +1560,10 @@ export class BrowserViews {
     }
 
     dispose(): void {
+        this.#window.off('hide', this.#windowVisibilityChanged);
+        this.#window.off('show', this.#windowVisibilityChanged);
+        this.#window.off('minimize', this.#windowVisibilityChanged);
+        this.#window.off('restore', this.#windowVisibilityChanged);
         this.#closedTabs.length = 0;
         this.#userClosing.clear();
         this.#annotations.stop();

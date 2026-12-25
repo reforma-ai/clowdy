@@ -121,6 +121,11 @@ export function watchBrowserBounds(
         )
             schedule();
     };
+    const visibilityChanged = () => {
+        // A hidden renderer may stop running animation frames. Publish the new surface immediately.
+        if (frame) cancelAnimationFrame(frame);
+        update();
+    };
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     if (options.layoutAnchor) resize.observe(options.layoutAnchor);
@@ -161,7 +166,7 @@ export function watchBrowserBounds(
     });
     window.addEventListener('resize', schedule);
     document.addEventListener('scroll', schedule, true);
-    document.addEventListener('visibilitychange', schedule);
+    document.addEventListener('visibilitychange', visibilityChanged);
     document.addEventListener('transitionrun', schedule, true);
     document.addEventListener('animationstart', schedule, true);
     schedule();
@@ -172,7 +177,7 @@ export function watchBrowserBounds(
         mutations.disconnect();
         window.removeEventListener('resize', schedule);
         document.removeEventListener('scroll', schedule, true);
-        document.removeEventListener('visibilitychange', schedule);
+        document.removeEventListener('visibilitychange', visibilityChanged);
         document.removeEventListener('transitionrun', schedule, true);
         document.removeEventListener('animationstart', schedule, true);
     };

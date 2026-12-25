@@ -73,7 +73,7 @@ export function TaskChats({ rows, onOpen }: { rows: readonly TaskChatRow[]; onOp
                         id={chat.id}
                         text={chat.title}
                         icon={<ChatIcon chat={chat} run={run} showStatus={false} />}
-                        style={{ paddingInlineStart: `calc(var(--spacing-md) + ${depth} * var(--spacing-lg))` }}
+                        style={{ paddingInlineStart: `calc(${depth} * var(--spacing-lg))` }}
                         onAction={() => onOpen(chat.id)}
                         endAffix={
                             run ? (

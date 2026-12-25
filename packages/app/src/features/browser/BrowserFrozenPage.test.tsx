@@ -18,7 +18,7 @@ async function render(viewport?: BrowserViewport) {
     container = document.createElement('div');
     document.body.append(container);
     await act(async () =>
-        createRoot(container!).render(createElement(BrowserFrozenPage, { page: PAGE, area: AREA, viewport }))
+        createRoot(container!).render(createElement(BrowserFrozenPage, { page: { ...PAGE, area: AREA, viewport } }))
     );
     const area = container.querySelector<HTMLElement>('[data-frozen-page]')!;
     const image = area.querySelector('img')!;

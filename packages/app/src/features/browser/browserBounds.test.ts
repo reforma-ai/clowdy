@@ -226,6 +226,27 @@ describe('browser view bounds', () => {
         stop();
     });
 
+    it('restores the same bounds after a window is hidden without an animation frame', () => {
+        const host = document.createElement('div');
+        host.getBoundingClientRect = () => rect(400, 100, 300, 400);
+        document.body.append(host);
+        const reports: (BrowserBounds | null)[] = [];
+        const stop = watchBrowserBounds(host, bounds => reports.push(bounds));
+        flushFrame();
+
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+
+        expect(reports).toEqual([
+            { x: 400, y: 100, width: 300, height: 400 },
+            null,
+            { x: 400, y: 100, width: 300, height: 400 },
+        ]);
+        stop();
+    });
+
     it('restores the page while a screenshot preview has a native surface and hides it if that surface fails', async () => {
         const host = document.createElement('div');
         host.getBoundingClientRect = () => rect(400, 100, 300, 400);

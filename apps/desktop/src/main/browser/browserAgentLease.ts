@@ -13,6 +13,8 @@ export interface BrowserAgentLease {
     contents: WebContents;
     view: BrowserViews;
     phase: 'active' | 'paused' | 'handed_off';
+    /** A selected user page must be visible when the chat first takes control. */
+    awaitingSelectedPage?: true;
     epoch: number;
     controlEpoch: number;
     running: boolean;

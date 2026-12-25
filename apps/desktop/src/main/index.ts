@@ -953,8 +953,7 @@ function start(): void {
                     const isActiveChat = browserActiveChats.get(window.id) === request.chatId;
                     if (!isActiveChat && request.action.attachSelected) throw new Error(BROWSER_ERROR.tabHidden);
                     if (isActiveChat) window.webContents.send(IPC_CHANNELS.browserControlRequested, request.chatId);
-                    // Activate the agent's tab when nothing is on screen so PiP preview opens; never steal an open page for another chat.
-                    return browserAgent.execute(request, browser, isActiveChat || !browser.controlVisible);
+                    return browserAgent.execute(request, browser, isActiveChat);
                 }
                 const window = trustedAppWindows().find(candidate => browsers.get(candidate.id) === leasedView);
                 if (!window) throw new Error(BROWSER_ERROR.tabHidden);

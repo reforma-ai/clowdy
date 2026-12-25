@@ -643,6 +643,7 @@ describe('the description', () => {
     it('is a Markdown editor, and a checklist line is a checkbox, ticked as the description says', async () => {
         await mountScreen({ prepare: window => window.openTask('t-35'), transport: daemon });
 
+        expect(panel('CAR-35').textContent).not.toContain('Description');
         expect(panel('CAR-35').querySelector('[contenteditable="true"][aria-label="Description"]')).not.toBeNull();
         expect(boxes('CAR-35').map(box => box.checked)).toEqual([true, true, false, false, false]);
     });
