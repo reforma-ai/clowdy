@@ -15,11 +15,13 @@ export type Launch =
 /** What the agent is started with for one value of a setting. A variable that is `null` is taken out of the environment. */
 export interface SettingEffect {
     env?: Record<string, string | null>;
+    /** Arguments appended to the ACP launch command. */
+    args?: readonly string[];
     /** Opaque provider-owned data, folded by the provider at launch. */
     providerData?: unknown;
 }
 
-/** A switch of an agent that Clowdy can turn by itself: it changes the environment or the session options the agent starts with, or is read by the daemon alone. */
+/** A switch Clowdy can turn by itself: it affects the agent's launch or session options, or is read by the daemon alone. */
 export interface AgentSettingSpec {
     id: string;
     labelMessage?: MessageDescriptor;

@@ -580,8 +580,15 @@ describe('McpSection', () => {
         await open({}, base);
         await flush();
 
+        const actionLabels = (authButton: HTMLButtonElement) =>
+            Array.from(authButton.parentElement!.querySelectorAll('button'), button =>
+                button.getAttribute('aria-label')
+            );
+
         expect(container.textContent).toContain('Requires authorization');
         const signInButton = container.querySelector<HTMLButtonElement>('button[aria-label="Sign in to Context7"]')!;
+        expect(actionLabels(signInButton)).toEqual(['Sign in to Context7', 'Edit Context7', 'Remove Context7']);
+        expect(signInButton.parentElement!.hasAttribute('data-always-visible')).toBe(true);
         await act(async () => {
             signInButton.click();
         });
@@ -596,6 +603,8 @@ describe('McpSection', () => {
         expect(container.textContent).toContain('Signed in');
 
         const signOutButton = container.querySelector<HTMLButtonElement>('button[aria-label="Sign out of Context7"]')!;
+        expect(actionLabels(signOutButton)).toEqual(['Sign out of Context7', 'Edit Context7', 'Remove Context7']);
+        expect(signOutButton.parentElement!.hasAttribute('data-always-visible')).toBe(false);
         await act(async () => {
             signOutButton.click();
         });

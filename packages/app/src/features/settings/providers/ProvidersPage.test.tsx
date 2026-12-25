@@ -16,7 +16,7 @@ import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
 import { ProvidersPage } from './ProvidersPage';
 
-import type { AgentInfo, AgentModels, CommandResult } from '@clowdy/protocol';
+import type { AgentInfo, CommandResult } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -303,149 +303,14 @@ describe('the cards', () => {
         expect(previousInput.value).toBe('next acp');
     });
 
-    it('automatically shows the available capabilities without a check button', async () => {
-        const getAgentModels = vi.fn(async () => ({
-            state: 'ok' as const,
-            models: [{ id: 'one', name: 'One', efforts: ['high'], supportsFast: true }],
-        }));
-        const data = createFixtureData();
-        data.agents.find(agent => agent.id === 'claude')!.canCompact = true;
-        await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
-        await draw();
-        expect(getAgentModels).toHaveBeenCalledWith('claude');
-        expect(card('Claude Code').textContent).toContain('1 model');
-        expect(card('Claude Code').textContent).toContain('Reasoning options');
-        expect(card('Claude Code').textContent).toContain('Fast mode');
-        expect(card('Claude Code').textContent).not.toContain('on some models');
-        expect(card('Claude Code').textContent).toContain('Compact context');
-        expect(button(card('Claude Code'), 'Check')).toBeUndefined();
-    });
-
-    it('shows localStorage-hydrated capabilities immediately and keeps them if the background check fails', async () => {
-        let rejectRead!: (err: Error) => void;
-        const getAgentModels = vi.fn(
-            (id: string) =>
-                new Promise<AgentModels>((resolve, reject) => {
-                    if (id === 'claude') rejectRead = reject;
-                    else resolve({ state: 'ok', models: [] });
-                })
-        );
-        const backing = new Map<string, string>([
-            [
-                'clowdy:models-cache:local',
-                JSON.stringify({
-                    claude: {
-                        state: 'ok',
-                        models: [{ id: 'one', name: 'One', efforts: ['high'], supportsFast: true }],
-                        fetchedAt: Date.now(),
-                    },
-                }),
-            ],
-        ]);
-        const cachedStorage = {
-            getItem: (key: string) => backing.get(key) ?? null,
-            setItem: (key: string, value: string) => void backing.set(key, value),
-        };
-        store = new RootStore(overrideTransport(new FixtureTransport(), { getAgentModels }), {
-            storage: cachedStorage,
-        });
-        await store.load();
-        await vi.waitFor(() => expect(store.agentsStatus).not.toBe('loading'));
-        await draw();
-
-        expect(card('Claude Code').textContent).toContain('1 model');
-        expect(card('Claude Code').textContent).not.toContain('Checking capabilities');
-
-        await act(async () => {
-            rejectRead(new Error('offline'));
-            await new Promise(resolve => setTimeout(resolve, 0));
-        });
-        await draw();
-
-        expect(card('Claude Code').textContent).toContain('1 model');
-        expect(store.models.of('claude').status).toBe('ready');
-    });
-
-    it('does not query a disabled provider until it is enabled', async () => {
-        const getAgentModels = vi.fn(async () => ({ state: 'ok' as const, models: [{ id: 'one', name: 'One' }] }));
-        const data = createFixtureData();
-        data.agents.find(agent => agent.id === 'claude')!.enabled = false;
-        await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
-        expect(getAgentModels).not.toHaveBeenCalledWith('claude');
-        await press(switchOf(card('Claude Code'), 'Use Claude Code in Clowdy'));
-        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'claude')?.enabled).toBe(true));
-        await draw();
-        expect(getAgentModels).toHaveBeenCalledWith('claude');
-    });
-
-    it('keeps known features but hides the old model list after sign-out', async () => {
+    it('opens provider settings without loading built-in model catalogs or showing their capabilities', async () => {
         const getAgentModels = vi.fn(async () => ({ state: 'ok' as const, models: [{ id: 'one', name: 'One' }] }));
         const data = createFixtureData();
         data.agents.find(agent => agent.id === 'claude')!.canCompact = true;
         await start(overrideTransport(new FixtureTransport({ data }), { getAgentModels }));
-        await draw();
-        expect(card('Claude Code').textContent).toContain('1 model');
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude' ? { ...agent, signIn: { status: 'signed-out', checkedAt: 1 } } : agent
-            );
-        });
-        await draw();
-        expect(card('Claude Code').textContent).toContain('Compact context');
-        expect(card('Claude Code').textContent).not.toContain('1 model');
-    });
 
-    it('refreshes capabilities when the signed-in account changes', async () => {
-        let reads = 0;
-        const getAgentModels = vi.fn(async (id: string) => ({
-            state: 'ok' as const,
-            models:
-                id === 'claude' && reads++ > 0
-                    ? [
-                          { id: 'a', name: 'A' },
-                          { id: 'b', name: 'B' },
-                      ]
-                    : [{ id: 'a', name: 'A' }],
-        }));
-        await start(overrideTransport(transport, { getAgentModels }));
-        await draw();
-        expect(card('Claude Code').textContent).toContain('1 model');
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude'
-                    ? {
-                          ...agent,
-                          signIn: { status: 'signed-in', checkedAt: 2, account: { email: 'other@example.com' } },
-                      }
-                    : agent
-            );
-        });
-        await draw();
-        await draw();
-        expect(card('Claude Code').textContent).toContain('2 models');
-    });
-
-    it('rechecks after sign-in, but not on a routine account poll', async () => {
-        const getAgentModels = vi.fn(async (_id: string) => ({ state: 'error' as const, models: [] }));
-        await start(overrideTransport(transport, { getAgentModels }));
-        const count = () => getAgentModels.mock.calls.filter(([id]) => id === 'claude').length;
-        const initial = count();
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude' && agent.signIn
-                    ? { ...agent, signIn: { ...agent.signIn, checkedAt: agent.signIn.checkedAt + 1 } }
-                    : agent
-            );
-        });
-        await draw();
-        expect(count()).toBe(initial);
-        runInAction(() => {
-            store.agents = store.agents.map(agent =>
-                agent.id === 'claude' ? { ...agent, signInSession: { step: 'done', startedAt: 123 } } : agent
-            );
-        });
-        await draw();
-        expect(count()).toBe(initial + 1);
+        expect(getAgentModels).not.toHaveBeenCalled();
+        expect(card('Claude Code').textContent).not.toContain('Compact context');
     });
 
     it('draws a bar for every window of the usage, with the percent used and the time to reset', async () => {

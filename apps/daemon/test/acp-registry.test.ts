@@ -526,6 +526,25 @@ describe('AgentRegistry', () => {
         expect(() => reg.add({ id: 'plain', name: 'Again', command: 'x', args: [] })).toThrow(AgentRegistryError);
     });
 
+    test('Antigravity persists the telemetry opt-out for new ACP launches', async () => {
+        program('agy', '1.6.4');
+        const dataDir = join(root, 'antigravity-settings');
+        const reg = new AgentRegistry({ discovery: discovery(), dataDir });
+        const args = ['acp', '--process-per-session'];
+        expect(await reg.resolve('antigravity')).toMatchObject({ ok: true, agent: { args } });
+
+        reg.update('antigravity', { settings: { disableTelemetry: true } });
+        const restored = new AgentRegistry({ discovery: discovery(), dataDir });
+        const optedOutArgs = [...args, '--disable-telemetry'];
+        expect(await restored.resolve('antigravity')).toMatchObject({ ok: true, agent: { args: optedOutArgs } });
+        expect(await restored.probeTarget('antigravity')).toMatchObject({ args: optedOutArgs });
+        const info = (await restored.list()).find(agent => agent.id === 'antigravity');
+        expect(info?.settings).toContainEqual(expect.objectContaining({ id: 'disableTelemetry', value: true }));
+
+        restored.update('antigravity', { settings: { disableTelemetry: false } });
+        expect(await restored.resolve('antigravity')).toMatchObject({ ok: true, agent: { args } });
+    });
+
     test('a provider folds its own settings and permission data before user environment overrides', async () => {
         program('policy-agent', 'policy 1.0.0');
         const reg = new AgentRegistry({

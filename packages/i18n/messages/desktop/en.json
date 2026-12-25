@@ -135,7 +135,6 @@
     "desktop_settings_copy_base_branch": "Base branch",
     "desktop_settings_copy_command": "Command",
     "desktop_settings_copy_usage": "Usage",
-    "desktop_settings_copy_capabilities": "Capabilities",
     "desktop_settings_copy_program": "Program",
     "desktop_settings_copy_environment": "Environment",
     "desktop_settings_copy_reset": "Reset",
@@ -413,9 +412,12 @@
     "desktop_conversation_where_the_chat_works": "Where the chat works",
     "desktop_conversation_work_in_progress": "Work in progress",
     "desktop_conversation_work_progress": "Work progress",
+    "desktop_conversation_work_progress_all_set": "All set",
     "desktop_conversation_work_progress_completed": "{completed} of {total} done",
     "desktop_conversation_workspace": "Workspace",
     "desktop_conversation_worktree_actions": "Worktree actions",
+    "desktop_worktree_rename": "Rename worktree",
+    "desktop_worktree_sidebar_name_hint": "Leave blank to show the current branch",
     "desktop_conversation_worktrees_of_the_space": "Worktrees of the space",
     "desktop_conversation_wrap_text": "Wrap text",
     "desktop_conversation_your_own_answer": "Your own answer",
@@ -425,6 +427,7 @@
     "desktop_conversation_additional_note": "Additional note",
     "desktop_conversation_add_to_queue": "Add to queue",
     "desktop_conversation_deny": "Deny",
+    "desktop_conversation_allow": "Allow",
     "desktop_conversation_allow_for_session": "Allow for session",
     "desktop_conversation_allow_once": "Allow once",
     "desktop_conversation_allowed_once": "Allowed once",
@@ -2595,23 +2598,6 @@
         }
     ],
     "desktop_settings_provider_cli_desc": "The command line tools behind the providers",
-    "desktop_settings_provider_model_count": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} model",
-                "category=*": "{count} models"
-            }
-        }
-    ],
-    "desktop_settings_provider_reasoning": "Reasoning options",
-    "desktop_settings_provider_fast_mode": "Fast mode",
-    "desktop_settings_provider_images": "Images",
-    "desktop_settings_provider_load_sessions": "Load sessions",
-    "desktop_settings_provider_compact_context": "Compact context",
-    "desktop_settings_provider_chat_titles": "Chat titles",
-    "desktop_settings_provider_commit_messages": "Commit messages",
     "desktop_settings_provider_checking_capabilities": "Checking capabilities…",
     "desktop_settings_provider_model_check_failed": "Model check failed",
     "desktop_settings_provider_model_list_unavailable": "Model list unavailable",

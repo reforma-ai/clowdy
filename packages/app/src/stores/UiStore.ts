@@ -20,6 +20,7 @@ import {
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
+import { WorktreeNames } from './WorktreeNames';
 
 import type { ComposerDoc } from '@clowdy/components/RichInput';
 import type {
@@ -1949,6 +1950,7 @@ export class UiStore {
     /** Sub-pane open inside Settings > Account (e.g. `'sessions'`). */
     settingsAccountSection: 'sessions' | null = null;
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
+    readonly worktreeNames: WorktreeNames;
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
@@ -1966,6 +1968,7 @@ export class UiStore {
         private readonly newChatDraftSync?: NewChatDraftSync,
         private readonly onUiOrderChange?: OnUiOrderChange
     ) {
+        this.worktreeNames = new WorktreeNames(storage);
         this.#globalPanel = observable(
             normalizeSidePanelState(
                 readStored(storage, GLOBAL_PANEL_KEY),
@@ -1994,6 +1997,7 @@ export class UiStore {
             onMarkChatRead: false,
             newChatDraftSync: false,
             onUiOrderChange: false,
+            worktreeNames: false,
         });
         reaction(
             (): StoredSidePanelState => ({

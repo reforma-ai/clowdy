@@ -783,7 +783,7 @@ export class AgentRegistry {
                     ...base,
                     program,
                     command: program,
-                    args: spec.launch.args,
+                    args: [...spec.launch.args, ...applied.args],
                     env: withoutRemoved({
                         ...spec.env,
                         ...apart?.env,
@@ -811,7 +811,7 @@ export class AgentRegistry {
                 ...base,
                 program,
                 command: runtime,
-                args: ['x', '--bun', spec.launch.package],
+                args: ['x', '--bun', spec.launch.package, ...applied.args],
                 env: withoutRemoved({
                     ...PACKAGE_RUNNER_ENV,
                     ...spec.env,
@@ -1172,7 +1172,7 @@ function permissionsInfo(
     };
 }
 
-/** What the settings, at their values, do to the environment and the tools of the agent, then what the chosen permission preset does. A later one wins over an earlier one. */
+/** Launch and session effects from settings followed by the chosen permission preset. Later environment overrides win. */
 function appliedSettings(spec: AgentSpec, override: AgentOverride, permission: SettingEffect = {}) {
     const effects = [
         ...(spec.settings ?? []).map(setting => setting.effect?.(settingValue(setting, override)) ?? {}),
@@ -1180,7 +1180,7 @@ function appliedSettings(spec: AgentSpec, override: AgentOverride, permission: S
     ];
     const env: Record<string, string | null> = {};
     for (const effect of effects) Object.assign(env, effect.env);
-    return { env, effects };
+    return { env, effects, args: effects.flatMap(effect => effect.args ?? []) };
 }
 
 /** The environment with the variables a setting removed (`null`) taken out. */

@@ -14,7 +14,7 @@ import type { GenerateTarget, Recipe } from './recipe';
 export interface ProbeContext {
     /** The agent's program as found on this machine. */
     program: string;
-    /** Arguments resolved with the program, when probing a custom ACP agent. */
+    /** The resolved ACP command arguments, for model probes that open an ACP session. */
     args?: string[];
     /** The environment a run of the agent starts with, so a probe sees the account a run would use. */
     env: Record<string, string>;

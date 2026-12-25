@@ -324,7 +324,14 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
     });
 
     test('cancels a pending Claude comparison read', async () => {
-        const { dir, service, input } = setup('');
+        const { dir, input } = setup('');
+        let resolved = false;
+        const service = new PullRequestDescriptions({
+            target: async () => {
+                resolved = true;
+                return { program: join(dir, 'agent'), env: {} };
+            },
+        });
         const git = join(dir, 'git');
         writeFileSync(git, '#!/bin/sh\nexec /bin/sleep 10\n');
         chmodSync(git, 0o755);
@@ -343,6 +350,7 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
                 new Promise(resolve => setTimeout(() => resolve('still running'), 2000)),
             ]);
             expect(outcome).toBe('cancelled');
+            expect(resolved).toBe(false);
         } finally {
             process.env.PATH = oldPath;
         }

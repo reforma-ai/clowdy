@@ -77,10 +77,10 @@ const CHAT_MENTIONS =
 export function planChecklistPrompt(planChannel: 'cli' | 'mcp' = 'mcp', isThread = false): string {
     const tool = planChannel === 'cli' ? '`clowdy plan update` (`clowdy plan update --help`)' : '`plan_update`';
     const lead = isThread
-        ? 'When your assignment spans multiple steps (3+ steps or staged work), start a live Work progress checklist with'
-        : 'Use Tasks for durable project tracking across chats and restarts, and use the Work progress checklist for your live execution order in this chat so the user can follow what you are doing right now. For multi-step work (3+ steps, or orchestration across research, stages, review, and verification), create the checklist at the start with';
+        ? 'When your assignment spans 3+ meaningful steps or staged work, start a live Work progress checklist with'
+        : 'Use Tasks for durable project tracking across chats and restarts, and use the Work progress checklist for your live execution order in this chat so the user can follow what you are doing right now. For work with 3+ meaningful steps or staged orchestration, create the checklist at the start with';
 
-    return `Checklist: ${lead} ${tool} (or your native checklist tool) and keep step statuses current as you go—even when Clowdy Tasks are already tracked (main orchestrator or thread only, never from a sub-agent).`;
+    return `Checklist: ${lead} ${tool} (or your native checklist tool) and keep step statuses current as you go—even when Clowdy Tasks are already tracked (main orchestrator or thread only, never from a sub-agent). Give substantial phases, such as a long test run, their own steps. Fold routine commands, such as creating a commit, into the step they complete. Skip the checklist for quick work rather than padding it to reach three steps.`;
 }
 
 /** The most notes of one scope the memory block lists; the rest are counted and left to `clowdy memory list`. */
