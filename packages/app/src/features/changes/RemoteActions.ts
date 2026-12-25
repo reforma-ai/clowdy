@@ -41,7 +41,8 @@ type DirectAction = Exclude<RemoteActionId, 'sync' | 'push'>;
 type SyncPhase = IObservableValue<GitSyncProgress['phase'] | undefined>;
 type PendingRequest =
     | { id: Exclude<DirectAction, 'update'> | 'push'; fetching?: Promise<RemoteOutcome> }
-    | { id: 'sync' | 'update'; phase: SyncPhase };
+    | { id: 'sync' | 'update'; phase: SyncPhase }
+    | { id: 'activity'; label: IObservableValue<string> };
 
 interface SyncOptions {
     report?: boolean;
@@ -73,14 +74,30 @@ export class RemoteActions {
         });
     }
 
+    get #primary(): PendingRequest | undefined {
+        const first = this.#requests[0];
+        if (first?.id === 'fetch') {
+            const next = this.#requests.find(request => request.id !== 'fetch');
+            if (next?.id === 'activity') return next;
+        }
+        return first;
+    }
+
     /** The oldest pending action drives the sync button. */
     get running(): RemoteActionId | undefined {
-        return this.#requests[0]?.id;
+        const primary = this.#primary;
+        return primary && primary.id !== 'activity' ? primary.id : undefined;
+    }
+
+    /** Label for an active external repository write (such as a branch merge) when it leads the queue. */
+    get activityLabel(): string | undefined {
+        const primary = this.#primary;
+        return primary?.id === 'activity' ? primary.label.get() : undefined;
     }
 
     get syncPhase(): GitSyncProgress['phase'] | undefined {
-        const first = this.#requests[0];
-        return first && 'phase' in first ? first.phase.get() : undefined;
+        const primary = this.#primary;
+        return primary && 'phase' in primary ? primary.phase.get() : undefined;
     }
 
     isPending(id: RemoteActionId): boolean {
@@ -90,11 +107,29 @@ export class RemoteActions {
     /** A write is pending or the checkout is switching branches. */
     get busy(): boolean {
         return (
-            this.running !== undefined ||
+            this.#requests.length > 0 ||
             this.facts.switching ||
             this.facts.creatingPullRequest ||
             this.facts.changingBase
         );
+    }
+
+    /** Tracks an external repository operation (such as a branch merge) on the shared queue and Sync button. */
+    trackActivity(initialLabel: string): { setLabel: (label: string) => void; done: () => void } {
+        const label = observable.box(initialLabel);
+        const request: PendingRequest = { id: 'activity', label };
+        runInAction(() => this.#requests.push(request));
+        let finished = false;
+        return {
+            setLabel: (next: string) => {
+                if (!finished) runInAction(() => label.set(next));
+            },
+            done: () => {
+                if (finished) return;
+                finished = true;
+                runInAction(() => this.#requests.remove(request));
+            },
+        };
     }
 
     /** Sends a direct action to the daemon's write queue. */

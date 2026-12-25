@@ -253,14 +253,19 @@ export function syncButton(
                 title: PUBLISH_REPOSITORY_TEXT.title,
             };
 
+        const hasConflicts = (status.merging?.conflicts ?? 0) > 0;
         return {
             kind: 'no_origin',
             get label() {
                 return m.desktop_workspace_no_origin_text();
             },
-            line: 'Nothing to sync with',
-            reason: m.desktop_workspace_no_origin_text(),
-            title: m.desktop_git_add_origin_for_sync(),
+            line: hasConflicts ? m.desktop_workspace_resolve_conflicts_first_text() : 'Nothing to sync with',
+            reason: hasConflicts
+                ? m.desktop_workspace_resolve_conflicts_first_text()
+                : m.desktop_workspace_no_origin_text(),
+            title: hasConflicts
+                ? m.desktop_workspace_resolve_conflicts_first_text()
+                : m.desktop_git_add_origin_for_sync(),
         };
     }
 
@@ -288,9 +293,14 @@ export function syncButton(
                       },
                   }
                 : merging && {
-                      line: m.desktop_workspace_merge_in_progress_text(),
+                      line:
+                          merging.conflicts > 0
+                              ? m.desktop_workspace_resolve_conflicts_first_text()
+                              : m.desktop_workspace_merge_in_progress_text(),
                       get title() {
-                          return m.desktop_workspace_complete_or_abort_the_merge_first_text();
+                          return merging.conflicts > 0
+                              ? m.desktop_workspace_resolve_conflicts_first_text()
+                              : m.desktop_workspace_complete_or_abort_the_merge_first_text();
                       },
                   };
 

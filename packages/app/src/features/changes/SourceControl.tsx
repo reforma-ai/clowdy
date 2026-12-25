@@ -38,7 +38,6 @@ export const SourceControl = observer(function SourceControl({
     className,
     fallback,
     pickerKey,
-    onProblemPress,
     onPullRequestOpen,
 }: {
     facts?: PlaceFacts;
@@ -49,7 +48,6 @@ export const SourceControl = observer(function SourceControl({
     className?: string;
     fallback?: ReactNode;
     pickerKey?: string;
-    onProblemPress?: () => void;
     onPullRequestOpen?: () => void;
 }) {
     const transport = usePlaceTransport();
@@ -133,7 +131,6 @@ export const SourceControl = observer(function SourceControl({
                     controls={controls}
                     archivedBranch={historyBranch}
                     pickerKey={pickerKey}
-                    onProblemPress={onProblemPress}
                     hasOpenPullRequest={hasOpenPullRequest}
                     showPullRequestActions={!pr && !hasOpenPullRequest}
                 />

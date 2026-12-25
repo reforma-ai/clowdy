@@ -308,4 +308,54 @@ describe('the moves of a place to and from origin', () => {
         syncReply.resolve(SYNCED);
         await second;
     });
+
+    it('tracks an external activity label in FIFO order behind pending remote actions', async () => {
+        const { actions, transport } = setup();
+        const syncReply = Promise.withResolvers<GitSyncResult>();
+        transport.syncGit.mockReturnValueOnce(syncReply.promise);
+
+        const sync = actions.sync(TARGET);
+        const activity = actions.trackActivity('Waiting in queue');
+
+        expect(actions.busy).toBe(true);
+        expect(actions.running).toBe('sync');
+        expect(actions.activityLabel).toBeUndefined();
+
+        syncReply.resolve(SYNCED);
+        await sync;
+
+        expect(actions.running).toBeUndefined();
+        expect(actions.activityLabel).toBe('Waiting in queue');
+        expect(actions.busy).toBe(true);
+
+        activity.setLabel('Merging branches');
+        expect(actions.activityLabel).toBe('Merging branches');
+
+        activity.done();
+        activity.setLabel('Ignored');
+        activity.done();
+        expect(actions.activityLabel).toBeUndefined();
+        expect(actions.busy).toBe(false);
+    });
+
+    it('prefers an active external activity over a background fetch', async () => {
+        const { actions, transport } = setup();
+        const fetchReply = Promise.withResolvers<GitRemoteResult>();
+        transport.fetchGit.mockReturnValueOnce(fetchReply.promise);
+
+        const fetch = actions.run('fetch', { report: false });
+        const activity = actions.trackActivity('Merging branches');
+
+        expect(actions.running).toBeUndefined();
+        expect(actions.activityLabel).toBe('Merging branches');
+        expect(actions.busy).toBe(true);
+
+        activity.done();
+        expect(actions.activityLabel).toBeUndefined();
+        expect(actions.running).toBe('fetch');
+
+        fetchReply.resolve({ state: 'done', action: 'fetch' });
+        await fetch;
+        expect(actions.busy).toBe(false);
+    });
 });

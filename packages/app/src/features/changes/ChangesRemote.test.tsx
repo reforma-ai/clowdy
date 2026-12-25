@@ -7,6 +7,7 @@ import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
+import { setInteractionModality } from 'react-aria';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -681,19 +682,64 @@ describe('the sync button in the sidebar', () => {
     });
 
     it.each([
-        ['detached', 'blocked', 'HEAD is detached'],
-        ['unborn', 'blocked', 'No commits yet'],
-    ] as const)('holds Sync where it cannot run (%s) with an accessible reason', async (script, kind, line) => {
-        await start({ gitWrites: { remote: script } });
+        ['detached', 'blocked', 'HEAD is detached', 'Check out a branch before syncing'],
+        ['unborn', 'blocked', 'No commits yet', 'Make your first commit before syncing'],
+    ] as const)(
+        'holds Sync where it cannot run (%s) with an accessible reason and no tooltip',
+        async (script, kind, line, reason) => {
+            await start({ gitWrites: { remote: script } });
 
-        expect(syncKind()).toBe(kind);
+            expect(syncKind()).toBe(kind);
+            expect(syncButton().disabled).toBe(true);
+            expect(syncCopy()).toContain(line);
+            expect(syncButton().getAttribute('aria-label')).toBe('Sync');
+            expect(syncDetail()).toBe(reason);
+            expect(syncButton().closest('[role="button"][aria-disabled="true"]')).toBeNull();
+            await act(async () => {
+                syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+                setInteractionModality('keyboard');
+                syncButton().focus();
+            });
+            await settle();
+            expect(document.querySelector('[role="tooltip"]')).toBeNull();
+            await openMenu();
+            expect(isOff('Fetch origin')).toBe(false);
+        }
+    );
+
+    it('shows Resolve conflicts first on Sync without a yellow warning or tooltip when merging has conflicts', async () => {
+        await start({ gitWrites: { remote: 'level' } });
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (current?.isRepository) model.facts.status.value = { ...current, merging: { conflicts: 2 } };
+            })
+        );
+
+        expect(syncKind()).toBe('blocked');
         expect(syncButton().disabled).toBe(true);
-        expect(syncCopy()).toContain(line);
-        const stand = syncButton().closest('[role="button"][aria-disabled="true"]');
-        expect(stand?.getAttribute('tabindex')).toBe('0');
-        expect(stand?.getAttribute('aria-label')).toBe('Sync');
-        await openMenu();
-        expect(isOff('Fetch origin')).toBe(false);
+        expect(syncCopy()).toBe('SyncResolve conflicts first');
+        expect(syncDetail()).toBe('Resolve conflicts first');
+        expect(sidebar().textContent).not.toContain('Merge has conflicts');
+        await act(async () => {
+            syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        });
+        await settle();
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    });
+
+    it('does not show a tooltip when hovering or focusing an enabled Sync button with counts or recommendation', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'diverged' } });
+
+        expect(syncKind()).toBe('sync');
+        expect(syncDetail()).toBe('2 commits to pull and 1 commit to push');
+        await act(async () => {
+            syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+            setInteractionModality('keyboard');
+            syncButton().focus();
+        });
+        await settle();
+        expect(document.querySelector('[role="tooltip"]')).toBeNull();
     });
 
     it('offers Publish repository where there is no origin, with the menu actions that need one held', async () => {
@@ -1600,10 +1646,64 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Syncing…');
         expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({ action: 'merge', branch: 'next' });
         expect(sync.mock.calls[0]?.[2]).toMatchObject({ branch: 'next', destination: true });
         await act(async () => reply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true }));
         await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
+    });
+
+    it('shows merge and sync progress on the sync button while merging in the background', async () => {
+        await start({
+            gitWrites: { clean: true, remote: 'level' },
+            tweak: data => {
+                noPullRequest(data);
+                data.git[CAR_RENTAL]!.branch = 'next';
+            },
+        });
+        setComparisonBranch({ name: 'next', local: true, protection: 'unprotected' });
+        await settle();
+        const applyMerge = transport.branchMergeGit.bind(transport);
+        const mergeReply = Promise.withResolvers<GitBranchMergeResult>();
+        let merged!: Promise<GitBranchMergeResult>;
+        vi.spyOn(transport, 'branchMergeGit').mockImplementation(async (...args) => {
+            const result = applyMerge(...args);
+            if (args[2].action === 'merge') {
+                merged = result;
+                return mergeReply.promise;
+            }
+            return result;
+        });
+        const syncReply = Promise.withResolvers<GitSyncResult>();
+        let onProgress: ((progress: GitSyncProgress) => void) | undefined;
+        vi.spyOn(transport, 'syncGit').mockImplementationOnce((_project, _place, _target, progress) => {
+            onProgress = progress;
+            return syncReply.promise;
+        });
+
+        await press(syncButton());
+        await settle();
+        expect(heading()).toBe('Merge clowdy/ab12cd34 into next');
+        await press(button('Merge'));
+
+        expect(dialog()).toBeNull();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Merging branches');
+
+        await act(async () => mergeReply.resolve(await merged));
+        expect(syncCopy()).toBe('Syncing…');
+
+        act(() => onProgress?.({ phase: 'push', commit: 'a'.repeat(40) }));
+        expect(syncCopy()).toBe('Pushing origin');
+
+        await act(async () => syncReply.resolve({ state: 'done', branch: 'next', pulled: 0, pushed: true }));
+        await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
+        expect(syncKind()).not.toBe('running');
     });
 
     it('offers merging into an unprotected base as the primary action when fetch is the fallback', async () => {
@@ -1675,6 +1775,9 @@ describe('merging branches from the sync menu', () => {
         await press(button(strategy));
         await settle();
         expect(dialog()).toBeNull();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Syncing…');
         expect(merge.mock.calls.at(-1)?.[2]).toMatchObject({
             action: 'merge',
             strategy: strategy === 'Rebase' ? 'rebase' : 'squash',
@@ -1682,6 +1785,7 @@ describe('merging branches from the sync menu', () => {
         expect(sync).toHaveBeenCalledOnce();
         await act(async () => reply.resolve({ state: 'done', branch: 'clowdy/ab12cd34', pulled: 0, pushed: true }));
         await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
     });
 
     it('omits Update from base and Merge into main worktree shortcuts from the actions menu', async () => {
@@ -2087,6 +2191,34 @@ describe('Pull request actions in Sync', () => {
         }
     );
 
+    it('shows creation and stopping progress on the Sync button when triggered from Sync', async () => {
+        await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
+        setComparisonBranch({ name: 'main', local: true, protection: 'protected' }, 2);
+        await settle();
+        const gate = Promise.withResolvers<void>();
+        vi.spyOn(transport, 'createGitPullRequest').mockImplementationOnce(
+            async (_project, _place, _target, signal) => {
+                await gate.promise;
+                expect(signal?.aborted).toBe(true);
+                throw new Error('Cancelled');
+            }
+        );
+
+        expect(syncCopy()).toBe('Generate PR2 commits → main');
+        await press(syncButton());
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Creating PR');
+
+        await pressRequest('Stop generating PR');
+        expect(syncCopy()).toBe('Stopping');
+
+        await act(async () => gate.resolve());
+        await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
+        expect(syncKind()).not.toBe('running');
+    });
+
     it('uses a newly selected base for generated and browser PR creation', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         const commits = m.desktop_settings_git_commit_count({ count: 2 });
@@ -2177,6 +2309,9 @@ describe('Pull request actions in Sync', () => {
         expect(progress).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
         expect(close).not.toHaveBeenCalled();
         expect(success).not.toHaveBeenCalled();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Creating PR');
         expect(isDisabled(await requestAction('Stop generating PR'))).toBe(false);
         expect(model.facts.creatingPullRequest).toBe(true);
         expect(isDisabled(await requestAction('Create PR on GitHub'))).toBe(true);
@@ -2190,6 +2325,7 @@ describe('Pull request actions in Sync', () => {
         await act(async () => release());
         await settle();
         expect(model.facts.creatingPullRequest).toBe(false);
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
         expect(close).toHaveBeenCalledOnce();
         expect(success).toHaveBeenCalledOnce();
         const confirmation = success.mock.calls[0]?.[0];
@@ -2350,6 +2486,9 @@ describe('Pull request actions in Sync', () => {
         await pressRequest('Create PR on GitHub');
         expect(progress).toHaveBeenCalledWith(expect.objectContaining({ title: 'Opening GitHub', initialValue: null }));
         expect(close).not.toHaveBeenCalled();
+        expect(syncKind()).toBe('running');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe(m.desktop_workspace_pushing_origin());
         expect(isDisabled(await generatePR())).toBe(true);
         expect((await requestAction('Create PR on GitHub'))?.textContent).toContain(
             m.desktop_workspace_pushing_origin()
@@ -2357,6 +2496,7 @@ describe('Pull request actions in Sync', () => {
         expect(await requestAction('Stop generating PR')).toBeUndefined();
         await act(async () => gate.resolve());
         await settle();
+        expect(syncButton().hasAttribute('data-pending')).toBe(false);
         expect(opened).toHaveLength(1);
         expect(close).toHaveBeenCalledOnce();
     });
@@ -2446,6 +2586,8 @@ describe('Pull request actions in Sync', () => {
         );
         expect(isDisabled(await generatePR())).toBe(false);
         await pressRequest('Generate PR');
+        expect(syncCopy()).toBe('Checking branch…');
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
         expect((await requestAction('Stop generating PR'))?.textContent).toContain('Checking branch…');
         expect(create).not.toHaveBeenCalled();
         await act(async () => gate.resolve());
@@ -2822,7 +2964,8 @@ describe('Pull request actions in Sync', () => {
         await pressRequest('Generate PR');
         await settle();
         const sync = vi.spyOn(transport, 'syncGit');
-        expect(syncButton().disabled).toBe(true);
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Pushing origin');
         await press(syncButton());
         await openMenu();
         expect(isOff('Fetch origin')).toBe(true);
@@ -3834,7 +3977,8 @@ describe('publishing a repository from the sync button', () => {
             })
         );
 
-        expect(syncButton().disabled).toBe(true);
+        expect(syncButton().hasAttribute('data-pending')).toBe(true);
+        expect(syncCopy()).toBe('Creating PR');
         await press(syncButton());
         await settle();
         expect(dialog()).toBeNull();

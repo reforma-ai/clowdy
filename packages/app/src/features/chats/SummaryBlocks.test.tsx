@@ -1594,14 +1594,15 @@ describe('the rows of the changes group', () => {
         expect(block('Commits').querySelector('[role="row"]')).toBe(uncommittedRow('3+'));
         expect(block('Source control').querySelector('[data-sync="push"]')).not.toBeNull();
 
-        // Checks that fail on the open pull request are what the rail's first line says, and Info's changes say it in the same words.
+        // Checks that fail on the open pull request are what the rail's first line says, and Info's PR row shows the failure without duplicating a warning under Sync.
         await start({ undrawn: true });
         await drawBoth(FIXTURE_WORKSPACE_CHAT_ID);
         await open();
         await vi.waitFor(() => expect(railLines()).toContain('3 uncommitted files'));
 
         expect(railLines()).toEqual(['Checks are failing on #128', '3 uncommitted files']);
-        expect(text('Source control')).toContain('Checks are failing on #128');
+        expect(block('Source control').querySelector('[role="row"][aria-label*="1 failed"]')).not.toBeNull();
+        expect(text('Source control')).not.toContain('Checks are failing on #128');
 
         // A pull request that only stands open has its line, `Draft pull request #54, checks are running`, in the pull requests group as a row of its own: the changes do not say it twice.
         await start({
