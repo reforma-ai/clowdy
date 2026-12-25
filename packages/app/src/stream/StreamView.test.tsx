@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import * as m from '@clowdy/i18n/messages';
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { StreamView, type StreamViewProps } from './StreamView';
+import { StreamView, type StreamViewHandle, type StreamViewProps } from './StreamView';
 import styles from './StreamView.module.css';
 import { SWIPE } from './swipeReply';
 
@@ -2281,4 +2281,160 @@ it('marks only top-level assistant body tables for stream breakout', async () =>
         { header: 'AnswerCol', breakout: 'true' },
         { header: 'RecapCol', breakout: undefined },
     ]);
+});
+
+describe('jumping to the latest user prompt', () => {
+    const box = (top: number, height: number): DOMRect => ({
+        top,
+        bottom: top + height,
+        left: 0,
+        right: 0,
+        width: 0,
+        height,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+    });
+
+    it('tracks when the latest human prompt scrolls above the viewport and jumps back to it', async () => {
+        const handle = createRef<StreamViewHandle>();
+        const canJump = vi.fn();
+        const streamItems = [
+            item(0, { kind: 'user', text: 'First prompt' }),
+            item(1, { kind: 'assistant', text: 'First reply', done: true }),
+            item(2, { kind: 'user', text: 'Second prompt' }),
+            item(3, {
+                kind: 'user',
+                text: '',
+                from: {
+                    kind: 'threadNotice',
+                    threads: [{ chatId: 't-1', title: 'Helper', outcome: 'finished', text: 'Done' }],
+                },
+            }),
+            item(4, { kind: 'assistant', text: 'Long reply', done: true }),
+        ];
+
+        await act(async () =>
+            root.render(<StreamView ref={handle} items={streamItems} onCanJumpToLastPromptChange={canJump} />)
+        );
+
+        const scroll = container.querySelector<HTMLElement>(`.${styles.scroll}`)!;
+        const secondPrompt = container.querySelector<HTMLElement>('[data-turn="i-2"]')!;
+        const threadNotice = container.querySelector<HTMLElement>('[data-turn="i-3"]')!;
+
+        let promptTop = 40;
+        let noticeTop = 200;
+        scroll.getBoundingClientRect = () => box(100, 500);
+        secondPrompt.getBoundingClientRect = () => box(promptTop, 40);
+        threadNotice.getBoundingClientRect = () => box(noticeTop, 40);
+
+        // Prompt is above the top edge (40 < 100): jump becomes available even if threadNotice is visible.
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(canJump).toHaveBeenLastCalledWith(true);
+
+        // Jumping scrolls to the human prompt (i-2), not the later threadNotice (i-3), with 16px top inset.
+        scroll.scrollTop = 300;
+        const scrolled = vi.spyOn(scroll, 'scrollTo');
+        await act(async () => handle.current?.scrollToLastPrompt());
+        expect(scrolled).toHaveBeenLastCalledWith({ top: 224, behavior: 'auto' });
+
+        // Once the prompt is visible on screen (116 >= 100), jump hides again.
+        promptTop = 116;
+        noticeTop = 276;
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(canJump).toHaveBeenLastCalledWith(false);
+    });
+
+    it('stays unavailable when the stream has only automated notices and resets on unmount', async () => {
+        const canJump = vi.fn();
+        const noticeOnly = [
+            item(0, {
+                kind: 'user',
+                text: 'Brief from parent',
+                from: { kind: 'chat', chatId: 'c-parent', title: 'Parent' },
+            }),
+            item(1, { kind: 'assistant', text: 'Working on it.', done: true }),
+        ];
+
+        await act(async () => root.render(<StreamView items={noticeOnly} onCanJumpToLastPromptChange={canJump} />));
+
+        const scroll = container.querySelector<HTMLElement>(`.${styles.scroll}`)!;
+        const parentBrief = container.querySelector<HTMLElement>('[data-turn="i-0"]')!;
+        scroll.getBoundingClientRect = () => box(100, 500);
+        parentBrief.getBoundingClientRect = () => box(20, 40);
+
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(canJump).not.toHaveBeenCalledWith(true);
+
+        // Now render a human prompt scrolled off screen, then unmount and confirm reset to false.
+        await act(async () =>
+            root.render(
+                <StreamView
+                    items={[...noticeOnly, item(2, { kind: 'user', text: 'Follow up' })]}
+                    onCanJumpToLastPromptChange={canJump}
+                />
+            )
+        );
+        const followUp = container.querySelector<HTMLElement>('[data-turn="i-2"]')!;
+        followUp.getBoundingClientRect = () => box(20, 40);
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(canJump).toHaveBeenLastCalledWith(true);
+
+        await act(async () => root.render(null));
+        expect(canJump).toHaveBeenLastCalledWith(false);
+    });
+
+    it('uses smooth scrolling when reduced motion is off, stays unlocked on growth, and keeps tracking while editing', async () => {
+        const handle = createRef<StreamViewHandle>();
+        const canJump = vi.fn();
+        const streamItems = [
+            item(0, { kind: 'user', text: 'Prompt to edit' }),
+            item(1, { kind: 'assistant', text: 'Long reply', done: true }),
+        ];
+
+        const originalMatchMedia = window.matchMedia;
+        window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+            matches: false,
+            media: query,
+            onchange: null,
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+        }));
+
+        try {
+            await act(async () =>
+                root.render(
+                    <StreamView
+                        ref={handle}
+                        items={streamItems}
+                        editing={{ itemId: 'i-0', editor: <div>Editing</div>, onCancel: vi.fn() }}
+                        onCanJumpToLastPromptChange={canJump}
+                    />
+                )
+            );
+
+            const scroll = container.querySelector<HTMLElement>(`.${styles.scroll}`)!;
+            const editFrame = container.querySelector<HTMLElement>('[data-turn="i-0"]')!;
+            Object.defineProperties(scroll, {
+                clientHeight: { configurable: true, value: 400 },
+                scrollHeight: { configurable: true, value: 1200 },
+            });
+            scroll.getBoundingClientRect = () => box(100, 400);
+            editFrame.getBoundingClientRect = () => box(20, 60);
+
+            await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+            expect(canJump).toHaveBeenLastCalledWith(true);
+
+            scroll.scrollTop = 300;
+            const scrolled = vi.spyOn(scroll, 'scrollTo');
+            await act(async () => handle.current?.scrollToLastPrompt());
+            expect(scrolled).toHaveBeenLastCalledWith({ top: 204, behavior: 'smooth' });
+            expect(scroll.dataset.stickAtBottom).toBe('false');
+        } finally {
+            window.matchMedia = originalMatchMedia;
+        }
+    });
 });

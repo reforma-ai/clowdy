@@ -38,21 +38,31 @@ export function Markdown({
     const content = useRef<HTMLDivElement>(null);
     useCopyMessageSelection(content);
     const recap = allowRecap && !fromPerson ? extractRecap(text, streaming) : undefined;
+    const showRecap = Boolean(recap?.recap.trim() && recapPreference.enabled);
+    const bodyText = recap ? (showRecap ? recap.body : [recap.body, recap.after].filter(Boolean).join('\n\n')) : text;
 
     return (
         <div ref={content} className={cn(styles.text, fromPerson && styles.person)}>
-            {recap?.body !== '' && (
+            {bodyText !== '' && (
                 <MarkdownText
-                    text={recap?.body ?? text}
-                    streaming={streaming && !recap}
+                    text={bodyText}
+                    streaming={streaming && (!recap || (!showRecap && !recap.open))}
                     fromPerson={fromPerson}
                     breakoutTables={breakoutTables}
                 />
             )}
-            {recap?.recap.trim() && recapPreference.enabled && (
+            {showRecap && recap && (
                 <Card variant="filled" paddingX="lg" paddingY="md" className={styles.recap} data-message-recap="">
                     <MarkdownText text={recap.recap} streaming={recap.open} />
                 </Card>
+            )}
+            {showRecap && recap?.after && (
+                <MarkdownText
+                    text={recap.after}
+                    streaming={streaming && !recap.open}
+                    fromPerson={fromPerson}
+                    breakoutTables={breakoutTables}
+                />
             )}
         </div>
     );

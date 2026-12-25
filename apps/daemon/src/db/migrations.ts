@@ -1298,4 +1298,29 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE runs ADD COLUMN work_plan TEXT');
         },
     },
+    {
+        version: 75,
+        up(db) {
+            db.run(`
+                ALTER TABLE chats ADD COLUMN run_timing TEXT;
+                ALTER TABLE chats ADD COLUMN work_pending INTEGER NOT NULL DEFAULT 0;
+                UPDATE chats
+                SET run_timing = json_object(
+                    'startedAt',
+                    COALESCE(
+                        (SELECT COALESCE(r.active_since, r.started_at, r.created_at) FROM runs r WHERE r.id = chats.orchestrator_run_id),
+                        chats.updated_at
+                    )
+                )
+                WHERE archived_at IS NULL
+                  AND completion_pending = 1
+                  AND orchestrator_run_id IS NOT NULL
+                  AND EXISTS (
+                      SELECT 1 FROM runs r
+                      WHERE r.id = chats.orchestrator_run_id
+                        AND r.status NOT IN ('succeeded', 'failed', 'cancelled', 'interrupted')
+                  );
+            `);
+        },
+    },
 ];

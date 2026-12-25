@@ -856,8 +856,18 @@ export interface Chat {
     completion?: ChatCompletion;
     /** The latest reply made while descendant agents or threads were still working. */
     intermediateReply?: ChatCompletion;
+    /** Total elapsed timing of the chat's current or latest run cycle across turns, waits, and nested threads. */
+    runTiming?: ChatRunTiming;
+    /** True while the chat itself has pending coordination (thread notices, autopilot check, unpaused queue, or workflow work) not yet shown by an active run. */
+    workPending?: boolean;
     createdAt: number;
     updatedAt: number;
+}
+
+/** Elapsed start and end of a chat's run cycle across its tree, including waits. */
+export interface ChatRunTiming {
+    startedAt: number;
+    endedAt?: number;
 }
 
 /** A readiness generation; snapshots carry it without implying a new live completion. */

@@ -47,14 +47,9 @@ export function GitHubModeMenu({ controller, disabled }: { controller: GitHubAcc
                     </ToggleButtonGroupItem>
                 </ToggleButtonGroup>
             </div>
-            {(error || switching) && (
-                <Text
-                    color={error ? 'danger' : 'secondary'}
-                    variant="xs"
-                    wrap="anywhere"
-                    role={error ? 'alert' : 'status'}
-                >
-                    {error || m.desktop_settings_delegation_saving()}
+            {error && (
+                <Text color="danger" variant="xs" wrap="anywhere" role="alert">
+                    {error}
                 </Text>
             )}
         </div>

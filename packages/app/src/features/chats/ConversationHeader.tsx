@@ -1,8 +1,10 @@
 import { Breadcrumb } from '@clowdy/components/Breadcrumb';
+import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Input } from '@clowdy/components/Input';
 import * as m from '@clowdy/i18n/messages';
+import { ArrowUp } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useRunLabel } from '../../shared';
@@ -11,6 +13,7 @@ import { openChat, openRun } from './archiveChat';
 import styles from './ConversationHeader.module.css';
 import { perform } from './commands';
 import { conversationHeaderPath, foldedPath, type HeaderTarget } from './conversationHeaderPath';
+import { useConversationPromptJump } from './conversationPromptJump';
 
 import type { Chat, Run } from '@clowdy/protocol';
 
@@ -19,6 +22,10 @@ export interface ConversationHeaderProps {
     chat: Chat | undefined;
     /** The native sub-agent the page shows; absent on a chat's own page (a thread is one). */
     subagent?: Run;
+    /** Whether the header offers jumping to the person's latest prompt. Defaults to the enclosing conversation's state. */
+    canJumpToLastPrompt?: boolean;
+    /** Scroll the conversation to the person's latest prompt. Defaults to the enclosing conversation's handler. */
+    onJumpToLastPrompt?: () => void;
 }
 
 /**
@@ -26,11 +33,19 @@ export interface ConversationHeaderProps {
  * its chat and then its own name, with the sub-agents it runs inside between them. Every part but the last opens that page; the last is the page itself. A long path folds its
  * middle into `…`, which opens it out, and titles truncate. It has no status of the run: the stream, the box and the list's dots say it. A sub-agent's own part is what it was asked to do (`runLabel`), so there is no line for it under the path. Stop, the model and the mode are in the message box, not here.
  */
-export function ConversationHeader({ chat, subagent }: ConversationHeaderProps) {
+export function ConversationHeader({
+    chat,
+    subagent,
+    canJumpToLastPrompt,
+    onJumpToLastPrompt,
+}: ConversationHeaderProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
     const label = useRunLabel();
+    const promptJump = useConversationPromptJump();
+    const showJumpToLastPrompt = canJumpToLastPrompt ?? promptJump?.canJumpToLastPrompt ?? false;
+    const jumpToLastPrompt = onJumpToLastPrompt ?? promptJump?.jumpToLastPrompt;
     const [isOpenedOut, setIsOpenedOut] = useState(false);
     const pathRef = useRef<HTMLDivElement>(null);
 
@@ -110,6 +125,17 @@ export function ConversationHeader({ chat, subagent }: ConversationHeaderProps) 
                         >
                             {chat.delegationRole.label}
                         </Chip>
+                    )}
+                    {showJumpToLastPrompt && jumpToLastPrompt && (
+                        <Button
+                            variant="inline"
+                            color="secondary"
+                            className={styles.jumpToLastPrompt}
+                            onPress={jumpToLastPrompt}
+                        >
+                            <ArrowUp aria-hidden />
+                            {m.desktop_conversation_jump_to_last_prompt()}
+                        </Button>
                     )}
                 </div>
             </ContentColumn>

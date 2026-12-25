@@ -67,14 +67,15 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
         )
         SELECT chats.id, chats.project_id AS projectId, chats.title, chats.engine, chats.orchestrator_run_id AS orchestratorRunId,
                chats.parent_chat_id AS parentChatId, chats.side_chat AS sideChat, chats.archived_at AS archivedAt,
-               chats.completion, chats.intermediate_reply AS intermediateReply
+               chats.completion, chats.intermediate_reply AS intermediateReply, chats.work_pending AS workPending
         FROM chats WHERE chats.id IN (SELECT id FROM visible) AND ${chatOwner.sql}${visibleProjectFilter}
     `)
         .all(...chatOwner.params, ...visibleProjectParams, ...chatOwner.params, ...visibleProjectParams) as (Omit<
         ActivityChat,
-        'completion' | 'intermediateReply' | 'sideChat'
+        'completion' | 'intermediateReply' | 'sideChat' | 'workPending'
     > & {
         sideChat: number;
+        workPending: number;
         completion: string | null;
         intermediateReply: string | null;
     })[];
@@ -109,6 +110,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
             clean({
                 ...chat,
                 sideChat: chat.sideChat ? true : undefined,
+                workPending: chat.workPending ? true : undefined,
                 completion: parseJson<ActivityChat['completion']>(chat.completion),
                 intermediateReply: parseJson<ActivityChat['intermediateReply']>(chat.intermediateReply),
             })

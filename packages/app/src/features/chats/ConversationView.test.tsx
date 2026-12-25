@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { ConversationHeader } from './ConversationHeader';
 import { ConversationView } from './ConversationView';
 
 import type { Run } from '@clowdy/protocol';
@@ -488,5 +489,93 @@ describe('ConversationView, the idle line', () => {
         await draw({ run: runOf('r-orch-1'), stream: await streamOf('r-orch-1') });
 
         expect(idle()).toBeNull();
+    });
+});
+
+describe('ConversationView, jump to last prompt header integration', () => {
+    const box = (top: number, height: number): DOMRect => ({
+        top,
+        bottom: top + height,
+        left: 0,
+        right: 0,
+        width: 0,
+        height,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+    });
+
+    it('shows the header button when the user prompt scrolls above the stream and scrolls to it on press', async () => {
+        const stream = await streamOf('r-orch-1');
+        const chat = store.selectedProject!.chats.get('c-1')!;
+        const lastHumanPrompt = stream.items.findLast(
+            candidate => candidate.body.kind === 'user' && !candidate.body.from
+        )!;
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ConversationView
+                        run={runOf('r-orch-1')}
+                        stream={stream}
+                        links={links}
+                        top={<ConversationHeader chat={chat} />}
+                        bottom={<div data-testid="bottom">The box</div>}
+                    />
+                </RootStoreProvider>
+            )
+        );
+
+        const scroll = container.querySelector<HTMLElement>('[data-stick-at-bottom]')!;
+        const prompt = container.querySelector<HTMLElement>(`[data-turn="${lastHumanPrompt.id}"]`)!;
+        let promptTop = 20;
+        scroll.getBoundingClientRect = () => box(100, 400);
+        prompt.getBoundingClientRect = () => box(promptTop, 40);
+
+        const jumpButton = () =>
+            [...container.querySelectorAll('button')].find(button => button.textContent === 'Jump to last prompt') ??
+            null;
+
+        expect(jumpButton()).toBeNull();
+
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+
+        const button = jumpButton();
+        expect(button).not.toBeNull();
+
+        scroll.scrollTop = 200;
+        const scrolled = vi.spyOn(scroll, 'scrollTo');
+        await act(async () => button!.click());
+        expect(scrolled).toHaveBeenLastCalledWith({ top: 104, behavior: 'auto' });
+
+        promptTop = 116;
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(jumpButton()).toBeNull();
+
+        // When the stream unmounts (e.g. switching to a loading state), the header button resets to hidden.
+        promptTop = 20;
+        await act(async () => void scroll.dispatchEvent(new Event('scroll')));
+        expect(jumpButton()).not.toBeNull();
+
+        await act(async () => {
+            runInAction(() => {
+                stream.truncate(0);
+                stream.status = 'loading';
+            });
+        });
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ConversationView
+                        run={runOf('r-orch-1')}
+                        stream={stream}
+                        links={links}
+                        top={<ConversationHeader chat={chat} />}
+                        bottom={<div data-testid="bottom">The box</div>}
+                    />
+                </RootStoreProvider>
+            )
+        );
+        expect(jumpButton()).toBeNull();
     });
 });

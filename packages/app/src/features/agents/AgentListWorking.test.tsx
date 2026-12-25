@@ -892,4 +892,40 @@ describe('the keyboard on the list', () => {
 
         expect(ui().expandedChats).toContain('c-1');
     });
+
+    it('keeps the green working dot on an idle parent chat while workPending is true', async () => {
+        const chat = project().chats.get('c-6')!;
+        const parentRun = project().runs.get(chat.orchestratorRunId!)!;
+        const childChat = project().chats.get('c-6a')!;
+        const childRun = project().runs.get(childChat.orchestratorRunId!)!;
+        const grandRun = project().runs.get(project().chats.get('c-6e')!.orchestratorRunId!)!;
+
+        await draw(() => {
+            runInAction(() => {
+                project().runs.set(parentRun.id, { ...parentRun, status: 'succeeded' });
+                project().runs.set(childRun.id, { ...childRun, status: 'succeeded' });
+                project().runs.set(grandRun.id, { ...grandRun, status: 'succeeded' });
+            });
+        });
+        expect(rowOf('c-6').querySelector('[aria-label="Agents work inside"]')).toBeNull();
+
+        await draw(() => {
+            runInAction(() => {
+                project().chats.set('c-6', { ...chat, workPending: true });
+            });
+        });
+        expect(rowOf('c-6').querySelector('[aria-label="Agents work inside"]')).not.toBeNull();
+        // workPending alone must not block archiving the idle chat.
+        await press(
+            rowOf('c-6').querySelector<HTMLElement>('button[aria-label="More for Simplify checkout"]') ?? rowOf('c-6')
+        );
+        expect(rowOf('c-6').getAttribute('data-busy')).toBeNull();
+
+        await draw(() => {
+            runInAction(() => {
+                project().chats.set('c-6', { ...chat, workPending: undefined });
+            });
+        });
+        expect(rowOf('c-6').querySelector('[aria-label="Agents work inside"]')).toBeNull();
+    });
 });

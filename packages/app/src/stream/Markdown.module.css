@@ -31,3 +31,7 @@
 .recap:not(:first-child) {
     margin-block-start: var(--spacing-lg);
 }
+
+.recap:not(:last-child) {
+    margin-block-end: var(--spacing-lg);
+}

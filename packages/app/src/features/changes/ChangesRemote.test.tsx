@@ -453,7 +453,7 @@ describe('the sync button in the sidebar', () => {
         expect(choice('GitHub App').closest('[aria-busy]')?.getAttribute('aria-busy')).toBe('true');
         expect(isOff('Generate PR')).toBe(true);
         expect(isOff('Create PR on GitHub')).toBe(true);
-        expect(submenu.querySelector('[role="status"]')?.textContent).toBe('Saving…');
+        expect(submenu.querySelector('[role="status"]')).toBeNull();
 
         await act(async () => pending.reject(new Error('Could not change GitHub access')));
         expect(submenu.querySelector('[role="alert"]')?.textContent).toBe('Could not change GitHub access');

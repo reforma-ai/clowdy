@@ -1467,7 +1467,7 @@ export function AgentList({
         );
         return active.some(chat => asksThePerson(chat, state.runs))
             ? 'asking'
-            : active.some(chat => isActiveThread(chat, state.runs))
+            : active.some(chat => isActiveThread(chat, state.runs) || chat.workPending === true)
               ? 'working'
               : undefined;
     };
@@ -1797,7 +1797,9 @@ export function AgentList({
         const agentsInside = agentsWorkingInside(chat, below, ownerState.runs, ownerAgentsOf);
         const threads = below.some(thread => thread.archivedAt === undefined && asksThePerson(thread, ownerState.runs))
             ? ('asking' as const)
-            : agentsInside > 0
+            : agentsInside > 0 ||
+                chat.workPending === true ||
+                below.some(thread => thread.archivedAt === undefined && thread.workPending === true)
               ? ('working' as const)
               : undefined;
         const draft =
