@@ -44,6 +44,7 @@ import {
     SHARED_PART,
     type SharedConnectionRead,
     type SharedSpace,
+    type SharedSpacesResult,
     sharedConnectionGone,
 } from '../features/backends/sharedSpaceDirectory';
 import { portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
@@ -610,11 +611,11 @@ export class RootStore {
         if (retained.size !== this.#sharedReads.size) {
             this.#sharedReads = retained;
             this.#sharedRead++;
-            this.#applySharedSpaces(flattenSharedReads(backends, retained));
+            this.#applySharedReadResult(flattenSharedReads(backends, retained));
         }
         if (backends.connected.length === 0) {
             if (retained.size === 0 && this.#hasSharedData()) {
-                this.#applySharedSpaces(flattenSharedReads(backends, retained));
+                this.#applySharedReadResult(flattenSharedReads(backends, retained));
             }
             return Promise.resolve();
         }
@@ -631,7 +632,7 @@ export class RootStore {
                             backends.cache.save(account, SHARED_PART, lists satisfies SavedSharedRead);
                     }
                     runInAction(() =>
-                        this.#applySharedSpaces({
+                        this.#applySharedReadResult({
                             spaces,
                             allSpaces,
                             organizations,
@@ -691,7 +692,22 @@ export class RootStore {
 
     /** Starts the single automatic refresh clock for a window. */
     startSharedRefresh(): () => void {
+        const backends = this.#backends;
+        if (backends?.transport && backends.workerStatus === 'loading') void backends.refreshWorker();
         const stopSaved = this.#showSavedSpaces();
+        const stopWorkerLinks = backends
+            ? reaction(
+                  () => [
+                      backends.workerStatus,
+                      backends.worker.links.map(link => `${link.projectId}:${link.backendId}:${link.spaceId}`),
+                  ],
+                  () => {
+                      if (this.#sharedReads.size === 0) return;
+                      runInAction(() => this.#applySharedReadResult(flattenSharedReads(backends, this.#sharedReads)));
+                  },
+                  { equals: sameStructure }
+              )
+            : () => undefined;
         const stopConnections = reaction(
             () =>
                 this.#backends?.connected.map(c => [
@@ -715,12 +731,22 @@ export class RootStore {
         if (typeof window !== 'undefined') window.addEventListener('focus', refresh);
         return () => {
             stopSaved();
+            stopWorkerLinks();
             stopConnections();
             clearInterval(timer);
             if (typeof window !== 'undefined') window.removeEventListener('focus', refresh);
             clearTimeout(this.#refreshTimer);
             this.#refreshTimer = undefined;
         };
+    }
+
+    #waitingForWorkerLinks(): boolean {
+        return !this.cloudOnly && Boolean(this.#backends?.transport) && this.#backends?.workerStatus === 'loading';
+    }
+
+    #applySharedReadResult(result: SharedSpacesResult): void {
+        // Until the local daemon reports its Space links, a cached or fetched list cannot tell which Spaces already have a local folder.
+        this.#applySharedSpaces(this.#waitingForWorkerLinks() ? { ...result, spaces: [] } : result);
     }
 
     /** Lists the Spaces and organizations read last for every account the window has not read yet: a backend that is away shows them all the same. */
@@ -746,7 +772,9 @@ export class RootStore {
                                 return;
 
                             this.#sharedReads = new Map(this.#sharedReads).set(connection.id, { connection, ...saved });
-                            runInAction(() => this.#applySharedSpaces(flattenSharedReads(backends, this.#sharedReads)));
+                            runInAction(() =>
+                                this.#applySharedReadResult(flattenSharedReads(backends, this.#sharedReads))
+                            );
                         });
                 }
             },

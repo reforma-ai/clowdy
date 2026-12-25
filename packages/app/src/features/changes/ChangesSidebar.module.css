@@ -27,6 +27,6 @@
 
 .facts {
     flex-shrink: 0;
-    padding: var(--spacing-8) var(--source-control-inset);
+    padding-block: var(--spacing-8);
     border-bottom: 1px solid var(--color-surface-border);
 }

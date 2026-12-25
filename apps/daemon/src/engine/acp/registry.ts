@@ -286,6 +286,11 @@ export class AgentRegistry {
         return this.spec(id)?.taskTools ?? this.stored.agents.find(agent => agent.id === id)?.taskTools ?? 'cli';
     }
 
+    /** The door the agent uses for the work-plan checklist tool (`plan_update`): MCP by default, CLI where MCP is unavailable or gated (Pi, Cursor). */
+    planChannel(id: string): TaskChannel {
+        return this.spec(id)?.planTools ?? this.stored.agents.find(agent => agent.id === id)?.planTools ?? 'mcp';
+    }
+
     /** Whether a known ACP agent has been verified to forward form elicitation. */
     questionElicitation(id: string, permissionMode?: string): boolean | undefined {
         const agent = this.spec(id) ?? this.stored.agents.find(candidate => candidate.id === id);
@@ -1042,6 +1047,7 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
             args: Array.isArray(entry.args) ? entry.args.map(String) : [],
             ...(isStrings(entry.env) && { env: entry.env }),
             ...((entry.taskTools === 'cli' || entry.taskTools === 'mcp') && { taskTools: entry.taskTools }),
+            ...((entry.planTools === 'cli' || entry.planTools === 'mcp') && { planTools: entry.planTools }),
             ...(entry.elicitation === true && { elicitation: true }),
         });
     }

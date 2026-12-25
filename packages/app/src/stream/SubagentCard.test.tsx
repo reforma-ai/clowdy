@@ -97,7 +97,7 @@ const expand = async (scope: HTMLElement = card()) => {
     if (button) await act(async () => button.click());
 };
 
-/** The card's words. The loader is an SVG with a style sheet of its own, whose text is not words. */
+/** The card's words, excluding decorative SVG content. */
 function text(scope: HTMLElement = card()): string | null {
     const copy = scope.cloneNode(true) as HTMLElement;
 
@@ -226,7 +226,8 @@ describe("the card of an agent's own sub-agent", () => {
         const runs = store.selectedProject!.runs;
         const child = runs.get('r-na-02')!;
         // Another parent reused the call id; it must not supply this card's status, activity or navigation.
-        runInAction(() =>
+        runInAction(() => {
+            runs.set(child.id, { ...child, engine: 'codex' });
             runs.set('other-child', {
                 ...child,
                 id: 'other-child',
@@ -234,13 +235,14 @@ describe("the card of an agent's own sub-agent", () => {
                 status: 'succeeded',
                 summary: 'Other task',
                 createdAt: child.createdAt + 1,
-            })
-        );
+            });
+        });
         await draw([fixtureCall('tc-agent-2')]);
 
         expect(text()).toBe('Find where the price is computedSearching useBookingPrice');
         expect(card().getAttribute('data-outcome')).toBeNull();
         expect(card().getAttribute('aria-busy')).toBe('true');
+        expect(card().querySelector('svg[data-provider="codex"]')).not.toBeNull();
         expect(described()).toBe('Searching useBookingPrice');
 
         await act(async () => opener()!.click());

@@ -14,11 +14,25 @@ import { openCloudSignInDialog } from './RemoteControlDialogs';
 
 import type { BackendSpace } from '@clowdy/protocol';
 
+function isLoopbackUrl(url: string): boolean {
+    try {
+        const parsed = new URL(url);
+        return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsed.hostname);
+    } catch {
+        return false;
+    }
+}
+
 /** Where the Space of `projectId` lives: on a backend that answers, on one that does not now, or nowhere yet. */
 export function spaceSyncStatus(store: Backends, projectId: string) {
     const rawLink = store.linkOf(projectId);
-    // Treat leftover links from the retired local backend as unlinked so users can connect them to Cloud.
-    const link = rawLink?.backendId === 'local' ? undefined : rawLink;
+    const rawMember = rawLink ? store.worker.memberships.find(item => item.backendId === rawLink.backendId) : undefined;
+    // Treat leftover links from the retired local backend (or orphaned loopback memberships) as unlinked so users can connect them to Cloud.
+    const isOrphanedLocal =
+        rawLink !== undefined &&
+        (rawLink.backendId === 'local' ||
+            (!store.connectionOfBackend(rawLink.backendId) && rawMember !== undefined && isLoopbackUrl(rawMember.url)));
+    const link = isOrphanedLocal ? undefined : rawLink;
     const connection = link && store.connectionOfBackend(link.backendId);
     const active = store.activeRemote;
     const isSyncedRemote = Boolean(connection && isConnected(connection));

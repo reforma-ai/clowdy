@@ -8,7 +8,9 @@ import { observer } from 'mobx-react-lite';
 
 import { RUN_STATUS_VIEW } from '../../shared/runStatus';
 import { useOptionalProjectState } from '../../stores/hooks';
+import { PriorityMark } from '../tasks/taskPriority';
 import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, ComposerBannerStatus } from './ComposerBanner';
+import styles from './ComposerBanner.module.css';
 import { agentRowLabel, summaryWork } from './runningAgentRows';
 
 import type { Run, WorkPlan, WorkPlanStep } from '@clowdy/protocol';
@@ -50,19 +52,48 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
                                     </Text>
                                 }
                             >
-                                {current?.title ?? title}
+                                {current ? (current.activeTitle ?? current.title) : title}
                             </ComposerBannerHeader>
                         </CollapsibleTrigger>
-                        <ComposerBannerList label={title}>
-                            {plan.steps.map(({ title, status }, index) => (
+                        <ComposerBannerList
+                            label={title}
+                            header={
+                                plan.explanation ? (
+                                    <Text variant="xs" color="secondary">
+                                        {plan.explanation}
+                                    </Text>
+                                ) : undefined
+                            }
+                        >
+                            {plan.steps.map(({ id, title, status, priority, description }, index) => (
                                 <GridListItem
-                                    key={`${index}-${title}`}
+                                    key={`${index}-${id ?? title}`}
                                     textValue={title}
                                     aria-label={`${title}, ${labels[status]()}`}
+                                    stacked={Boolean(description)}
+                                    description={
+                                        description ? (
+                                            <Text
+                                                slot="description"
+                                                variant="xs"
+                                                color="secondary"
+                                                truncate
+                                                title={description}
+                                            >
+                                                {description}
+                                            </Text>
+                                        ) : undefined
+                                    }
                                     endAffix={
-                                        <Text variant="xs" color={status === 'in_progress' ? 'primary' : 'secondary'}>
-                                            {labels[status]()}
-                                        </Text>
+                                        <span className={styles.stepEnd}>
+                                            {priority && <PriorityMark priority={priority} />}
+                                            <Text
+                                                variant="xs"
+                                                color={status === 'in_progress' ? 'primary' : 'secondary'}
+                                            >
+                                                {labels[status]()}
+                                            </Text>
+                                        </span>
                                     }
                                 >
                                     <Text

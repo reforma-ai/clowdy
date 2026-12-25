@@ -3,6 +3,7 @@ import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { use } from 'react';
 
+import { AgentMark } from '../features/agents/AgentMark';
 import { useProjectState } from '../stores';
 import { StreamLinksContext } from './StreamLinks';
 import {
@@ -43,6 +44,7 @@ export const SubagentCard = observer(function SubagentCard({ call, active, paren
     // The child run, when there is one, says how it ended; a call that never ended is over once its run is, though the run may work again.
     const outcome = agentOutcome(call, child, active);
     const live = outcome === undefined;
+    const engine = child?.engine ?? (parentRunId ? project.runs.get(parentRunId)?.engine : undefined);
     const { activity } = useAgentActivity(live ? child?.id : undefined);
     const status = child && shownRunStatus(child);
     const liveActivity =
@@ -59,6 +61,7 @@ export const SubagentCard = observer(function SubagentCard({ call, active, paren
             // What the sub-agent was asked to do is its name, as the list and its page call it; the type and the verb are for a card whose agent gave none.
             name={(child && agentPurpose(child)) ?? subagentTitle(label, live)}
             outcome={outcome}
+            icon={live && engine !== undefined ? <AgentMark engine={engine} /> : undefined}
             activity={live ? liveActivity : undefined}
             report={agentReport(outcome, call, child)}
             onOpen={child && onOpenRun && (() => onOpenRun(child.id))}

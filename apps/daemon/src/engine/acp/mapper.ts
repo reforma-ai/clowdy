@@ -11,6 +11,7 @@ import {
     workPlanOf,
 } from './mapper-core';
 import { compactionFailureMessage, compactionMarkerOf } from './opencode-compaction';
+import { NativeWorkPlanTracker } from './work-plan';
 
 import type {
     PromptResponse,
@@ -19,6 +20,7 @@ import type {
     ToolCallContent,
     ToolCallUpdate,
 } from '@agentclientprotocol/sdk/unstable';
+import type { WorkPlan } from '@clowdy/protocol';
 import type { EngineEvent } from '../types';
 import type { Json } from './mapper-core';
 
@@ -89,6 +91,12 @@ export interface MapperOptions {
     model?: string;
     /** The tool names the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     toolNames: readonly string[];
+    /** Child mappers on v1 sub-agent routes keep checklist calls visible instead of dropping parent-scoped plans. */
+    suppressPlanRows?: boolean;
+    /** Existing run checklist when resuming or continuing across turns so partial native updates preserve state. */
+    initialWorkPlan?: WorkPlan;
+    /** Reads the live run checklist after a `clowdy plan update` CLI command completes. */
+    getWorkPlan?: () => WorkPlan | undefined;
     /** The session's cost in USD before this prompt, or `undefined` when unknown (a resumed session this daemon never measured). */
     costBefore?: number;
     /** Emit the agent's `messageId` on closed messages so fork/edit rewind points can be recorded. */
@@ -112,6 +120,7 @@ export class UpdateMapper {
     /** The session's own reasoning. A sub-agent's is not shown. */
     private thought = new Thought();
     private tools: ToolLedger;
+    private workPlans?: NativeWorkPlanTracker;
     private children = new Map<string, Child>();
     private gauges: Gauges;
     /** The compaction the person asked for failed: how the turn ends, since the prompt itself still answers `end_turn`. */
@@ -120,7 +129,14 @@ export class UpdateMapper {
 
     constructor(private options: MapperOptions) {
         this.message = new Message(Boolean(options.fork));
-        this.tools = new ToolLedger(options.toolNames);
+        const suppressPlan = options.suppressPlanRows !== false;
+        this.workPlans = suppressPlan ? new NativeWorkPlanTracker(options.initialWorkPlan) : undefined;
+        this.tools = new ToolLedger(
+            options.toolNames,
+            suppressPlan ? ['plan_update'] : [],
+            this.workPlans,
+            suppressPlan ? options.getWorkPlan : undefined
+        );
         this.gauges = new Gauges(options.log, options.compactWindow, options.model);
     }
 
@@ -151,12 +167,21 @@ export class UpdateMapper {
         }
 
         switch (update.sessionUpdate) {
-            case 'plan':
-                return [workPlanOf(update.entries)];
-            case 'plan_update':
-                return [workPlanOf(update.plan.type === 'items' ? update.plan.entries : [], update.plan.planId)];
-            case 'plan_removed':
-                return [workPlanOf([], update.planId)];
+            case 'plan': {
+                const event = workPlanOf(update.entries);
+                this.workPlans?.sync(event.plan);
+                return [event];
+            }
+            case 'plan_update': {
+                const event = workPlanOf(update.plan.type === 'items' ? update.plan.entries : [], update.plan.planId);
+                this.workPlans?.sync(event.plan);
+                return [event];
+            }
+            case 'plan_removed': {
+                const event = workPlanOf([], update.planId);
+                this.workPlans?.sync(event.plan);
+                return [event];
+            }
             case 'agent_message_chunk':
                 return update.content.type === 'text'
                     ? this.quota.push(update.content.text, update.messageId ?? undefined, this.message, this.thought)
@@ -347,7 +372,7 @@ export class UpdateMapper {
     /** A tool call of the session, or of the sub-agent `agentId`. */
     private tool(update: ToolCall | ToolCallUpdate, agentId?: string): EngineEvent[] {
         const images = update.content == null ? undefined : boundImageContent(update.content);
-        const event = this.tools.apply(
+        const events = this.tools.applyEvents(
             {
                 ...update,
                 shown: shownOf(update.content),
@@ -360,7 +385,7 @@ export class UpdateMapper {
             agentId
         );
 
-        return event ? [event, ...this.settle(update.toolCallId)] : [];
+        return [...events, ...this.settle(update.toolCallId)];
     }
 
     /** The call that started a sub-agent ended, and so did the sub-agent: the call's result is its report. */

@@ -16,6 +16,7 @@ import { projectSnapshot } from '../src/domain/snapshots';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { newId } from '../src/ids';
+import { planUpdateTool } from '../src/runs/plan-tool';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -214,6 +215,7 @@ describe('the tool vocabulary', () => {
             'memory_read',
             'memory_write',
             'memory_delete',
+            'plan_update',
             ...threads,
             ...workflows,
             'chat_read',
@@ -253,6 +255,7 @@ describe('the tool vocabulary', () => {
             'memory_read',
             'memory_write',
             'memory_delete',
+            'plan_update',
             ...threads,
             ...workflows,
             'chat_read',
@@ -303,10 +306,10 @@ describe('the tool vocabulary', () => {
     test('the task tools are shell commands unless the agent uses MCP; the thread, workflow and chat tools are always shell commands', async () => {
         const { h, orchestrator } = await setup();
         const { store, runs, threads } = h.daemon.services;
-        const tools = (channel?: 'cli' | 'mcp') =>
-            toolsFor(toolDeps(h.daemon.services), orchestrator, 'default', channel);
-        const shell = (channel?: 'cli' | 'mcp') =>
-            tools(channel)
+        const tools = (channel?: 'cli' | 'mcp', planChannel: 'cli' | 'mcp' = 'mcp') =>
+            toolsFor(toolDeps(h.daemon.services), orchestrator, 'default', channel, planChannel);
+        const shell = (channel?: 'cli' | 'mcp', planChannel: 'cli' | 'mcp' = 'mcp') =>
+            tools(channel, planChannel)
                 .filter(tool => tool.cli)
                 .map(tool => tool.name);
         const taskTools = [
@@ -364,16 +367,24 @@ describe('the tool vocabulary', () => {
             ...taskTools,
             ...chatTools,
         ]);
-        expect(shell('cli')).toEqual([
+        expect(shell('cli', 'cli')).toEqual([
             'git_pr_attribution',
             'git_post_commit',
             ...sharedShellTools,
             ...taskTools,
+            'plan_update',
             ...chatTools,
         ]);
-        expect(shell('mcp')).toEqual(['git_pr_attribution', 'git_post_commit', ...sharedShellTools, ...chatTools]);
+        expect(shell('mcp', 'mcp')).toEqual([
+            'git_pr_attribution',
+            'git_post_commit',
+            ...sharedShellTools,
+            ...chatTools,
+        ]);
         expect(tools('mcp').map(tool => tool.name)).toEqual(tools('cli').map(tool => tool.name));
         expect(tools('mcp').find(tool => tool.name === 'task_get')?.cli).toBeUndefined();
+        expect(tools('cli', 'mcp').find(tool => tool.name === 'plan_update')?.cli).toBeUndefined();
+        expect(tools('cli', 'cli').find(tool => tool.name === 'plan_update')?.cli).toBeDefined();
 
         // A bridge lists each door its own tools: when Grill is off, an agent on the shell route has no MCP server at all.
         setChatAutopilot(h.daemon.services.store, orchestrator.chatId!, defaultAutopilotPolicy('full'));
@@ -382,11 +393,11 @@ describe('the tool vocabulary', () => {
         try {
             const signal = new AbortController().signal;
             const viaShell = bridge.register(
-                toolsFor(toolDeps(h.daemon.services), orchestrator, 'autopilot', 'cli'),
+                toolsFor(toolDeps(h.daemon.services), orchestrator, 'autopilot', 'cli', 'cli'),
                 signal
             );
             const viaMcp = bridge.register(
-                toolsFor(toolDeps(h.daemon.services), orchestrator, 'autopilot', 'mcp'),
+                toolsFor(toolDeps(h.daemon.services), orchestrator, 'autopilot', 'mcp', 'mcp'),
                 signal
             );
             const listed = async (url: string, auth: string, path: string) =>
@@ -403,6 +414,7 @@ describe('the tool vocabulary', () => {
                 'git_post_commit',
                 ...sharedShellTools,
                 ...taskTools,
+                'plan_update',
                 ...chatTools,
             ]);
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/cli/tools'))).toEqual([
@@ -411,10 +423,56 @@ describe('the tool vocabulary', () => {
                 ...sharedShellTools,
                 ...chatTools,
             ]);
-            expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/tools'))).toEqual(taskTools);
+            expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/tools'))).toEqual([
+                ...taskTools,
+                'plan_update',
+            ]);
         } finally {
             bridge.stop();
         }
+    });
+
+    test('plan_update updates rich run workPlan and uses MCP by default with CLI fallback for Pi and Cursor', async () => {
+        const { h, exec, orchestrator } = await setup();
+        const registry = h.daemon.services.agents;
+        expect(registry.planChannel('claude')).toBe('mcp');
+        expect(registry.planChannel('codex')).toBe('mcp');
+        expect(registry.planChannel('antigravity')).toBe('mcp');
+        expect(registry.planChannel('omp')).toBe('mcp');
+        expect(registry.planChannel('pi')).toBe('cli');
+        expect(registry.planChannel('cursor')).toBe('cli');
+
+        await exec(orchestrator, 'plan_update', {
+            explanation: 'Investigating ACP checklist parity',
+            steps: [
+                {
+                    id: 's1',
+                    title: 'Run tests',
+                    activeTitle: 'Running tests',
+                    status: 'in_progress',
+                    priority: 'high',
+                    description: 'Check daemon tools and CLI',
+                },
+                { title: 'Report results', status: 'pending' },
+            ],
+        });
+        expect(h.run(orchestrator.id).workPlan).toEqual({
+            explanation: 'Investigating ACP checklist parity',
+            steps: [
+                {
+                    id: 's1',
+                    title: 'Run tests',
+                    activeTitle: 'Running tests',
+                    status: 'in_progress',
+                    priority: 'high',
+                    description: 'Check daemon tools and CLI',
+                },
+                { title: 'Report results', status: 'pending' },
+            ],
+        });
+
+        await exec(orchestrator, 'plan_update', { steps: [] });
+        expect(h.run(orchestrator.id).workPlan).toBeUndefined();
     });
 
     test('a task created by an orchestrator records a durable backend chat link', async () => {

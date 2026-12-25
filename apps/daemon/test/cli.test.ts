@@ -15,6 +15,7 @@ import { listItems } from '../src/db/items';
 import { appendItem, cutStream, updateItem } from '../src/domain/items';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { memoryTools } from '../src/runs/memory-tools';
+import { planUpdateTool } from '../src/runs/plan-tool';
 import { toolsFor } from '../src/runs/tools';
 import { worktreeNameTool } from '../src/runs/worktree-tools';
 import { collect, FAKE_AGENT, PROTOCOLS, rig, textOf, tool } from './acp-helpers';
@@ -1517,6 +1518,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             ...tools,
             ...memoryTools(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), 'write'),
             worktreeNameTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string), chat.id),
+            planUpdateTool(toolDeps(h.daemon.services), h.run(chat.orchestratorRunId as string)),
         ];
         const commands = new Map(
             all.filter(candidate => candidate.cli).map(candidate => [candidate.name, candidate as unknown as CliTool])
@@ -1541,6 +1543,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'memory_list',
             'memory_read',
             'memory_write',
+            'plan_update',
             'task_archive',
             'task_assignees',
             'task_attach',
@@ -1592,6 +1595,70 @@ describe("clowdy in an agent's shell, against a daemon", () => {
                 }).toEqual({ line, unknown: [] });
             }
         }
+    });
+
+    test('clowdy plan update accepts inline JSON and markdown or JSON via --steps-file -', async () => {
+        const { h, parent } = await setup();
+        const shim = installShim(tempDir());
+        const bridge = new ToolBridge();
+        bridges.push(bridge);
+        const access = bridge.register(
+            toolsFor(toolDeps(h.daemon.services), parent, h.daemon.services.runs.modeOf(parent), 'cli', 'cli'),
+            new AbortController().signal
+        );
+        const env = {
+            PATH: `${shim.dir}${delimiter}${process.env.PATH}`,
+            CLOWDY_CLI: shim.command,
+            CLOWDY_CLI_URL: access.cli?.url,
+            CLOWDY_CLI_AUTH: access.cli?.auth,
+        };
+
+        const inline = await run(
+            [
+                shim.command,
+                'plan',
+                'update',
+                '--explanation',
+                'Inline JSON plan',
+                '--steps',
+                '[{"title":"Read","status":"completed"},{"title":"Write","activeTitle":"Writing","status":"in_progress"}]',
+            ],
+            { env }
+        );
+        expect(inline.code).toBe(0);
+        expect(h.run(parent.id).workPlan).toEqual({
+            explanation: 'Inline JSON plan',
+            steps: [
+                { title: 'Read', status: 'completed' },
+                { title: 'Write', activeTitle: 'Writing', status: 'in_progress' },
+            ],
+        });
+
+        const markdown = await run([shim.command, 'plan', 'update', '--steps-file', '-'], {
+            env,
+            stdin: '- [x] Read code\n- [~] Edit files\n- [-] Skip old\n- [ ] Run checks\n',
+        });
+        expect(markdown.code).toBe(0);
+        expect(h.run(parent.id).workPlan).toEqual({
+            steps: [
+                { title: 'Read code', status: 'completed' },
+                { title: 'Edit files', status: 'in_progress' },
+                { title: 'Skip old', status: 'cancelled' },
+                { title: 'Run checks', status: 'pending' },
+            ],
+        });
+
+        const bareBox = await run([shim.command, 'plan', 'update', '--steps-file', '-'], {
+            env,
+            stdin: '[x] Read code\n[ ] Run checks\n',
+        });
+        expect(bareBox.code).toBe(0);
+        expect(h.run(parent.id).workPlan).toEqual({
+            steps: [
+                { title: 'Read code', status: 'completed' },
+                { title: 'Run checks', status: 'pending' },
+            ],
+        });
     });
 
     test('git wrapper triggers post-commit sync in project repo when enabled and skips when disabled, merge-checkout, or outside project', async () => {

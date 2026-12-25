@@ -244,7 +244,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     },
                     run,
                     mode,
-                    agents.taskChannel(run.engine)
+                    agents.taskChannel(run.engine),
+                    agents.planChannel(run.engine)
                 ),
             compactCommand: engine => agents.compactCommand(engine),
             chatTitles,

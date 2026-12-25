@@ -167,6 +167,14 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy worktree move fix-login-redirect   # creates and prepares a new worktree and moves this chat there; the UI switches right away and your next turn starts in it',
         'clowdy worktree move --path /abs/path/to/worktree   # moves this chat to an existing worktree of this repository',
     ],
+    plan_update: [
+        'clowdy plan update --steps \'[{"title":"Read auth flow","status":"completed"},{"title":"Add validation","status":"in_progress"}]\'',
+        'clowdy plan update --explanation "Fixing login" --steps-file - <<\'EOF\'',
+        '- [x] Read auth flow',
+        '- [~] Add validation',
+        '- [ ] Run tests',
+        'EOF',
+    ],
 };
 
 /** The options that list task references, where a comma parts the items. */
@@ -195,6 +203,50 @@ function restoreLinkCommas(input: Record<string, unknown>): void {
             input[name] = items.map(item => String(item).replaceAll(LINK_COMMA, ','));
         }
     }
+}
+
+function parseStepsFile(toolName: string, text: string): { steps: unknown[]; explanation?: string } {
+    const trimmed = text.trim();
+    const startsWithCheckbox = /^\[(?: |x|~|\/|>|-|!|in_progress|cancelled)?\]\s+/i.test(trimmed);
+    if (trimmed.startsWith('{') || (trimmed.startsWith('[') && !startsWithCheckbox)) {
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(trimmed);
+        } catch {
+            throw new UsageError(`${toolName} file is not valid JSON`);
+        }
+        if (Array.isArray(parsed)) return { steps: parsed };
+        if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { steps?: unknown }).steps)) {
+            const record = parsed as { steps: unknown[]; explanation?: unknown };
+            return {
+                steps: record.steps,
+                ...(typeof record.explanation === 'string' && { explanation: record.explanation }),
+            };
+        }
+        throw new UsageError(`${toolName} JSON must be an array of steps or {"steps": [...]}`);
+    }
+
+    const steps = trimmed
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+            const box = /^(?:[-*+]|\d+\.)\s*\[([^\]]*)\]\s*(.+)$/.exec(line) ?? /^\[([^\]]*)\]\s*(.+)$/.exec(line);
+            if (!box) return { title: line, status: 'pending' };
+            const marker = box[1]!.trim().toLowerCase();
+            const title = box[2]!.trim();
+            const status =
+                marker === 'x'
+                    ? 'completed'
+                    : marker === '~' || marker === '/' || marker === '>' || marker === 'in_progress'
+                      ? 'in_progress'
+                      : marker === '-' || marker === '!' || marker === 'cancelled'
+                        ? 'cancelled'
+                        : 'pending';
+            return { title, status };
+        })
+        .filter(step => step.title.length > 0);
+    return { steps };
 }
 
 /** The commands, grouped, one line each, with the common flow, for `clowdy` and `clowdy <group>`. */
@@ -425,7 +477,17 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         resolveTaskFilePaths(tool.name, input, process.cwd());
 
         for (const [name, source] of Object.entries(parsed.files)) {
-            input[name] = await io.readText(source);
+            const text = await io.readText(source);
+            const property = tool.inputSchema.properties?.[name];
+            if (property?.type === 'array' && property.items?.type === 'object') {
+                const parsedValue = parseStepsFile(tool.name, text);
+                input[name] = parsedValue.steps;
+                if (parsedValue.explanation !== undefined && input.explanation === undefined) {
+                    input.explanation = parsedValue.explanation;
+                }
+            } else {
+                input[name] = text;
+            }
         }
     } catch (error) {
         if (error instanceof UsageError) {

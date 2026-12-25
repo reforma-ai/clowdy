@@ -6,7 +6,6 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
 import { Robot2 } from '@clowdy/icons/14';
-import { ProgressLoader } from '@clowdy/icons/assets';
 import { cn } from '@clowdy/lib';
 import { type ReactNode, use, useId } from 'react';
 
@@ -184,7 +183,7 @@ function AgentCardHeader({
 }
 
 /**
- * The compact row for other work in a stream, shared by native sub-agents and stopped subthreads: a loader, shimmering name, and live activity while running;
+ * The compact row for other work in a stream, shared by native sub-agents and stopped subthreads: a provider mark, shimmering name, and live activity while running;
  * once stopped, the outcome or provider icon, title, outcome status, and an optional `Show message` disclosure for the full report.
  */
 export function AgentCard({
@@ -201,7 +200,7 @@ export function AgentCard({
     const activityId = useId();
     const text = report?.trim() ?? '';
     const hasBody = !running && (text !== '' || open.length > 0);
-    const headerIcon = running ? <ProgressLoader size={14} /> : (icon ?? <OutcomeMark outcome={outcome} />);
+    const headerIcon = icon ?? (outcome ? <OutcomeMark outcome={outcome} /> : <Robot2 />);
 
     if (!hasBody) {
         return (

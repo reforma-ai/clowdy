@@ -1364,13 +1364,23 @@ export function shownRunReason(run: Pick<Run, 'status' | 'awaitingUser' | 'statu
 }
 
 export interface WorkPlanStep {
+    /** Optional stable step identifier when a provider or tool supplies one. */
+    id?: string;
     title: string;
+    /** Optional present-continuous wording shown while this step is `in_progress` (for example Claude `activeForm`). */
+    activeTitle?: string;
     status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+    /** Optional relative importance (ACP `PlanEntryPriority`). */
+    priority?: 'high' | 'medium' | 'low';
+    /** Optional short detail for the step. */
+    description?: string;
 }
 
 export interface WorkPlan {
     /** The provider's checklist ID, when it distinguishes checklists within a session. */
     id?: string;
+    /** Optional brief note explaining the current plan or update (for example Codex `explanation`). */
+    explanation?: string;
     steps: WorkPlanStep[];
 }
 

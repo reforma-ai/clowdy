@@ -678,6 +678,8 @@ export class V1Layer implements ProtocolLayer {
             const mapper = new UpdateMapper({
                 model: model ?? (selections.some(option => option.category === 'model') ? undefined : legacyModel),
                 toolNames: options.tools.map(tool => tool.name),
+                initialWorkPlan: options.initialWorkPlan,
+                getWorkPlan: options.getWorkPlan,
                 costBefore: deps.costs.get(id),
                 fork: agent.fork,
                 log: deps.log,
