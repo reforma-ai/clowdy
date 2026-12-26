@@ -10,7 +10,7 @@ import {
     rememberRead,
     type WorkerCacheScope,
 } from './worker/cache';
-import { type WorkerMembership, WorkerStore } from './worker/store';
+import { type WorkerMembership, WorkerStore, type WorkerWrite } from './worker/store';
 
 import type {
     BackendTask,
@@ -86,6 +86,9 @@ const CODES: Record<string, ErrorCode> = {
     forbidden: 'unauthorized',
     unauthorized: 'unauthorized',
 };
+
+/** The backend no longer accepts this machine's credentials (401), unlike one request it does not allow (403). */
+class CredentialsRefused extends CommandError {}
 
 export const MAX_BACKEND_RESPONSE_BYTES = 8 * 1024 * 1024;
 
@@ -237,6 +240,8 @@ async function backendFetch<T>(
     try {
         result = await readBackendResponse(response);
     } catch (error) {
+        if (response.status === 401)
+            throw new CredentialsRefused('unauthorized', 'The collaboration backend refused the request (401)');
         if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429)
             throw new CommandError(
                 response.status === 409 ? 'conflict' : 'invalid',
@@ -262,7 +267,8 @@ async function backendFetch<T>(
         const code = typeof rawCode === 'string' ? rawCode : undefined;
         const message = nested?.message ?? body.message;
         const descriptor = messageDescriptorSchema.safeParse(nested?.messageDescriptor ?? body.messageDescriptor);
-        throw new CommandError(
+        const Refusal = response.status === 401 ? CredentialsRefused : CommandError;
+        throw new Refusal(
             code && Object.hasOwn(CODES, code)
                 ? CODES[code]!
                 : response.status === 409
@@ -291,6 +297,8 @@ export const WORKER_BACKEND_TIMEOUT_MS = 1500;
 export const WORKER_OUTBOX_DRAIN_TIMEOUT_MS = 15_000;
 const flushing = new WeakMap<WorkerStore, Map<string, Promise<Map<string, unknown>>>>();
 const unavailableAt = new WeakMap<WorkerStore, Map<string, number>>();
+/** The refusal of each backend's credentials, with the token it refused. */
+const refusals = new WeakMap<WorkerStore, Map<string, { token: string; error: CredentialsRefused }>>();
 const cacheEpochs = new WeakMap<WorkerStore, Map<string, number>>();
 const writeListeners = new WeakMap<WorkerStore, Map<string, Set<(value: unknown) => void>>>();
 const idRemapHandlers = new WeakMap<
@@ -386,11 +394,51 @@ function backendUnavailable(store: WorkerStore, backendId: string): void {
         unavailableAt.set(store, failures);
     }
     failures.set(backendId, Date.now());
+    // An outage says nothing about the credentials.
+    refusals.get(store)?.delete(backendId);
 }
 
 export function workerBackendConnected(store: WorkerStore, backendId: string): void {
     unavailableAt.get(store)?.delete(backendId);
+    refusals.get(store)?.delete(backendId);
 }
+
+/** Why the backend refused the credentials this machine still has; pairing again or a new connection ends it. */
+function credentialsRefusal(store: WorkerStore, backendId: string): CredentialsRefused | undefined {
+    const refusal = refusals.get(store)?.get(backendId);
+    return refusal && refusal.token === store.membership(backendId)?.token ? refusal.error : undefined;
+}
+
+function refuseCredentials(store: WorkerStore, backendId: string, token: string, error: CredentialsRefused): void {
+    let byBackend = refusals.get(store);
+    if (!byBackend) {
+        byBackend = new Map();
+        refusals.set(store, byBackend);
+    }
+    byBackend.set(backendId, { token, error });
+}
+
+/** Drops what the caches show of a write that will never reach the backend. */
+function discardOptimism(
+    store: WorkerStore,
+    write: Pick<WorkerWrite, 'backendId' | 'scope' | 'actor' | 'method' | 'path' | 'optimistic'>
+): void {
+    const { backendId, scope, actor } = write;
+    cacheEpoch(store, scope, actor, true);
+    // Only invalidate the affected domain cache so an unrelated task/memory cache remains usable.
+    store.clearResponses(backendId, scope, actor, write.path.includes('/memory') ? 'memory' : 'tasks');
+    const provisional = provisionalId(write.optimistic);
+    if (!provisional?.startsWith('pending_') || write.method !== 'POST' || !write.path.endsWith('/tasks')) return;
+    store.db.run('DELETE FROM local_task_chats WHERE backendId=? AND spaceId=? AND taskId=?', [
+        backendId,
+        scope,
+        provisional,
+    ]);
+    store.db.run('DELETE FROM task_cache WHERE backendId=? AND spaceId=? AND id=?', [backendId, scope, provisional]);
+}
+
+const provisionalId = (optimistic: unknown): string | undefined =>
+    optimistic && typeof optimistic === 'object' ? (optimistic as { id?: string }).id : undefined;
 
 function restingBackend(store: WorkerStore, backendId: string): boolean {
     const failed = unavailableAt.get(store)?.get(backendId);
@@ -416,6 +464,8 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
         const results = new Map<string, unknown>();
         const membership = store.membership(backendId);
         if (!membership) return results;
+        // Only what this flight meets counts: a write still on its way must not be withdrawn for an older refusal.
+        refusals.get(store)?.delete(backendId);
         let cursor = 0;
         for (;;) {
             const write = store.queuedWrites(backendId).find(candidate => candidate.sequence > cursor);
@@ -527,16 +577,17 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
                     !(error instanceof CommandError) ||
                     error.code === 'unavailable' ||
                     error.code === 'internal' ||
-                    error.code === 'unauthorized'
+                    error instanceof CredentialsRefused
                 ) {
                     backendUnavailable(store, backendId);
+                    // Refused credentials keep the queue: it is sent once the machine is paired again.
+                    if (error instanceof CredentialsRefused)
+                        refuseCredentials(store, backendId, membership.token, error);
                     break;
                 }
-                const failedProvisional =
-                    write.optimistic && typeof write.optimistic === 'object'
-                        ? (write.optimistic as { id?: string }).id
-                        : undefined;
-                const domain: 'memory' | 'tasks' = write.path.includes('/memory') ? 'memory' : 'tasks';
+                // The machine was paired again meanwhile: what the old credentials may not do, the new ones may.
+                if (store.membership(backendId)?.token !== membership.token) break;
+                const failedProvisional = provisionalId(write.optimistic);
                 const resourceMatch = /^(\/v1(?:\/spaces\/[^/]+)?\/(?:tasks|memory)\/[^/?]+)/.exec(write.path);
                 const resourcePrefix = resourceMatch?.[1];
                 const isDependent = (next: { path: string; body: unknown; optimistic: unknown }) => {
@@ -550,10 +601,8 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
                     return false;
                 };
                 store.db.transaction(() => {
-                    cacheEpoch(store, write.scope, write.actor, true);
                     store.failWrite(write.sequence, error.message);
-                    // Only invalidate the affected domain cache so an unrelated task/memory cache remains usable.
-                    store.clearResponses(backendId, write.scope, write.actor, domain);
+                    discardOptimism(store, write);
                     for (const next of store.queuedWrites(backendId))
                         if (next.scope === write.scope && next.actor === write.actor && isDependent(next)) {
                             store.failWrite(
@@ -568,22 +617,6 @@ export async function flushWorkerOutbox(store: WorkerStore, backendId?: string):
                                 )
                             );
                         }
-                    if (
-                        failedProvisional?.startsWith('pending_') &&
-                        write.method === 'POST' &&
-                        write.path.endsWith('/tasks')
-                    ) {
-                        store.db.run('DELETE FROM local_task_chats WHERE backendId=? AND spaceId=? AND taskId=?', [
-                            backendId,
-                            write.scope,
-                            failedProvisional,
-                        ]);
-                        store.db.run('DELETE FROM task_cache WHERE backendId=? AND spaceId=? AND id=?', [
-                            backendId,
-                            write.scope,
-                            failedProvisional,
-                        ]);
-                    }
                     store.pruneFailedWrites(50);
                 })();
                 const resultKey = JSON.stringify([write.scope, write.actor, write.idempotencyKey]);
@@ -742,9 +775,15 @@ async function cachedBackendRequest<T>(
         const result = results.get(resultKey);
         if (result instanceof Error) throw result;
         if (results.has(resultKey)) return result as T;
+        const refusal = credentialsRefusal(store, backendId);
+        // The call that queued this write withdrew it.
+        if (refusal && !store.queuedWrites(backendId).some(item => item.sequence === existing.sequence)) throw refusal;
         if (existing.optimistic !== null) return existing.optimistic as T;
         throw new CommandError('conflict', 'The write may still be pending on the backend; read before retrying');
     }
+    // Being refused is not being offline: the caller must know that nothing was written.
+    const known = restingBackend(store, backendId) ? credentialsRefusal(store, backendId) : undefined;
+    if (known) throw known;
     let optimistic: unknown;
     let optimisticError: unknown;
     try {
@@ -768,6 +807,20 @@ async function cachedBackendRequest<T>(
     const result = results.get(resultKey);
     if (result instanceof Error) throw result;
     if (results.has(resultKey)) return result as T;
+    const refusal = credentialsRefusal(store, backendId);
+    const unsent =
+        refusal &&
+        store
+            .queuedWrites(backendId)
+            .find(item => item.scope === scope && item.actor === actor && item.idempotencyKey === idempotencyKey);
+    if (refusal && unsent) {
+        store.db.transaction(() => {
+            store.completeWrite(unsent.sequence);
+            // The record of a local chat changes no cache, so what the caches show stays.
+            if (!unsent.path.endsWith('/local-chats')) discardOptimism(store, unsent);
+        })();
+        throw refusal;
+    }
     if (optimistic === undefined) {
         // Keep uncertain writes durable without encouraging callers to duplicate them.
         throw new CommandError(
