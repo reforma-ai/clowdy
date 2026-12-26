@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-26
 
-- Clowdy waits less on itself: quick reads no longer queue behind slow Git and provider reads, removing a worktree answers before its files are deleted, devices come back faster after a dropped connection, and long chats open and stream with less work (awaiting integration).
+- Clowdy waits less on itself: quick reads no longer queue behind slow Git and provider reads, removing a worktree answers before its files are deleted, devices come back faster after a dropped connection, and long chats open and stream with less work.
 
 ## 2026-12-25
 

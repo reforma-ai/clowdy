@@ -87,7 +87,7 @@ A change needed in another stage's files goes in the report. The coordinating ch
   tests that also fail on `c545b5c3f`: app 44 (`Screen` 6, `ComposerQuote`, `ComposerRenderCount`, `useFolderRepository`, `ProjectsPage`, `ManageLabelsDialog`, `TitleBand`,
   `CloudOnlyMode`, `subagents`), web 5 (session sign-out), daemon 18, one of them fixed since (`f5c9cb24e`). One daemon and one web test timed out once under load and pass alone.
   Two app stand-ins lacked browser methods the animation clock calls; completed
-- [ ] Merge into `next`: pull request #117
+- [x] Merged into `next` with pull request #117 and into `main` with #116
 
 ## Rules for every stage
 
