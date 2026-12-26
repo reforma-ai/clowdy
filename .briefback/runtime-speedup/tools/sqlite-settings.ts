@@ -1,0 +1,12 @@
+// usage: bun sqlite-settings.ts <daemonDir> ; history reads under cache_size and mmap_size, and the cost of deleting the largest streams, on a clone in /tmp/clowdy-perf/data
+import { Database } from 'bun:sqlite'; import { rmSync } from 'node:fs'; import { $ } from 'bun';
+const { listItemPage } = await import(`${process.argv[2]}/src/db/items`);
+const ids = (new Database('/tmp/clowdy-perf/data/clowdy.db').query("select run_id id from stream_items group by 1 having count(*) between 200 and 3000 order by id limit 60").all() as any[]).map(x => x.id);
+for (let r = 0; r < 2; r++) for (const [n, p] of [['today 8 MB', []], ['cache 64 MB', ['cache_size=-65536']], ['mmap 1 GB', ['mmap_size=1073741824']]] as const) {
+  const db = new Database('/tmp/clowdy-perf/data/clowdy.db'); for (const x of p) db.run('PRAGMA ' + x); const t: number[] = [], t2: number[] = [];
+  for (const id of ids) { const a = performance.now(); listItemPage(db, id, Number.MAX_SAFE_INTEGER, true); t.push(performance.now() - a); } for (const id of ids.slice(0, 5)) for (let i = 0; i < 6; i++) { const a = performance.now(); listItemPage(db, id, Number.MAX_SAFE_INTEGER, true); t2.push(performance.now() - a); }
+  const m = (a: number[]) => a.sort((x, y) => x - y)[a.length >> 1]!.toFixed(2); console.log(n.padEnd(12), 'first open: sum', t.reduce((a, b) => a + b, 0).toFixed(0), 'median', m(t), 'again median', m(t2), 'rss', (process.memoryUsage().rss / 1e6).toFixed(0)); db.close(); }
+const p = '/tmp/clowdy-perf/d.db'; await $`cp -c /tmp/clowdy-perf/data/clowdy.db ${p}`; const db = new Database(p); for (const x of ['foreign_keys=ON', 'journal_mode=WAL', 'synchronous=NORMAL', 'recursive_triggers=OFF']) db.run('PRAGMA ' + x);
+for (const id of (db.query("select run_id id, count(*) n from stream_items group by 1 order by n desc limit 3").all() as any[])) { const a = performance.now(); db.run('PRAGMA foreign_keys=ON'); try { db.query('delete from stream_items where run_id=?').run(id.id); } catch (e) { console.log(String(e)); } console.log('delete one stream of', id.n, 'items', (performance.now() - a).toFixed(0), 'ms'); }
+db.close(); for (const s of ['', '-wal', '-shm']) rmSync(p + s, { force: true });
+console.log(new Database('/tmp/clowdy-perf/data/clowdy.db').query("select count(*) n, sum(length(body))/1000000 mb from stream_items s join runs r on r.id=s.run_id left join chats c on c.id=r.chat_id where c.archived_at is not null").get());
