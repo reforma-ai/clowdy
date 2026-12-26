@@ -45,6 +45,16 @@ async function directory(path: string): Promise<string | undefined> {
     }
 }
 
+async function makeFolder(path: string): Promise<string> {
+    if (!isAbsolute(path) || path.includes('\0')) throw invalid('Choose an absolute folder path');
+    try {
+        await mkdir(path, { recursive: true });
+        return await realpath(path);
+    } catch {
+        throw invalid(`Couldn't make ${path}`);
+    }
+}
+
 async function smallFile(path: string): Promise<string> {
     // Git config is data here. Never run Git, follow includes, or invoke a configured program.
     const info = await lstat(path);
@@ -265,27 +275,17 @@ export class WorkerSpaceFolders {
                 throw conflict('The selected folder does not match this repository', { reason: DIFFERENT_REPOSITORY });
             return isEmptyFolder(path) === true;
         };
-        const make = async (path: string) => {
-            if (!isAbsolute(path) || path.includes('\0')) throw invalid('Choose an absolute folder path');
-            try {
-                await mkdir(path, { recursive: true });
-                return await realpath(path);
-            } catch {
-                throw invalid(`Couldn't make ${path}`);
-            }
-        };
-
         const path = await directory(folder.path);
         if (!path) {
             if (!folder.create) throw invalid('Choose an existing absolute folder path');
-            return make(folder.path);
+            return makeFolder(folder.path);
         }
         // Exact saved bindings may be non-Git directories. New Git bindings must match the cloud identity.
         if (savedDirectory === path || (await holds(path))) return path;
 
         const inside = join(path, folderNameFor(folder));
         const existing = await directory(inside);
-        if (!existing) return make(inside);
+        if (!existing) return makeFolder(inside);
         if (await holds(existing)) return existing;
         throw conflict(`${inside} already exists and is not an empty folder`);
     }
@@ -513,6 +513,27 @@ export class WorkerSpaceFolders {
         });
     }
 
+    /**
+     * Places the folders a run is about to work in. A Space made on this machine has checkouts that no cloud folder is linked to: they are linked here, or the run would get
+     * a clone of its own beside them. A checkout that is gone from the disk gets an empty folder in its place, to clone it again.
+     */
+    async placeForRun(input: WorkerSpaceFolderPlaceRequest): Promise<void> {
+        const { backendId, spaceId } = input;
+        const places = (await this.place(input)).folders;
+        for (const { id, git } of input.folders) {
+            const path = places.find(place => place.folderId === id)?.path;
+            if (!git || !path) continue;
+            const isLinked = () => this.worker.folderLinks(backendId, spaceId).some(link => link.folderId === id);
+            if (isLinked()) {
+                if (!(await directory(path))) await makeFolder(path);
+                continue;
+            }
+            const isCheckout = (await repository(path))?.identity === repositoryIdentity(git.url);
+            if (isCheckout && !isLinked())
+                this.worker.mapFolder(backendId, spaceId, id, realPath(path), { gitUrl: git.url });
+        }
+    }
+
     /** Which folder of the Space's project each cloud folder is: the linked one, else the one with its repository, else the one with its name. */
     private async match(
         { folders }: WorkerSpaceFolderPlaceRequest,
@@ -522,6 +543,10 @@ export class WorkerSpaceFolders {
         const matched = new Map<string, string>();
         if (!project) return matched;
         const names = folderNames(project.folders);
+        /** Of the Space's folders that were not asked for. */
+        const others = new Set(
+            links.filter(link => !folders.some(({ id }) => id === link.folderId)).map(link => realPath(link.rootPath))
+        );
         const local = await Promise.all(
             project.folders.map(async ({ path }, index) => ({
                 path: realPath(path),
@@ -532,7 +557,9 @@ export class WorkerSpaceFolders {
         const pass = (is: (folder: (typeof folders)[number], item: (typeof local)[number]) => boolean) => {
             for (const folder of folders) {
                 if (matched.has(folder.id)) continue;
-                const free = local.filter(item => ![...matched.values()].includes(item.path) && is(folder, item));
+                const free = local.filter(
+                    item => !others.has(item.path) && ![...matched.values()].includes(item.path) && is(folder, item)
+                );
                 if (free.length === 1) matched.set(folder.id, free[0]!.path);
             }
         };

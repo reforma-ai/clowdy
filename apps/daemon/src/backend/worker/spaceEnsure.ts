@@ -16,6 +16,7 @@ import { runProgram } from '../../process/run';
 import { ProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
 import { isEmptyFolder } from './folderSetup';
 
+import type { WorkerSpaceFolders } from './spaceFolders';
 import type { WorkerMembership, WorkerStore } from './store';
 
 export interface SpaceEnsureFolder {
@@ -138,7 +139,8 @@ export class WorkerSpaceEnsurer {
     constructor(
         private readonly services: Services,
         private readonly worker: WorkerStore,
-        private readonly managedRoot: string
+        private readonly managedRoot: string,
+        private readonly folders: Pick<WorkerSpaceFolders, 'placeForRun'>
     ) {
         this.appTransport = new GitHubGitTransport({
             modes: { read: () => 'app', write: () => {} },
@@ -152,7 +154,15 @@ export class WorkerSpaceEnsurer {
         });
     }
 
-    ensure(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
+    async ensure(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
+        const { spaceId, spaceName, gitIdentities } = payload;
+        // Only the owner's runs go into the owner's checkouts. A team repository is cloned through scoped access before this.
+        const own = payload.owner
+            ? payload.folders.filter(folder => folder.git && gitIdentities?.[folder.id] !== 'team')
+            : [];
+        if (own.length > 0) {
+            await this.folders.placeForRun({ backendId: membership.backendId, spaceId, spaceName, folders: own });
+        }
         return withSpaceProvisionLock(membership.backendId, membership.machineId, payload.spaceId, () =>
             this.run(membership, payload)
         );

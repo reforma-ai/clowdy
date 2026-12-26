@@ -10,6 +10,7 @@ import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/gith
 import { defaultWorkerOps } from './backend/worker/ops';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
+import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
@@ -600,7 +601,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             const workerStore = workerStoreFor(config.dataDir);
             const originRendezvous = new WorkerOriginRendezvous(workerStore);
             services.deleteLinkedOrigin = input => originRendezvous.deleteOriginBranch(input);
-            const spaceEnsurer = new WorkerSpaceEnsurer(services, workerStore, join(config.workspacesDir, 'backend'));
+            const spaceEnsurer = new WorkerSpaceEnsurer(
+                services,
+                workerStore,
+                join(config.workspacesDir, 'backend'),
+                new WorkerSpaceFolders(services, workerStore)
+            );
             let chatActivityRef: WorkerChatActivity | undefined;
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,

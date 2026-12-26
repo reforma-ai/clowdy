@@ -735,11 +735,17 @@ test.each([
 test('WorkerSpaceEnsurer records folder_links for provisioned checkouts and isolates concurrent owner vs non-owner calls', async () => {
     const f = await fixture();
     const { WorkerSpaceEnsurer } = await import('../src/backend/worker/spaceEnsure');
+    const { WorkerSpaceFolders } = await import('../src/backend/worker/spaceFolders');
     const { workerStoreFor } = await import('../src/backend/client');
     const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
     const membership = ws.membership(f.backendId)!;
     const managed = join(f.h.daemon.services.config.dataDir, 'managed-test-links');
-    const ensurer = new WorkerSpaceEnsurer(f.h.daemon.services, ws, managed);
+    const ensurer = new WorkerSpaceEnsurer(
+        f.h.daemon.services,
+        ws,
+        managed,
+        new WorkerSpaceFolders(f.h.daemon.services, ws, { home: f.h.daemon.services.config.dataDir })
+    );
 
     // Concurrent non-owner failure must not reject owner's concurrent ensure with a mapped folder, and vice versa.
     const existing = join(f.h.daemon.services.config.projectsDir, 'mapped-owner');

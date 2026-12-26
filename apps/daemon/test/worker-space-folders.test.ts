@@ -137,7 +137,12 @@ test('attachment preserves an explicitly selected linked worktree and survives w
     const reopened = new WorkerStore(f.data);
     cleanup.push(() => reopened.close());
     const managed = tempDir('space-folder-no-clone');
-    const ensured = await new WorkerSpaceEnsurer(f.h.daemon.services, reopened, managed).ensure(f.membership, {
+    const ensured = await new WorkerSpaceEnsurer(
+        f.h.daemon.services,
+        reopened,
+        managed,
+        new WorkerSpaceFolders(f.h.daemon.services, reopened, { home: f.home })
+    ).ensure(f.membership, {
         spaceId: 'space',
         spaceName: 'Cloud',
         folders: [{ id: 'cloud', name: 'Repository', git: source }],
@@ -691,4 +696,94 @@ test('a remote run clones into the empty folder of the Space', async () => {
 
     expect(prepared).toMatchObject({ rootPath: path, source: 'linked' });
     expect(existsSync(join(path, '.git'))).toBe(true);
+});
+
+/** A run started from another device, as the backend sends it here. */
+async function runFixture() {
+    const f = await placeFixture();
+    const managed = tempDir('space-folder-run');
+    const ensurer = new WorkerSpaceEnsurer(f.h.daemon.services, f.worker, managed, f.folders);
+    const run = (folders: { id: string; name: string; git: { url: string } | null }[], owner = true) =>
+        ensurer.ensure(f.membership, { spaceId: 'space', spaceName: 'Cloud', folders, owner });
+    /** Every clone comes from the local repository: the addresses of the Space are not real ones. */
+    const fakeRemote = () => {
+        const bin = tempDir('space-folder-git');
+        // Not the one on the path: in an agent's shell that is a wrapper, which would look for the next git and find this one.
+        const real = join(git(f.home, '--exec-path'), 'git');
+        writeFileSync(
+            join(bin, 'git'),
+            `#!/bin/sh\ncase " $* " in *" clone "*) for last in "$@"; do :; done; GIT_ALLOW_PROTOCOL=file exec '${real}' clone -q '${f.repo}' "$last";; esac\nexec '${real}' "$@"\n`,
+            { mode: 0o755 }
+        );
+        const path = process.env.PATH;
+        process.env.PATH = `${bin}:${path}`;
+        cleanup.push(() => {
+            process.env.PATH = path;
+        });
+    };
+    return { ...f, run, fakeRemote, hasManagedClone: () => existsSync(join(managed, 'folders')) };
+}
+
+test('a run from another device works in the checkout that is on the disk', async () => {
+    const f = await runFixture();
+    const ensured = await f.run([f.cloud]);
+
+    expect(ensured.projectId).toBe(f.worker.projectOf('backend', 'space')!);
+    expect(ensured.folders).toMatchObject([{ backendFolderId: 'cloud' }]);
+    expect(f.paths()).toEqual([f.repo]);
+    expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ rootPath: f.repo, origin: 'found' }]);
+    expect(await f.run([f.cloud])).toEqual(ensured);
+    expect(f.hasManagedClone()).toBe(false);
+});
+
+test('a run from another device works in the checkout of a Space made on this machine', async () => {
+    const f = await runFixture();
+    const { project } = f.h.ok('project.add', { name: 'Mine', folders: [f.repo] }) as { project: { id: string } };
+    f.worker.link(project.id, 'backend', 'space');
+
+    expect((await f.run([f.cloud])).projectId).toBe(project.id);
+    expect(f.paths()).toEqual([f.repo]);
+    expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ rootPath: f.repo, origin: null }]);
+    expect(f.hasManagedClone()).toBe(false);
+});
+
+test('a run without a checkout clones into the folder of the Space, not into a checkout of another one', async () => {
+    const f = await runFixture();
+    f.h.ok('project.add', { name: 'Mine', folders: [f.repo] });
+    f.fakeRemote();
+    await f.run([f.cloud]);
+
+    expect(f.paths()).toEqual([join(f.projects, 'repo')]);
+    expect(existsSync(join(f.projects, 'repo', '.git'))).toBe(true);
+    expect(f.hasManagedClone()).toBe(false);
+});
+
+test('a run of somebody else never takes a checkout of the owner', async () => {
+    const f = await runFixture();
+    await expect(f.run([f.cloud], false)).rejects.toThrow('Only the machine owner');
+    expect(f.worker.folderLinks('backend', 'space')).toEqual([]);
+});
+
+test('a run clones again into the place of a checkout that is gone from the disk', async () => {
+    const f = await runFixture();
+    f.fakeRemote();
+    const more = makeRepo(f.home, 'more');
+    git(more, 'remote', 'add', 'origin', f.other.git.url);
+    await f.run([f.other]);
+    rmSync(more, { recursive: true });
+
+    await f.run([f.other]);
+    expect(f.paths()).toEqual([more]);
+    expect(existsSync(join(more, '.git'))).toBe(true);
+    expect(f.hasManagedClone()).toBe(false);
+});
+
+test('a run in one of two folders with the same repository leaves the checkout of the other one alone', async () => {
+    const f = await runFixture();
+    f.fakeRemote();
+    await f.run([f.cloud]);
+    await f.run([{ ...f.cloud, id: 'twin' }]);
+
+    expect(f.paths()).toEqual([f.repo, join(f.projects, 'repo')]);
+    expect(f.hasManagedClone()).toBe(false);
 });

@@ -2,6 +2,7 @@ import { afterAll, afterEach, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 
 import { WorkerSpaceEnsurer } from '../src/backend/worker/spaceEnsure';
+import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
 import { WorkerStore } from '../src/backend/worker/store';
 import { teamWorktreeBase } from '../src/backend/worker/teamBase';
 import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
@@ -27,7 +28,12 @@ async function fixture() {
     };
     worker.saveMembership(membership);
     const managed = tempDir('initial-git-managed');
-    const ensurer = new WorkerSpaceEnsurer(h.daemon.services, worker, managed);
+    const ensurer = new WorkerSpaceEnsurer(
+        h.daemon.services,
+        worker,
+        managed,
+        new WorkerSpaceFolders(h.daemon.services, worker, { home: tempDir('initial-git-home') })
+    );
     return { h, worker, membership, managed, ensurer };
 }
 
