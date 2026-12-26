@@ -19,21 +19,6 @@
     background-color: var(--color-secondary-800);
 }
 
-.workProgress {
-    margin-block-start: var(--spacing-xs);
-    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-}
-
-/* Keep the trigger at the bottom while the checklist opens above it. */
-.workProgress > .header {
-    order: 1;
-}
-
-.workProgress :global(.chevron.next)[aria-expanded='true'] {
-    transform: rotate(-180deg);
-}
-
 /* Adjacent banners share the surface. The previous banner's bottom inset leaves 4px between headers. */
 .root + .root {
     padding-block-start: 0;
