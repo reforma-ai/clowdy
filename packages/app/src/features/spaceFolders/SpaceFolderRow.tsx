@@ -12,7 +12,7 @@ import { observer } from 'mobx-react-lite';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
-import { CloneProgress } from '../../shell/CloneProgress';
+import { CloneProgress, ProgressLine } from '../../shell/CloneProgress';
 import { GitHubAccessActions } from '../changes/GitHubAccessActions';
 import { type FolderView, siteName } from '../settings/projects/projectView';
 import { type FolderClone, spaceClones } from './spaceClones';
@@ -61,10 +61,9 @@ function errorOf(entry: SpaceFolderEntry): string | undefined {
 
 /** What a folder that is not ready still needs, in a few words. */
 function needOf(entry: SpaceFolderEntry): string | undefined {
-    const { view, row, setup } = entry;
+    const { view, setup } = entry;
     if (!view) return setup?.unpaired ? undefined : m.desktop_space_folders_not_on_device();
     if (!view.setup) return undefined;
-    if (!row && setup?.status === 'loading') return m.desktop_space_folders_looking();
     const copies = copiesOf(entry).length;
     if (copies) return m.desktop_space_folders_copies_found({ count: copies });
     if (view.setup.hasFiles) return m.desktop_space_folders_has_files();
@@ -73,7 +72,7 @@ function needOf(entry: SpaceFolderEntry): string | undefined {
 
 /** The line under the name of a folder that is not ready, in place of its path. Nothing for a ready one, whose path stands there. */
 export function spaceFolderStatus(entry: SpaceFolderEntry): ReactNode {
-    const { view } = entry;
+    const { view, row, setup } = entry;
     const job = jobOf(entry);
     if (job) return <CloneProgress job={job} />;
     if (isReady(entry)) return undefined;
@@ -81,11 +80,9 @@ export function spaceFolderStatus(entry: SpaceFolderEntry): ReactNode {
     if (error) return <FolderError text={error} />;
     if (view?.missing) return <MissingFolder path={view.folder.path} />;
     if (view?.setup?.cloning || isCloning(entry))
-        return (
-            <Text role="status" variant="sm" color="secondary">
-                {m.desktop_settings_clone_pending()}
-            </Text>
-        );
+        return <ProgressLine role="status">{m.desktop_settings_clone_pending()}</ProgressLine>;
+    if (view?.setup && !row && setup?.status === 'loading')
+        return <ProgressLine role="status">{m.desktop_space_folders_looking()}</ProgressLine>;
     const need = needOf(entry);
     return (
         need && (
