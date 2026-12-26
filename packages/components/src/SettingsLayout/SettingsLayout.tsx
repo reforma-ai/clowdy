@@ -1,8 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { createContext, use, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useIsPresent, usePresenceData, useReducedMotion } from 'motion/react';
+import { createContext, use, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { Box } from '../Box';
@@ -12,7 +12,15 @@ import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '../List';
 import { Scrollable } from '../Scrollable';
 import { Show } from '../Show';
 import { Text } from '../Text';
-import { layerRest, paneTransition, SLIDE_IN } from './motion';
+import {
+    layerRest,
+    type PaneExitInput,
+    paneTransition,
+    paneVariants,
+    type SectionExitInput,
+    sectionEnterTransition,
+    sectionVariants,
+} from './motion';
 import { Block, Card, EmptyCard, ListActions, Row, RowActions, Section } from './SettingsKit';
 import kitStyles from './SettingsKit.module.css';
 import styles from './SettingsLayout.module.css';
@@ -53,6 +61,11 @@ const SettingsOverlayContext = createContext<HTMLElement | null>(null);
 const SettingsDescriptionContext = createContext<HTMLElement | null>(null);
 /** The key of the pane whose content is being drawn, so an `Intro` in it knows it belongs to that pane and not to the page under it. */
 const SettingsPaneContext = createContext<string | undefined>(undefined);
+/** Tracks whether the enclosing section is still present and which direction it moves on exit. */
+const SettingsSectionContext = createContext<{ isPresent: boolean; direction: number }>({
+    isPresent: true,
+    direction: 1,
+});
 export function useSettingsLayout(): SettingsLayoutContextValue {
     const ctx = use(SettingsLayoutContext);
 
@@ -284,37 +297,127 @@ export interface SettingsLayoutPaneProps {
     children: ReactNode;
 }
 
+function PaneLayer({
+    paneKey,
+    className,
+    covered,
+    edgeFade,
+    reducedMotion,
+    initialCustom,
+    children,
+}: {
+    paneKey: string;
+    className?: string;
+    covered: boolean;
+    edgeFade: ScrollableProps['edgeFade'];
+    reducedMotion: boolean | null;
+    initialCustom: PaneExitInput;
+    children: ReactNode;
+}) {
+    const isPresent = useIsPresent();
+    const presence = usePresenceData() as PaneExitInput | undefined;
+    const custom = presence ?? initialCustom;
+
+    return (
+        <MotionScrollable
+            className={cn(styles.overlay, className)}
+            contentClass={cn(styles.scrollContent, styles.paneContent)}
+            edgeFade={edgeFade}
+            custom={custom}
+            variants={paneVariants}
+            initial={reducedMotion ? false : 'enter'}
+            animate={layerRest(covered, reducedMotion)}
+            exit={reducedMotion ? undefined : 'exit'}
+            transition={paneTransition(reducedMotion)}
+            data-exiting={!isPresent || undefined}
+            inert={covered || !isPresent}
+        >
+            <SettingsPaneContext value={paneKey}>{children}</SettingsPaneContext>
+        </MotionScrollable>
+    );
+}
+
 /** Nested view over the content viewport. Previous layer stays mounted (scroll kept). */
 function Pane({ paneKey, className, children }: SettingsLayoutPaneProps) {
     const { stack, edgeFade } = useSettingsLayout();
     const overlay = use(SettingsOverlayContext);
+    const { isPresent: sectionPresent, direction } = use(SettingsSectionContext);
     const reducedMotion = useReducedMotion();
     const index = paneKey ? stack.findIndex(item => item.id === paneKey) : -1;
     const covered = index >= 0 && index < stack.length - 1;
+    // When the enclosing section starts exiting, drop the pane key so it cross-fades out vertically with the section instead of sliding sideways over the incoming page.
+    const activeKey = sectionPresent ? paneKey : undefined;
+    const paneCustom: PaneExitInput = {
+        direction,
+        reducedMotion,
+        sectionExiting: !sectionPresent,
+    };
 
     if (!overlay) {
         return null;
     }
 
     return createPortal(
-        <AnimatePresence initial={false}>
-            {paneKey ? (
-                <MotionScrollable
-                    key={paneKey}
-                    className={cn(styles.overlay, className)}
-                    contentClass={cn(styles.scrollContent, styles.paneContent)}
+        <AnimatePresence initial={false} custom={paneCustom}>
+            {activeKey ? (
+                <PaneLayer
+                    key={activeKey}
+                    paneKey={activeKey}
+                    className={className}
+                    covered={covered}
                     edgeFade={edgeFade}
-                    initial={reducedMotion ? false : { opacity: 0, x: SLIDE_IN }}
-                    animate={layerRest(covered, reducedMotion)}
-                    exit={reducedMotion ? undefined : { opacity: 0, x: SLIDE_IN, pointerEvents: 'none' }}
-                    transition={paneTransition(reducedMotion)}
-                    inert={covered}
+                    reducedMotion={reducedMotion}
+                    initialCustom={paneCustom}
                 >
-                    <SettingsPaneContext value={paneKey}>{children}</SettingsPaneContext>
-                </MotionScrollable>
+                    {children}
+                </PaneLayer>
             ) : null}
         </AnimatePresence>,
         overlay
+    );
+}
+
+function SectionLayer({
+    edgeFade,
+    covered,
+    reducedMotion,
+    initialDirection,
+    children,
+}: {
+    edgeFade: ScrollableProps['edgeFade'];
+    covered: boolean;
+    reducedMotion: boolean | null;
+    initialDirection: number;
+    children: ReactNode;
+}) {
+    const isPresent = useIsPresent();
+    const presence = usePresenceData() as SectionExitInput | undefined;
+    const exitInput = presence ?? { direction: initialDirection, reducedMotion };
+    const wasCovered = useRef(covered);
+    const usePaneTiming = covered || wasCovered.current;
+
+    useEffect(() => {
+        wasCovered.current = covered;
+    }, [covered]);
+
+    return (
+        <SettingsSectionContext value={{ isPresent, direction: exitInput.direction }}>
+            <MotionScrollable
+                className={styles.scroll}
+                contentClass={styles.scrollContent}
+                edgeFade={edgeFade}
+                custom={exitInput}
+                variants={sectionVariants}
+                initial={reducedMotion ? false : 'enter'}
+                animate={layerRest(covered, reducedMotion)}
+                exit={reducedMotion ? undefined : 'exit'}
+                transition={usePaneTiming ? paneTransition(reducedMotion) : sectionEnterTransition(reducedMotion)}
+                data-exiting={!isPresent || undefined}
+                inert={covered || !isPresent}
+            >
+                {children}
+            </MotionScrollable>
+        </SettingsSectionContext>
     );
 }
 
@@ -329,12 +432,25 @@ function Shell({
     footer?: ReactNode;
     children: ReactNode;
 }) {
-    const { selectedId, stack, edgeFade } = useSettingsLayout();
+    const { items, selectedId, stack, edgeFade } = useSettingsLayout();
     const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
     const [description, setDescription] = useState<HTMLDivElement | null>(null);
     const reducedMotion = useReducedMotion();
     const covered = stack.length > 0;
-    const animate = useMemo(() => layerRest(covered, reducedMotion), [covered, reducedMotion]);
+    const [selectionTrack, setSelectionTrack] = useState({ id: selectedId, direction: 1 });
+
+    if (selectionTrack.id !== selectedId) {
+        const prevIndex = items.findIndex(item => item.id === selectionTrack.id);
+        const nextIndex = items.findIndex(item => item.id === selectedId);
+        const direction = prevIndex >= 0 && nextIndex >= 0 && nextIndex < prevIndex ? -1 : 1;
+
+        setSelectionTrack({ id: selectedId, direction });
+    }
+
+    const sectionExitInput: SectionExitInput = {
+        direction: selectionTrack.direction,
+        reducedMotion,
+    };
 
     return (
         <SettingsOverlayContext value={overlay}>
@@ -349,17 +465,17 @@ function Shell({
                         <div ref={setDescription} className={styles.description} />
                     </div>
                     <div ref={setOverlay} className={styles.viewport}>
-                        <MotionScrollable
-                            key={selectedId}
-                            className={styles.scroll}
-                            contentClass={styles.scrollContent}
-                            edgeFade={edgeFade}
-                            animate={animate}
-                            transition={paneTransition(reducedMotion)}
-                            inert={covered}
-                        >
-                            {children}
-                        </MotionScrollable>
+                        <AnimatePresence initial={false} custom={sectionExitInput}>
+                            <SectionLayer
+                                key={selectedId}
+                                edgeFade={edgeFade}
+                                covered={covered}
+                                reducedMotion={reducedMotion}
+                                initialDirection={selectionTrack.direction}
+                            >
+                                {children}
+                            </SectionLayer>
+                        </AnimatePresence>
                     </div>
                     {footer}
                 </div>
@@ -377,6 +493,7 @@ function Intro({ className, children }: { className?: string; children: ReactNod
     const layout = use(SettingsLayoutContext);
     const slot = use(SettingsDescriptionContext);
     const pane = use(SettingsPaneContext);
+    const { isPresent: sectionPresent } = use(SettingsSectionContext);
     const text = (
         <Text color="secondary" className={cn(styles.descriptionText, className)}>
             {children}
@@ -388,7 +505,7 @@ function Intro({ className, children }: { className?: string; children: ReactNod
     }
 
     const top = layout.stack.at(-1)?.id;
-    const active = pane === undefined ? layout.stack.length === 0 : pane === top;
+    const active = sectionPresent && (pane === undefined ? layout.stack.length === 0 : pane === top);
 
     return slot && active ? createPortal(text, slot) : null;
 }
