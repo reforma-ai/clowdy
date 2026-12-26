@@ -1,6 +1,6 @@
 import { isPicture } from '../../shared/pictures';
 import { requestPreview } from '../../stream/previewRequests';
-import { restoreAttachmentReferences } from './attachmentReferences';
+import { type ChatLookup, restoreAttachmentReferences } from './attachmentReferences';
 import { docOfMessage, dropDraft, isDoc, messageOf, saveDraft } from './composerDrafts';
 import { type DraftFile, filesOf, patchFile, releaseFiles, setFiles, takeFiles } from './composerFiles';
 
@@ -30,16 +30,16 @@ export function beginEditSession(
     key: string,
     message: EditedMessage,
     attachmentBlob?: (attachment: Attachment, signal?: AbortSignal) => Promise<Blob>,
-    engine?: string
+    engine?: string,
+    chatOfId?: ChatLookup
 ): void {
     cancelPreviews(key);
     releaseFiles(takeFiles(key));
-    saveDraft(
-        key,
+    const doc =
         isDoc(message.handoffDoc) && messageOf(message.handoffDoc, engine) === message.text
             ? message.handoffDoc
-            : restoreAttachmentReferences(docOfMessage(message.text), message.attachments ?? [])
-    );
+            : docOfMessage(message.text);
+    saveDraft(key, restoreAttachmentReferences(doc, message.attachments ?? [], [], chatOfId));
 
     const files = (message.attachments ?? []).map(
         (attachment): DraftFile => ({

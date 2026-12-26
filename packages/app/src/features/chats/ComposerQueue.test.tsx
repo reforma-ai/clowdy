@@ -416,6 +416,25 @@ describe('the queue in the composer', () => {
         expect(replyQuoteOf(chat.id)?.text).toBe('Existing');
     });
 
+    it('restores a queued chat mention back into a chat chip when editing', async () => {
+        const chat = chatWith([queued('q-1', '`cht_01MA638H34ZEZ9AB4WXR9ZATBY` - this chat runs alongside you')]);
+
+        await mount(chat);
+        await act(async () => buttonIn(rowOf('Provider icon - this chat runs alongside you'), 'Edit')!.click());
+
+        const editor = (
+            container.querySelector<HTMLElement>('[contenteditable="true"]') as HTMLElement & { editor: Editor }
+        ).editor;
+        expect(docMentions(editor.getJSON())).toMatchObject([
+            {
+                id: 'chat:cht_01MA638H34ZEZ9AB4WXR9ZATBY',
+                kind: 'chat',
+                label: 'Provider icon',
+                data: { chatId: 'cht_01MA638H34ZEZ9AB4WXR9ZATBY', title: 'Provider icon' },
+            },
+        ]);
+    });
+
     it('puts the words of an edited message in front of what is typed', async () => {
         const chat = chatWith([queued('q-1', 'Queued words')]);
 

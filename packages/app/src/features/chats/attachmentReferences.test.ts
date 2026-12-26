@@ -121,4 +121,21 @@ describe('attachment references', () => {
         );
         expect(docMentions(doc)).toEqual([]);
     });
+
+    it('restores chat mentions when the referenced chat is known and leaves unknown or blank ones as text', () => {
+        const chats = new Map([
+            ['cht_1', { id: 'cht_1', title: 'Onboarding' }],
+            ['cht_blank', { id: 'cht_blank', title: '   ' }],
+        ]);
+        const doc = restoreAttachmentReferences(
+            docOfMessage('`cht_1` - working alongside `cht_missing` and `cht_blank`'),
+            [],
+            [],
+            id => chats.get(id)
+        );
+        expect(docMentions(doc)).toMatchObject([
+            { id: 'chat:cht_1', kind: 'chat', label: 'Onboarding', data: { chatId: 'cht_1', title: 'Onboarding' } },
+        ]);
+        expect(messageOf(doc)).toBe('`cht_1` - working alongside `cht_missing` and `cht_blank`');
+    });
 });
