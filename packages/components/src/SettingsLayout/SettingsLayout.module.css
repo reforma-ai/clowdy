@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 @layer components {
     .root {
         --settings-field-width: 14rem;
@@ -12,23 +14,76 @@
     .sidebar {
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-lg);
-        width: 210px;
-        min-width: 210px;
-        padding: var(--spacing-lg) var(--spacing-sm);
+        width: 224px;
+        min-width: 224px;
         background: var(--color-surface);
         border: 1px solid var(--color-secondary-muted-border);
         border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
-        overflow-y: auto;
+        overflow: hidden;
+    }
+
+    .sidebarHeader {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing-md);
+        flex-shrink: 0;
+        padding: var(--spacing-lg) var(--spacing-md) var(--spacing-sm);
+    }
+
+    .sidebarSearch input::placeholder {
+        color: var(--color-secondary-muted-text);
+        opacity: 1;
+    }
+
+    .visuallyHidden {
+        @ruleset visually-hidden;
     }
 
     .sidebarTitle {
-        padding: 0 var(--spacing-lg);
+        padding: 0 var(--spacing-md);
+    }
+
+    .sidebarBody {
+        flex: 1;
+        min-height: 0;
+        padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-lg);
+        overflow-y: auto;
+    }
+
+    .sidebarHeader + .sidebarBody {
+        padding-top: var(--spacing-xs);
+    }
+
+    .sidebarBody:first-child {
+        padding-top: var(--spacing-lg);
+    }
+
+    .sidebarEmpty {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: var(--spacing-64);
+        padding: var(--spacing-lg);
+        text-align: center;
+    }
+
+    .searchResultItem {
+        --clowdy-listbox-item-copy-gap: var(--spacing-xxs);
+    }
+
+    .searchResultLabel {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+        overflow: hidden;
     }
 
     .sidebarFooter {
+        flex-shrink: 0;
         margin-top: auto;
+        padding: 0 var(--spacing-sm) var(--spacing-lg);
     }
 
     .content {

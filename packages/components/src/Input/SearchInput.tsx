@@ -56,7 +56,7 @@ export const SearchInput = observer(function SearchInput({
     const clear = () => handleChange('');
 
     const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === 'Escape' && currentValue) {
+        if (!event.nativeEvent.isComposing && event.key === 'Escape' && currentValue) {
             event.preventDefault();
             clear();
         }
