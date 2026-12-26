@@ -386,6 +386,29 @@ describe('ProjectsPage project', () => {
         expect(container.textContent).not.toContain('Change folder');
     });
 
+    it('opens a folder in the programs of the computer from its menu', async () => {
+        const openPath = vi.fn(async () => {});
+        vi.stubGlobal('desktop', {
+            openPath,
+            getOpenApps: async () => ({
+                editors: [{ id: 'zed', name: 'Zed' }],
+                terminals: [],
+                fileManagers: [{ id: 'finder', name: 'Finder' }],
+            }),
+        });
+        await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
+
+        const menu = await folderMenu('car-rental-api');
+        expect([...menu.keys()]).toEqual(['Rename', 'Open in…', 'Open in GitHub', 'Remove…']);
+        await click(menu.get('Open in…')!);
+        await flush();
+        const programs = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Open in"] [role="menuitem"]')];
+        expect(programs.map(item => item.textContent)).toEqual(['Open in Zed', 'Open in Finder']);
+        await click(programs[1]!);
+        expect(openPath).toHaveBeenCalledWith('/Users/dev/car-rental-api', { kind: 'fileManager', id: 'finder' });
+        vi.unstubAllGlobals();
+    });
+
     it('lists worktrees inline for the space selected in Worktrees settings', async () => {
         await open(FIXTURE_PROJECT_ID);
         expect(container.textContent).not.toContain('Manage worktrees');

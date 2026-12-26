@@ -14,6 +14,8 @@ import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
 import { CloneProgress, ProgressLine } from '../../shell/CloneProgress';
 import { GitHubAccessActions } from '../changes/GitHubAccessActions';
+import { canOpenPaths, chosenPrograms, OpenInSubmenu, openActions, openEffects, useOpenApps } from '../openWith';
+import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { type FolderView, siteName } from '../settings/projects/projectView';
 import { type FolderClone, spaceClones } from './spaceClones';
 
@@ -289,27 +291,23 @@ function CopyItem({ path, onChoose }: { path: string; onChoose: () => void }) {
     );
 }
 
-/** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
-export function SpaceFolderMenu({
-    entry,
-    onPick,
-    pickBlocked,
-    isDisabled,
-    onRename,
-    onRemove,
-    isRemoveDisabled,
-}: Omit<SpaceFolderActionProps, 'onCancel'> & {
+interface SpaceFolderMenuProps extends Omit<SpaceFolderActionProps, 'onCancel'> {
     /** Why the folder cannot be moved now. */
     pickBlocked?: string;
     onRename?: () => void;
     onRemove?: () => void;
     isRemoveDisabled?: boolean;
-}) {
+}
+
+/** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
+export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
+    const { entry, onPick, onRename, onRemove } = props;
     const { name, view } = entry;
-    const remote = view?.remote;
+    // Programs of this computer open the folders on it, also the ones that still wait for their files.
+    const isRemote = isRemoteDaemon(useOptionalPlaceTransport());
+    const openPath = view && !view.missing && canOpenPaths() && !isRemote ? view.folder.path : undefined;
     const canPick = onPick && !asksForPlace(entry);
-    if (!onRename && !canPick && !remote?.href && !onRemove) return null;
-    const site = remote?.href && siteName(remote.href);
+    if (!onRename && !canPick && !openPath && !view?.remote?.href && !onRemove) return null;
 
     return (
         <MenuTrigger>
@@ -324,41 +322,73 @@ export function SpaceFolderMenu({
                 <More />
             </Button>
             <Popover placement="bottom end" spacing="xs">
-                <Menu aria-label={m.desktop_space_folders_more({ name })} size="sm">
-                    {onRename && <MenuItem id="rename" icon={<Edit />} text={m.common_rename()} onAction={onRename} />}
-                    {canPick && (
-                        <MenuItem
-                            id="change"
-                            icon={<Folder />}
-                            text={m.desktop_space_folders_change()}
-                            description={pickBlocked}
-                            stacked
-                            isDisabled={isDisabled || Boolean(pickBlocked)}
-                            onAction={onPick}
-                        />
-                    )}
-                    {site && (
-                        <MenuItem
-                            id="open"
-                            icon={site === 'GitHub' ? <Github size={14} /> : <ArrowUpRight />}
-                            text={m.desktop_open_in_named({ name: site })}
-                            href={remote.href}
-                            target="_blank"
-                            rel="noreferrer"
-                        />
-                    )}
-                    {onRemove && (
-                        <MenuItem
-                            id="remove"
-                            icon={<Close />}
-                            text={m.desktop_workspace_remove()}
-                            isDanger
-                            isDisabled={isRemoveDisabled}
-                            onAction={onRemove}
-                        />
-                    )}
-                </Menu>
+                <SpaceFolderMenuItems {...props} onPick={canPick ? onPick : undefined} openPath={openPath} />
             </Popover>
         </MenuTrigger>
+    );
+}
+
+/** The items by themselves, so the programs of the computer are read when a menu opens and not for every row. */
+function SpaceFolderMenuItems({
+    entry,
+    onPick,
+    openPath,
+    pickBlocked,
+    isDisabled,
+    onRename,
+    onRemove,
+    isRemoveDisabled,
+}: SpaceFolderMenuProps & { openPath?: string }) {
+    const programs = chosenPrograms(useOpenApps());
+    const remote = entry.view?.remote;
+    const site = remote?.href && siteName(remote.href);
+    const actions = openPath
+        ? openActions({
+              target: { path: openPath, relative: '', kind: 'directory' },
+              programs,
+              effects: openEffects,
+          }).filter(action => action.program)
+        : [];
+
+    return (
+        <Menu aria-label={m.desktop_space_folders_more({ name: entry.name })} size="sm">
+            {onRename && <MenuItem id="rename" icon={<Edit />} text={m.common_rename()} onAction={onRename} />}
+            {onPick && (
+                <MenuItem
+                    id="change"
+                    icon={<Folder />}
+                    text={m.desktop_space_folders_change()}
+                    description={pickBlocked}
+                    stacked
+                    isDisabled={isDisabled || Boolean(pickBlocked)}
+                    onAction={onPick}
+                />
+            )}
+            <OpenInSubmenu
+                actions={actions}
+                onAction={key => actions.find(action => action.id === key)?.run()}
+                separate={false}
+            />
+            {site && (
+                <MenuItem
+                    id="open"
+                    icon={site === 'GitHub' ? <Github size={14} /> : <ArrowUpRight />}
+                    text={m.desktop_open_in_named({ name: site })}
+                    href={remote.href}
+                    target="_blank"
+                    rel="noreferrer"
+                />
+            )}
+            {onRemove && (
+                <MenuItem
+                    id="remove"
+                    icon={<Close />}
+                    text={m.desktop_workspace_remove()}
+                    isDanger
+                    isDisabled={isRemoveDisabled}
+                    onAction={onRemove}
+                />
+            )}
+        </Menu>
     );
 }
