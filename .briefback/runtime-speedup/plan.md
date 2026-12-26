@@ -11,7 +11,8 @@ Live daemon log (`tools/slow-routes.ts`), only requests that took over 5 s are l
   Over the whole log `/v1/servers` runs 1 ms and waits 28 s, `/v1/agents/:id/models` 0 ms and 27 s, `/v1/skills` 2 ms and 18 s.
 - The four background permits of a session (`MAX_INTERACTIVE_BACKGROUND`) are held by slow reads. Slot-seconds since 20 December:
   worktrees 17,835, pull-requests 10,577, pull-request 3,520, chat pull-requests 2,152.
-- `POST /v1/commands` was logged 69 times at a median of 11-18 s. Not explained yet.
+- `POST /v1/commands` was logged 69 times at a median of 11-18 s: 67 worktree removals and 2 chats made with a worktree (found by `CLO-960`).
+  On a throwaway copy, `git worktree remove` spends 8.2 s deleting 68k files; renaming the folder takes 0.05 s.
 - Worktree list on a clone of the data with the daemon's own git (`tools/worktree-list.ts`, copied into `apps/daemon` to run):
   5.5 s and 91 processes for the project with 13 worktrees; `git status` is up to 2.6 s each when four run at once.
 - `git status` in a repository of 68k files, one at a time: 300-320 ms as the daemon runs it, 961 ms in a worktree whose index is
@@ -29,6 +30,8 @@ Live daemon log (`tools/slow-routes.ts`), only requests that took over 5 s are l
 - Kept results may be shown while they refresh. Reads that a removal, merge, discard or switch acts on always ask git.
 - Never write to a user's repository, index or git config to make a read faster.
 - The backend rewrite (`CLO-941`) is separate: do not restructure `apps/daemon/src/backend` beyond `backend/worker`.
+- A worktree removal may answer once the tree is moved aside and git forgot it, with the files deleted afterwards. A tree that changed since
+  the check is moved back and refused, as git refuses it today; only recorded folders are ever swept.
 - Looks do not change unless an effect cannot be made cheap; then keep it as close as possible and say so.
 
 ## Stages (independent, each in its own worktree)
@@ -39,7 +42,7 @@ Live daemon log (`tools/slow-routes.ts`), only requests that took over 5 s are l
 | `CLO-957` | Git reads | `apps/daemon/src/git/`, `src/github/`, `src/gitlab/`, `src/lib/cache.ts`, `src/domain/{git,worktrees,workspaces,chatPullRequests}.ts`, `src/cli/shim.ts` |
 | `CLO-958` | UI | `packages/components`, `packages/styles`, `packages/app/src/{stream,shared,shell,features}` except `features/backends` and `features/remote`, `apps/desktop/scripts/dev.ts`, `apps/desktop/vite.config.ts` |
 | `CLO-959` | Remote connections | `apps/desktop/src/main/{backends,remote}`, `packages/app/src/features/{backends,remote}`, `packages/app/src/stores/`, `apps/daemon/src/backend/worker/` |
-| `CLO-960` | Database and commands | `apps/daemon/src/{db,runs,commands,engine,retention.ts,store.ts,daemon.ts}`, `src/http/routes.ts` |
+| `CLO-960` | Database and commands | `apps/daemon/src/domain/{workspaceRemoval,worktreeRemovalJournal}.ts`, `src/maintenance/worktreeCleanup.ts`, `apps/daemon/src/{db,runs,commands,engine,retention.ts,store.ts,daemon.ts}`, `src/http/routes.ts` |
 
 A change needed in another stage's files goes in the report. The coordinating chat integrates, runs the final gate and opens the pull request.
 
