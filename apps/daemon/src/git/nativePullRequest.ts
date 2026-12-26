@@ -11,7 +11,7 @@ import {
     withPullRequestArchives,
     writePullRequestHistory,
 } from '../db/pullRequests';
-import { cachedGitRead, gitAnswer, gitLine, gitRead } from '../domain/git';
+import { cachedGitReadSwr, gitAnswer, gitLine, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { TtlCache } from '../lib/cache';
 import { Slots } from '../lib/slots';
@@ -22,10 +22,12 @@ import {
     cachedBranchPullRequests,
     githubHistoryPage,
     githubHistoryQuery,
+    HISTORY_STALE_MS,
     readRecentBranchPullRequests,
 } from './branchPullRequestHistory';
 import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
+import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
 import {
     GITHUB_TRIAGE_QUERY,
@@ -55,8 +57,9 @@ import type { Json } from './pullRequestRollup';
 
 type Env = Record<string, string | undefined>;
 
-/** How long one answer about a branch is kept: windows that ask within it share it, and a check that finishes shows within it. */
+/** How long one answer about a branch is fresh, and how long it may still be returned while one shared background refresh runs. */
 const ANSWER_TTL_MS = 15_000;
+const ANSWER_STALE_MS = 5 * 60_000;
 
 /** How long `gh` being there, and signed in for a host, is kept. What was found missing is kept briefly, since the person installs it or signs in and comes back. */
 const ACCESS_TTL_MS = 60_000;
@@ -211,6 +214,24 @@ export function unanswered(run: RunResult, subject: string): CommandError | unde
 const answerKey = (repo: GitHubRepo, branch: string, commit: string): string =>
     `${repo.host}/${repo.owner}/${repo.name}#${branch}@${commit}`;
 
+const SAFE_BRANCH_CHARS = /^[A-Za-z0-9._/-]+$/;
+
+function isFastValidBranch(branch: string): boolean {
+    if (!SAFE_BRANCH_CHARS.test(branch)) return false;
+    if (
+        branch.startsWith('/') ||
+        branch.endsWith('/') ||
+        branch.endsWith('.') ||
+        branch.includes('//') ||
+        branch.includes('..')
+    )
+        return false;
+    for (const part of branch.split('/')) {
+        if (!part || part.startsWith('.') || part.endsWith('.lock')) return false;
+    }
+    return true;
+}
+
 /** A branch history does not need its ref or checkout to still exist. Only the name must be a valid local branch name. */
 async function checkHistoryBranch(branch: string): Promise<void> {
     if (
@@ -222,6 +243,8 @@ async function checkHistoryBranch(branch: string): Promise<void> {
         branch.includes('\0')
     )
         throw invalid('Choose a branch');
+
+    if (isFastValidBranch(branch)) return;
 
     const read = await gitRead(tmpdir(), ['check-ref-format', `refs/heads/${branch}`]);
 
@@ -362,7 +385,15 @@ export class PullRequests {
         // Most places have none: git is not asked for those.
         if (!hint) return undefined;
 
-        return hint.branch === (await gitLine(place.path, ['branch', '--show-current'])) ? hint.base : undefined;
+        const fast = await readHeadFast(place.path);
+        const currentBranch =
+            fast?.kind === 'branch'
+                ? fast.branch
+                : fast?.kind === 'detached'
+                  ? undefined
+                  : await gitLine(place.path, ['branch', '--show-current']);
+
+        return hint.branch === currentBranch ? hint.base : undefined;
     }
 
     /**
@@ -417,61 +448,70 @@ export class PullRequests {
                 pullRequests: await this.#withMovedPast(place.path, branch, pullRequests),
             };
         }
-        const history = await cachedBranchPullRequests(this.#historyAnswers, repo, branch, view, () =>
-            this.#withHistorySlot(view, async () => {
-                const stale = (access: GitHubAccess) => {
-                    if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
+        const history = await cachedBranchPullRequests(
+            this.#historyAnswers,
+            repo,
+            branch,
+            view,
+            () =>
+                this.#withHistorySlot(view, async () => {
+                    const stale = (access: GitHubAccess) => {
+                        if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
 
-                    return {
-                        value: {
-                            branch,
-                            repo,
-                            ...provider,
-                            access,
-                            pullRequests: readPullRequestHistory(store.db, repository, branch) ?? [],
-                            stale: true as const,
-                        },
-                        keepMs: ACCESS_MISS_TTL_MS,
+                        return {
+                            value: {
+                                branch,
+                                repo,
+                                ...provider,
+                                access,
+                                pullRequests: readPullRequestHistory(store.db, repository, branch) ?? [],
+                                stale: true as const,
+                            },
+                            keepMs: ACCESS_MISS_TTL_MS,
+                        };
                     };
-                };
-                try {
-                    if (gitlab) {
-                        const access = await gitlab.access(repo);
-                        if (access !== 'ready') return stale(access);
+                    try {
+                        if (gitlab) {
+                            const access = await gitlab.access(repo);
+                            if (access !== 'ready') return stale(access);
 
-                        const pullRequests = await gitlab.history(repo, branch, view);
-                        if (pullRequests === undefined) return stale('not_signed_in');
+                            const pullRequests = await gitlab.history(repo, branch, view);
+                            if (pullRequests === undefined) return stale('not_signed_in');
+
+                            if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
+                            if (view === 'history')
+                                store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
+
+                            return {
+                                value: { branch, repo, ...provider, access: 'ready' as const, pullRequests },
+                                keepMs: HISTORY_TTL_MS,
+                            };
+                        }
+
+                        const access = await this.#accessTo(repo.host);
+                        if (access.kind !== 'ready') return stale(access.kind);
+
+                        const pullRequests = await this.#findHistory(access.gh, repo, branch, view);
+
+                        if (pullRequests === undefined) {
+                            this.#logins.delete(repo.host);
+                            return stale('not_signed_in');
+                        }
 
                         if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
                         if (view === 'history')
                             store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
 
                         return {
-                            value: { branch, repo, ...provider, access: 'ready' as const, pullRequests },
+                            value: { branch, repo, access: 'ready' as const, pullRequests },
                             keepMs: HISTORY_TTL_MS,
                         };
+                    } catch (error) {
+                        if (!(error instanceof CommandError) || this.#stopper.signal.aborted) throw error;
+                        return stale('ready');
                     }
-
-                    const access = await this.#accessTo(repo.host);
-                    if (access.kind !== 'ready') return stale(access.kind);
-
-                    const pullRequests = await this.#findHistory(access.gh, repo, branch, view);
-
-                    if (pullRequests === undefined) {
-                        this.#logins.delete(repo.host);
-                        return stale('not_signed_in');
-                    }
-
-                    if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
-                    if (view === 'history')
-                        store.tx(() => writePullRequestHistory(store.db, repository, branch, pullRequests));
-
-                    return { value: { branch, repo, access: 'ready' as const, pullRequests }, keepMs: HISTORY_TTL_MS };
-                } catch (error) {
-                    if (!(error instanceof CommandError) || this.#stopper.signal.aborted) throw error;
-                    return stale('ready');
-                }
-            })
+                }),
+            HISTORY_STALE_MS
         );
 
         if (this.#stopper.signal.aborted) throw unavailable('The daemon is stopping');
@@ -560,9 +600,16 @@ export class PullRequests {
         githubCom: boolean;
         address?: string;
     }> {
+        const fast = await readHeadFast(cwd);
         const [branch, commit, address] = await Promise.all([
-            gitAnswer(cwd, ['branch', '--show-current']),
-            gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+            fast?.kind === 'branch'
+                ? Promise.resolve<string | undefined>(fast.branch)
+                : fast?.kind === 'detached'
+                  ? Promise.resolve<string | undefined>(undefined)
+                  : gitAnswer(cwd, ['branch', '--show-current']),
+            fast?.kind === 'detached'
+                ? Promise.resolve<string | undefined>(fast.oid)
+                : gitAnswer(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
             gitAnswer(cwd, ['remote', 'get-url', 'origin']),
         ]);
         const repo = address === undefined ? undefined : parseRemote(address);
@@ -581,7 +628,8 @@ export class PullRequests {
         place: Place,
         includeComparison = false,
         destination?: string,
-        destinationFresh = false
+        destinationFresh = false,
+        fresh = false
     ): Promise<GitPullRequestInfo> {
         const cwd = place.path;
         const generation = this.#modeGeneration;
@@ -608,7 +656,7 @@ export class PullRequests {
             });
         const browser = same && githubCom && addresses.every(isGitHubComRemote) ? { gitHubCreate: true as const } : {};
         if (gitlab) {
-            const info = await this.#readGitLab(gitlab, cwd, repo, branch, commit, same);
+            const info = await this.#readGitLab(gitlab, cwd, repo, branch, commit, same, fresh);
             return withBranchInfo(
                 answer(cwd, info, branch),
                 place,
@@ -639,9 +687,12 @@ export class PullRequests {
 
         if (access.kind !== 'ready') return answer(cwd, { isRepository: true, access: access.kind, repo, ...browser });
 
-        const info = await cachedGitRead<GitPullRequestInfo>(
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
+
+        const info = await cachedGitReadSwr<GitPullRequestInfo>(
             this.#answers,
-            answerKey(repo, branch, commit),
+            key,
             async () => {
                 const found = await this.#findSlots.run(() => this.#find(access.gh, repo, branch));
 
@@ -664,6 +715,14 @@ export class PullRequests {
                     },
                     keepMs: ANSWER_TTL_MS,
                 };
+            },
+            {
+                staleMs: ANSWER_STALE_MS,
+                retryDelayMs: 10_000,
+                evictOnZeroKeep: true,
+                onRefresh: refreshed => {
+                    if (generation === this.#modeGeneration) this.#answer(cwd, refreshed, branch);
+                },
             }
         );
 
@@ -718,7 +777,8 @@ export class PullRequests {
         repo: GitHubRepo,
         branch: string | undefined,
         commit: string | undefined,
-        same: boolean
+        same: boolean,
+        fresh = false
     ): Promise<GitPullRequestInfo> {
         const base = {
             isRepository: true as const,
@@ -734,9 +794,12 @@ export class PullRequests {
 
         if (access !== 'ready') return { ...base, access };
 
-        const info = await cachedGitRead<GitPullRequestInfo>(
+        const key = answerKey(repo, branch, commit);
+        if (fresh) this.#answers.delete(key);
+
+        const info = await cachedGitReadSwr<GitPullRequestInfo>(
             this.#answers,
-            answerKey(repo, branch, commit),
+            key,
             async () => {
                 const found = await this.#findSlots.run(() => gitlab.find(repo, branch));
 
@@ -753,6 +816,11 @@ export class PullRequests {
                     },
                     keepMs: ANSWER_TTL_MS,
                 };
+            },
+            {
+                staleMs: ANSWER_STALE_MS,
+                retryDelayMs: 10_000,
+                evictOnZeroKeep: true,
             }
         );
 

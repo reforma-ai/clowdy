@@ -3,7 +3,16 @@
  * Bun. It cannot live in `clowdy.ts`: that file runs in the agent's shell, this one in the daemon, which writes the script at every start, so a moved
  * app or a new Bun is picked up by the next start.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,14 +97,21 @@ export function installShim(
     );
 
     const gitHeader = 'The git hook wrapper of the Clowdy daemon, written again at every start: do not edit';
+    let physicalDir = dir;
+    try {
+        physicalDir = realpathSync(dir);
+    } catch {
+        // Fall back to the configured path if realpath fails.
+    }
 
     writeIfChanged(
         join(dir, 'git'),
         [
             '#!/bin/sh',
             `# ${gitHeader}`,
-            // Physical paths on both sides, so a folder reached through a symlink (`/var` and `/private/var` on macOS) is still this one.
-            'self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)',
+            // Physical and raw paths baked in at install time so normal calls avoid spawning dirname/cd/pwd/sed/grep.
+            `self_dir=${shQuote(physicalDir)}`,
+            `self_raw=${shQuote(dir)}`,
             'real_git=""',
             'first_git=""',
             'past_self=0',
@@ -106,16 +122,22 @@ export function installShim(
             // its path) would run this wrapper again without end. Only when nothing comes after, or this folder is not on the PATH, the first one before it.
             'for entry in $PATH; do',
             '    [ -z "$entry" ] && entry=.',
-            '    cand="$entry/git"',
-            // This folder has its `git`, so it is among the ones resolved; a folder without one costs no `cd`.
-            '    [ -x "$cand" ] && [ ! -d "$cand" ] || continue',
-            '    cand_dir=$(CDPATH= cd -- "$entry" 2>/dev/null && pwd -P)',
-            '    if [ "$cand_dir" = "$self_dir" ]; then',
+            '    if [ "$entry" = "$self_raw" ] || [ "$entry" = "$self_dir" ]; then',
             '        past_self=1',
             '        continue',
             '    fi',
-            // Another daemon's wrapper (a dev build's beside the app's) would call this one back without end.
-            `    sed -n '2{p;q;}' "$cand" 2>/dev/null | grep -qxF ${shQuote(`# ${gitHeader}`)} && continue`,
+            '    cand="$entry/git"',
+            '    [ -x "$cand" ] && [ ! -d "$cand" ] || continue',
+            '    if [ "$entry" -ef "$self_dir" ] 2>/dev/null; then',
+            '        past_self=1',
+            '        continue',
+            '    fi',
+            // Another daemon's wrapper (a dev build's beside the app's) would call this one back without end: check with shell `read` (no sed/grep forks).
+            '    _l1=""',
+            '    _l2=""',
+            `    if { IFS= read -r _l1 && [ "$_l1" = "#!/bin/sh" ] && IFS= read -r _l2 && [ "$_l2" = ${shQuote(`# ${gitHeader}`)} ]; } < "$cand" 2>/dev/null; then`,
+            '        continue',
+            '    fi',
             '    if [ "$past_self" -eq 1 ]; then',
             '        real_git="$cand"',
             '        break',
@@ -129,6 +151,14 @@ export function installShim(
             '    echo "git: command not found" >&2',
             '    exit 127',
             'fi',
+            'if [ -z "${CLOWDY_CLI_URL:-}" ] || [ -z "${CLOWDY_CLI_AUTH:-}" ]; then',
+            '    exec "$real_git" "$@"',
+            'fi',
+            'case "${1:-}" in',
+            '    status|diff|log|show|rev-parse|branch|symbolic-ref|ls-files|add|fetch|push|pull|checkout|switch|config|remote|merge-base|rev-list|for-each-ref|worktree|cat-file|stash|tag|describe|blame|grep|shortlog|ls-tree|ls-remote|check-ref-format|check-ignore|--version|--help|-v|-h)',
+            '        exec "$real_git" "$@"',
+            '        ;;',
+            'esac',
             'cwd=${PWD:-.}',
             'subcmd=""',
             'skip_hook=0',
@@ -197,7 +227,7 @@ export function installShim(
             '    fi',
             'done',
             '[ "$custom_git_dir" -eq 1 ] && [ "$has_work_tree" -eq 0 ] && skip_hook=1',
-            'if [ "$subcmd" != "commit" ] || [ "$skip_hook" -eq 1 ] || [ -z "${CLOWDY_CLI_URL:-}" ] || [ -z "${CLOWDY_CLI_AUTH:-}" ]; then',
+            'if [ "$subcmd" != "commit" ] || [ "$skip_hook" -eq 1 ]; then',
             '    exec "$real_git" "$@"',
             'fi',
             '"$real_git" "$@"',

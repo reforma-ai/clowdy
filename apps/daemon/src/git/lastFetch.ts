@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { gitRead } from '../domain/git';
+import { resolveGitDirsFast } from './privateIndex';
 import { placeOf } from './state';
 
 /** The most linked worktrees whose own `FETCH_HEAD` is looked at: a repository with more is read for the first of them, which is more than a person has chats open in. */
@@ -20,6 +21,9 @@ interface GitDirs {
 }
 
 async function gitDirsOf(cwd: string): Promise<GitDirs | undefined> {
+    const fast = await resolveGitDirsFast(cwd);
+    if (fast) return { gitDir: fast.gitDir, common: fast.commonDir };
+
     const dirs = await gitRead(cwd, ['rev-parse', '--git-dir', '--git-common-dir']);
 
     if (!dirs.ok) return undefined;
