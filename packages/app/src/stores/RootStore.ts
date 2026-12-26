@@ -18,6 +18,7 @@ import {
     when,
 } from 'mobx';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../bridge/backends';
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { createUnavailableTransport } from '../daemon/config';
 import { DaemonRegistry } from '../daemon/registry';
@@ -2825,15 +2826,51 @@ export class RootStore {
             : undefined;
     }
 
+    #pairedSshIndexByKey(backendId?: string | null, machineId?: string): number {
+        if (this.cloudOnly || !machineId) return -1;
+        const environments = remoteEnvironments.environments;
+        if (backendId) {
+            return environments.findIndex(env => env.remoteMachineIds?.[backendId] === machineId);
+        }
+        return environments.findIndex(env => Object.values(env.remoteMachineIds ?? {}).includes(machineId));
+    }
+
     /** Paired SSH environment matching `(backendId, machineId)`, when this window manages SSH hosts. */
     #pairedSshEnvironment(backendId?: string | null, machineId?: string) {
-        if (this.cloudOnly || !machineId) return undefined;
-        if (backendId) {
-            return remoteEnvironments.environments.find(env => env.remoteMachineIds?.[backendId] === machineId);
-        }
-        return remoteEnvironments.environments.find(env =>
-            Object.values(env.remoteMachineIds ?? {}).includes(machineId)
-        );
+        const index = this.#pairedSshIndexByKey(backendId, machineId);
+        return index >= 0 ? remoteEnvironments.environments[index] : undefined;
+    }
+
+    #remoteConnections() {
+        const connected = this.#backends?.connected ?? [];
+        const cloud = connected.find(conn => conn.id === CLOUD_BACKEND_CONNECTION_ID);
+        return [...(cloud ? [cloud] : []), ...connected.filter(conn => conn.id !== CLOUD_BACKEND_CONNECTION_ID)];
+    }
+
+    /** Orders unordered remote choices like Settings > Cloud & Devices (Cloud first, then paired SSH), then applies saved `deviceOrder`. */
+    #sortRemoteChoices<T extends { daemonId: string; machineId?: string; backendId?: string }>(
+        choices: readonly T[]
+    ): T[] {
+        const defaultOrdered = choices
+            .map((choice, index) => {
+                const parsed = parseEnrolledDaemonId(choice.daemonId);
+                const machineId = choice.machineId ?? parsed?.machineId;
+                const connBackendId = parsed ? this.#backends?.connectionOf(parsed.connectionId)?.backendId : undefined;
+                return {
+                    choice,
+                    index,
+                    sshIndex: this.#pairedSshIndexByKey(connBackendId ?? choice.backendId, machineId),
+                };
+            })
+            .sort((a, b) => {
+                const aSsh = a.sshIndex >= 0;
+                const bSsh = b.sshIndex >= 0;
+                if (aSsh !== bSsh) return aSsh ? 1 : -1;
+                if (aSsh && bSsh && a.sshIndex !== b.sshIndex) return a.sshIndex - b.sshIndex;
+                return a.index - b.index;
+            })
+            .map(entry => entry.choice);
+        return deviceOrder.sort(defaultOrdered, choice => this.deviceOrderKeys(choice));
     }
 
     /** Canonical identity key merging paired SSH and Cloud routes for the same physical machine. */
@@ -2880,7 +2917,7 @@ export class RootStore {
             : [{ daemonId: LOCAL_DAEMON_ID, name: thisComputerName(), isLocal: true }];
         if (!this.#backends || this.remoteDevicesPaused) return localChoices;
         const byKey = new Map<string, CreateMachineChoice>();
-        for (const conn of this.#backends.connected) {
+        for (const conn of this.#remoteConnections()) {
             const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
             const machines = this.#backends.directories.get(conn.id)?.machines ?? [];
             for (const machine of machines) {
@@ -2901,7 +2938,7 @@ export class RootStore {
                 });
             }
         }
-        const remoteChoices = deviceOrder.sort([...byKey.values()], choice => this.deviceOrderKeys(choice));
+        const remoteChoices = this.#sortRemoteChoices([...byKey.values()]);
         return [...localChoices, ...remoteChoices];
     }
 
@@ -2929,7 +2966,7 @@ export class RootStore {
         }
         if (this.remoteDevicesPaused) return localChoices;
         const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
-        const machineConnections = space ? (spaceConn ? [spaceConn] : []) : (this.#backends?.connected ?? []);
+        const machineConnections = space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections();
         const seenDeviceKeys = new Set<string>(
             localChoices.flatMap(choice => {
                 const key = this.deviceIdentityKey(choice.backendId, choice.machineId);
@@ -3010,7 +3047,7 @@ export class RootStore {
             seen.add(binding.daemonId);
             byDeviceKey.set(deviceKey, candidate);
         }
-        const remoteChoices = deviceOrder.sort([...byDeviceKey.values()], choice => this.deviceOrderKeys(choice));
+        const remoteChoices = this.#sortRemoteChoices([...byDeviceKey.values()]);
         return [...localChoices, ...remoteChoices];
     }
 

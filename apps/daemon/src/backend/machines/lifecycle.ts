@@ -70,7 +70,11 @@ export async function listMachines(
     online: (machineId: string) => boolean,
     credentialId?: string | null
 ): Promise<BackendMachineView[]> {
-    const rows = await queryAll<MachineRow>(tx, 'SELECT * FROM machines WHERE "revokedAt" IS NULL ORDER BY id', []);
+    const rows = await queryAll<MachineRow>(
+        tx,
+        'SELECT * FROM machines WHERE "revokedAt" IS NULL ORDER BY "createdAt", id',
+        []
+    );
     const views: BackendMachineView[] = [];
     const admin = actor.backendId === ctx.store.backendId && actor.kind === 'admin';
     const userId = admin ? null : requireClientUserId(ctx.store, actor);
