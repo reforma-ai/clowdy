@@ -581,6 +581,8 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         await vi.waitFor(() => expect(rowTitles()).toContain(m.desktop_settings_copy_ai_members()));
         expect(rowTitles()).toEqual([...new Set(rowTitles())]);
         expect(container.textContent).toContain(m.web_archive_space());
+        // It has no project on a computer to remove.
+        expect(container.textContent).not.toContain(m.desktop_settings_copy_remove_space());
 
         await act(async () => {
             root.ui.setSettingsProject(null);

@@ -293,6 +293,70 @@ export async function selectAuthorizedSpace(
     }
 }
 
+/** The Space a connection made for a project that then could not be added, kept for the next one, so that trying again never makes a second. */
+const unusedSpaces = new WeakMap<Backends, Map<string, string>>();
+
+const accountKey = (connection: BackendConnection) =>
+    JSON.stringify([connection.id, connection.backendId, connection.user?.id]);
+
+/** Makes a Space, or takes the one an earlier attempt left unused. */
+async function makeSpace(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    name: string
+): Promise<BackendSpace> {
+    const unused = unusedSpaces.get(store);
+    const key = accountKey(connection);
+    const spaceId = unused?.get(key);
+
+    if (unused && spaceId) {
+        unused.delete(key);
+        try {
+            return await store.request<BackendSpace>(
+                connection.id,
+                'PATCH',
+                `/v1/spaces/${encodeURIComponent(spaceId)}`,
+                { name, archived: false }
+            );
+        } catch (error) {
+            // Refused: it is gone, or no longer this account's to change. Unreachable: it is still there for the next try.
+            if (!(error instanceof BackendRequestError && error.status >= 400 && error.status < 500)) {
+                unused.set(key, spaceId);
+                throw error;
+            }
+        }
+    }
+
+    return store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', { teamId, name });
+}
+
+/**
+ * Takes a Space just made off the list of the account, when the project it was made for was not added. A backend keeps every Space, so it is archived, and the next
+ * Space made on the connection is this one again. One that this computer did link after all, its answer lost on the way, stays. Never fails: what went wrong before
+ * it is what the person is told.
+ */
+export async function discardSpace(
+    store: Backends,
+    { backendId, spaceId }: { backendId: string; spaceId: string }
+): Promise<void> {
+    const connection = store.connectionOfBackend(backendId);
+    if (!connection) return;
+
+    await store.refreshWorker().catch(() => undefined);
+    if (store.workerFailed || store.worker.links.some(link => link.backendId === backendId && link.spaceId === spaceId))
+        return;
+
+    const unused = unusedSpaces.get(store) ?? new Map<string, string>();
+    unusedSpaces.set(store, unused);
+
+    await store
+        .request(connection.id, 'PATCH', `/v1/spaces/${encodeURIComponent(spaceId)}`, { archived: true })
+        .catch(() => undefined);
+    // Last, so that a next try does not bring it back before it is archived.
+    unused.set(accountKey(connection), spaceId);
+}
+
 /** Provisions a Space on a connected backend. */
 export async function prepareSpaceForMachine(
     store: Backends,
@@ -310,10 +374,7 @@ export async function prepareSpaceForMachine(
     );
     if (teams.length !== 1) throw new Error('Choose an authorized Space in Settings');
     assertCurrentConnection(store, connection);
-    const space = await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {
-        teamId: teams[0]!.id,
-        name,
-    });
+    const space = await makeSpace(store, connection, teams[0]!.id, name);
     assertCurrentConnection(store, connection);
     return { backendId, spaceId: space.id };
 }
@@ -332,11 +393,10 @@ export async function prepareRemoteSpace(
     const chosenTeam = teams.find(team => team.name === 'Personal') ?? teams[0];
     if (!chosenTeam) throw new Error('No team is available to host this Space');
     assertCurrentConnection(store, connection);
-    const space = await store.request<BackendSpace>(connection.id, 'POST', '/v1/spaces', {
-        teamId: chosenTeam.id,
-        name,
-    });
+    // Before the Space: a computer that cannot be paired leaves none behind.
     await pairThisComputer(store, connection);
+    assertCurrentConnection(store, connection);
+    const space = await makeSpace(store, connection, chosenTeam.id, name);
     assertCurrentConnection(store, connection);
     return { backendId, spaceId: space.id };
 }

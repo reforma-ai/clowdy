@@ -28,7 +28,7 @@ import {
     TransportError,
 } from '../daemon/transport';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
-import { prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
+import { discardSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { onProvisionalRenamed, watchOutboxes } from '../features/backends/backendOutbox';
 import { accountOf, BackendRequestError } from '../features/backends/backendsStore';
 import { isConnected, localPlatform } from '../features/backends/backendsView';
@@ -3478,8 +3478,10 @@ export class RootStore {
         }
 
         const fields = input as { projectId?: string; chatId?: string; runId?: string; workspaceId?: string };
+        // A command that names no place (a setting, a new Space) is this computer's, whichever Space is open: one that is only in the account has no machine.
+        const placed = fields.projectId || fields.chatId || fields.runId || fields.workspaceId;
         const daemonId = this.resolveDaemonId({
-            daemonId: boundDaemonId,
+            daemonId: boundDaemonId ?? (placed || this.cloudOnly ? undefined : this.daemons.primaryId),
             projectId: fields.projectId,
             chatId: fields.chatId,
             runId: fields.runId,
@@ -3584,6 +3586,9 @@ export class RootStore {
                 },
                 peer.daemonId
             );
+            // An answer that never came says nothing about the project: it may be there, linked to the Space.
+            const unanswered = !remoteResult.ok && remoteResult.error.code === 'unavailable';
+            if (!unanswered) await this.#discardUnusedSpace(remoteBackend, remoteResult);
             if (!remoteResult.ok) return remoteResult;
             const { project, existing } = remoteResult.data as { project: Project; existing?: boolean };
             await this.#resyncPeer(peer).catch(() => undefined);
@@ -3616,8 +3621,25 @@ export class RootStore {
                 isConnected(remote)
             ) {
                 const name = input.name || known.name;
-                const linked = await prepareRemoteSpace(this.#backends, remote, name);
-                await this.transport.linkProjectToBackend(known.id, linked);
+                try {
+                    const linked = await prepareRemoteSpace(this.#backends, remote, name);
+                    try {
+                        await this.transport.linkProjectToBackend(known.id, linked);
+                    } catch (error) {
+                        await discardSpace(this.#backends, linked);
+                        throw error;
+                    }
+                } catch (error) {
+                    return {
+                        ok: false,
+                        requestId: 'unsent',
+                        error: {
+                            code: 'unavailable',
+                            message:
+                                error instanceof Error ? error.message : m.desktop_connections_backend_unavailable(),
+                        },
+                    };
+                }
                 await this.#backends.refreshWorker();
             }
             if (select) this.selectProject(known.id);
@@ -3648,6 +3670,7 @@ export class RootStore {
             ...(input.folders.length > 0 && { folders: input.folders }),
         });
 
+        await this.#discardUnusedSpace(backend, result);
         if (!result.ok) return result;
 
         const { project, existing } = result.data as { project: Project; existing?: boolean };
@@ -3668,6 +3691,15 @@ export class RootStore {
         if (backend) void this.syncProjectFolders(project);
 
         return { ...result, data: { project, existing: existing === true } };
+    }
+
+    /** Takes away the cloud Space made for a project the daemon then did not add, or already had. */
+    async #discardUnusedSpace(
+        space: { backendId: string; spaceId: string } | undefined,
+        result: CommandResult
+    ): Promise<void> {
+        if (!space || !this.#backends) return;
+        if (!result.ok || (result.data as { existing?: boolean }).existing) await discardSpace(this.#backends, space);
     }
 
     /** Reconciles the local Space's folder names and portable `origin` git URLs with its linked backend. */

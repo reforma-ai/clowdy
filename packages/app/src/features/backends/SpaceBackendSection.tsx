@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { reasonOf } from '../remote/remoteActions';
-import { linkProjectToBackend, prepareRemoteSpace } from './backendActions';
+import { discardSpace, linkProjectToBackend, prepareRemoteSpace } from './backendActions';
 import { type Backends, backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
 import { openCloudSignInDialog } from './RemoteControlDialogs';
@@ -152,7 +152,10 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
                 space: { id: prepared.spaceId },
             });
 
-            if (!result.ok) toast.error({ message: result.message });
+            if (!result.ok) {
+                toast.error({ message: result.message });
+                await discardSpace(backends, prepared);
+            }
         } catch (error) {
             toast.error({ message: reasonOf(error) });
         } finally {
