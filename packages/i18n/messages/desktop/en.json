@@ -1083,8 +1083,6 @@
             }
         }
     ],
-    "desktop_settings_project_no_items": "No chats or tasks yet",
-    "desktop_settings_project_holdings": "{chats}, {tasks}",
     "desktop_settings_project_personal_note": "Your personal space is for chats that belong to no repository. It cannot be renamed or removed.",
     "desktop_connections_show_in_folder": "Show in folder",
     "desktop_connections_new_tab": "New tab",

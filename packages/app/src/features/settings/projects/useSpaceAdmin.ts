@@ -45,7 +45,7 @@ export interface SpaceAdmin {
 /** The administrator's side of a cloud Space, or `undefined` for a member and for a Space of another account than the one the directory is of. */
 export function useSpaceAdmin(
     choice: SharedSpace | undefined,
-    directory: BackendBrowserDirectory | undefined,
+    directory: Pick<BackendBrowserDirectory, 'organizations'> | undefined,
     reload: (syncSpaces?: boolean) => void
 ): SpaceAdmin | undefined {
     const root = useRootStore();

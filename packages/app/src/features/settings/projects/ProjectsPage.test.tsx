@@ -565,6 +565,105 @@ describe('ProjectsPage project', () => {
         started.stop();
     });
 
+    /** Settings on the page of a cloud Space that has a folder here, with the read of the account that the page makes left to the test. */
+    async function openCloudSpace({ isKnown }: { isKnown: boolean }) {
+        const base = new FixtureTransport({ data: createFixtureData() });
+        const bridge = fixtureBackends();
+        const request = bridge.request.bind(bridge);
+        const team = { id: 'team_design', name: 'Design team', role: 'admin' };
+        bridge.request = (async call =>
+            call.path === '/v1/teams' ? { ok: true, status: 200, body: [team] } : request(call)) as typeof request;
+        const backends = new Backends();
+        const started = backends.start(bridge, base);
+        await started.loaded;
+        const userId = backends.connectionOfBackend('backend_team')!.user!.id;
+        const account = Promise.withResolvers<object>();
+
+        store = new RootStore(base, {
+            storage: memoryStorage(),
+            backends,
+            webAuth: {
+                session: { backendId: 'backend_team', userId, csrf: 'csrf', expiresAt: Date.now() + 3_600_000 },
+                capabilities: {
+                    providers: [],
+                    emailVerification: false,
+                    passwordRecovery: false,
+                    canCreateOrganization: true,
+                },
+                onSignedOut: vi.fn(),
+                onAccountChange: vi.fn(),
+                request: (() => account.promise) as unknown as WebAuthBridge['request'],
+            },
+        });
+        await store.load();
+        if (isKnown) await store.refreshSharedSpaces(true);
+        runInAction(() => {
+            backends.worker = {
+                memberships: [
+                    {
+                        backendId: 'backend_team',
+                        url: 'https://backend.example:8443',
+                        machineId: 'm_mac',
+                        pinnedCa: false,
+                    },
+                ],
+                links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+            };
+            backends.workerStatus = 'ready';
+        });
+        store.ui.openProjectSettings(FIXTURE_PROJECT_ID);
+        act(() =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <SettingsWindow />
+                </RootStoreProvider>
+            )
+        );
+
+        const answer = () =>
+            act(async () =>
+                account.resolve({
+                    account: { id: userId, name: 'Ada' },
+                    organizations: [team],
+                    spaces: [{ id: 'space_site', teamId: 'team_design', name: 'Website' }],
+                })
+            );
+
+        return { answer, stop: started.stop };
+    }
+
+    it('draws the whole page of a cloud Space at once when the window knows the account', async () => {
+        const { answer, stop } = await openCloudSpace({ isKnown: true });
+
+        expect(named('Delete Space')).toBeDefined();
+        expect(container.textContent).toContain('ID: space_site');
+        expect(container.querySelector('button[aria-haspopup="listbox"]')?.textContent).toContain('Design team');
+        // The folders and the counts of the list under the page.
+        await flush();
+        const text = container.textContent;
+
+        await answer();
+
+        expect(container.textContent).toBe(text);
+        stop();
+    });
+
+    it('keeps the page in place when the account is read after it opened', async () => {
+        const { answer, stop } = await openCloudSpace({ isKnown: false });
+        const showHere = () => [...container.querySelectorAll('input[role="switch"]')];
+        const before = showHere();
+
+        expect(before).toHaveLength(1);
+        expect(container.textContent).not.toContain('ID: space_site');
+        await answer();
+
+        expect(container.textContent).toContain('ID: space_site');
+        // The same switch: the page did not come in again over itself.
+        expect(showHere()).toHaveLength(1);
+        expect(showHere()[0]).toBe(before[0]);
+        stop();
+    });
+
     it('adds folders directly from Settings, skipping folders already listed', async () => {
         (window as { desktop?: unknown }).desktop = {
             chooseDirectories: async () => [

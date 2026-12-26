@@ -1108,8 +1108,6 @@
             }
         }
     ],
-    "desktop_settings_project_no_items": "Пока нет чатов и задач",
-    "desktop_settings_project_holdings": "{chats}, {tasks}",
     "desktop_settings_project_personal_note": "Ваш личный Space предназначен для чатов без репозитория. Его нельзя переименовать или удалить.",
     "desktop_connections_show_in_folder": "Показать в папке",
     "desktop_connections_new_tab": "Новая вкладка",
