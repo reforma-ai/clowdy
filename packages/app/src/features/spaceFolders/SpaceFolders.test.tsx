@@ -214,6 +214,28 @@ it('gives the folders of an opened Space their places and shows the ones with no
         expect(Modal.opened.at(-1)?.windowEl?.querySelectorAll('[data-space-folder-id]')).toHaveLength(3)
     );
 });
+it('places the folders again when the Space is opened after it was removed from this computer', async () => {
+    const { place } = await open({ shell: true });
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    const spaceOf = (spaceId: string) =>
+        root.navigationProjects.find(project => root.spaceForUiProject(project.id)?.spaceId === spaceId)!;
+    const local = root.selectedProject!.project;
+    const before = place.mock.calls.length;
+
+    await act(async () => root.selectProject(spaceOf('s2').id, { instant: true }));
+    await act(async () => void (await root.command({ type: 'project.delete', projectId: local.id })));
+    await act(async () => {
+        await root.backends!.refreshWorker();
+        await root.refreshSharedSpaces(true);
+    });
+    await vi.waitFor(() => expect(spaceOf('s1').id).not.toBe(local.id));
+    expect(place).toHaveBeenCalledTimes(before);
+
+    await act(async () => root.selectProject(spaceOf('s1').id, { instant: true }));
+    await vi.waitFor(() => expect(root.selectedProject?.backendOnly).toBe(false));
+    expect(root.selectedProject!.project.folders).toHaveLength(3);
+    expect(place).toHaveBeenCalledTimes(before + 1);
+});
 it('clones the folder of a new chat before the first message, and keeps the words when the clone fails', async () => {
     const { clone, transport } = await open({ shell: true, folders: [folders[0]!] });
     await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_clones_first()));

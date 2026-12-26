@@ -4060,6 +4060,11 @@ export class FixtureTransport implements Transport {
                 runIds.forEach(runId => delete data.items[runId]);
                 delete data.statuses[project.id];
                 data.labels = data.labels.filter(label => label.projectId !== project.id);
+                for (const { backendId, spaceId } of this.#backendWorker.links.filter(
+                    link => link.projectId === project.id
+                ))
+                    this.#spaceFolderPaths.delete(JSON.stringify([backendId, spaceId]));
+                this.#backendWorker.links = this.#backendWorker.links.filter(link => link.projectId !== project.id);
                 // Not the documents and files: as with the daemon, they live in the folders, which stay (and another project may have them).
                 this.#emit(project.id, { type: 'project.deleted' });
 

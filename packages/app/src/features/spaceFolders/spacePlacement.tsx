@@ -79,7 +79,10 @@ class SpacePlacements {
     async place(request: WorkerSpaceFolderPlaceRequest): Promise<void> {
         const key = keyOf(request);
         const wanted = JSON.stringify(request.folders);
-        if (this.settled.get(key) === wanted || this.root.disposed) return;
+        // A Space that has left this computer since then needs its places again.
+        const isPlaced =
+            this.states.has(key) || this.root.spaceFolderDeviceProject(request, this.root.daemons.primaryId);
+        if ((this.settled.get(key) === wanted && isPlaced) || this.root.disposed) return;
         this.settled.set(key, wanted);
         this.states.set(key, { status: 'placing' });
         try {
