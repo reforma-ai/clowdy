@@ -13,7 +13,7 @@ its subscription and the project and stream expose all of those changes.
 ## Before and after
 
 Baseline store source: `c545b5c3fa44cf32839a261ddf715245b921a88a`. Current source hashes and representative ordered frames
-are recorded in [remote-live-results.json](remote-live-results.json). The wrapper substitutes baseline store sources while
+are recorded in `remote-live-results.json`. The wrapper substitutes baseline store sources while
 leaving the checkout and the scratch daemon implementation unchanged. Values below are medians of three samples per cell.
 Timings vary with this shared machine's load; request, socket, and byte counts do not depend on CPU scheduling.
 

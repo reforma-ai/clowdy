@@ -55,7 +55,10 @@ A change needed in another stage's files goes in the report. The coordinating ch
   drop 827 -> 306 ms at 80 ms of latency and 2,052 -> 765 ms at 250 ms, requests 4 -> 0, bytes 27.8 -> 2.2 KB. App startup did not get faster.
   Independent review open. Not exercised: real SSH and TLS, system sleep, the packaged app. Raw JSON (about 9,000 lines) leaves the tree
   before the pull request; the notes keep the tables.
-- [ ] CLO-960
+- [ ] CLO-960 merged: `a08d76568`, `139ae2eaa`, `68186554e`. Adds migration 76. Checked on the merged code: 315 daemon tests, types, lint, and a
+  backup made after a kill with 25 MB in the WAL (5,000 of 5,000 rows, integrity ok, with and without another reader). Measured by the
+  stage, not rerun: removal answers in 0.4-1.4 s instead of about 5 s, backup 17.2 s to under 0.1 s, p99 of paced writes 19-25 to
+  1.1-1.7 ms. Worse: the longest write of an unpaced burst, 55-65 to 94-278 ms, about once per 64 MB written
 - [ ] Integrated comparison, independent review, visual review, final gate
 
 ## Rules for every stage

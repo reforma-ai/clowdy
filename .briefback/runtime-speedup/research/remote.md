@@ -75,3 +75,5 @@ use system git to avoid that automatic push. The parent integrates the branch; i
 Implementation commits: `181a5f7c8` (desktop connection scheduling/probes), `d0cd5a849` (retained feed recovery and stable
 snapshots), `1c368c6be` (interrupted metadata retry and asynchronous reopen regression). Benchmark and check artifacts
 are delivered separately so the parent can audit them without mixing them into the production diff.
+
+The raw samples the notes name (`remote-*.json`, 9,000 lines) are in history only: `git show b243c6d50:.briefback/runtime-speedup/research/<file>`.
