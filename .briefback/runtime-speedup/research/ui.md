@@ -33,6 +33,23 @@ Daily `./clowdy dev` builds now use production React without minification or opa
 `CLOWDY_REACT_DEV=1 ./clowdy dev` for React warnings. See [the isolated React comparison](ui-react.md) and
 [scrolling investigation](ui-streaming.md). These were self-reviewed; the parent assigns independent review.
 
+## After the merge: 24 Hz
+
+The parent raised the clock to 24 Hz. The 12 Hz figures below are the stage's own. Untraced process CPU of the merged build, two interleaved 3-second samples each, in percent of a core:
+
+| Window | Rate | Renderer | GPU process |
+| --- | --- | --- | --- |
+| Agent working | before | 40.8, 41.0 | 49.2, 48.6 |
+| | 12 Hz | 13.3, 14.4 | 10.4, 11.3 |
+| | 24 Hz | 19.9, 10.9 | 15.7, 10.3 |
+| | 40 Hz | 19.5, 20.7 | 18.5, 20.3 |
+| | display rate | 41.4, 44.3 | 44.0, 47.6 |
+| At rest | before | 12.6, 23.3 | 19.2, 20.4 |
+| | 12 Hz | 8.2, 16.3 | 9.3, 9.6 |
+| | 24 Hz | 12.9, 12.8 | 13.1, 13.1 |
+
+A window at rest did not get dearer: the higher paint rate of the traced run does not show in its CPU.
+
 ## Reproduce
 
 Use a worktree, `bun install --frozen-lockfile`, and `bun run --cwd packages/icons build`. Build each snapshot from

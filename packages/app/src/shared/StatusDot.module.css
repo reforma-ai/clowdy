@@ -30,7 +30,8 @@
     --clowdy-dot-color: var(--color-danger);
 }
 
-.dot[data-live] {
+/* The halo's place. With no weight of its own: a caller that puts the dot somewhere itself (two dots that overlap) keeps its position. */
+:where(.dot[data-live]) {
     position: relative;
 }
 
