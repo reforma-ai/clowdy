@@ -307,6 +307,12 @@
     corner-shape: superellipse(var(--squircle-value));
     cursor: pointer;
     font-weight: 500;
+    transition: background-color var(--transition-duration-fast);
+}
+
+.group:not([data-selected], [data-highlighted]) .groupTitle:hover,
+.group:not([data-selected], [data-highlighted])[data-open] .groupTitle {
+    background-color: var(--clowdy-listbox-item-bg--hover);
 }
 
 .groupIcon,

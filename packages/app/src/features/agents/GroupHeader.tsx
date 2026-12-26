@@ -17,6 +17,7 @@ type Props = Omit<ComponentProps<typeof GridListItem>, 'children'> & {
 export function GroupHeader({ name, icon, collapsed, onToggle, text, className, onContextMenu, ...props }: Props) {
     return (
         <GridListItem
+            plateless
             {...props}
             text={text}
             className={className ? `${styles.group} ${className}` : styles.group}
