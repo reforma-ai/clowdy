@@ -192,6 +192,7 @@ describe('RootStore device recovery', () => {
         let snapshots = 0;
         let gate: Promise<void> | undefined;
         let failing = false;
+        let agentsFailing = false;
         const wakes = vi.fn();
         const remote: Transport = overrideTransport(remoteBase, {
             getRootSnapshot: async () => {
@@ -215,6 +216,10 @@ describe('RootStore device recovery', () => {
                 return remoteBase.subscribe(cursor, onEvent, onStatus);
             },
             wake: wakes,
+            getAgents: async () => {
+                if (agentsFailing) throw new Error('The agent read was interrupted');
+                return remoteBase.getAgents();
+            },
         });
         const backends = new Backends();
         const bridge = mockBackends([TEAM_BACKEND], {
@@ -273,6 +278,9 @@ describe('RootStore device recovery', () => {
             snapshots: () => snapshots,
             failSnapshots: (value: boolean) => {
                 failing = value;
+            },
+            failAgents: (value: boolean) => {
+                agentsFailing = value;
             },
             hold: () => {
                 let release = () => undefined as void;
@@ -338,12 +346,35 @@ describe('RootStore device recovery', () => {
             ).toHaveLength(1);
 
             root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
-            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: 'mach_remote',
+                backendId: TEAM_BACKEND.backendId!,
+            });
             await settle();
             expect([...state.chats.values()].filter(chat => chat.title === 'Created during the outage')).toHaveLength(
                 1
             );
             expect(snapshots()).toBe(before);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('retries interrupted agent metadata when the retained feed resumes', async () => {
+        const { root, peer, failAgents } = await setup();
+        try {
+            failAgents(true);
+            await root.refreshPeerAgents(peer);
+            expect(peer.agentsStatus).toBe('failed');
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            failAgents(false);
+
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+
+            expect(peer.agentsStatus).toBe('ready');
+            expect(peer.agents.length).toBeGreaterThan(0);
         } finally {
             root.dispose();
         }

@@ -4678,6 +4678,7 @@ export class RootStore {
             peer.loadError = '';
             // The transport replays events after this cursor, or reports `resync` when the server has discarded them.
             this.#followPeer(peer, cursor);
+            if (peer.agentsStatus !== 'ready') void this.refreshPeerAgents(peer);
             void this.#flushPendingSpaceEnsure(peer).catch(() => undefined);
             return true;
         });
