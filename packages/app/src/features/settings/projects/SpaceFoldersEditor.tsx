@@ -12,7 +12,9 @@ import { useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { displayError } from '../../../shared/i18nDaemon';
+import { openCloneRepository } from '../../../shell/CloneRepositoryForm';
 import { FolderList } from '../../../shell/FolderList';
+import { projectsInfoOf } from '../../openWith/projectsInfoStore';
 import { nativeFolderDialog } from '../../remote/useRemoteMode';
 import {
     SpaceFolderAction,
@@ -35,7 +37,7 @@ import { folderViews } from './projectView';
 import { mergeSpaceFolderRows } from './spaceFolderRows';
 import { useProjectsInfo } from './useProjectsInfo';
 
-import type { BackendScope, Project, ProjectFolder, ProjectInfo } from '@clowdy/protocol';
+import type { BackendScope, Project, ProjectFolder, ProjectId, ProjectInfo } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Transport } from '../../../daemon/transport';
 import type { CloneJob } from '../../../shell/cloneJob';
@@ -310,12 +312,23 @@ const FolderEditorSession = observer(function FolderEditorSession({
         if (paths.length && active.current && (isOpen?.() ?? true)) void change(() => join(paths));
     };
 
-    const startClone = (job: CloneJob) => {
+    /** The Space learns the address before its folders are read again. A folder that was moved or removed meanwhile stays as the user left it. */
+    const restore = async (projectId: ProjectId, { id, path }: ProjectFolder) => {
+        const current = root.projectById(projectId);
+        if (current?.folders.some(folder => folder.id === id && folder.path === path))
+            await root.syncProjectFolders(current);
+        await setup?.load();
+        await projectsInfoOf(transport).refreshProject(projectId, { coalesce: false });
+    };
+
+    /** `folder` is the one of the Space the repository goes back into. */
+    const startClone = (job: CloneJob, folder?: ProjectFolder) => {
         waiting.current.add(job);
         setClones(current => [...current, job]);
         void job.result.then(async path => {
             if (!waiting.current.delete(job)) return;
-            if (path !== undefined) await change(() => join([path]));
+            if (path !== undefined)
+                await change(() => (folder && project ? restore(project.id, folder) : join([path])));
             if (active.current) setClones(current => current.filter(candidate => candidate !== job));
         });
     };
@@ -376,11 +389,21 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         Boolean(entry.row && setup?.unpaired) ||
                         Boolean(view?.setup?.cloning || (entry.clone && isRunning(entry.clone)));
                     const { job } = entry;
+                    const onCloneFromGit =
+                        edit && view?.missing && setup?.status !== 'loading'
+                            ? () =>
+                                  openCloneRepository({
+                                      transport,
+                                      destination: view.folder.path,
+                                      onClone: started => startClone(started, view.folder),
+                                  })
+                            : undefined;
                     return (
                         <>
                             <SpaceFolderAction
                                 entry={entry}
                                 onPick={onPick}
+                                onCloneFromGit={onCloneFromGit}
                                 isDisabled={isBlocked || agentsWork}
                                 // The list moves the focus on after it takes a row away, but does nothing while it is busy.
                                 onCancel={job && (remove && !isBusy ? remove : () => void cancelJob(job))}
@@ -389,6 +412,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                 <SpaceFolderMenu
                                     entry={entry}
                                     onPick={onPick}
+                                    onCloneFromGit={onCloneFromGit}
                                     pickBlocked={agentsWork ? m.desktop_space_folders_agents_working() : undefined}
                                     isDisabled={isBlocked}
                                     onRename={
@@ -441,7 +465,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 }
                 canDrop={({ items, target }) => Boolean(target?.view && items.every(item => item.view))}
                 onAdd={canAdd ? add : undefined}
-                onClone={startClone}
+                onClone={job => startClone(job)}
                 transport={transport}
                 empty={
                     setup?.status === 'loading'

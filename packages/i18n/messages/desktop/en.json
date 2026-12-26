@@ -4434,6 +4434,7 @@
     "desktop_space_folders_fix": "Fix",
     "desktop_space_folders_change": "Change folder…",
     "desktop_space_folders_choose_folder": "Choose folder…",
+    "desktop_space_folders_clone_from_git": "Clone from Git…",
     "desktop_space_folders_agents_working": "Agents are working here",
     "desktop_space_folders_more": "More actions for {name}",
     "desktop_space_folders_missing": "Not found: {path}",

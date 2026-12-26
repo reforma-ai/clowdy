@@ -765,14 +765,22 @@ describe('ProjectsPage project', () => {
         );
 
         expect(rows().map(item => item.textContent)).toEqual([
-            'clowdyNot found: ~/clowdy',
-            'car-rental-apiNot found: ~/car-rental-api',
+            'clowdyNot found: ~/clowdyClone from Git…',
+            'car-rental-apiNot found: ~/car-rental-apiClone from Git…',
             'notes~/notes',
         ]);
     });
 });
 
 describe('ProjectsPage, a folder that is gone', () => {
+    const chooseFolder = async () => {
+        await click(button('More actions for car-rental-api'));
+        await click(
+            [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+                item => item.textContent === 'Choose folder…'
+            )!
+        );
+    };
     const info = {
         projectId: FIXTURE_EMPTY_PROJECT_ID,
         folders: [
@@ -788,7 +796,7 @@ describe('ProjectsPage, a folder that is gone', () => {
         (window as { desktop?: unknown }).desktop = undefined;
     });
 
-    it('has a button on it, which moves the folder to the place that is picked, in its place in the order', async () => {
+    it('moves to the place that is picked in its menu, in its place in the order', async () => {
         const choose = vi.fn(async () => ['/Users/dev/api-moved']);
 
         (window as { desktop?: unknown }).desktop = { chooseDirectories: choose };
@@ -798,11 +806,7 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        expect(rows().map(item => item.querySelectorAll('button[aria-label^="Choose the folder"]').length)).toEqual([
-            0, 1,
-        ]);
-
-        await click(button('Choose the folder for car-rental-api'));
+        await chooseFolder();
         await flush();
 
         expect(choose).toHaveBeenCalledOnce();
@@ -812,14 +816,72 @@ describe('ProjectsPage, a folder that is gone', () => {
         );
     });
 
-    it('moves nothing when the dialog is closed, and has no button where the window has no dialog', async () => {
+    it.each([
+        ['and tells the Space its address', false],
+        ['and leaves out one that was removed meanwhile', true],
+    ])('clones a repository back into its place %s', async (_, isRemoved) => {
+        let isThere = false;
+        const cloneGit = vi.fn(async ({ path }: { path: string }) => {
+            isThere = true;
+            if (isRemoved)
+                await store.command({
+                    type: 'project.update',
+                    projectId: FIXTURE_EMPTY_PROJECT_ID,
+                    folders: [{ id: 'fld_clowdy' }],
+                });
+            // The daemon answers the real path, which is not always the one the Space has.
+            return `/private${path}`;
+        });
+        const path = '/Users/dev/car-rental-api';
+        await open(
+            FIXTURE_EMPTY_PROJECT_ID,
+            {
+                cloneGit,
+                getProjectsInfo: async () => [
+                    { ...info, folders: info.folders.map(folder => ({ ...folder, exists: folder.exists || isThere })) },
+                ],
+            },
+            withFolders(FIXTURE_EMPTY_PROJECT_ID, path)
+        );
+        const sync = vi.spyOn(store, 'syncProjectFolders');
+        const cloneName = 'Clone from Git…: car-rental-api';
+        expect(container.querySelectorAll('button[aria-label^="Clone from Git…"]')).toHaveLength(1);
+
+        await click(button(cloneName));
+        await vi.waitFor(() => expect(document.querySelector('input[aria-label="Repository URL"]')).not.toBeNull());
+        const form = document.querySelector('input[aria-label="Repository URL"]')!.closest('form')!;
+        expect(form.textContent).toContain('~/car-rental-api');
+        expect(form.textContent).not.toContain('Browse…');
+        const url = 'https://github.com/acme/other-name.git';
+        await act(async () => {
+            const field = form.querySelector('input')!;
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, url);
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const submit = () => form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        await vi.waitFor(() => expect(submit().disabled).toBe(false));
+        await click(submit());
+
+        await vi.waitFor(() => expect(container.querySelector('button[aria-label^="Clone from Git…"]')).toBeNull());
+        expect(cloneGit.mock.calls[0]![0]).toEqual({ url, path });
+        await vi.waitFor(() =>
+            expect(rows().map(item => item.textContent)).toEqual([
+                'clowdy~/clowdy',
+                ...(isRemoved ? [] : ['car-rental-api~/car-rental-api']),
+            ])
+        );
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', ...(isRemoved ? [] : [path])]);
+        expect(sync).toHaveBeenCalledTimes(isRemoved ? 0 : 1);
+    });
+
+    it('moves nothing when the dialog is closed, and offers no choice where the window has no dialog', async () => {
         (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => [] };
         await open(
             FIXTURE_EMPTY_PROJECT_ID,
             { getProjectsInfo: async () => [info] },
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
-        await click(button('Choose the folder for car-rental-api'));
+        await chooseFolder();
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
@@ -831,7 +893,8 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        expect(container.querySelector('button[aria-label^="Choose the folder"]')).toBeNull();
+        await click(button('More actions for car-rental-api'));
+        expect(document.body.querySelector('[role="menu"]')?.textContent).not.toContain('Choose folder…');
     });
 });
 

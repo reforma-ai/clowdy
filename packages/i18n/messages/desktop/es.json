@@ -4435,6 +4435,7 @@
     "desktop_space_folders_fix": "Resolver",
     "desktop_space_folders_change": "Cambiar carpeta…",
     "desktop_space_folders_choose_folder": "Elegir carpeta…",
+    "desktop_space_folders_clone_from_git": "Clonar desde Git…",
     "desktop_space_folders_agents_working": "Hay agentes trabajando aquí",
     "desktop_space_folders_more": "Más acciones para {name}",
     "desktop_space_folders_missing": "No encontrada: {path}",

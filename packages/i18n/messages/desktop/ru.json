@@ -4575,6 +4575,7 @@
     "desktop_space_folders_fix": "Исправить",
     "desktop_space_folders_change": "Изменить папку…",
     "desktop_space_folders_choose_folder": "Выбрать папку…",
+    "desktop_space_folders_clone_from_git": "Клонировать из Git…",
     "desktop_space_folders_agents_working": "Здесь работают агенты",
     "desktop_space_folders_more": "Другие действия для {name}",
     "desktop_space_folders_missing": "Не найдена: {path}",

@@ -146,6 +146,8 @@ interface SpaceFolderActionProps {
     entry: SpaceFolderEntry;
     /** Asks where the folder is and puts it there. Absent where the device's folders cannot be browsed. */
     onPick?: () => void;
+    /** Asks for a repository and clones it into the folder's place, for one that is gone and that nothing says the address of. */
+    onCloneFromGit?: () => void;
     isDisabled?: boolean;
     onCancel?: () => void;
 }
@@ -159,6 +161,7 @@ function asksForPlace(entry: SpaceFolderEntry): boolean {
 export const SpaceFolderAction = observer(function SpaceFolderAction({
     entry,
     onPick,
+    onCloneFromGit,
     isDisabled,
     onCancel,
 }: SpaceFolderActionProps) {
@@ -167,8 +170,8 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
         return (
             <Button
                 size="sm"
-                onPress={clone ? () => spaceClones.cancel(clone.projectId, clone.folderId) : onCancel}
-                isDisabled={!clone && !onCancel}
+                onPress={clone && !entry.job ? () => spaceClones.cancel(clone.projectId, clone.folderId) : onCancel}
+                isDisabled={(!clone || Boolean(entry.job)) && !onCancel}
             >
                 {m.common_cancel()}
             </Button>
@@ -236,6 +239,17 @@ export const SpaceFolderAction = observer(function SpaceFolderAction({
                 {spaceClones.failureOf(clone) ? m.common_retry() : m.desktop_settings_clone_submit()}
             </Button>
         );
+    if (onCloneFromGit)
+        return (
+            <Button
+                size="sm"
+                aria-label={`${m.desktop_space_folders_clone_from_git()}: ${name}`}
+                isDisabled={isDisabled}
+                onPress={onCloneFromGit}
+            >
+                {m.desktop_space_folders_clone_from_git()}
+            </Button>
+        );
     return (
         onPick && (
             <Button
@@ -301,12 +315,12 @@ interface SpaceFolderMenuProps extends Omit<SpaceFolderActionProps, 'onCancel'> 
 
 /** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
 export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
-    const { entry, onPick, onRename, onRemove } = props;
+    const { entry, onPick, onCloneFromGit, onRename, onRemove } = props;
     const { name, view } = entry;
     // Programs of this computer open the folders on it, also the ones that still wait for their files.
     const isRemote = isRemoteDaemon(useOptionalPlaceTransport());
     const openPath = view && !view.missing && canOpenPaths() && !isRemote ? view.folder.path : undefined;
-    const canPick = onPick && !asksForPlace(entry);
+    const canPick = onPick && (onCloneFromGit || !asksForPlace(entry));
     if (!onRename && !canPick && !openPath && !view?.remote?.href && !onRemove) return null;
 
     return (
@@ -357,7 +371,9 @@ function SpaceFolderMenuItems({
                 <MenuItem
                     id="change"
                     icon={<Folder />}
-                    text={m.desktop_space_folders_change()}
+                    text={
+                        entry.view?.missing ? m.desktop_space_folders_choose_folder() : m.desktop_space_folders_change()
+                    }
                     description={pickBlocked}
                     stacked
                     isDisabled={isDisabled || Boolean(pickBlocked)}
