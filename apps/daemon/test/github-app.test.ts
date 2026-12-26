@@ -301,6 +301,39 @@ describe('GitHub App authorization', () => {
         await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
         expect(f.token()).toBeNull();
     });
+    test('reuses conditional ETags (304 Not Modified) and caches all discovered grants across repositories', async () => {
+        const secondRepo = { id: 5, name: 'other', full_name: 'team/other', owner: { login: 'team' } };
+        const f = fixture([
+            Response.json({ installations: [installation] }, { headers: { etag: '"inst-1"' } }),
+            Response.json({ repositories: [repository, secondRepo] }, { headers: { etag: '"repos-1"' } }),
+            new Response(null, { status: 304, headers: { etag: '"inst-1"' } }),
+            new Response(null, { status: 304, headers: { etag: '"repos-1"' } }),
+        ]);
+
+        // Checking one repo caches grants for both repos discovered in the installation.
+        expect(await f.auth.checkRepository('team', 'project')).toMatchObject({ state: 'granted', repositoryId: 4 });
+        expect(await f.auth.checkRepository('team', 'other')).toMatchObject({ state: 'granted', repositoryId: 5 });
+        expect(f.calls).toHaveLength(2);
+
+        // After the 3-minute grant cache expires, conditional ETag requests handle 304 Not Modified cleanly.
+        f.advance(3 * 60_000 + 1);
+        expect(await f.auth.checkRepository('team', 'project')).toMatchObject({ state: 'granted', repositoryId: 4 });
+        expect(f.calls).toHaveLength(4);
+        expect(new Headers(f.calls[2]?.init?.headers).get('if-none-match')).toBe('"inst-1"');
+        expect(new Headers(f.calls[3]?.init?.headers).get('if-none-match')).toBe('"repos-1"');
+    });
+
+    test('deduplicates concurrent grant checks for the same repository', async () => {
+        const f = fixture([{ installations: [installation] }, { repositories: [repository] }]);
+        const results = await Promise.all([
+            f.auth.checkRepository('team', 'project'),
+            f.auth.checkRepository('team', 'project'),
+            f.auth.checkRepository('TEAM', 'PROJECT'),
+        ]);
+        expect(results.every(r => r.state === 'granted')).toBe(true);
+        expect(f.calls).toHaveLength(2);
+    });
+
     test('disconnect clears daemon credentials and supplies browser revocation', async () => {
         const f = fixture([]);
         expect(await f.auth.disconnect()).toEqual({

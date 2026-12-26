@@ -32,18 +32,20 @@ export function accessProblemOf(error: unknown): GitHubAccessProblem | undefined
     return github === 'login_required' || github === 'grant_required' || github === 'unavailable' ? github : undefined;
 }
 
-/** One answer of the API: its status, the JSON it sent (nothing when it sent none or it could not be read) and whether it was a rate limit. */
+/** One answer of the API: its status, the JSON it sent (nothing when it sent none or it could not be read), its ETag if present, and whether it was a rate limit. */
 export interface GitHubResponse {
     status: number;
     body: unknown;
     rateLimited: boolean;
+    etag?: string;
 }
 
 /** A request on the API with the token of the callback it was given to. `path` starts with `/` and is resolved against `GITHUB_API_ORIGIN` only. */
 export type GitHubCall = (
     method: 'GET' | 'POST',
     path: string,
-    body?: Record<string, unknown>
+    body?: Record<string, unknown>,
+    headers?: Record<string, string>
 ) => Promise<GitHubResponse>;
 
 export interface GitHubApiOptions {
@@ -101,8 +103,8 @@ export class GitHubApi {
                     this.#scoped(
                         token,
                         call =>
-                            run(async (method, path, body) => {
-                                const response = await call(method, path, body);
+                            run(async (method, path, body, headers) => {
+                                const response = await call(method, path, body, headers);
                                 if (
                                     !response.rateLimited &&
                                     (response.status === 401 ||
@@ -149,9 +151,9 @@ export class GitHubApi {
         signal?: AbortSignal
     ): Promise<T> {
         let open = true;
-        const call: GitHubCall = (method, path, body) => {
+        const call: GitHubCall = (method, path, body, headers) => {
             if (!open) return Promise.reject(new Error('GitHub call used after its authorization ended'));
-            return this.#request(token, method, path, body, signal);
+            return this.#request(token, method, path, body, signal, headers);
         };
         try {
             return await run(call);
@@ -165,7 +167,8 @@ export class GitHubApi {
         method: 'GET' | 'POST',
         path: string,
         body: Record<string, unknown> | undefined,
-        signal: AbortSignal | undefined
+        signal: AbortSignal | undefined,
+        extraHeaders?: Record<string, string>
     ): Promise<GitHubResponse> {
         const url = new URL(path, GITHUB_API_ORIGIN);
         // A path is ours, but it is checked: it may not name another origin (`//host`) or climb (`/../`, which the URL would resolve away).
@@ -177,6 +180,13 @@ export class GitHubApi {
         )
             throw new Error('Invalid GitHub API path');
 
+        const safeExtra: Record<string, string> = {};
+        if (extraHeaders) {
+            for (const [k, v] of Object.entries(extraHeaders)) {
+                if (/^if-(?:none-match|modified-since)$/i.test(k) && v) safeExtra[k] = v;
+            }
+        }
+
         const signals = [this.#stopper.signal, AbortSignal.timeout(this.#timeoutMs), ...(signal ? [signal] : [])];
         let response: Response;
         let text: string;
@@ -184,6 +194,7 @@ export class GitHubApi {
             response = await this.#fetch(url.href, {
                 method,
                 headers: {
+                    ...safeExtra,
                     Accept: 'application/vnd.github+json',
                     ...(token !== undefined && { Authorization: `Bearer ${token}` }),
                     'X-GitHub-Api-Version': API_VERSION,
@@ -209,7 +220,13 @@ export class GitHubApi {
         }
         // A token GitHub no longer takes is no connection: the same error the connection itself gives.
         if (response.status === 401 && token !== undefined) throw new GitHubAppError('login_required');
-        return { status: response.status, body: parsed, rateLimited: rateLimited(response, parsed) };
+        const etag = response.headers.get('etag') ?? undefined;
+        return {
+            status: response.status,
+            body: parsed,
+            rateLimited: rateLimited(response, parsed),
+            ...(etag && { etag }),
+        };
     }
 }
 

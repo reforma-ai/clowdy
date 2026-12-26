@@ -62,7 +62,12 @@ export class GitHubAppAuth {
     private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
     private queue: Promise<unknown> = Promise.resolve();
     private flow?: AbortController;
-    private readonly grants = new Map<string, { token: string; expiresAt: number }>();
+    private readonly grants = new Map<
+        string,
+        { token: string; expiresAt: number; installationId: number; repositoryId: number }
+    >();
+    private readonly etags = new Map<string, { token: string; etag: string; data: unknown }>();
+    private readonly inFlightChecks = new Map<string, Promise<RepositoryAccess>>();
 
     invalidateRepositoryGrant(owner: string, repo: string): void {
         this.grants.delete(`${owner}/${repo}`.toLowerCase());
@@ -162,6 +167,7 @@ export class GitHubAppAuth {
                 await this.exclusive(async () => {
                     if (flow.signal.aborted) throw new GitHubAppError('cancelled');
                     this.grants.clear();
+                    this.etags.clear();
                     await this.options.store.write(token);
                     // A cancellation racing persistence must not resurrect a disconnected account
                     if (flow.signal.aborted) await this.options.store.clear();
@@ -194,6 +200,8 @@ export class GitHubAppAuth {
     async disconnect() {
         this.cancelAuthorization();
         this.grants.clear();
+        this.etags.clear();
+        this.inFlightChecks.clear();
         await this.exclusive(() => this.options.store.clear());
         return { revokeUrl: GITHUB_REVOKE_URL };
     }
@@ -225,14 +233,40 @@ export class GitHubAppAuth {
         return next.accessToken;
     }
 
-    private api(path: string, token: string) {
-        return this.json(`https://api.github.com${path}`, {
-            headers: {
-                Accept: 'application/vnd.github+json',
-                Authorization: `Bearer ${token}`,
-                'X-GitHub-Api-Version': '2022-11-28',
-            },
-        });
+    private async api(path: string, token: string) {
+        const cached = this.etags.get(path);
+        const match = cached && cached.token === token ? cached : undefined;
+        try {
+            const response = await this.request(`https://api.github.com${path}`, {
+                headers: {
+                    Accept: 'application/vnd.github+json',
+                    Authorization: `Bearer ${token}`,
+                    'X-GitHub-Api-Version': '2022-11-28',
+                    ...(match && { 'If-None-Match': match.etag }),
+                },
+                redirect: 'error',
+                signal: AbortSignal.timeout(10000),
+            });
+            if (response.status === 304 && match) return match.data;
+            if (!response.ok) {
+                if (response.status === 401) throw new GitHubAppError('login_required');
+                throw new GitHubAppError('unavailable');
+            }
+            const data = await response.json();
+            const etag = response.headers.get('etag');
+            if (etag) {
+                this.etags.delete(path);
+                if (this.etags.size >= 256) {
+                    const oldest = this.etags.keys().next().value;
+                    if (oldest !== undefined) this.etags.delete(oldest);
+                }
+                this.etags.set(path, { token, etag, data });
+            }
+            return data;
+        } catch (error) {
+            if (error instanceof GitHubAppError) throw error;
+            throw new GitHubAppError('unavailable');
+        }
     }
 
     private async installations(token: string, includeSuspended = false) {
@@ -317,17 +351,29 @@ export class GitHubAppAuth {
             throw new GitHubAppError('denied');
         }
         const installations = await this.installations(token, suggestInstall);
+        const expiresAt = this.now() + 3 * 60_000;
+        let matched: Extract<RepositoryAccess, { state: 'granted' }> | undefined;
         for (const installation of installations) {
             if (installation.suspended_at) continue;
             for (const repository of await this.repositories(installation.id, token)) {
+                const repoKey = `${repository.owner.login}/${repository.name}`.toLowerCase();
+                if (repository.full_name.toLowerCase() === repoKey) {
+                    this.grants.set(repoKey, {
+                        token,
+                        expiresAt,
+                        installationId: installation.id,
+                        repositoryId: repository.id,
+                    });
+                }
                 if (
                     repository.owner.login.toLowerCase() === owner.toLowerCase() &&
                     repository.name.toLowerCase() === repo.toLowerCase() &&
                     repository.full_name.toLowerCase() === `${owner}/${repo}`.toLowerCase()
                 ) {
-                    return { state: 'granted', installationId: installation.id, repositoryId: repository.id };
+                    matched = { state: 'granted', installationId: installation.id, repositoryId: repository.id };
                 }
             }
+            if (matched) return matched;
         }
         // Do not change the selection of an existing installation: GitHub's picker preserves its current grants.
         const installUrl =
@@ -337,15 +383,45 @@ export class GitHubAppAuth {
         return { state: 'grant_required', installUrl };
     }
 
+    private deduplicatedCheck(
+        owner: string,
+        repo: string,
+        token: string,
+        suggestInstall: boolean
+    ): Promise<RepositoryAccess> {
+        const key = `${owner}/${repo}`.toLowerCase();
+        const grant = this.grants.get(key);
+        if (grant && grant.token === token && grant.expiresAt > this.now()) {
+            return Promise.resolve({
+                state: 'granted',
+                installationId: grant.installationId,
+                repositoryId: grant.repositoryId,
+            });
+        }
+        const flightKey = `${key}\0${suggestInstall ? '1' : '0'}`;
+        let pending = this.inFlightChecks.get(flightKey);
+        if (!pending) {
+            pending = this.check(owner, repo, token, suggestInstall).finally(() => {
+                if (this.inFlightChecks.get(flightKey) === pending) this.inFlightChecks.delete(flightKey);
+            });
+            this.inFlightChecks.set(flightKey, pending);
+        }
+        return pending;
+    }
+
     checkRepository(owner: string, repo: string): Promise<RepositoryAccess> {
         return (async () => {
             try {
-                const result = await this.check(owner, repo, await this.exclusive(() => this.accessToken()), true);
+                const token = await this.exclusive(() => this.accessToken());
+                const result = await this.deduplicatedCheck(owner, repo, token, true);
                 if (result.state !== 'granted') this.invalidateRepositoryGrant(owner, repo);
                 return result;
             } catch (error) {
                 this.invalidateRepositoryGrant(owner, repo);
-                if (error instanceof GitHubAppError && error.code === 'login_required') this.grants.clear();
+                if (error instanceof GitHubAppError && error.code === 'login_required') {
+                    this.grants.clear();
+                    this.etags.clear();
+                }
                 return {
                     state:
                         error instanceof GitHubAppError && error.code === 'login_required'
@@ -366,7 +442,10 @@ export class GitHubAppAuth {
         try {
             return await operation(await this.exclusive(() => this.accessToken()));
         } catch (error) {
-            if (error instanceof GitHubAppError && error.code === 'login_required') this.grants.clear();
+            if (error instanceof GitHubAppError && error.code === 'login_required') {
+                this.grants.clear();
+                this.etags.clear();
+            }
             throw error;
         }
     }
@@ -380,14 +459,23 @@ export class GitHubAppAuth {
             const grant = this.grants.get(key);
             if (!grant || grant.token !== token || grant.expiresAt <= this.now()) {
                 this.grants.delete(key);
-                const result = await this.check(owner, repo, token);
+                const result = await this.deduplicatedCheck(owner, repo, token, false);
                 if (result.state !== 'granted') throw new GitHubAppError('denied');
-                this.grants.set(key, { token, expiresAt: this.now() + 3 * 60_000 });
+                this.grants.set(key, {
+                    token,
+                    expiresAt: this.now() + 3 * 60_000,
+                    installationId: result.installationId,
+                    repositoryId: result.repositoryId,
+                });
             }
             return await operation(token);
         } catch (error) {
-            if (error instanceof GitHubAppError && error.code === 'login_required') this.grants.clear();
-            else this.grants.delete(key);
+            if (error instanceof GitHubAppError && error.code === 'login_required') {
+                this.grants.clear();
+                this.etags.clear();
+            } else {
+                this.grants.delete(key);
+            }
             throw error;
         }
     }

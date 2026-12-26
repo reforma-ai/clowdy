@@ -1,4 +1,4 @@
-import { cachedGitRead, gitLine } from '../domain/git';
+import { cachedGitReadSwr, gitLine } from '../domain/git';
 import { TtlCache } from '../lib/cache';
 import { Slots } from '../lib/slots';
 import { asObject } from './pullRequestRollup';
@@ -12,10 +12,20 @@ export interface ForgeBranch {
     protection?: Protection;
     commit?: string;
 }
-type ReadForgeBranch = (branch: string, fresh?: boolean) => Promise<ForgeBranch | undefined>;
+export interface ForgeBranchLoadResult {
+    value: ForgeBranch | undefined;
+    etag?: string;
+    notModified?: boolean;
+}
+type ReadForgeBranch = (
+    branch: string,
+    fresh?: boolean,
+    etag?: string
+) => Promise<ForgeBranch | ForgeBranchLoadResult | undefined>;
 type RepositoryInfo = Extract<GitPullRequestInfo, { isRepository: true }>;
 
 export const PROTECTION_TIMEOUT_MS = 5000;
+const FORGE_BRANCH_STALE_MS = 10 * 60_000;
 
 /** A branch-specific 404 is evidence it is absent. Generic 404s can hide a permission problem. */
 export function forgeBranchOf(branch: string, status: number | undefined, body: unknown): ForgeBranch | undefined {
@@ -31,9 +41,14 @@ export function forgeBranchOf(branch: string, status: number | undefined, body: 
     };
 }
 
-/** The same branch's protection is shared across all checkouts of its repository. */
+function isLoadResult(raw: ForgeBranch | ForgeBranchLoadResult | undefined): raw is ForgeBranchLoadResult {
+    return raw !== undefined && ('value' in raw || 'notModified' in raw || 'etag' in raw);
+}
+
+/** The same branch's protection is shared across all checkouts of its repository, with SWR and conditional ETag support. */
 export class ForgeBranchReads {
     readonly #answers: TtlCache<ForgeBranch | undefined>;
+    readonly #etags = new Map<string, string>();
     readonly #slots = new Slots(4);
 
     constructor(now: () => number, limit: number) {
@@ -42,16 +57,46 @@ export class ForgeBranchReads {
 
     clear(): void {
         this.#answers.clear();
+        this.#etags.clear();
     }
 
     read(repo: GitHubRepo, branch: string, load: ReadForgeBranch, fresh = false): Promise<ForgeBranch | undefined> {
-        const request = () => this.#slots.run(() => load(branch)).catch(() => undefined);
-        if (fresh) return request();
         const key = JSON.stringify([repo.host, repo.owner, repo.name, branch]);
-        return cachedGitRead(this.#answers, key, async () => {
-            const value = await request();
-            return { value, keepMs: value === undefined ? 5000 : 30_000 };
-        });
+        const fetchOnce = async (useEtag: boolean): Promise<ForgeBranch | undefined> => {
+            const previousEtag = useEtag ? this.#etags.get(key) : undefined;
+            const raw = await this.#slots.run(() => load(branch, fresh, previousEtag)).catch(() => undefined);
+            if (isLoadResult(raw)) {
+                if (raw.notModified) {
+                    return this.#answers.peekStale(key);
+                }
+                if (raw.etag) {
+                    this.#etags.set(key, raw.etag);
+                }
+                return raw.value;
+            }
+            return raw;
+        };
+
+        if (fresh) {
+            return fetchOnce(false).then(value => {
+                if (value !== undefined) this.#answers.set(key, value, 30_000, FORGE_BRANCH_STALE_MS);
+                return value;
+            });
+        }
+
+        return cachedGitReadSwr(
+            this.#answers,
+            key,
+            async () => {
+                const value = await fetchOnce(true);
+                return {
+                    value,
+                    keepMs: value === undefined ? 5000 : 30_000,
+                    staleMs: value === undefined ? 0 : FORGE_BRANCH_STALE_MS,
+                };
+            },
+            { staleMs: FORGE_BRANCH_STALE_MS, retryDelayMs: 10_000 }
+        );
     }
 }
 
@@ -75,8 +120,9 @@ export async function withBranchInfo(
             ''
         );
     const selected = destination === undefined ? undefined : await read?.(destination, destinationFresh);
+    const resolvedSelected = isLoadResult(selected) ? selected.value : selected;
     const localTip =
-        destination !== undefined && selected?.commit
+        destination !== undefined && resolvedSelected?.commit
             ? await commitAt(place.path, `refs/heads/${destination}`).catch(() => undefined)
             : undefined;
     const requestDestination =
@@ -84,8 +130,9 @@ export async function withBranchInfo(
             ? undefined
             : {
                   name: destination,
-                  ...(localTip && localTip === selected?.commit && { commit: localTip }),
-                  ...(selected?.protection && selected.protection !== 'missing' && { protection: selected.protection }),
+                  ...(localTip && localTip === resolvedSelected?.commit && { commit: localTip }),
+                  ...(resolvedSelected?.protection &&
+                      resolvedSelected.protection !== 'missing' && { protection: resolvedSelected.protection }),
               };
     const answer: RepositoryInfo = {
         ...info,
@@ -124,7 +171,8 @@ export async function withBranchInfo(
     if ((onOrigin ? originRef : localRef) !== base.commit) return answer;
 
     const local = localRef !== undefined;
-    const remote = (await read(name))?.protection;
+    const rawRemote = await read(name);
+    const remote = (isLoadResult(rawRemote) ? rawRemote.value : rawRemote)?.protection;
     const protection = remote === 'missing' ? (local && originRef === undefined ? 'local' : undefined) : remote;
     return { ...answer, comparisonBranch: { name, local, ...(protection && { protection }) } };
 }
