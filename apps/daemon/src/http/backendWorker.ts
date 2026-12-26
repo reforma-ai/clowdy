@@ -1,3 +1,4 @@
+import { workerSpaceFolderAttachSchema, workerSpaceFolderDiscoverySchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { assertMachineOwner, requestActor } from '../actor';
@@ -6,9 +7,8 @@ import { pairWithBackend } from '../backend/worker/pair';
 import { WorkerSpaceFolders } from '../backend/worker/spaceFolders';
 import { getProject } from '../db/projects';
 import { invalid } from '../errors';
-import { isRemoteGitUrl } from '../workspace-provisioning/gitRemote';
 import { readJson } from './body';
-import { json } from './responses';
+import { forbidden, json } from './responses';
 
 import type { WorkerBackendLink, WorkerBackendState } from '@clowdy/protocol';
 import type { Route, RouteContext } from './routes';
@@ -45,24 +45,6 @@ const mapFolderBody = z.object({
     rootPath: z.string().min(1).max(4096),
 });
 
-const spaceFolder = z.object({
-    id: z.string().min(1).max(200),
-    git: z.object({ url: z.string().refine(isRemoteGitUrl) }).nullable(),
-});
-const discoveryBody = linkBody.extend({ folders: z.array(spaceFolder).max(500) });
-const attachBody = linkBody.extend({
-    spaceName: z.string().trim().min(1).max(200),
-    folders: z
-        .array(
-            spaceFolder.extend({
-                name: z.string().min(1).max(200),
-                path: z.string().min(1).max(4096),
-            })
-        )
-        .min(1)
-        .max(500),
-});
-
 /** The routes under `/v1/backend-worker`, described in `packages/protocol/src/backendWorker.ts`. Credentials never leave the daemon. */
 export function backendWorkerRoutes(context: RouteContext): Route[] {
     const { store, config } = context.services;
@@ -70,6 +52,13 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
 
     const requireOwner = (request: Request) =>
         assertMachineOwner(requestActor(context, request), 'Only the machine owner can manage backend pairing');
+    const spaceFolders = (request: Request, { backendId, spaceId }: { backendId: string; spaceId: string }) => {
+        const scope = requestActor(context, request).workerScope;
+        if (scope && (scope.backendId !== backendId || !scope.spaceIds.has(spaceId))) {
+            return forbidden('This Space is unavailable through the selected backend');
+        }
+        return new WorkerSpaceFolders(context.services, workerStore(), { machineId: scope?.machineId });
+    };
     const state = (): WorkerBackendState => {
         const worker = workerStore();
 
@@ -89,23 +78,22 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
         {
             method: 'POST',
             pattern: /^\/v1\/backend-worker\/space-folders\/discover$/,
-            localOnly: true,
             handle: async request => {
-                const input = await readJson(request, discoveryBody);
-                const result = await new WorkerSpaceFolders(context.services, workerStore()).discover(
-                    input,
-                    request.signal
-                );
+                const input = await readJson(request, workerSpaceFolderDiscoverySchema);
+                const folders = spaceFolders(request, input);
+                if (folders instanceof Response) return folders;
+                const result = await folders.discover(input, request.signal);
                 return Response.json(result, { headers: { 'cache-control': 'no-store' } });
             },
         },
         {
             method: 'POST',
             pattern: /^\/v1\/backend-worker\/space-folders\/attach$/,
-            localOnly: true,
             handle: async request => {
-                const input = await readJson(request, attachBody);
-                const result = await new WorkerSpaceFolders(context.services, workerStore()).attach(input);
+                const input = await readJson(request, workerSpaceFolderAttachSchema);
+                const folders = spaceFolders(request, input);
+                if (folders instanceof Response) return folders;
+                const result = await folders.attach(input, request.signal);
                 return Response.json(result, { headers: { 'cache-control': 'no-store' } });
             },
         },

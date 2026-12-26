@@ -2,7 +2,8 @@ import { lstat, opendir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { listProjects } from '../../db/projects';
+import { getProject, listProjects } from '../../db/projects';
+import { canonicalMissingAware } from '../../domain/projects';
 import { conflict, invalid } from '../../errors';
 import { isRemoteGitUrl } from '../../workspace-provisioning/gitRemote';
 import { materializeSpaceProject, withSpaceProvisionLock } from './spaceEnsure';
@@ -100,6 +101,8 @@ export interface SpaceFolderDiscoveryOptions {
     maxDepth?: number;
     maxEntries?: number;
     maxMilliseconds?: number;
+    /** Authenticated enrollment selected by a tunneled client. */
+    machineId?: string;
 }
 
 export class WorkerSpaceFolders {
@@ -109,9 +112,10 @@ export class WorkerSpaceFolders {
         private readonly options: SpaceFolderDiscoveryOptions = {}
     ) {}
 
-    private membership(backendId: string) {
+    private membership(backendId: string, machineId = this.options.machineId) {
         const membership = this.worker.membership(backendId);
         if (!membership) throw invalid('This computer is not paired with that backend');
+        if (machineId && membership.machineId !== machineId) throw conflict('The machine pairing changed; try again');
         return membership;
     }
 
@@ -144,7 +148,10 @@ export class WorkerSpaceFolders {
                 .filter((_, i) => !folders[i].linkedPath)
                 .flatMap(folder => (folder.git ? [repositoryIdentity(folder.git.url)!] : []))
         );
-        if (!wanted.size) return { folders };
+        if (!wanted.size) {
+            this.membership(input.backendId);
+            return { folders };
+        }
 
         const { config } = this.services;
         const excluded = await Promise.all(
@@ -207,42 +214,84 @@ export class WorkerSpaceFolders {
         return { folders };
     }
 
-    async attach(input: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
+    async attach(input: WorkerSpaceFolderAttachRequest, signal?: AbortSignal): Promise<WorkerSpaceFolderAttachResult> {
         this.validate(input);
         if (!input.folders.length) throw invalid('Choose at least one folder to connect');
         const membership = this.membership(input.backendId);
         return withSpaceProvisionLock(input.backendId, membership.machineId, input.spaceId, async () => {
-            if (this.membership(input.backendId).machineId !== membership.machineId) {
-                throw conflict('The machine pairing changed; try again');
+            signal?.throwIfAborted();
+            this.membership(input.backendId, membership.machineId);
+            const saved = new Map<string, { root: string; directory?: string }>();
+            const ownerByRoot = new Map<string, string | null>();
+            for (const { folderId, rootPath } of this.worker.folderLinks(input.backendId, input.spaceId)) {
+                const existing = await directory(rootPath);
+                const root = existing ?? (isAbsolute(rootPath) ? canonicalMissingAware(rootPath) : rootPath);
+                saved.set(folderId, { root, directory: existing });
+                ownerByRoot.set(root, ownerByRoot.has(root) ? null : folderId);
             }
+            const claimedByAnother = (root: string, folderId: string) => {
+                const owner = ownerByRoot.get(root);
+                return owner !== undefined && owner !== folderId;
+            };
+            const roots = new Set<string>();
             const selected = [];
-            const relocated = new Map<string, string>();
-            const saved = this.worker.folderLinks(input.backendId, input.spaceId);
             for (const folder of input.folders) {
                 const path = await directory(folder.path);
                 if (!path) throw invalid('Choose an existing absolute folder path');
-                const previous = saved.find(link => link.folderId === folder.id);
+                if (roots.has(path) || claimedByAnother(path, folder.id)) {
+                    throw conflict('The selected path is already bound to another Space folder');
+                }
+                roots.add(path);
+                const previous = saved.get(folder.id);
                 // Exact saved bindings may be non-Git directories. New Git bindings must match the cloud identity.
-                if (folder.git && (await directory(previous?.rootPath ?? '')) !== path) {
+                if (folder.git && previous?.directory !== path) {
                     const repo = await repository(path);
                     if (repo?.identity !== repositoryIdentity(folder.git.url)) {
                         throw conflict('The selected folder does not match this repository');
                     }
                 }
-                if (previous && previous.rootPath !== path) {
-                    relocated.set((await directory(previous.rootPath)) ?? previous.rootPath, path);
+                selected.push({
+                    folderId: folder.id,
+                    rootPath: path,
+                    previousPath: folder.previousPath,
+                    savedPath: previous?.root,
+                });
+            }
+            signal?.throwIfAborted();
+            this.membership(input.backendId, membership.machineId);
+            const projectId = this.worker.projectOf(input.backendId, input.spaceId);
+            const currentFolders = (projectId && getProject(this.services.store.db, projectId)?.folders) || [];
+            const projectFolderByRoot = new Map<string, string | null>();
+            for (const folder of currentFolders) {
+                const root = canonicalMissingAware(folder.path);
+                projectFolderByRoot.set(root, projectFolderByRoot.has(root) ? null : folder.id);
+            }
+            const claimedPaths = new Set<string>();
+            const relocated = new Map<string, string>();
+            for (const { folderId, rootPath, previousPath, savedPath } of selected) {
+                const priorRoot = previousPath === undefined ? savedPath : canonicalMissingAware(previousPath);
+                if (!priorRoot) continue;
+                const previousFolder = projectFolderByRoot.get(priorRoot);
+                const nativeId =
+                    previousPath === undefined
+                        ? previousFolder
+                        : currentFolders.find(folder => folder.path === previousPath)?.id;
+                if (
+                    (previousPath !== undefined && !nativeId) ||
+                    previousFolder === null ||
+                    claimedByAnother(priorRoot, folderId) ||
+                    claimedPaths.has(priorRoot) ||
+                    (priorRoot !== rootPath && roots.has(priorRoot))
+                ) {
+                    throw conflict('The folder binding changed; reopen the Space folders and try again');
                 }
-                selected.push({ folderId: folder.id, rootPath: path });
+                claimedPaths.add(priorRoot);
+                if (nativeId && (previousPath ?? priorRoot) !== rootPath) relocated.set(nativeId, rootPath);
             }
-            this.membership(input.backendId);
-            // Validate the whole selection before any writes. Keep unrelated saved rows, including stale ones.
-            const roots = new Set(selected.map(item => item.rootPath));
-            for (const link of saved) {
-                if (selected.some(item => item.folderId === link.folderId)) continue;
-                const path = await directory(link.rootPath);
-                if (path) roots.add(path);
+            // Keep all unrelated saved bindings, including paths no longer available on disk.
+            for (const [folderId, { directory }] of saved) {
+                if (directory && !selected.some(item => item.folderId === folderId)) roots.add(directory);
             }
-            this.membership(input.backendId);
             const project = await materializeSpaceProject(
                 this.services,
                 this.worker,
@@ -252,7 +301,7 @@ export class WorkerSpaceFolders {
                 [...roots],
                 relocated
             );
-            this.membership(input.backendId);
+            this.membership(input.backendId, membership.machineId);
             for (const item of selected)
                 this.worker.mapFolder(input.backendId, input.spaceId, item.folderId, item.rootPath);
             return { projectId: project.id };

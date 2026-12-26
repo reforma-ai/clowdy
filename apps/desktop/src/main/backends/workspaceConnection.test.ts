@@ -564,7 +564,21 @@ it('prefers a healthy direct loopback SSH tunnel over backend relay and falls ba
     const relayServer: Server = createServer((req, res) => {
         relayCalls.push(req.url ?? '');
         if (req.url?.endsWith('/health')) {
-            res.end('{"ok":true}');
+            res.end(
+                JSON.stringify({
+                    ok: true,
+                    workspace: {
+                        operations: [
+                            'health',
+                            'snapshot',
+                            'interactive',
+                            'workspace-command',
+                            'space-folders-discover',
+                        ],
+                        revision: 1,
+                    },
+                })
+            );
             return;
         }
         res.writeHead(200, { 'content-type': 'application/json' }).end('{"via":"relay"}');
@@ -624,6 +638,15 @@ it('prefers a healthy direct loopback SSH tunnel over backend relay and falls ba
     });
     expect(relayCalls).toEqual(['/v1/machines/m_ssh/daemon/v1/health']);
 
+    const folderSetup = '/v1/backend-worker/space-folders/discover';
+    const discovery = await fetch(`${local.url}${folderSetup}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        body: JSON.stringify({ backendId: 'b_cloud', spaceId: 'space', folders: [] }),
+    });
+    expect(await discovery.json()).toEqual({ via: 'relay' });
+    expect(relayCalls).toContain(`/v1/machines/m_ssh/daemon${folderSetup}`);
+
     // Disconnecting the direct SSH tunnel triggers seamless fallback to the Cloud relay.
     directAddress = undefined;
     connection.refreshDirect();
@@ -635,6 +658,26 @@ it('prefers a healthy direct loopback SSH tunnel over backend relay and falls ba
     });
     expect(relayCalls).toContain('/v1/machines/m_ssh/daemon/v1/snapshot');
 });
+
+it.each([undefined, { operations: ['health', 'snapshot', 'interactive', 'workspace-command'], revision: 1 }])(
+    'does not send Space folder paths when the peer has not advertised attachment %j',
+    async workspace => {
+        const { request } = await fixture({ workspace });
+        const response = await request('/v1/backend-worker/space-folders/attach', {
+            method: 'POST',
+            body: JSON.stringify({
+                backendId: 'backend',
+                spaceId: 'space',
+                spaceName: 'Space',
+                folders: [{ id: 'folder', name: 'Folder', git: null, path: '/existing' }],
+            }),
+        });
+        expect({ status: response.status, body: await response.json() }).toMatchObject({
+            status: 501,
+            body: { error: { code: 'unavailable', details: { reason: 'unsupported' } } },
+        });
+    }
+);
 
 it('serves direct SSH while Cloud backend is offline and validates protocol and machine identity', async () => {
     let directHealth: Record<string, unknown> = {

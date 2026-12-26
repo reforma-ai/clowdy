@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES } from './api';
+import { workerSpaceFolderAttachSchema, workerSpaceFolderDiscoverySchema } from './backendWorker';
 import { isNewChatDraftKey } from './browserAnnotations';
 import {
     chatIdFromComposerDraftKey,
@@ -404,6 +405,20 @@ const OPERATION_SPECS = [
         path: '/v1/fs/directories',
         query: { path: text(2048) },
         ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'space-folders-discover',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/discover',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderDiscoverySchema,
+    }),
+    defineOp({
+        operation: 'space-folders-attach',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/attach',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderAttachSchema,
     }),
     defineOp({
         operation: 'path-resolve',
@@ -1232,6 +1247,10 @@ export function negotiateBackendWorkspaceOperations(offered: unknown): BackendWo
 
 export function backendWorkspaceBody(operation: BackendWorkspaceOperation): BackendWorkspaceBody {
     return getBackendWorkspaceOperation(operation).body;
+}
+
+export function isBackendWorkspaceSpaceFolderOperation(operation: BackendWorkspaceOperation): boolean {
+    return operation === 'space-folders-discover' || operation === 'space-folders-attach';
 }
 
 export function backendWorkspaceMaxBodyBytes(operation: BackendWorkspaceOperation): number {

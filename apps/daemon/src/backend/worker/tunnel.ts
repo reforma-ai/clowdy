@@ -3,6 +3,7 @@ import {
     classifyBackendWorkspaceRoute,
     getBackendWorkspaceOperation,
     INTERACTIVE_HIGH_WATER_BYTES,
+    isBackendWorkspaceSpaceFolderOperation,
     isTerminalSize,
     MAX_INTERACTIVE_BUFFERED_BYTES,
     type TerminalClientMessage,
@@ -34,7 +35,16 @@ function actorContextOf(workerStore: WorkerStore, membership: WorkerMembership, 
     if (!current || current.machineId !== membership.machineId) {
         throw new Error('Worker membership changed');
     }
-    if (actor.owner) return LOCAL_OWNER_ACTOR;
+    if (actor.owner) {
+        return {
+            ...LOCAL_OWNER_ACTOR,
+            workerScope: {
+                backendId: membership.backendId,
+                machineId: membership.machineId,
+                spaceIds: new Set(actor.spaceIds),
+            },
+        };
+    }
 
     const allowedSpaces = new Set(actor.spaceIds);
     const ids = () =>
@@ -127,7 +137,8 @@ function openInteractiveTunnel(
             async request => {
                 const url = new URL(request.url);
                 const route = classifyBackendWorkspaceRoute(request.method, `${url.pathname}${url.search}`, 'http');
-                if (!route) {
+                // Folder setup uses a fresh authorization for each request, including its current Space grants.
+                if (!route || isBackendWorkspaceSpaceFolderOperation(route.operation)) {
                     return failure('unauthorized', 'This daemon request is not supported', undefined, undefined, 403);
                 }
                 const spec = getBackendWorkspaceOperation(route.operation);
