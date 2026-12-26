@@ -349,8 +349,16 @@ describe('chat reading position', () => {
             resizeAll();
             expect(scroll().scrollTop).toBe(350);
 
+            // The browser moves the conversation as earlier content grows: that is no jump, and the place is put back.
+            height = 2100;
+            scroll().scrollTop = 450;
+            act(() => void scroll().dispatchEvent(new Event('scroll')));
+            resizeAll();
+            expect(scroll().scrollTop).toBe(350);
+
             // A jump to a prompt or a search result right after the chat opened stays where it went.
             scroll().scrollTop = 120;
+            act(() => void scroll().dispatchEvent(new Event('scroll')));
             height = 2200;
             resizeAll();
             expect(scroll().scrollTop).toBe(120);

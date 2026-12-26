@@ -412,7 +412,7 @@ export const StreamView = observer(function StreamView({
         if (!scroll || !initialPosition) return;
         let cancelled = false;
         let timer: number | undefined;
-        let left: number | undefined;
+        let left: { top: number; height: number; view: number } | undefined;
         const cancel = () => {
             cancelled = true;
             observer.disconnect();
@@ -420,17 +420,14 @@ export const StreamView = observer(function StreamView({
         };
         const align = () => {
             if (cancelled) return;
-            if (left !== undefined) {
-                const moved = scroll.scrollTop - left;
-                const atEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1;
-                // Something else scrolls now (a jump to a prompt, a search result, the latest message): the place is its own. Content that got shorter only pulls the end up.
-                if (moved > 1 || (moved < -1 && !atEnd)) {
-                    cancel();
-                    return;
-                }
-            }
             restoreScrollPosition(scroll, initialPosition);
-            left = scroll.scrollTop;
+            left = { top: scroll.scrollTop, height: scroll.scrollHeight, view: scroll.clientHeight };
+        };
+        // A jump (to a prompt, a search result, the latest message) moves the conversation while its size stays. A move that comes with another size is the browser's, which keeps
+        // what is on the screen in place as the content above it grows.
+        const jumped = () => {
+            if (!left || scroll.scrollHeight !== left.height || scroll.clientHeight !== left.view) return;
+            if (Math.abs(scroll.scrollTop - left.top) > 1) cancel();
         };
         const observer = new ResizeObserver(align);
         // Lazy syntax highlighting can change earlier code heights after the container ref first restores its anchor.
@@ -441,6 +438,7 @@ export const StreamView = observer(function StreamView({
         scroll.addEventListener('touchstart', cancel, { passive: true });
         scroll.addEventListener('pointerdown', cancel, { passive: true });
         window.addEventListener('keydown', cancel);
+        scroll.addEventListener('scroll', jumped, { passive: true });
         align();
         timer = window.setTimeout(cancel, 300);
         return () => {
@@ -449,6 +447,7 @@ export const StreamView = observer(function StreamView({
             scroll.removeEventListener('touchstart', cancel);
             scroll.removeEventListener('pointerdown', cancel);
             window.removeEventListener('keydown', cancel);
+            scroll.removeEventListener('scroll', jumped);
         };
     }, [initialPosition]);
     const olderPosition = useRef<ReturnType<typeof captureScrollPosition>>(undefined);
