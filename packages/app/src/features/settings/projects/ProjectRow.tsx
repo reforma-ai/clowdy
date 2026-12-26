@@ -4,6 +4,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { Attention } from '@clowdy/icons/12';
 import { Cloud, Eye, EyeOff, Folder, More, Sliders, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 
@@ -39,6 +40,8 @@ export interface ProjectRowProps {
     onRemove?: () => void;
     /** Says where the Space is, for one with no folder on this computer. */
     note?: string;
+    /** The Space has no folder on this computer yet: a mark before the note says so. */
+    isNotHere?: boolean;
     isHidden?: boolean;
 }
 
@@ -80,6 +83,7 @@ export const ProjectRow = observer(function ProjectRow({
     onToggleHidden,
     onRemove,
     note,
+    isNotHere = false,
     isHidden = false,
 }: ProjectRowProps) {
     const holdings = holdingMarks(info);
@@ -181,9 +185,12 @@ export const ProjectRow = observer(function ProjectRow({
         >
             {path === undefined ? (
                 note && (
-                    <Text variant="sm" color="secondary" truncate>
-                        {note}
-                    </Text>
+                    <span className={styles.note}>
+                        {isNotHere && <Attention aria-hidden className={styles.noteIcon} />}
+                        <Text variant="sm" color="secondary" truncate>
+                            {note}
+                        </Text>
+                    </span>
                 )
             ) : (
                 <span

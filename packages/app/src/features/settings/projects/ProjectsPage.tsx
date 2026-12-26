@@ -114,6 +114,7 @@ export const ProjectsPage = observer(function ProjectsPage() {
                 project={project}
                 info={undefined}
                 note={sharedNote(choice)}
+                isNotHere={!root.cloudOnly}
                 {...hiding(project)}
                 slot={slotOfProject(root.shownProjects, project)}
                 onManage={() => root.ui.openProjectSettings(project.id, project.name)}
