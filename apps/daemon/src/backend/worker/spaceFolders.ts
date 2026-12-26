@@ -99,7 +99,9 @@ async function repository(path: string): Promise<{ identity?: string; common: st
             const root = await directory(dirname(common));
             if (root && (await realpath(join(root, '.git'))) === common) primary = root;
         }
-        return { identity: url ? repositoryIdentity(url) : undefined, common, primary };
+        // A login in the address of this checkout says nothing of which repository it is.
+        const address = url?.replace(/^(https:\/\/)[^/?#]*@/i, '$1');
+        return { identity: address ? repositoryIdentity(address) : undefined, common, primary };
     } catch {
         return undefined;
     }

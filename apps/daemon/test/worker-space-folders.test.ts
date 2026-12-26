@@ -78,6 +78,12 @@ test('discovery proposes separate clones but collapses linked worktrees to their
     expect(f.worker.folderLinks('backend', 'space')).toEqual([]);
 });
 
+test('discovery finds a clone whose address has a login in it', async () => {
+    const f = await fixture();
+    git(f.repo, 'remote', 'set-url', 'origin', 'https://someone:secret@example.test/team/repo.git');
+    expect(await copiesOf(f.folders)).toEqual([f.repo]);
+});
+
 test('discovery restores exact non-Git bindings and leaves stale bindings unresolved', async () => {
     const f = await fixture();
     const plain = join(f.home, 'plain');
