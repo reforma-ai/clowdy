@@ -81,8 +81,8 @@ export interface ConversationViewProps
 
 /**
  * One conversation: a run's stream with its loading, failure and empty states, the answers to its questions and the decisions on its requests for permission,
- * the live line while the run works, and over the stream's bottom the banners and the box, which the stream scrolls behind. A chat, a thread and a native
- * sub-agent all open on it, with the same header over the stream (`top`); they differ in the plates above the box (`banners`) and the box itself (`bottom`).
+ * the live line while the run works, and the composer area the stream scrolls behind. A chat, a thread and a native sub-agent all open on it, with the
+ * same header over the stream (`top`); they differ in the plates above the box (`banners`) and the box itself (`bottom`). The checklist sits below the box.
  */
 export function ConversationView({
     run,
@@ -360,10 +360,10 @@ export function ConversationView({
                 >
                     <div ref={overlayContent}>
                         <div ref={bannerStack} hidden={ownAnswer !== undefined}>
-                            {run && workPlan && <WorkProgressBanner key={run.id} run={run} plan={workPlan} />}
                             {banners}
                         </div>
                         {bottom}
+                        {run && workPlan && <WorkProgressBanner key={run.id} run={run} plan={workPlan} />}
                     </div>
                 </ContentColumn>
             </div>
